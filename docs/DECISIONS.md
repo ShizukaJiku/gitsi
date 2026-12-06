@@ -5,13 +5,13 @@ The decisions that shape gitsi, by topic. The principles behind them are in `PHI
 
 ## Model
 
-**D1 - Two roles, and the edge only consumes.** One machine is the *hub* (it serves: repos, mailbox, services, execution) and the
-other the *edge* (it consumes). The edge starts every connection and exposes nothing: no `sshd`, no `ssh -R`, no listeners outside
+**D1 - Two roles, and the edge initiates every connection.** One machine is the *hub* (it serves: repos, mailbox, services, execution) and the
+other the *edge* (it opens outbound connections). The edge starts every connection and exposes nothing: no `sshd`, no `ssh -R`, no listeners outside
 `127.0.0.1`. The type enforces it: `transport.Transport` has no reverse forwarding API. The role is a property saved in the
 configuration, never detected; the help always says which role the machine has.
 
 **D2 - The hub never initiates anything toward the edge.** Whatever goes from the hub to the edge, the edge *pulls*: the mailbox
-(outbox) and `watch`'s notices travel over sessions the edge opens.
+(outbox), `watch` notices and approved TCP gateway requests travel over sessions the edge opens.
 
 **D3 - Standard pieces.** The transport is the system's `ssh.exe`/`scp.exe` and `git.exe`, behind interfaces. Every connection uses
 `ConnectTimeout=10`: a hub that is off fails within seconds.
@@ -29,7 +29,7 @@ minutes. What is announced is validated: those paths end up inside PowerShell co
 
 ## Security and control
 
-**D6 - Optional features, enabled deliberately.** Whatever moves content or runs something (`send`, `take`, `services`, `exec`,
+**D6 - Optional features, enabled deliberately.** Whatever moves content or runs something (`send`, `take`, `services`, `exec`, `gateway`,
 `clip`) is off on the edge. It is enabled with `gitsi policy set <feature> on` or by answering "y" when gitsi asks at a terminal on first use
 (without a terminal, or with `--json`, it does not ask: it fails with the hint). The hub does not require it: there those commands
 only move files within its own mailbox. `clip` is the exception: it touches the hub user's clipboard, so the hub requires its own. Each enablement and each transfer is recorded in `~/.gitsi/audit.log` (action, name, size;
@@ -57,6 +57,8 @@ also as an image). With options: `-last`, `-dir`, `-keep`, `-list`, `-show` (vie
 Received items go to `Downloads\gitsi` by default.
 
 ## Features
+
+**D29 - TCP gateway.** The hub publishes private listeners with two profiles. The edge offers versioned TCP targets and polls over the existing negotiated SSH protocol. A data connection uses a second SSH session opened by the edge, scoped to one authenticated pending request. Administrative operations use a private local control channel. The edge chooses the dial address and keeps it out of its catalog. Listeners use dedicated network scopes; sensitive operations require opt-in on the edge. See [GATEWAY.md](GATEWAY.md).
 
 **D11 - Repos through a bridge.** The hub keeps one bare repo per project. `share` creates it (with the right branch and owner) and
 pushes; `get` brings it (on the hub, it makes the working clone); `sync` pulls and pushes the current branch, without merging. When

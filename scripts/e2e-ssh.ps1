@@ -18,7 +18,8 @@
 [CmdletBinding()]
 param(
   [switch]$RealClipboard,
-  [string]$Go = ""
+  [string]$Go = "",
+  [string]$Run = "OpenSSH"
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +50,8 @@ $go = Resolve-Go $Go
 # A free port on loopback
 $probe = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
 $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
+$probe = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+$probe.Start(); $gatewayPort = $probe.LocalEndpoint.Port; $probe.Stop()
 
 $work = Join-Path $env:TEMP ("gitsi-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $hubhome = Join-Path $work "hubhome"
@@ -76,7 +79,7 @@ try {
     "PubkeyAuthentication yes",
     "StrictModes no",
     "AllowTcpForwarding local",
-    "SetEnv USERPROFILE=$hubhome",
+    "SetEnv USERPROFILE=$hubhome GITSI_GATEWAY_CONTROL=127.0.0.1:$gatewayPort",
     "LogLevel VERBOSE"
   )
   Set-Content -Path (Join-Path $work "sshd_config") -Value $cfg -Encoding Ascii
@@ -95,17 +98,18 @@ try {
   Write-Host "Temporary sshd listening on 127.0.0.1:$port (pid $($proc.Id)); folder $work"
 
   $env:GITSI_E2E_SSH_PORT = "$port"
+  $env:GITSI_E2E_GATEWAY_CONTROL = "127.0.0.1:$gatewayPort"
   $env:GITSI_E2E_SSH_KEY = (Join-Path $work "client")
   $env:GITSI_E2E_SSH_HUBHOME = $hubhome
   if ($RealClipboard) { $env:GITSI_REAL_CLIPBOARD = "1"; Write-Host "WARNING: -RealClipboard overwrites the clipboard." }
 
-  & $go test ./internal/e2e -run OpenSSH -v -count=1
+  & $go test ./internal/e2e -run $Run -v -count=1
   $exit = $LASTEXITCODE
 }
 finally {
   if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Milliseconds 300
-  Remove-Item Env:GITSI_E2E_SSH_PORT, Env:GITSI_E2E_SSH_KEY, Env:GITSI_E2E_SSH_HUBHOME, Env:GITSI_REAL_CLIPBOARD -ErrorAction SilentlyContinue
+  Remove-Item Env:GITSI_E2E_SSH_PORT, Env:GITSI_E2E_SSH_KEY, Env:GITSI_E2E_SSH_HUBHOME, Env:GITSI_E2E_GATEWAY_CONTROL, Env:GITSI_REAL_CLIPBOARD -ErrorAction SilentlyContinue
   # git stores its objects as read-only files and Directory.Delete cannot remove them: clear the attribute first
   try { Get-ChildItem -LiteralPath $work -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.IsReadOnly = $false } } catch { }
   try { [System.IO.Directory]::Delete($work, $true) } catch { Write-Warning "Could not delete $work : $($_.Exception.Message)" }

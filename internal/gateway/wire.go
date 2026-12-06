@@ -1,0 +1,176 @@
+package gateway
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/proto"
+)
+
+// Capability identifies the opt-in TCP feature in the existing SSH handshake.
+const Capability = "gateway-tcp-v1"
+
+const openTimeout = 15 * time.Second
+const pollTimeout = 2 * time.Second
+
+// Command describes a CLI operation sent over the private local control connection.
+type Command struct {
+	Verb     string `json:"verb"`
+	Action   string `json:"action,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Profile  string `json:"profile,omitempty"`
+	Address  string `json:"address,omitempty"`
+	Edge     string `json:"edge,omitempty"`
+	Target   string `json:"target,omitempty"`
+	Network  string `json:"network,omitempty"`
+	Consumer string `json:"consumer,omitempty"`
+	Token    string `json:"token,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
+}
+
+type openRequest struct {
+	ID       string `json:"id"`
+	Target   string `json:"target"`
+	Revision uint64 `json:"revision"`
+	Consumer string `json:"consumer"`
+	Probe    bool   `json:"probe,omitempty"`
+}
+
+type message struct {
+	Type    string           `json:"type"`
+	ID      string           `json:"id,omitempty"`
+	Key     string           `json:"key,omitempty"`
+	Failure string           `json:"error,omitempty"`
+	Catalog map[string]offer `json:"catalog,omitempty"`
+	Open    *openRequest     `json:"open,omitempty"`
+	Command *Command         `json:"command,omitempty"`
+	Data    json.RawMessage  `json:"data,omitempty"`
+}
+
+type offer struct {
+	Consumer  string   `json:"consumer"`
+	Revisions []uint64 `json:"revisions"`
+}
+
+func write(w io.Writer, m message) error { return proto.WriteJSON(w, proto.KindGateway, m) }
+
+func read(r io.Reader) (message, error) {
+	var m message
+	f, err := proto.Expect(r, proto.KindGateway)
+	if err != nil {
+		return m, err
+	}
+	if len(f.Payload) > 512<<10 {
+		return m, errors.New("gateway control frame too large")
+	}
+	return m, json.Unmarshal(f.Payload, &m)
+}
+
+func hash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
+
+func equal(a, b string) bool {
+	return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func readKey(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 513))
+	if err != nil {
+		return "", err
+	}
+	value := strings.TrimSpace(string(data))
+	if len(value) < 32 || len(data) > 512 || strings.ContainsAny(value, "\r\n") {
+		return "", errors.New("a gateway key file must contain a single secret of at least 32 characters")
+	}
+	return value, nil
+}
+
+// ReadToken loads the caller's edge token without including its value in errors.
+func ReadToken(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("provide -token-file with the edge's secret")
+	}
+	return readKey(path)
+}
+
+func localKey(dir string, create bool) (string, error) {
+	path := filepath.Join(dir, "control.key")
+	key, err := readKey(path)
+	if !create || !errors.Is(err, os.ErrNotExist) {
+		return key, err
+	}
+	key = rand.Text() + rand.Text() + rand.Text()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if errors.Is(err, os.ErrExist) {
+		return readKey(path)
+	}
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := io.WriteString(f, key+"\n")
+	closeErr := f.Close()
+	if writeErr != nil {
+		return "", writeErr
+	}
+	return key, closeErr
+}
+
+// Call invokes an authenticated CLI operation on the gateway running on this machine.
+func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) {
+	key, err := localKey(o.Directory, false)
+	if err != nil {
+		return nil, fmt.Errorf("read gateway control key (is the gateway running?): %w", err)
+	}
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", o.Control)
+	if err != nil {
+		return nil, fmt.Errorf("connect to local gateway: %w", err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	conn.SetDeadline(time.Now().Add(25 * time.Second))
+	if err := write(conn, message{Type: "admin", Key: key, Command: &cmd}); err != nil {
+		return nil, err
+	}
+	result, err := read(conn)
+	if err != nil {
+		return nil, err
+	}
+	if result.Failure != "" {
+		return nil, errors.New(result.Failure)
+	}
+	if result.Type != "result" {
+		return nil, errors.New("invalid gateway result")
+	}
+	return result.Data, nil
+}
+
+// CheckSSHFrame separates the remote SSH bridge from private CLI control.
+func CheckSSHFrame(frame proto.Frame) error {
+	var first message
+	if frame.Kind != proto.KindGateway || len(frame.Payload) > 4096 ||
+		json.Unmarshal(frame.Payload, &first) != nil || first.Type != "register" && first.Type != "attach" {
+		return errors.New("gateway SSH accepts edge registration and data streams")
+	}
+	return nil
+}

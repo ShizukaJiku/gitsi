@@ -235,7 +235,10 @@ func TestPolicyAppliesThroughEveryName(t *testing.T) {
 
 // Every declared sensitive feature must be one the policy knows.
 func TestDeclaredFeaturesAreKnown(t *testing.T) {
-	known := map[policy.Feature]bool{policy.Send: true, policy.Take: true, policy.Services: true, policy.Exec: true}
+	known := map[policy.Feature]bool{}
+	for _, feature := range policy.All {
+		known[feature] = true
+	}
 	reg := mustRegistry(t)
 	check := func(n string, c module.Command) {
 		if c.Feature != "" && !known[c.Feature] {

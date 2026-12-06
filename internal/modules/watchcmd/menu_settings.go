@@ -53,7 +53,8 @@ func (s *session) settingsMenu(ctx context.Context) desktop.MenuItem {
 // featuresMenu lists the optional features (policies) with a check mark. Turning one on explains it and asks; turning it off
 // does not ask. On the hub only the shared clipboard has a policy that matters.
 func (s *session) featuresMenu(ctx context.Context) desktop.MenuItem {
-	list := policy.All
+	// The gateway is administered through the CLI, including its opt-in policy.
+	list := []policy.Feature{policy.Send, policy.Take, policy.Services, policy.Exec, policy.Clip}
 	if s.isHub() {
 		list = []policy.Feature{policy.Clip}
 	}

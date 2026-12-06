@@ -81,6 +81,7 @@ type Policy struct {
 	AllowServices bool `json:"allow_services"`
 	AllowExec     bool `json:"allow_exec"`
 	AllowClip     bool `json:"allow_clip"`
+	AllowGateway  bool `json:"allow_gateway,omitempty"`
 	Audit         bool `json:"audit"`
 }
 

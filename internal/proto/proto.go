@@ -22,26 +22,29 @@ const MaxPayload = 8 << 20
 type Kind uint8
 
 const (
-	KindHello    Kind = iota + 1 // negotiation: version and capabilities
-	KindError                    // human-readable error
-	KindPutBegin                 // starts an item (metadata: kind, name, size, sha256)
-	KindChunk                    // content block with its sha256 (resumable)
-	KindPutEnd                   // end and verification
-	KindList                     // list of mailbox items
-	KindGetBegin                 // asks for an item (with an offset to resume)
-	KindManifest                 // folder manifest (to send only the differences)
-	KindOK                       // generic acknowledgement (optional payload)
-	KindDelete                   // deletes a mailbox item (after receiving it)
-	KindWatch                    // the edge subscribes to the hub's notices and says what it knows (watch)
-	KindEvent                    // a notice from the hub (watch)
-	KindPing                     // hub heartbeat during watch
-	KindClip                     // a shared clipboard item's header, both ways inside a watch session (docs/CLIP.md)
-	KindClipData                 // a block of that item's content, right after its header
-	KindMirror                   // an edge's mirror report after a cycle (internal/mirror); the hub answers KindOK
+	KindHello        Kind = iota + 1 // negotiation: version and capabilities
+	KindError                        // human-readable error
+	KindPutBegin                     // starts an item (metadata: kind, name, size, sha256)
+	KindChunk                        // content block with its sha256 (resumable)
+	KindPutEnd                       // end and verification
+	KindList                         // list of mailbox items
+	KindGetBegin                     // asks for an item (with an offset to resume)
+	KindManifest                     // folder manifest (to send only the differences)
+	KindOK                           // generic acknowledgement (optional payload)
+	KindDelete                       // deletes a mailbox item (after receiving it)
+	KindWatch                        // the edge subscribes to the hub's notices and says what it knows (watch)
+	KindEvent                        // a notice from the hub (watch)
+	KindPing                         // hub heartbeat during watch
+	KindClip                         // a shared clipboard item's header, both ways inside a watch session (docs/CLIP.md)
+	KindClipData                     // a block of that item's content, right after its header
+	KindMirror                       // an edge's mirror report after a cycle (internal/mirror); the hub answers KindOK
+	KindGateway                      // registration, polling and control for TCP gateway sessions
+	KindGatewayData                  // a TCP payload or an empty half-close frame
+	KindGatewayClose                 // the hub confirms it received the complete TCP stream
 )
 
 // Known reports whether the kind exists in this protocol version.
-func (k Kind) Known() bool { return k >= KindHello && k <= KindMirror }
+func (k Kind) Known() bool { return k >= KindHello && k <= KindGatewayClose }
 
 // Frame is a complete frame.
 type Frame struct {

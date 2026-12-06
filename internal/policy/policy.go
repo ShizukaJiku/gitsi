@@ -22,14 +22,15 @@ const (
 	Services Feature = "services"
 	Exec     Feature = "exec"
 	Clip     Feature = "clip"
+	Gateway  Feature = "gateway"
 )
 
 // All lists the optional features, in the order they are shown.
-var All = []Feature{Send, Take, Services, Exec, Clip}
+var All = []Feature{Send, Take, Services, Exec, Clip, Gateway}
 
 // Check returns an error when the feature is not enabled in the configuration.
 func Check(p config.Policy, f Feature) error {
-	ok := map[Feature]bool{Send: p.AllowSend, Take: p.AllowTake, Services: p.AllowServices, Exec: p.AllowExec, Clip: p.AllowClip}[f]
+	ok := map[Feature]bool{Send: p.AllowSend, Take: p.AllowTake, Services: p.AllowServices, Exec: p.AllowExec, Clip: p.AllowClip, Gateway: p.AllowGateway}[f]
 	if !ok {
 		return fault.New(fault.FeatureOff, fmt.Sprintf("the %q feature is disabled: it is optional and must be enabled explicitly", f),
 			"gitsi policy set "+string(f)+" on")
@@ -94,14 +95,17 @@ func Field(p *config.Policy, f Feature) (*bool, error) {
 		return &p.AllowServices, nil
 	case Exec:
 		return &p.AllowExec, nil
+	case Gateway:
+		return &p.AllowGateway, nil
 	case Clip:
 		return &p.AllowClip, nil
 	}
-	return nil, fmt.Errorf("unknown feature %q (send, take, services, exec, clip)", f)
+	return nil, fmt.Errorf("unknown feature %q (send, take, services, exec, clip, gateway)", f)
 }
 
 // Effects describes, in one line, what each optional feature enables: confirming is a conscious act, not a formality.
 var Effects = map[Feature]string{
+	Gateway:  "lets the foreground gateway dial TCP destinations explicitly approved on this edge.",
 	Send:     "lets this machine send files, folders and text to the hub's mailbox.",
 	Take:     "lets this machine receive what the hub leaves in its outbox.",
 	Services: "lets this machine open local tunnels (127.0.0.1) to the hub's services.",

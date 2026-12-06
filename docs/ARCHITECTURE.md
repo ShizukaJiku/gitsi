@@ -1,6 +1,6 @@
 # gitsi architecture
 
-> **gitsi**: a bridge between a hub (which serves) and an edge (which only consumes).
+> **gitsi**: a bridge between a hub (which serves) and an edge (which initiates all connections).
 > A single Go binary, two roles. Principles in `PHILOSOPHY.md`; current decisions in `DECISIONS.md`.
 
 ## 1. Invariants
@@ -14,6 +14,8 @@ Summary of [`PHILOSOPHY.md`](PHILOSOPHY.md):
 3. **Explicit opt-in**: whatever moves content or runs something is disabled by default and audited.
 4. **Transport = the system's `ssh.exe` and `git.exe`**, behind interfaces.
 5. **Content-agnostic**: integrity and a record, not judgment.
+
+Gateway TCP forwarding is implemented by `internal/gateway` and registered by `internal/modules/gatewaycmd`. The SSH session uses the existing `serve` capability dispatcher. Deployment, permissions and commands are described in [GATEWAY.md](GATEWAY.md).
 
 ## 2. Core idea: the hub as a service over stdio on SSH
 

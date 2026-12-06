@@ -1,12 +1,12 @@
 # gitsi philosophy
 
-gitsi connects two machines with a **deliberate asymmetry**: one **serves** (the *hub*) and the other **only consumes** (the
+gitsi connects two machines with a **deliberate asymmetry**: one **serves** (the *hub*) and the other **initiates connections** (the
 *edge*). Everything else follows from that idea.
 
 ## Principles
 
-### 1. Only consume, never expose
-The edge **starts every connection** and **opens nothing to the outside**: no reverse shell, no reverse proxy, no remote tunnels
+### 1. The edge initiates every connection
+The edge **starts every connection** and **opens nothing to the outside**: no reverse shell, no remote tunnels
 (`ssh -R`), no server or listener on the edge. At most it listens on `127.0.0.1` (local `-L` tunnels to consume the hub's
 services). What gitsi does not want to do **cannot be asked for**: the transport interface has no reverse forwarding API and no
 way to listen outside loopback.
@@ -16,7 +16,7 @@ Minimal surface, no port to open or inbound rule to maintain, and a simple menta
 
 ### 2. The hub never initiates toward the edge
 Every hub -> edge flow happens because the edge **pulls** it (the *mailbox* model): the hub leaves the item in its outbox and the
-edge picks it up when it wants.
+edge picks it up when it wants. The optional [TCP gateway](GATEWAY.md) uses the same pull model: an edge polls over its outbound SSH session, then dials an explicitly approved destination and opens an outbound data session.
 
 ### 3. Each machine decides what is its own
 The hub owns what belongs to it (where it keeps repos, mailbox, jobs and its binary) and **announces it**; the edge discovers it
@@ -49,8 +49,7 @@ Each capability is a module with a small contract (role, preconditions, policy).
 `svc`, `job`) plus a few daily commands, not as a flat list of loose commands.
 
 ## What gitsi is not
-- It is not a remote access tool **into the edge**: nothing enters the edge.
-- It is not a reverse tunnel or reverse proxy, not even an optional or "off by default" one.
+- Gateway access is limited to destinations explicitly offered by the edge, with separate permissions per destination. The hub cannot request arbitrary addresses, execute edge commands, or initiate an inbound connection there.
 - It is not a server on the edge, nor a synchronizer with listeners on both sides.
 
 Lifting these limits would be a change of philosophy, not one more option.

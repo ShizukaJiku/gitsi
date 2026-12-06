@@ -3,6 +3,10 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- Added the native TCP gateway with CLI-managed listeners, local and edge profiles, revision pinning and connection logs.
+
 ## [1.5.0] - 2026-11-27
 
 ### Added

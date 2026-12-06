@@ -1,0 +1,64 @@
+package gatewaycmd
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
+)
+
+type bridge struct{ address string }
+
+// HubHandler hands the gateway capability to the local daemon through the existing SSH server.
+func HubHandler(env *module.Env) (hub.Router, []string) {
+	opts, err := gateway.LocalOptions()
+	if err != nil || env.Config.Role != config.RoleHub {
+		return &bridge{}, nil
+	}
+	return &bridge{opts.Control}, []string{gateway.Capability}
+}
+
+func (b *bridge) Handles(k proto.Kind) bool { return k == proto.KindGateway }
+
+func (b *bridge) TakesOver(k proto.Kind) bool { return b.Handles(k) }
+
+func (b *bridge) Handle(context.Context, proto.Frame, io.Writer) error {
+	return errors.New("gateway requires a dedicated channel")
+}
+
+func (b *bridge) HandleSession(ctx context.Context, first proto.Frame, in io.Reader, out io.Writer) error {
+	// An SSH peer may only attach a data stream or register an edge. Administrative requests
+	// on the daemon's loopback socket are a separate capability.
+	if b.address == "" {
+		return errors.New("gateway is unavailable on this hub")
+	}
+	if err := gateway.CheckSSHFrame(first); err != nil {
+		return err
+	}
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", b.address)
+	if err != nil {
+		return errors.New("gateway is not running on the hub")
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err := proto.WriteFrame(conn, first); err != nil {
+		return err
+	}
+	finished := make(chan error, 2)
+	go func() {
+		_, err := io.Copy(conn, in)
+		// The client has closed its SSH channel. Release the daemon's poll or active stream.
+		conn.Close()
+		finished <- err
+	}()
+	go func() { _, err := io.Copy(out, conn); finished <- err }()
+	return <-finished
+}

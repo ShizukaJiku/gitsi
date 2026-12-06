@@ -3,18 +3,17 @@
 [![CI](https://github.com/ShizukaJiku/gitsi/actions/workflows/ci.yml/badge.svg)](https://github.com/ShizukaJiku/gitsi/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A single Go binary that connects two machines with a deliberate asymmetry: a **hub** that *serves* and an **edge** that *only
-consumes*. Git repos, files, clipboard, services and remote execution, always started by the edge, over plain SSH.
+A single Go binary that connects two machines with a deliberate asymmetry: a **hub** that *serves* and an **edge** that *initiates connections*. Git repos, files, clipboard, services and remote execution, always started by the edge, over plain SSH.
 
 ```
-   EDGE (only consumes)                           HUB (serves)
+   EDGE (starts SSH)                           HUB (serves)
    gitsi / ssh / git   ---- SSH, started by the edge ---->   sshd (key only) + gitsi
    127.0.0.1:5432      <---- local tunnel (-L) -----------   services (Docker, databases, ...)
    gitsi take          <---- the edge pulls it -----------   mailbox (outbox)
 ```
 
 ## Why
-- **Only consume, never expose.** The edge starts every connection and opens nothing: no reverse shell, no reverse proxy, no
+- **Outbound from the edge.** The edge starts every connection and opens nothing: no reverse shell, no
   `ssh -R`, no server on the edge. At most it listens on `127.0.0.1`.
 - **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox).
 - **Explicit opt-in.** Mailbox, services and remote execution come disabled; they are enabled with `gitsi policy set <feature> on`
@@ -22,13 +21,13 @@ consumes*. Git repos, files, clipboard, services and remote execution, always st
 - **Standard pieces.** It uses the system's `ssh`, `scp` and `git`; no agents or daemons on the edge, no third-party Go modules.
 - **Content-agnostic, with integrity.** It does not judge what you share; it verifies SHA256 end to end and resumes transfers.
 
-Details in [`docs/PHILOSOPHY.md`](docs/PHILOSOPHY.md).
+See the [TCP gateway guide](docs/GATEWAY.md) and the [project philosophy](docs/PHILOSOPHY.md).
 
 ## Vocabulary
 | Term | Meaning |
 |---|---|
 | **hub** | The machine that serves: it keeps the repo *bridge*, the mailbox and the services. |
-| **edge** | The machine that only consumes: it starts every connection and exposes nothing. |
+| **edge** | The machine that starts every connection and selectively supplies gateway targets. |
 | **bridge** | One bare repo per project on the hub; on the edge it is the `hub` remote. |
 | **origin** | The usual target repo (e.g. GitHub). `publish` pushes to `origin`, never to the bridge. |
 
@@ -92,6 +91,7 @@ also completes `gitsi take -l<Tab>`. If the execution policy does not allow load
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
+| `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
 

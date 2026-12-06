@@ -1,0 +1,60 @@
+services:
+  gateway:
+    build:
+      context: ../..
+      dockerfile: examples/gateway/Dockerfile
+    environment:
+      GITSI_GATEWAY_NETWORKS: '{"integration":{"bind":"${GITSI_GATEWAY_BIND:-10.231.117.10}","source":"${GITSI_GATEWAY_SUBNET:-10.231.117.0/24}"}}'
+    volumes:
+      - gateway-state:/root/.gitsi/gateway
+    ports:
+      - '127.0.0.1:${GITSI_GATEWAY_CONTROL_PORT:-9182}:9182'
+    networks:
+      clients:
+        ipv4_address: ${GITSI_GATEWAY_BIND:-10.231.117.10}
+        aliases: [gitsi]
+      destinations: {}
+    healthcheck:
+      test: [CMD, gitsi, gateway, status]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  redis:
+    image: redis:7.4-alpine
+    networks: [destinations]
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: fixture
+      POSTGRES_PASSWORD: fixture-only-password
+      POSTGRES_DB: fixture
+    networks: [destinations]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, fixture, -d, fixture]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  http:
+    image: nginx:1.27-alpine
+    networks: [destinations]
+  redis-client:
+    image: redis:7.4-alpine
+    entrypoint: [sleep, infinity]
+    networks: [clients]
+  postgres-client:
+    image: postgres:18-alpine
+    entrypoint: [sleep, infinity]
+    networks: [clients]
+  http-client:
+    image: nginx:1.27-alpine
+    entrypoint: [sleep, infinity]
+    networks: [clients]
+networks:
+  clients:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${GITSI_GATEWAY_SUBNET:-10.231.117.0/24}
+  destinations: {}
+volumes:
+  gateway-state: {}
