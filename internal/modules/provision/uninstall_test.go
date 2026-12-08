@@ -39,15 +39,16 @@ func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
 	}
 	gone := []string{
 		write("home/.gitsi/config.json", "{}"),
-		write("home/gitsi/mailbox/item", "x"),
+		write("home/.gitsi/mailbox/item", "x"),
+		write("home/.gitsi/devstack/p/state.json", "{}"),
 		write("home/.ssh/gitsi_ed25519", "key"),
 		write("cache/gitsi/watch.log", "x"),
 	}
-	self := write("home/gitsi/gitsi.exe", "running")
+	self := write("home/.gitsi/gitsi.exe", "running")
 	kept := []string{
 		self,
-		write("home/gitsi/repos/app.git/HEAD", "ref"),
-		write("home/gitsi/mine.txt", "x"),
+		write("home/.gitsi/repos/app.git/HEAD", "ref"),
+		write("home/.gitsi/devstack/p/worktrees/app/mine.txt", "x"),
 		write("home/.ssh/id_ed25519", "mine"),
 	}
 	sshConfig := write("home/.ssh/config", "Host other\n    User me\n"+blockStart+"\nHost gitsi-hub\n"+blockEnd+"\n")

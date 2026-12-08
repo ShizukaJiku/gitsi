@@ -32,7 +32,7 @@ func old(t *testing.T, p string, days int) {
 
 func TestCleanOnHubDryRunThenForReal(t *testing.T) {
 	e, out, home := env(t, config.RoleHub)
-	jd := filepath.Join(home, "gitsi", "jobs", "aaaaaaaa")
+	jd := filepath.Join(home, ".gitsi", "jobs", "aaaaaaaa")
 	os.MkdirAll(jd, 0o755)
 	os.WriteFile(filepath.Join(jd, "exit"), []byte("0"), 0o644)
 	old(t, filepath.Join(jd, "exit"), 20)

@@ -116,7 +116,7 @@ networks:
 	t.Cleanup(blue.Close)
 	t.Cleanup(green.Close)
 	write(filepath.Join(home, ".gitsi", "config.json"), `{"version":1,"role":"hub"}`)
-	hubBinary := filepath.Join(home, "gitsi", "gitsi.exe")
+	hubBinary := filepath.Join(home, ".gitsi", "gitsi.exe")
 	buildGitsi(t, hubBinary)
 	edgeHome := filepath.Join(dir, "edge")
 	write(filepath.Join(edgeHome, ".gitsi", "config.json"), fmt.Sprintf(`{

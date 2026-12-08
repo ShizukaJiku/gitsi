@@ -131,7 +131,7 @@ One way to do each thing: no aliases.
   side information; `--json` makes stdout JSON only.
 
 ### 3.3 The hub's layout: the hub decides it and announces it
-- `layout.ForHub(cfg, profile)` computes `Home` (config.home or `<profile>/gitsi`), `Repos` (config.repos_dir or `<Home>/repos`)
+- `layout.ForHub(cfg, profile)` computes `Home` (config.home or `<profile>/.gitsi`), `Repos` (config.repos_dir or `<Home>/repos`)
   and hangs the binary, the mailbox and the jobs from `Home`. It is the only place with that rule.
 - `serve --stdio` includes it in the greeting (`proto.Hello.Info`, an open map: adding keys does not break an older client, so the
   protocol version does not change).

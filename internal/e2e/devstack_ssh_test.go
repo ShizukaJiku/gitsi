@@ -31,7 +31,7 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 	if err := procx.Background(exec.Command("docker", "--context", "default", "info", "--format", "{{.ServerVersion}}")).Run(); err != nil {
 		t.Skip("requires Docker")
 	}
-	hubBinary := filepath.Join(home, "gitsi", "gitsi.exe")
+	hubBinary := filepath.Join(home, ".gitsi", "gitsi.exe")
 	if err := os.MkdirAll(filepath.Dir(hubBinary), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 	t.Cleanup(func() { gateway.IdleGrace = grace })
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	work := filepath.Join(home, "gitsi", "devstack", project)
+	work := filepath.Join(home, ".gitsi", "devstack", project)
 	private := filepath.Join(work, "private", "fixture.json")
 	checkPlan := func(values, expected string) {
 		t.Helper()
@@ -364,12 +364,12 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 		conn.Close()
 		t.Fatal("second listener remained after full stop")
 	}
-	entries, err := os.ReadDir(filepath.Join(home, "gitsi", "mailbox", "inbox"))
+	entries, err := os.ReadDir(filepath.Join(home, ".gitsi", "mailbox", "inbox"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if raw, err := os.ReadFile(filepath.Join(home, "gitsi", "mailbox", "inbox", entry.Name(), "meta.json")); err == nil && bytes.Contains(raw, []byte("devstack-plan-")) {
+		if raw, err := os.ReadFile(filepath.Join(home, ".gitsi", "mailbox", "inbox", entry.Name(), "meta.json")); err == nil && bytes.Contains(raw, []byte("devstack-plan-")) {
 			t.Fatal("transient plan upload remained in the mailbox")
 		}
 	}

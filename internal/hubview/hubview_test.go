@@ -68,7 +68,7 @@ func announced() map[string]string {
 func TestLayoutIsDiscoveredFromTheHubNotFromTheEdgeConfig(t *testing.T) {
 	f := newFixture(t, announced(), nil) // the edge has NO repos_dir
 	l, err := f.r.Layout(context.Background())
-	if err != nil || l.Repos != "D:/my/repos" || l.Binary != "C:/Users/hub/gitsi/gitsi.exe" || l.Mailbox != "C:/Users/hub/gitsi/mailbox" {
+	if err != nil || l.Repos != "D:/my/repos" || l.Binary != "C:/Users/hub/.gitsi/gitsi.exe" || l.Mailbox != "C:/Users/hub/.gitsi/mailbox" {
 		t.Fatalf("%+v %v", l, err)
 	}
 }

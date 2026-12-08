@@ -43,7 +43,7 @@ func TestThroughRealOpenSSH(t *testing.T) {
 
 	// The HUB decides its layout: here it has no configuration at all, so it applies the defaults under its home folder
 	// (<hubHome>/gitsi). The real binary is placed where the hub itself says its gitsi lives.
-	hubRoot := filepath.Join(hubHome, "gitsi")
+	hubRoot := filepath.Join(hubHome, ".gitsi")
 	hubBin := filepath.Join(hubRoot, "gitsi.exe")
 	os.MkdirAll(hubRoot, 0o755)
 	buildGitsi(t, hubBin)

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -37,17 +38,38 @@ type step struct {
 }
 
 // steps lists what there is to remove on THIS machine. needsAdmin is true when the hub's sshd changes are among them.
-// Repos, received files and git remotes are never listed: they hold the user's work.
+// Repos, devstack working copies, received files and git remotes are never removed: they hold the user's work.
 func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	add := func(what string, do func(context.Context) error) { list = append(list, step{what, do}) }
+	own := filepath.Join(u.home, ".gitsi")
+	var hubHome string
+	var keep []string
+	if u.cfg.Role == config.RoleHub {
+		lay := layout.ForHub(u.cfg, u.home)
+		hubHome = filepath.FromSlash(lay.Home)
+		keep = append(keep, filepath.FromSlash(lay.Repos))
+	}
+	for _, root := range []string{own, hubHome} {
+		if root != "" {
+			copies, _ := filepath.Glob(filepath.Join(root, "devstack", "*", "worktrees"))
+			keep = append(keep, copies...)
+		}
+	}
+	within := func(dir, p string) bool {
+		rel, err := filepath.Rel(dir, p)
+		return err == nil && filepath.IsLocal(rel)
+	}
 	var remove func(p string)
 	remove = func(p string) {
 		if _, err := os.Lstat(p); err != nil {
 			return
 		}
-		// the running binary cannot be deleted: everything around it is, and the final message names it
-		if rel, err := filepath.Rel(p, u.self); err == nil && filepath.IsLocal(rel) {
-			entries, _ := os.ReadDir(p) // empty for the binary itself, as rel is "."
+		if slices.ContainsFunc(keep, func(k string) bool { return within(k, p) }) {
+			return
+		}
+		// what holds something that stays (the running binary cannot be deleted either) loses everything around it
+		if within(p, u.self) || slices.ContainsFunc(keep, func(k string) bool { return within(p, k) }) {
+			entries, _ := os.ReadDir(p) // empty for the binary itself
 			for _, e := range entries {
 				remove(filepath.Join(p, e.Name()))
 			}
@@ -66,9 +88,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 
 	clientDir := filepath.Join(u.cache, "gitsi", "docker", dockercli.Dir)
 	dirs := []string{filepath.Join(u.cache, "gitsi", "bin"), filepath.Join(u.home, ".gitsi", "bin"), clientDir}
-	var hubHome string
-	if u.cfg.Role == config.RoleHub {
-		hubHome = filepath.FromSlash(layout.ForHub(u.cfg, u.home).Home)
+	if hubHome != "" {
 		dirs = append(dirs, hubHome)
 	}
 	add("remove from the account's PATH: "+strings.Join(dirs, ", "), func(ctx context.Context) error {
@@ -124,7 +144,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	hub, needsAdmin := u.hubSteps()
 	list = append(list, hub...)
 
-	if hubHome != "" { // only what gitsi creates there: the home can hold the repos
+	if hubHome != "" && hubHome != own { // a folder the user chose: only what gitsi creates there
 		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", dockercli.Dir, ".cleanup", layout.BinaryName} {
 			remove(filepath.Join(hubHome, n))
 		}
@@ -134,7 +154,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 		}
 	}
 	remove(filepath.Join(u.cache, "gitsi"))
-	remove(filepath.Join(u.home, ".gitsi"))
+	remove(own)
 	return list, needsAdmin
 }
 
@@ -237,7 +257,7 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 	for _, s := range list {
 		fmt.Fprintln(env.Stdout, "  - "+s.what)
 	}
-	fmt.Fprintln(env.Stdout, "It keeps: repos, git remotes, Downloads\\gitsi, other keys in authorized_keys, custom keys and Docker containers, networks and volumes.")
+	fmt.Fprintln(env.Stdout, "It keeps: repos, devstack working copies, git remotes, Downloads\\gitsi, other keys in authorized_keys, custom keys and Docker containers, networks and volumes.")
 	if dry {
 		return nil
 	}

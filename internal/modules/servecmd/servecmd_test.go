@@ -58,8 +58,8 @@ func TestServeAnnouncesTheHubLayout(t *testing.T) {
 		repos string
 		home  string
 	}{
-		"default":            {func(c *config.Config) {}, "C:/Users/hubuser/gitsi/repos", "C:/Users/hubuser/gitsi"},
-		"own repos_dir":      {func(c *config.Config) { c.ReposDir = "D:/my/repos" }, "D:/my/repos", "C:/Users/hubuser/gitsi"},
+		"default":            {func(c *config.Config) {}, "C:/Users/hubuser/.gitsi/repos", "C:/Users/hubuser/.gitsi"},
+		"own repos_dir":      {func(c *config.Config) { c.ReposDir = "D:/my/repos" }, "D:/my/repos", "C:/Users/hubuser/.gitsi"},
 		"home and repos_dir": {func(c *config.Config) { c.Home, c.ReposDir = "E:/g", "E:/r" }, "E:/r", "E:/g"},
 	} {
 		var in bytes.Buffer

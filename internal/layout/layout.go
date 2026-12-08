@@ -29,7 +29,7 @@ const BinaryName = "gitsi.exe"
 
 // ForHub computes the layout from the hub's configuration and its user's home folder.
 //
-//	Home   = config.home       or  <home folder>/gitsi
+//	Home   = config.home       or  <home folder>/.gitsi
 //	Repos  = config.repos_dir  or  <Home>/repos
 //	Binary, Mailbox and Jobs always live under Home.
 //
@@ -47,7 +47,7 @@ func ForHub(cfg *config.Config, userHome string) Layout {
 				uh = s
 			}
 		}
-		home = path.Join(uh, "gitsi")
+		home = path.Join(uh, ".gitsi")
 	}
 	repos := slash(cfg.ReposDir)
 	if repos == "" {

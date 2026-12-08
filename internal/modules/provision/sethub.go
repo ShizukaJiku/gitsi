@@ -253,7 +253,7 @@ func setupHubCmd(ctx context.Context, env *module.Env, args []string) error {
 	pubFile := fs.String("public-key-file", "", ".pub file with the edge's public key")
 	user := fs.String("user", os.Getenv("USERNAME"), "user of this machine allowed to log in over SSH")
 	port := fs.Int("port", 22, "SSH port")
-	homeDir := fs.String("home", "", "gitsi's root on this hub: binary, mailbox, jobs (default <home folder>/gitsi)")
+	homeDir := fs.String("home", "", "gitsi's root on this hub: binary, mailbox, jobs (default <home folder>/.gitsi)")
 	reposDir := fs.String("repos-dir", "", "folder of the bridge repos (default <home>/repos)")
 	dry := fs.Bool("dry-run", false, "show what it would do without changing anything")
 	if err := fs.Parse(args); err != nil {

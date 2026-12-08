@@ -14,8 +14,8 @@ import (
 func TestForHubDefaultsUnderTheUserProfile(t *testing.T) {
 	l := ForHub(&config.Config{}, `C:\Users\user`)
 	want := Layout{
-		Home: "C:/Users/user/gitsi", Repos: "C:/Users/user/gitsi/repos", Binary: "C:/Users/user/gitsi/gitsi.exe",
-		Mailbox: "C:/Users/user/gitsi/mailbox", Jobs: "C:/Users/user/gitsi/jobs",
+		Home: "C:/Users/user/.gitsi", Repos: "C:/Users/user/.gitsi/repos", Binary: "C:/Users/user/.gitsi/gitsi.exe",
+		Mailbox: "C:/Users/user/.gitsi/mailbox", Jobs: "C:/Users/user/.gitsi/jobs",
 	}
 	if l != want {
 		t.Fatalf("%+v", l)
@@ -25,7 +25,7 @@ func TestForHubDefaultsUnderTheUserProfile(t *testing.T) {
 // A hub that already has its repos elsewhere keeps them there (explicit repos_dir) without moving anything else.
 func TestForHubKeepsAnExistingReposDir(t *testing.T) {
 	l := ForHub(&config.Config{ReposDir: "C:/Users/user/repos"}, `C:\Users\user`)
-	if l.Repos != "C:/Users/user/repos" || l.Binary != "C:/Users/user/gitsi/gitsi.exe" || l.Mailbox != "C:/Users/user/gitsi/mailbox" {
+	if l.Repos != "C:/Users/user/repos" || l.Binary != "C:/Users/user/.gitsi/gitsi.exe" || l.Mailbox != "C:/Users/user/.gitsi/mailbox" {
 		t.Fatalf("%+v", l)
 	}
 }
@@ -74,7 +74,7 @@ func TestForHubUsesTheShortNameOfAnUnsafeProfile(t *testing.T) {
 
 	ShortPath = func(p string) string { asked++; return `C:\Users\JOSPRE~1` }
 	l := ForHub(&config.Config{}, `C:\Users\José Pérez`)
-	if l.Home != "C:/Users/JOSPRE~1/gitsi" || l.Jobs != "C:/Users/JOSPRE~1/gitsi/jobs" || l.Check() != nil {
+	if l.Home != "C:/Users/JOSPRE~1/.gitsi" || l.Jobs != "C:/Users/JOSPRE~1/.gitsi/jobs" || l.Check() != nil {
 		t.Fatalf("%+v", l)
 	}
 	if _, err := FromInfo(l.Info()); err != nil {
@@ -82,7 +82,7 @@ func TestForHubUsesTheShortNameOfAnUnsafeProfile(t *testing.T) {
 	}
 
 	asked = 0
-	if l := ForHub(&config.Config{}, `C:\Users\user`); asked != 0 || l.Home != "C:/Users/user/gitsi" {
+	if l := ForHub(&config.Config{}, `C:\Users\user`); asked != 0 || l.Home != "C:/Users/user/.gitsi" {
 		t.Fatalf("a valid profile must not be shortened: asked=%d %+v", asked, l)
 	}
 	// an explicit home is the owner's choice: never replaced
@@ -92,12 +92,12 @@ func TestForHubUsesTheShortNameOfAnUnsafeProfile(t *testing.T) {
 
 	ShortPath = func(string) string { return "" } // 8.3 names disabled on the volume
 	l = ForHub(&config.Config{}, `C:\Users\José Pérez`)
-	if l.Home != "C:/Users/José Pérez/gitsi" || l.Check() == nil {
+	if l.Home != "C:/Users/José Pérez/.gitsi" || l.Check() == nil {
 		t.Fatalf("without a short name it must stay as is and fail Check: %+v", l)
 	}
 	// a short name that is still unsafe (8.3 names keep apostrophes) is not used either
 	ShortPath = func(string) string { return `C:\Users\O'BRIE~1` }
-	if l := ForHub(&config.Config{}, `C:\Users\O'Brien`); l.Home != "C:/Users/O'Brien/gitsi" {
+	if l := ForHub(&config.Config{}, `C:\Users\O'Brien`); l.Home != "C:/Users/O'Brien/.gitsi" {
 		t.Fatalf("%+v", l)
 	}
 }

@@ -22,7 +22,7 @@ func TestGatewayThroughRealOpenSSH(t *testing.T) {
 	if home == "" || address == "" {
 		t.Skip("requires the disposable OpenSSH server from scripts/e2e-ssh.ps1")
 	}
-	hubBin := filepath.Join(home, "gitsi", "gitsi.exe")
+	hubBin := filepath.Join(home, ".gitsi", "gitsi.exe")
 	if err := os.MkdirAll(filepath.Dir(hubBin), 0700); err != nil {
 		t.Fatal(err)
 	}

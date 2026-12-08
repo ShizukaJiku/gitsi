@@ -48,7 +48,7 @@ func TestHubLayoutComesFromOwnConfigInHub(t *testing.T) {
 		return layout.Layout{}, nil
 	}
 	l, err := e.HubLayout(context.Background())
-	if err != nil || !strings.HasSuffix(l.Home, "/gitsi") || !strings.HasSuffix(l.Repos, "/gitsi/repos") {
+	if err != nil || !strings.HasSuffix(l.Home, "/.gitsi") || !strings.HasSuffix(l.Repos, "/.gitsi/repos") {
 		t.Fatalf("%+v %v", l, err)
 	}
 	// RefreshHubLayout on the hub does not ask either: it computes the same, without a remote version

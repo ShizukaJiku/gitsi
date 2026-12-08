@@ -42,7 +42,7 @@ type method struct{ name, command string }
 // configuration (~/.gitsi/config.json, always in the user's home folder) to learn where gitsi lives, and falls back to the default
 // folder. The hub (config.home) decides where the binary is, not the edge.
 const launchFromHubConfig = `$c = $null; try { $c = Get-Content -Raw -LiteralPath (Join-Path $env:USERPROFILE '.gitsi\config.json') -ErrorAction Stop | ConvertFrom-Json } catch { }; ` +
-	`$h = if ($c -and $c.home) { $c.home } else { Join-Path $env:USERPROFILE 'gitsi' }; & (Join-Path $h 'gitsi.exe') serve --stdio`
+	`$h = if ($c -and $c.home) { $c.home } else { Join-Path $env:USERPROFILE '.gitsi' }; & (Join-Path $h 'gitsi.exe') serve --stdio`
 
 // launchMethods are the ways to start the server in the remote shell, in order. Each must be verified before it goes here.
 func launchMethods() []method {

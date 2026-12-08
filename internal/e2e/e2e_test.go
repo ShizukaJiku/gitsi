@@ -87,7 +87,7 @@ func TestRealBinaryAsHub(t *testing.T) {
 	}
 	// and it must announce ITS layout (the one the hub decides), valid and under its home folder
 	lay, err := layout.FromInfo(conn.Hello.Info)
-	if err != nil || lay.Home != filepath.ToSlash(filepath.Join(home, "gitsi")) || lay.Repos != lay.Home+"/repos" || lay.Mailbox != lay.Home+"/mailbox" {
+	if err != nil || lay.Home != filepath.ToSlash(filepath.Join(home, ".gitsi")) || lay.Repos != lay.Home+"/repos" || lay.Mailbox != lay.Home+"/mailbox" {
 		t.Fatalf("announced layout: %+v %v", lay, err)
 	}
 
@@ -148,7 +148,7 @@ func (t psTransport) Stream(ctx context.Context, command string) (transport.Stre
 
 // TestThroughRealPowerShell: handshake and binary transfer through a real powershell.exe, with hubclient's REAL launch command,
 // which finds the hub's gitsi by reading the HUB's configuration (the edge passes no path). Two scenarios: the default folder
-// (<profile>/gitsi) and a folder chosen by the hub (config.home).
+// (<profile>/.gitsi) and a folder chosen by the hub (config.home).
 func TestThroughRealPowerShell(t *testing.T) {
 	if testing.Short() || runtime.GOOS != "windows" {
 		t.Skip("needs Windows powershell.exe and building the binary")
@@ -171,7 +171,7 @@ func TestThroughRealPowerShell(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := filepath.Join(t.TempDir(), "profile") // the hub's USERPROFILE in this test
 			os.MkdirAll(filepath.Join(home, ".gitsi"), 0o700)
-			gitsiHome := filepath.Join(home, "gitsi")
+			gitsiHome := filepath.Join(home, ".gitsi")
 			cfg := `{"version":1,"role":"hub"}`
 			if tc.customHome {
 				gitsiHome = filepath.Join(filepath.Dir(home), "another", "location")

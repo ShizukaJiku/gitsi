@@ -52,8 +52,8 @@ func TestUploadThroughputByLayer(t *testing.T) {
 	mk := func() string {
 		home := filepath.Join(t.TempDir(), "profile")
 		os.MkdirAll(filepath.Join(home, ".gitsi"), 0o700)
-		os.MkdirAll(filepath.Join(home, "gitsi"), 0o755)
-		os.WriteFile(filepath.Join(home, "gitsi", "gitsi.exe"), exe, 0o755)
+		os.MkdirAll(filepath.Join(home, ".gitsi"), 0o755)
+		os.WriteFile(filepath.Join(home, ".gitsi", "gitsi.exe"), exe, 0o755)
 		os.WriteFile(filepath.Join(home, ".gitsi", "config.json"), []byte(`{"version":1,"role":"hub"}`), 0o600)
 		return home
 	}

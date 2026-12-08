@@ -167,7 +167,7 @@ func TestPublishSelfInHub(t *testing.T) {
 	if err := run(context.Background(), env, []string{"-publish"}); err != nil {
 		t.Fatal(err)
 	}
-	pub := filepath.Join(home, "gitsi", "gitsi.exe")
+	pub := filepath.Join(home, ".gitsi", "gitsi.exe")
 	if _, err := os.Stat(pub); err != nil {
 		t.Fatalf("it was not published in the hub's home: %v\n%s", err, out)
 	}
