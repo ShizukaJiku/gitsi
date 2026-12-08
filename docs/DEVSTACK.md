@@ -136,6 +136,44 @@ On failure during a switch, the hub restores the prior listeners, routes, and af
 failed stage, component when available and recovery result. After an interruption, the next `up` or `stop` finishes recovery
 before it changes the selection.
 
+### Dependencies that only the edge reaches
+
+Offer a package repository to builds as a gateway target with the consumer `build`, by exact host and port. Configure it once on
+the edge, with `gitsi gateway up -id <name>` running in one terminal and these in another:
+
+~~~powershell
+gitsi policy set gateway on
+gitsi gateway target add packages -address packages.internal.example:443 -consumer build
+gitsi gateway config apply
+~~~
+
+The edge's gateway does not need to stay running: `devstack up` reads the applied targets. While an `up` from the edge runs, the
+hub opens an HTTP proxy on its loopback, with a password of its own for that run. Connections to the offered targets travel
+over an SSH session the edge opens and the edge dials them; the hub dials every other host itself. TLS stays between the build
+tool and the repository, whose credentials stay where the build keeps them, so whatever runs the tool (the hub's JDK, the build
+container) has to trust the repository's certificate authority; gitsi installs none, except for `build.maven` below. Each
+connection is recorded in `connections.log` in the gateway folder of both machines. Whatever the build runs (plugins, tests)
+can use the proxy while it lasts.
+
+A repository behind the edge's network can present a certificate the hub's JDK does not already trust: company network gear
+(a TLS-inspecting proxy, an internal CA) in that path, not the repository itself, usually causes this. Place its certificate
+(`.cer`, `.crt` or `.pem`) by hand in `<gateway directory>/proxy-ca` on the hub (`~/.gitsi/gateway/proxy-ca` by default; see
+`GITSI_GATEWAY_DIR` in [GATEWAY.md](GATEWAY.md)); gitsi never writes there. A `build.maven` recipe then gets a copy of its
+JDK's own trust store with those certificates added, for that build only; it changes neither the JDK installation nor
+Windows. `build.docker`, Compose builds and `build.command` still need the image or its tool to trust it on its own.
+
+How each build receives it:
+
+- **`build.maven`:** as Maven settings for that run, passed with `-gs`. It replaces the installation's `conf/settings.xml` for
+  the build; the account's `~/.m2/settings.xml` still applies, and a proxy defined there takes precedence.
+- **`build.docker` and Compose builds:** as the `HTTP_PROXY`/`HTTPS_PROXY` build arguments, in both cases, naming the hub as
+  `host.docker.internal` (Docker Desktop). A Dockerfile whose tool ignores those variables translates them itself.
+- **`build.command`:** as `HTTP_PROXY`/`HTTPS_PROXY` in its environment. A command that builds an image passes them on,
+  replacing `127.0.0.1` with `host.docker.internal`.
+
+Base image pulls are done by the Docker engine and do not use it. Builds started on the hub (`debug`, `follow`, `watch`) and
+`devstack test` have no proxy.
+
 ### Build edits from the hub
 
 After the first edge `up`, `gitsi devstack checkout --project my-shop --service orders-api` creates an editable copy from

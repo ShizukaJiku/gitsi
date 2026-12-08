@@ -43,6 +43,8 @@ func (r *runtime) perform(cmd Command) (any, error) {
 		}
 		return r.connections, nil
 	case "logs":
+		r.logs = nil
+		r.readLogs() // the build proxy records its connections in the same file from another process
 		entries := make([]logEntry, 0)
 		for _, entry := range r.logs {
 			if cmd.Name == "" || entry.ID == cmd.Name {

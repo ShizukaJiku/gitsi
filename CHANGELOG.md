@@ -3,6 +3,14 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-08
+
+### Added
+- `devstack up` from the edge can give the hub's builds the package repositories that only the edge reaches: gateway targets
+  with the consumer `build` are served through an HTTP proxy on the hub's loopback that lasts as long as the command.
+- A `build.maven` recipe trusts certificates the hub's administrator places by hand in the gateway's `proxy-ca` folder, for
+  company network gear on the way to an offered repository.
+
 ## [1.8.0] - 2026-12-08
 
 ### Added

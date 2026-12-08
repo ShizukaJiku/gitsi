@@ -14,7 +14,10 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
-type bridge struct{ address string }
+type bridge struct {
+	address   string
+	directory string
+}
 
 // HubHandler hands the gateway capability to the local daemon through the existing SSH server.
 func HubHandler(env *module.Env) (hub.Router, []string) {
@@ -22,7 +25,7 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 	if err != nil || env.Config.Role != config.RoleHub {
 		return &bridge{}, nil
 	}
-	return &bridge{opts.Control}, []string{gateway.Capability}
+	return &bridge{opts.Control, opts.Directory}, []string{gateway.Capability, gateway.ProxyCapability}
 }
 
 func (b *bridge) Handles(k proto.Kind) bool { return k == proto.KindGateway }
@@ -38,6 +41,9 @@ func (b *bridge) HandleSession(ctx context.Context, first proto.Frame, in io.Rea
 	// on the daemon's loopback socket are a separate capability.
 	if b.address == "" {
 		return errors.New("gateway is unavailable on this hub")
+	}
+	if gateway.IsProxyRequest(first) { // served by this session itself: it needs no gateway daemon
+		return gateway.ServeBuildProxy(ctx, first, in, out, b.directory)
 	}
 	if err := gateway.CheckSSHFrame(first); err != nil {
 		return err

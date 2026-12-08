@@ -58,6 +58,7 @@ func (e Engine) runBuild(ctx context.Context, build *Build, env map[string]strin
 		"--build-arg", "BUILD_TIME=" + time.Now().UTC().Format(time.RFC3339Nano),
 		"-t", env["GITSI_DEVSTACK_IMAGE"],
 	}
+	common = append(e.proxyBuildArgs(), common...)
 	var err error
 	if build.Maven != nil {
 		err = e.buildMaven(ctx, *build.Maven, env, common)
@@ -94,7 +95,25 @@ func (e Engine) buildDocker(ctx context.Context, recipe DockerImage, env map[str
 
 func (e Engine) buildMaven(ctx context.Context, recipe MavenImage, env map[string]string, common []string) error {
 	repo := env["GITSI_DEVSTACK_REPO"]
-	if _, err := e.Run(ctx, repo, env, nil, mavenCommand(recipe, env, "package", "-DskipTests")...); err != nil {
+	jdk := resolveJDK(recipe.Java, env)
+	goals := []string{"package", "-DskipTests"}
+	if e.Proxy != "" {
+		settings, err := e.mavenProxySettings()
+		if err != nil {
+			return err
+		}
+		defer os.Remove(settings)
+		goals = append(goals, "-gs", settings)
+		trustStore, cleanup, err := e.javaTrustStore(ctx, jdk)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if trustStore != "" {
+			goals = append(goals, "-Djavax.net.ssl.trustStore="+trustStore, "-Djavax.net.ssl.trustStorePassword=changeit")
+		}
+	}
+	if _, err := e.Run(ctx, repo, env, nil, mavenCommand(recipe, env, goals...)...); err != nil {
 		return err
 	}
 	jar, err := latestJar(filepath.Join(repo, "target"))
@@ -118,9 +137,10 @@ func (e Engine) buildMaven(ctx context.Context, recipe MavenImage, env map[strin
 	return err
 }
 
-// mavenCommand selects the recipe's JDK in env and returns the command line for the goals.
-func mavenCommand(recipe MavenImage, env map[string]string, goals ...string) []string {
-	jdkVar := "JDK_" + recipe.Java
+// resolveJDK selects the recipe's JDK in env (JDK_<version>, falling back to the account's own) and returns its folder, "" if
+// none is configured.
+func resolveJDK(version string, env map[string]string) string {
+	jdkVar := "JDK_" + version
 	jdk := env[jdkVar]
 	if jdk == "" {
 		jdk = os.Getenv(jdkVar)
@@ -129,6 +149,12 @@ func mavenCommand(recipe MavenImage, env map[string]string, goals ...string) []s
 		env["JAVA_HOME"] = jdk
 		env["PATH"] = filepath.Join(jdk, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")
 	}
+	return jdk
+}
+
+// mavenCommand selects the recipe's JDK in env and returns the command line for the goals.
+func mavenCommand(recipe MavenImage, env map[string]string, goals ...string) []string {
+	resolveJDK(recipe.Java, env)
 	args := append([]string{"mvn", "-B"}, goals...)
 	if !recipe.Format {
 		args = append(args, "-Dfmt.skip=true")

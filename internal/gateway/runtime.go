@@ -351,7 +351,15 @@ func (r *runtime) addLog(event logEntry) {
 
 func (r *runtime) log(event logEntry) {
 	r.addLog(event)
-	path := filepath.Join(r.opts.Directory, "connections.log")
+	appendLog(r.opts.Directory, event)
+}
+
+var logFile sync.Mutex
+
+func appendLog(directory string, event logEntry) {
+	logFile.Lock()
+	defer logFile.Unlock()
+	path := filepath.Join(directory, "connections.log")
 	if stat, err := os.Stat(path); err == nil && stat.Size() >= 1<<20 {
 		if err := os.Rename(path, path+".1"); err != nil {
 			return

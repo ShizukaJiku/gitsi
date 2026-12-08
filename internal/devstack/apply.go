@@ -479,7 +479,8 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 		c := e.Manifest.Components[item.Name]
 		if c.Build == nil {
 			e.report(fmt.Sprintf("Build %d/%d: %s (Docker Compose)", i+1, len(builds), item.Name))
-			if _, err := e.compose(ctx, c, "build", c.Service); err != nil {
+			args := append(append([]string{"build"}, e.proxyBuildArgs()...), c.Service)
+			if _, err := e.compose(ctx, c, args...); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("Compose build: %w", err))
 			}
 			continue
@@ -542,6 +543,7 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 			env["GITSI_DEVSTACK_REPO"], env["GITSI_DEVSTACK_COMPONENT"] = dir, item.Name
 			env["GITSI_DEVSTACK_IMAGE"], env["GITSI_DEVSTACK_COMMIT"], env["GITSI_DEVSTACK_BRANCH"] = c.Image, job.revision, item.Branch
 			env["GITSI_DEVSTACK_DIRTY"] = strconv.FormatBool(job.local && job.tree.Dirty)
+			e.proxyEnv(env)
 			if limit > 1 {
 				// Maven processes share the local repository: lock it per artifact (Maven 3.9; older ones ignore it)
 				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav")

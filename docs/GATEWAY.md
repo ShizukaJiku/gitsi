@@ -44,6 +44,9 @@ Each edge keeps one SSH session, which carries its control messages and up to 12
 connection has its own flow control, so a slow one does not stall the others. A new connection costs no SSH login. They do
 share the session: if it drops, they all close. Both machines must run the same gateway version.
 
+A target with the consumer `build` is offered to devstack builds instead of to a listener: see
+[Dependencies that only the edge reaches](DEVSTACK.md#dependencies-that-only-the-edge-reaches).
+
 ## Configure and switch
 
 On the edge, in a second terminal:

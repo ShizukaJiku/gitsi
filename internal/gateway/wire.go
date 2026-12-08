@@ -58,6 +58,7 @@ type message struct {
 	Stream     uint32   `json:"stream,omitempty"`
 	Bytes      int      `json:"bytes,omitempty"`
 	References []string `json:"references,omitempty"`
+	Hosts      []string `json:"hosts,omitempty"`
 
 	Type    string           `json:"type"`
 	ID      string           `json:"id,omitempty"`

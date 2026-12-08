@@ -38,7 +38,8 @@ type request struct {
 	Command     gateway.Command
 	Candidates  map[string]*gateway.DevstackListener
 	Observe     bool
-	Progress    bool `json:",omitempty"`
+	Progress    bool   `json:",omitempty"`
+	Proxy       string `json:",omitempty"`
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -303,8 +304,15 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		}
 	}
 	req.Verb = "up"
+	var stopProxy func()
+	req.Proxy, stopProxy, err = buildProxy(bound, env)
+	if err != nil {
+		return err
+	}
 	_ = policy.Audit(env.Config.Policy, "devstack.up", e.Manifest.Project+" "+e.Env)
-	if err := remote(bound, env, req, &state); err != nil {
+	err = remote(bound, env, req, &state)
+	stopProxy() // it lasts as long as the builds, not as long as the supervised gateway
+	if err != nil {
 		return err
 	}
 	if err := printState(env, state, jsonOutput); err != nil {
@@ -328,7 +336,8 @@ func hubCommand(ctx context.Context, env *module.Env, args []string) error {
 	raw, err := base64.RawURLEncoding.DecodeString(*encoded)
 	var r request
 	if err != nil || len(pos) > 0 || len(raw) > 128<<10 || json.Unmarshal(raw, &r) != nil ||
-		!projectName.MatchString(r.Project) || safe.FileName(r.Project) != nil || r.Verb != "registered" && !projectName.MatchString(r.Environment) {
+		!projectName.MatchString(r.Project) || safe.FileName(r.Project) != nil || r.Verb != "registered" && !projectName.MatchString(r.Environment) ||
+		r.Proxy != "" && !proxyURL.MatchString(r.Proxy) {
 		return errors.New("invalid devstack request")
 	}
 	if err := useSessionDockerConfig(env); err != nil {
@@ -345,7 +354,7 @@ func hubCommand(ctx context.Context, env *module.Env, args []string) error {
 		}
 		return env.PrintJSON(info)
 	}
-	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.Exec, DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway}
+	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.Exec, DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy}
 	if r.Progress {
 		e.Progress = func(message string) {
 			fmt.Fprintln(env.Stderr, hubProgressPrefix+message)

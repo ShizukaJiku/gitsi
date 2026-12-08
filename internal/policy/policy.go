@@ -105,7 +105,7 @@ func Field(p *config.Policy, f Feature) (*bool, error) {
 
 // Effects describes, in one line, what each optional feature enables: confirming is a conscious act, not a formality.
 var Effects = map[Feature]string{
-	Gateway:  "lets the foreground gateway dial TCP destinations explicitly approved on this edge.",
+	Gateway:  "lets the foreground gateway, and devstack builds during 'up', dial TCP destinations explicitly approved on this edge.",
 	Send:     "lets this machine send files, folders and text to the hub's mailbox.",
 	Take:     "lets this machine receive what the hub leaves in its outbox.",
 	Services: "lets this machine open local tunnels (127.0.0.1) to the hub's services.",

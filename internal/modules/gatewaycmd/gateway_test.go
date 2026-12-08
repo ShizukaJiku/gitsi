@@ -29,7 +29,7 @@ func (f sshFixture) Stream(ctx context.Context, _ string) (transport.Stream, err
 		stop := context.AfterFunc(ctx, func() { server.Close() })
 		defer stop()
 		_ = hub.Serve(ctx, proto.NewArmorReader(server), proto.NewArmorWriter(server),
-			hub.Config{Caps: []string{gateway.Capability}, Handler: &bridge{f.address}})
+			hub.Config{Caps: []string{gateway.Capability}, Handler: &bridge{address: f.address}})
 	}()
 	return client, nil
 }
@@ -205,7 +205,7 @@ func TestGatewayUsesEdgeInitiatedSessionsAndKeepsRevisions(t *testing.T) {
 }
 
 func TestSSHBridgeRejectsAdminFrames(t *testing.T) {
-	b := &bridge{"127.0.0.1:1"}
+	b := &bridge{address: "127.0.0.1:1"}
 	err := b.HandleSession(t.Context(), proto.Frame{
 		Kind: proto.KindGateway, Payload: []byte(`{"type":"admin","command":{"verb":"down"}}`),
 	}, strings.NewReader(""), io.Discard)

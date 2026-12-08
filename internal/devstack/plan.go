@@ -63,6 +63,7 @@ type Engine struct {
 	Gateway       func(context.Context, Engine, gateway.Command) (json.RawMessage, error)
 	Candidates    map[string]*gateway.DevstackListener
 	Progress      func(string)
+	Proxy         string // URL of the build proxy on this machine's loopback, if the edge offers one
 }
 
 func (e Engine) report(message string) {
