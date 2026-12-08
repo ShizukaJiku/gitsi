@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -66,6 +67,7 @@ func TestMirrorWatchUpdatesAppliedServicesAndHoldsWorktree(t *testing.T) {
 	var built, started []string
 	images := map[string]string{}
 	failHealth := false
+	var mu sync.Mutex // builds of different repositories run at the same time
 	e.Run = func(ctx context.Context, dir string, env map[string]string, stdin io.Reader, args ...string) ([]byte, error) {
 		switch {
 		case args[0] == "git":
@@ -74,10 +76,14 @@ func TestMirrorWatchUpdatesAppliedServicesAndHoldsWorktree(t *testing.T) {
 			}
 			return Exec(ctx, dir, env, stdin, args...)
 		case args[0] == "fixture-build":
+			mu.Lock()
+			defer mu.Unlock()
 			built = append(built, env["GITSI_DEVSTACK_COMPONENT"])
 			images[env["GITSI_DEVSTACK_IMAGE"]] = fmt.Sprintf("image-%d", len(built))
 			return nil, nil
 		case slices.Contains(args, "image") && slices.Contains(args, "inspect"):
+			mu.Lock()
+			defer mu.Unlock()
 			return []byte(images[args[len(args)-1]]), nil
 		case slices.Contains(args, "--wait"):
 			started = append(started, args[len(args)-1])
