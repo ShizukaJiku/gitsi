@@ -34,7 +34,7 @@ func (b *bridge) Handle(context.Context, proto.Frame, io.Writer) error {
 }
 
 func (b *bridge) HandleSession(ctx context.Context, first proto.Frame, in io.Reader, out io.Writer) error {
-	// An SSH peer may only attach a data stream or register an edge. Administrative requests
+	// An SSH peer may only register an edge. Administrative requests
 	// on the daemon's loopback socket are a separate capability.
 	if b.address == "" {
 		return errors.New("gateway is unavailable on this hub")

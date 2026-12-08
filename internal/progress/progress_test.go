@@ -121,6 +121,34 @@ func TestSmallQuietAndNilReportersShowNothing(t *testing.T) {
 	}
 }
 
+type activityLines chan string
+
+func (lines activityLines) Write(p []byte) (int, error) {
+	lines <- string(p)
+	return len(p), nil
+}
+
+func TestTrackReportsCurrentActivityAndElapsedTime(t *testing.T) {
+	lines := make(activityLines, 100)
+	r := New(Options{Out: lines, LineEvery: 10 * time.Millisecond})
+	update, stop := r.Track("Preparing")
+	defer stop()
+	if line := <-lines; line != "  Preparing\n" {
+		t.Fatalf("initial activity = %q", line)
+	}
+	update("Building orders")
+	for timeout := time.After(time.Second); ; {
+		select {
+		case line := <-lines:
+			if strings.Contains(line, "Building orders (") && strings.Contains(line, "elapsed)") {
+				return
+			}
+		case <-timeout:
+			t.Fatal("current activity did not produce a heartbeat")
+		}
+	}
+}
+
 func TestResumedTransferComputesRateFromWhatWasActuallyTransferred(t *testing.T) {
 	r, out, clk := newRep(false)
 	cb := r.Transfer("r.bin", 100*mib, "")

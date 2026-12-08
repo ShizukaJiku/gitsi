@@ -5,9 +5,8 @@ the hub. Its two profiles select a TCP address reachable from the hub or a named
 
 ```text
 Client -> hub listener -> local TCP destination
-                       \-> existing edge-initiated SSH control session
+                       \-> a stream in the edge-initiated SSH session
                            -> edge dials its approved TCP destination
-                           -> edge opens a dedicated SSH data session
 ```
 
 The edge starts every SSH session and connects only to a target it configured with an authorized consumer. The hub receives the
@@ -18,30 +17,32 @@ header injection or a web administration interface. An HTTP-aware service or pro
 
 ## Start and authorize
 
-Pair the machines with the existing `gitsi setup hub` and `gitsi setup edge` process. Run `gitsi gateway up` in a hub terminal.
-The gateway control endpoint defaults to `127.0.0.1:9182`. In a second hub terminal, generate a new high-entropy token in a user-private
-file. Deliver that file privately to the intended edge. Each edge needs its own token. The hub stores only its SHA-256 digest.
+Pair the machines with the existing `gitsi setup hub` and `gitsi setup edge` process. Run `gitsi gateway up` on the hub.
+Authorize the edge using the public half of its already paired Gitsi Ed25519 SSH key:
 
 ```powershell
-# Hub, in a second terminal. Save this file in a private user directory.
-$token = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$bytes = New-Object byte[] 32
-$token.GetBytes($bytes)
-$token.Dispose()
-[Convert]::ToBase64String($bytes) | Set-Content -Encoding ascii $env:USERPROFILE\gateway-edge-dev.token
-gitsi gateway edge trust edge-dev -token-file $env:USERPROFILE\gateway-edge-dev.token
+gitsi gateway edge trust edge-dev -public-key-file C:/path/to/edge-gitsi-key.pub
 ```
 
-In the edge terminal, after receiving its token file:
+Then enable and start the gateway on the edge:
 
 ```powershell
 gitsi policy set gateway on
-gitsi gateway up -id edge-dev -token-file $env:USERPROFILE\gateway-edge-dev.token
+gitsi gateway up -id edge-dev
 ```
 
-The edge uses the SSH identity and host already configured for Gitsi. It reconnects while the foreground command remains open.
-Ctrl+C or `gitsi gateway down` in a second terminal stops the local process. The CLI authenticates locally with the gateway's
-generated `control.key`. The SSH capability accepts edge registration and data attachment. CLI control operations stay separate.
+The daemon challenges the edge to prove ownership of its configured Gitsi SSH key when it registers.
+Both machines need OpenSSH `ssh-keygen` with `-Y` support. For an already deployed edge using a token, the legacy
+`-token-file` remains available until both sides can be updated. Replacing the trust entry disconnects the old session.
+
+Ctrl+C or `gitsi gateway down` stops the local process. The CLI uses the private `control.key`. The edge CLI listener
+binds only to loopback. Every SSH session and remote-target connection is initiated by the edge.
+
+`gitsi policy set gateway off` on the edge also closes the connections already open.
+
+Each edge keeps one SSH session, which carries its control messages and up to 128 TCP connections at a time. Each
+connection has its own flow control, so a slow one does not stall the others. A new connection costs no SSH login. They do
+share the session: if it drops, they all close. Both machines must run the same gateway version.
 
 ## Configure and switch
 
@@ -68,6 +69,9 @@ gitsi gateway check svc -profile edge
 gitsi gateway switch svc edge
 gitsi gateway connection list
 ```
+
+When an external component owns the local/DEV switch, use `listener add ... -edge-only` (or `listener set ... -edge-only`
+to migrate a listener) and configure only the edge destination. The devstack uses Nginx `stream` for this switch.
 
 Use the revision reported by the edge for the remote target. A listener has one authorized consumer and both profiles. The
 initial selection is local. Switching to the edge verifies that the named consumer and revision are offered and that the edge
@@ -103,6 +107,9 @@ hub's CLI environment and its Gitsi SSH process environment. Use `gitsi gateway 
 address. The Docker example binds control inside the container so Docker can publish it to Windows loopback. Its local CLI can
 run with `docker compose exec gateway gitsi gateway status`. A host CLI needs access to the container gateway's private
 `control.key` via the same state directory.
+
+When preparing a gateway image for the same rollout as the Windows binary, pass `GITSI_VERSION`, `GITSI_COMMIT` and
+`GITSI_BUILD_DATE` as Docker build arguments. Both binaries then report the release version through `gitsi version`.
 
 `GITSI_GATEWAY_DIR` overrides the default storage directory, `~/.gitsi/gateway`. It contains the control key, revision state
 and rotating connection logs. Keep it private to the account administering that instance. Runtime staging is written atomically

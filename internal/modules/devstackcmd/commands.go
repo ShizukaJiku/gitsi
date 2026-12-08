@@ -1,0 +1,385 @@
+// Package devstackcmd exposes the devstack planner and executor through Gitsi.
+package devstackcmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
+)
+
+type mod struct {
+	sync func(context.Context, *module.Env, []config.MirrorRepo) (map[string]string, error)
+}
+
+// New registers the devstack workflow and its shared mirror operation.
+func New(sync func(context.Context, *module.Env, []config.MirrorRepo) (map[string]string, error)) module.Module {
+	return mod{sync: sync}
+}
+
+func (mod) Name() string { return "devstack" }
+
+func (m mod) Commands() []module.Command {
+	result := []module.Command{{
+		Name: "__devstack_hub", Summary: "Apply a devstack request received through SSH", Hidden: true,
+		Roles: module.Hub, Run: hubCommand,
+		Flags: []string{"-request"},
+	}, {
+		Name: "__devstack_gateway", Summary: "Access the hub container's private devstack control", Hidden: true,
+		Roles: module.Hub, Run: gatewayControl,
+	}}
+	result = append(result, developmentCommands()...)
+	result = append(result, module.Command{Group: "devstack", Name: "register", Summary: "Register a public project snapshot on the hub",
+		Roles: module.Hub, Flags: []string{"-manifest"}, Run: registerProject})
+	result = append(result, module.Command{Group: "devstack", Name: "checkout", Summary: "Create an editable Git checkout from the hub mirror",
+		Roles: module.Hub, Flags: []string{"-manifest", "-project", "-service", "-path"}, Run: checkout})
+	result = append(result, module.Command{Group: "devstack", Name: "config", Summary: "List, prepare or import private devstack values on this machine",
+		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out"}, Run: configValues})
+	for _, def := range []struct {
+		name, summary  string
+		services, json bool
+	}{
+		{"inspect", "Show direct and inverse component dependencies", false, true},
+		{"plan", "Resolve the changes for a selection without applying them", true, true},
+		{"up", "Prepare the workspace and start a selection", true, false},
+		{"status", "Show the last applied plan and any failed stage", false, true},
+		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
+		{"stop", "Stop selected roots and preserve shared dependencies and volumes", true, false},
+	} {
+		flags := []string{"-manifest", "-project", "-env"}
+		if def.services {
+			flags = append(flags, "-service")
+		}
+		if def.json {
+			flags = append(flags, "-json")
+		}
+		if def.name == "plan" || def.name == "up" {
+			flags = append(flags, "-worktree")
+		}
+		roles := module.Both
+		if def.name == "watch" {
+			roles = module.Hub
+		}
+		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, Roles: roles, Flags: flags,
+			Run: func(ctx context.Context, env *module.Env, args []string) error {
+				return m.run(ctx, env, def.name, def.services, def.json, args)
+			}})
+	}
+	return result
+}
+
+type selection []string
+
+func (s *selection) String() string { return strings.Join(*s, ",") }
+func (s *selection) Set(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return errors.New("service must be a component or selection name")
+	}
+	*s = append(*s, v)
+	return nil
+}
+
+type worktreeFlags map[string]string
+
+func (w worktreeFlags) String() string { return "" }
+
+func (w worktreeFlags) Set(value string) error {
+	repo, path, ok := strings.Cut(value, "=")
+	if !ok || strings.TrimSpace(repo) == "" || strings.TrimSpace(path) == "" {
+		return errors.New("worktree must be repository=path")
+	}
+	if _, exists := w[repo]; exists {
+		return fmt.Errorf("worktree for %s was supplied more than once", repo)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	w[repo] = abs
+	return nil
+}
+
+func workspace(env *module.Env, project string, hub bool) (string, error) {
+	dir := os.Getenv("GITSI_DEVSTACK_HOME")
+	if dir == "" {
+		if hub {
+			lay, err := env.HubLayout(context.Background())
+			if err != nil {
+				return "", err
+			}
+			dir = filepath.Join(filepath.FromSlash(lay.Home), "devstack")
+		} else {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", err
+			}
+			dir = filepath.Join(home, ".gitsi", "devstack")
+		}
+	}
+	return filepath.Abs(filepath.Join(dir, project))
+}
+
+func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag, jsonFlag bool, args []string) error {
+	fs := module.NewFlagSet("devstack "+verb, env.Stderr)
+	filename := fs.String("manifest", "", "path to the versioned devstack YAML (default devstack.yml)")
+	project := fs.String("project", "", "registered hub project name")
+	environment := fs.String("env", "local", "manifest environment")
+	var services selection
+	worktrees := worktreeFlags{}
+	if verb == "plan" || verb == "up" {
+		fs.Var(worktrees, "worktree", "build a selected repository from repository=path on this machine (repeatable)")
+	}
+	jsonOutput := env.JSON
+	if serviceFlag {
+		fs.Var(&services, "service", "component or saved selection (repeatable)")
+	}
+	if jsonFlag {
+		fs.BoolVar(&jsonOutput, "json", env.JSON, "write JSON")
+	}
+	pos, err := module.ParseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if verb == "inspect" && len(pos) != 1 {
+		return errors.New("usage: gitsi devstack inspect <component>")
+	}
+	if verb != "inspect" && len(pos) != 0 {
+		return fmt.Errorf("unexpected operand %q; use --service for a component or saved selection", pos[0])
+	}
+	finishLoading := func() {}
+	if verb == "up" || verb == "plan" || verb == "stop" {
+		finishLoading = env.Progress().Phase("Loading devstack project and Compose configuration")
+		defer finishLoading()
+	}
+	path, revision, err := selectManifest(ctx, env, *filename, *project)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	run, dockerContext := devstack.Runner(devstack.Exec), "default"
+	if (verb == "up" || verb == "plan" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
+		if _, err := run(ctx, filepath.Dir(path), nil, nil, "docker", "compose", "version"); err != nil {
+			run, dockerContext, err = prepareDocker(ctx, env)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	manifest, err := devstack.Read(ctx, run, path)
+	finishLoading()
+	if err != nil {
+		return err
+	}
+	if revision != "" && (manifest.Project != *project || manifest.Mode != "hub") {
+		return errors.New("registered manifest does not match the selected hub project")
+	}
+	if _, ok := manifest.Environments[*environment]; !ok {
+		return fmt.Errorf("unknown environment %q", *environment)
+	}
+	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees}
+	if verb == "inspect" {
+		info, err := e.Inspect(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		if jsonOutput {
+			return env.PrintJSON(info)
+		}
+		fmt.Fprintf(env.Stdout, "%s\nRequires: %s\nRequired by: %s\nUses: %s\nUsed by: %s\n", info.Name, strings.Join(info.Requires, ", "), strings.Join(info.RequiredBy, ", "), strings.Join(info.Uses, ", "), strings.Join(info.UsedBy, ", "))
+		return nil
+	}
+	var roots []string
+	if verb == "up" || verb == "plan" || len(services) > 0 {
+		roots, err = manifest.Roots(services)
+		if err != nil {
+			return err
+		}
+	}
+	if manifest.Mode == "hub" && env.Config.Role == config.RoleEdge {
+		if len(worktrees) > 0 {
+			return errors.New("run devstack with --worktree on the hub where the working copy lives")
+		}
+		if env.Transport == nil {
+			return errors.New("this manifest requires a paired Gitsi hub")
+		}
+		if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
+			return err
+		}
+		if verb == "up" || verb == "plan" {
+			e.Work, err = workspace(env, manifest.Project, false)
+			if err != nil {
+				return err
+			}
+			if err := e.LoadEdgeValues(); err != nil {
+				return err
+			}
+			if revision == "" || verb == "up" {
+				if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
+					return err
+				}
+			}
+		}
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput)
+	}
+	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
+	if err != nil {
+		return err
+	}
+	if manifest.Mode == "hub" {
+		lay, err := env.HubLayout(ctx)
+		if err != nil {
+			return err
+		}
+		e.Bridge = filepath.FromSlash(lay.Repos)
+	}
+	switch verb {
+	case "watch":
+		return e.Watch(ctx, env.Stdout)
+	case "status":
+		s, err := e.Status()
+		if err != nil {
+			return err
+		}
+		return printState(env, s, jsonOutput)
+	case "plan":
+		report, stop := env.Progress().Track("Preparing the devstack plan")
+		defer stop()
+		e.Progress = report
+		s, err := e.Status()
+		if err != nil {
+			return err
+		}
+		p, err := e.Preview(ctx, roots, s)
+		p.Report(err)
+		if err == nil {
+			e.Progress("Resolving repository revisions")
+			p.Report(e.ResolveVersions(ctx, &p))
+		}
+		stop()
+		return printPlanResult(env, p, jsonOutput)
+	case "up", "stop":
+		activity := "Starting the devstack"
+		if verb == "stop" {
+			activity = "Stopping the devstack selection"
+		}
+		report, stop := env.Progress().Track(activity)
+		defer stop()
+		e.Progress = report
+		bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
+		defer cancel()
+		var s devstack.State
+		if verb == "up" {
+			if manifest.Mode == "hub" && len(manifest.Environments[e.Env].Targets) > 0 {
+				prior, err := e.Status()
+				if err != nil {
+					return err
+				}
+				if prior.Applied != nil && prior.Applied.Environment == e.Env {
+					roots = slices.Concat(roots, prior.Applied.Requested)
+					slices.Sort(roots)
+					roots = slices.Compact(roots)
+				}
+				p, err := e.Resolve(bound, roots)
+				if err != nil {
+					return err
+				}
+				if hasRemote(&p) {
+					return errors.New("start this remote selection from the paired edge")
+				}
+			}
+			s, err = e.Apply(bound, roots, false)
+		} else {
+			s, err = e.Stop(bound, roots)
+		}
+		if err != nil {
+			return err
+		}
+		stop()
+		return printState(env, s, jsonOutput)
+	}
+	return errors.New("unknown devstack command")
+}
+
+func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
+	if err := printPlan(env, p, jsonOutput); err != nil {
+		return err
+	}
+	if len(p.Errors) > 0 {
+		return &module.ExitError{Code: 1}
+	}
+	return nil
+}
+
+func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
+	if jsonOutput {
+		return env.PrintJSON(p)
+	}
+	fmt.Fprintf(env.Stdout, "%s (%s)\n", p.Project, p.Environment)
+	for _, item := range p.Components {
+		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, strings.Join(item.Reasons, ", "))
+		if item.Target != "" {
+			fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)
+		}
+		if item.Repo != "" {
+			version := p.ServiceSource(item)
+			fmt.Fprintf(env.Stdout, "    %s/%s @ %s\n", item.Repo, version.Branch, version.Commit)
+			if tree := version.Worktree; tree != nil {
+				fmt.Fprintf(env.Stdout, "    local worktree %s (uncommitted changes: %t)\n", tree.Digest, tree.Dirty)
+			}
+			if version.DebugPort != 0 {
+				fmt.Fprintf(env.Stdout, "    JVM debugger at 127.0.0.1:%d\n", version.DebugPort)
+			}
+		}
+		if len(item.Values) > 0 {
+			fmt.Fprintf(env.Stdout, "    values: %s\n", strings.Join(item.Values, ", "))
+		}
+	}
+	for _, problem := range p.Errors {
+		fmt.Fprintln(env.Stderr, problem)
+	}
+	return nil
+}
+
+func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
+	if jsonOutput {
+		return env.PrintJSON(s)
+	}
+	if s.Applied == nil {
+		fmt.Fprintln(env.Stdout, "No selection applied.")
+	} else if err := printPlan(env, *s.Applied, false); err != nil {
+		return err
+	}
+	if s.Applied != nil {
+		for _, item := range s.Applied.Components {
+			if status, ok := s.Destinations[item.Name]; ok {
+				fmt.Fprintf(env.Stdout, "  %s: %s\n", item.Name, status)
+			}
+		}
+	}
+	if s.Stage != "" {
+		fmt.Fprintf(env.Stdout, "Stage: %s\n", s.Stage)
+		if s.Failure != "" {
+			fmt.Fprintln(env.Stdout, s.Failure)
+		}
+	}
+	if s.Restoration != "" {
+		fmt.Fprintf(env.Stdout, "Restoration: %s\n", s.Restoration)
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.MirrorNotices)) {
+		ref := s.MirrorNotices[name]
+		fmt.Fprintf(env.Stdout, "Mirror %s/%s reached %s; selected service build held\n", name, ref.Branch, ref.Commit)
+	}
+	return nil
+}

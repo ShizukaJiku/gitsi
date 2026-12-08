@@ -4,6 +4,7 @@ package gatewaycmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -28,13 +29,13 @@ type definition struct {
 }
 
 var commands = []definition{
-	{"up", "Start the gateway or connect the edge in the foreground", "up [-listen address] [-id edge -token-file path]", module.Both, []string{"-listen", "-id", "-token-file"}},
+	{"up", "Start the gateway or connect the edge in the foreground", "up [-listen address] [-id edge] [-token-file path]", module.Both, []string{"-listen", "-id", "-token-file"}},
 	{"down", "Stop the local gateway process", "down", module.Both, nil},
 	{"status", "Show the local gateway role and runtime status", "status", module.Both, nil},
-	{"listener", "List or stage the hub TCP listeners", "listener list|show|add|set|remove [name]", module.Hub, []string{"-port", "-network", "-consumer"}},
+	{"listener", "List or stage the hub TCP listeners", "listener list|show|add|set|remove [name]", module.Hub, []string{"-port", "-network", "-consumer", "-edge-only"}},
 	{"profile", "Stage the local or edge destination of a listener", "profile set <listener> <local|edge>", module.Hub, []string{"-address", "-edge", "-target", "-revision"}},
 	{"switch", "Select local or edge for new connections", "switch <listener> <local|edge>", module.Hub, nil},
-	{"edge", "Inspect connected gateway edges or manage their trust", "edge list|show|trust|revoke [id]", module.Hub, []string{"-token-file"}},
+	{"edge", "Inspect connected gateway edges or manage their trust", "edge list|show|trust|revoke [id] [-public-key-file path]", module.Hub, []string{"-public-key-file", "-token-file"}},
 	{"target", "List or stage TCP destinations owned by the edge", "target list|show|add|set|remove [name]", module.Edge, []string{"-address", "-consumer"}},
 	{"check", "Check TCP reachability without switching profiles", "check <listener|target> [-profile local|edge]", module.Both, []string{"-profile"}},
 	{"config", "Review, validate or apply the staged configuration", "config validate|diff|apply|discard", module.Both, nil},
@@ -59,15 +60,19 @@ func (mod) Commands() []module.Command {
 func run(ctx context.Context, env *module.Env, def definition, args []string) error {
 	fs := module.NewFlagSet("gateway "+def.usage, env.Stderr)
 	cmd := gateway.Command{Verb: def.name}
-	var opts struct{ listen, id, token string }
+	var opts struct{ listen, id, token, publicKey string }
 	for _, flag := range def.flags {
 		switch flag {
 		case "-listen":
 			fs.StringVar(&opts.listen, "listen", "", "control bind address (hub; default loopback)")
 		case "-id":
 			fs.StringVar(&opts.id, "id", "", "trusted edge identity")
+		case "-public-key-file":
+			fs.StringVar(&opts.publicKey, "public-key-file", "", "public key already paired with the Gitsi hub")
 		case "-token-file":
 			fs.StringVar(&opts.token, "token-file", "", "file containing the edge's shared secret")
+		case "-edge-only":
+			fs.BoolVar(&cmd.EdgeOnly, "edge-only", false, "configure a single edge destination")
 		case "-port":
 			fs.IntVar(&cmd.Port, "port", 0, "TCP listener port")
 		case "-network":
@@ -106,11 +111,15 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 			return usage(env, "-id and -token-file are edge startup options")
 		}
 		if local.Edge {
-			token, err := gateway.ReadToken(opts.token)
-			if err != nil {
-				return err
+			if opts.token != "" {
+				token, err := gateway.ReadToken(opts.token)
+				if err != nil {
+					return err
+				}
+				local.Token = token
+			} else {
+				local.IdentityFile = env.Config.Hub.KeyFile
 			}
-			local.Token = token
 			local.Allowed = func() bool {
 				current, err := config.Load()
 				return err == nil && current.Role == config.RoleEdge && current.Policy.AllowGateway
@@ -125,10 +134,23 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 		})
 	}
 	if cmd.Verb == "edge" && cmd.Action == "trust" {
-		cmd.Token, err = gateway.ReadToken(opts.token)
-		if err != nil {
-			return err
+		if opts.publicKey != "" {
+			if opts.token != "" {
+				return usage(env, "choose -public-key-file or -token-file")
+			}
+			key, err := os.ReadFile(opts.publicKey)
+			if err != nil {
+				return fmt.Errorf("read edge public key: %w", err)
+			}
+			cmd.PublicKey = string(key)
+		} else {
+			cmd.Token, err = gateway.ReadToken(opts.token)
+			if err != nil {
+				return err
+			}
 		}
+	} else if opts.publicKey != "" {
+		return usage(env, "-public-key-file applies to edge trust")
 	} else if opts.token != "" {
 		return usage(env, "-token-file applies to edge trust or edge startup")
 	}

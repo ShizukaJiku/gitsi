@@ -53,7 +53,9 @@ $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
 $probe = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
 $probe.Start(); $gatewayPort = $probe.LocalEndpoint.Port; $probe.Stop()
 
-$work = Join-Path $env:TEMP ("gitsi-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$tempRoot = (Resolve-Path -LiteralPath $env:TEMP).ProviderPath
+$work = Join-Path $tempRoot ("gitsi-e2e-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+New-Item -ItemType Directory -Path $work | Out-Null
 $hubhome = Join-Path $work "hubhome"
 New-Item -ItemType Directory -Force $hubhome | Out-Null
 $proc = $null
@@ -79,6 +81,7 @@ try {
     "PubkeyAuthentication yes",
     "StrictModes no",
     "AllowTcpForwarding local",
+    "Subsystem sftp internal-sftp",
     "SetEnv USERPROFILE=$hubhome GITSI_GATEWAY_CONTROL=127.0.0.1:$gatewayPort",
     "LogLevel VERBOSE"
   )
@@ -110,9 +113,13 @@ finally {
   if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Milliseconds 300
   Remove-Item Env:GITSI_E2E_SSH_PORT, Env:GITSI_E2E_SSH_KEY, Env:GITSI_E2E_SSH_HUBHOME, Env:GITSI_E2E_GATEWAY_CONTROL, Env:GITSI_REAL_CLIPBOARD -ErrorAction SilentlyContinue
-  # git stores its objects as read-only files and Directory.Delete cannot remove them: clear the attribute first
-  try { Get-ChildItem -LiteralPath $work -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.IsReadOnly = $false } } catch { }
-  try { [System.IO.Directory]::Delete($work, $true) } catch { Write-Warning "Could not delete $work : $($_.Exception.Message)" }
-  Write-Host "Temporary sshd stopped and temporary folder deleted."
+  try {
+    $resolvedWork = (Resolve-Path -LiteralPath $work).ProviderPath
+    if ($resolvedWork -ne $work -or (Split-Path -Parent $resolvedWork) -ne $tempRoot) {
+      throw "Unexpected location for the test directory."
+    }
+    Remove-Item -LiteralPath $resolvedWork -Recurse -Force -ErrorAction Stop
+    Write-Host "Temporary sshd stopped and temporary folder deleted."
+  } catch { Write-Warning "Could not delete $work : $($_.Exception.Message)" }
 }
 exit $exit

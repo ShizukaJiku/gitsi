@@ -142,8 +142,28 @@ func prepare(ctx context.Context, env *module.Env, reposDir string, r config.Mir
 	}
 	g := newGit(dir)
 	url := bridge.URL(env.Config, reposDir, r.Name)
-	if _, err := g.Out(ctx, "fetch", "--no-tags", "--quiet", url, "+refs/heads/*:"+seedNS+"heads/*", "+"+mirrorNS+"*:"+seedNS+"mirror/*"); err != nil {
-		return fmt.Errorf("could not bring the bridge's copy: %w", err)
+	query := []string{"ls-remote", "--refs", url}
+	seeds := map[string]string{}
+	for _, branch := range r.Branches {
+		head, mirror := "refs/heads/"+branch, bridgeRef(branch)
+		query = append(query, head, mirror)
+		seeds[head], seeds[mirror] = seedNS+"heads/"+branch, seedNS+"mirror/"+branch
+	}
+	listed, err := g.Out(ctx, query...)
+	if err != nil {
+		return fmt.Errorf("could not list selected bridge refs: %w", err)
+	}
+	fetch := []string{"fetch", "--no-tags", "--quiet", url}
+	for line := range strings.SplitSeq(listed, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && seeds[fields[1]] != "" {
+			fetch = append(fetch, "+"+fields[1]+":"+seeds[fields[1]])
+		}
+	}
+	if len(fetch) > 4 {
+		if _, err := g.Out(ctx, fetch...); err != nil {
+			return fmt.Errorf("could not bring selected bridge refs: %w", err)
+		}
 	}
 	for _, b := range r.Branches {
 		if sha := ref(ctx, g, seedNS+"mirror/"+b); sha != "" {

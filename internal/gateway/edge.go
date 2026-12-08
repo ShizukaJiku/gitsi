@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"slices"
 	"time"
@@ -11,39 +12,42 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 )
 
+// heartbeat is how often each side of an edge session reports: the edge its targets, the hub the ones it uses.
+const heartbeat = time.Second
+
 type edgeSession struct {
-	socket   net.Conn
-	requests chan openRequest
-	catalog  map[string]offer
-}
-
-type pendingOpen struct {
-	edge   string
-	owner  *edgeSession
-	output chan openResult
-	done   chan struct{}
-}
-
-type openResult struct {
 	socket  net.Conn
-	failure string
+	mux     *mux
+	catalog map[string]offer
 }
 
-func (r *runtime) registerEdge(conn net.Conn, first message) {
+func (r *runtime) registerEdge(conn net.Conn, first message, credential string) {
 	r.mu.Lock()
-	valid := identifier.MatchString(first.ID) && equal(r.state.Trusted[first.ID], hash(first.Key))
-	peer := &edgeSession{socket: conn, requests: make(chan openRequest, 16)}
-	if valid {
-		if old := r.edges[first.ID]; old != nil {
-			old.socket.Close()
-		}
-		r.edges[first.ID] = peer
-	}
+	valid := credential != "" && equal(r.state.Trusted[first.ID], credential)
 	r.mu.Unlock()
 	if !valid {
 		_ = write(conn, message{Type: "result", Failure: "gateway edge authentication failed"})
 		return
 	}
+	conn.SetDeadline(time.Now().Add(12 * time.Second))
+	if err := write(conn, message{Type: "ready"}); err != nil {
+		return
+	}
+	conn.SetWriteDeadline(time.Time{})
+	peer := &edgeSession{socket: conn, mux: newMux(conn)}
+	r.mu.Lock()
+	// The trust may have changed while the greeting was written.
+	if !equal(r.state.Trusted[first.ID], credential) {
+		r.mu.Unlock()
+		return
+	}
+	if old := r.edges[first.ID]; old != nil {
+		old.socket.Close()
+	}
+	r.edges[first.ID] = peer
+	r.mu.Unlock()
+	ctx, stop := context.WithCancel(r.ctx)
+	defer stop()
 	defer func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -51,40 +55,47 @@ func (r *runtime) registerEdge(conn net.Conn, first message) {
 			delete(r.edges, first.ID)
 		}
 	}()
-	if err := write(conn, message{Type: "registered"}); err != nil {
-		return
-	}
-	for {
-		conn.SetDeadline(time.Now().Add(12 * time.Second))
-		poll, err := read(conn)
-		if err != nil || poll.Type != "poll" || !validCatalog(poll.Catalog) {
-			return
-		}
-		r.mu.Lock()
-		valid := r.edges[first.ID] == peer && equal(r.state.Trusted[first.ID], hash(first.Key))
-		peer.catalog = poll.Catalog
-		r.mu.Unlock()
-		if !valid {
-			return
-		}
-		response := message{Type: "idle"}
-		timer := time.NewTimer(pollTimeout)
-		select {
-		case request := <-peer.requests:
+	r.start(func() {
+		every(ctx, func() bool {
 			r.mu.Lock()
-			pending := r.pending[request.ID]
-			if pending != nil && pending.owner == peer {
-				response = message{Type: "open", Open: &request}
-			}
+			names := r.references(first.ID)
 			r.mu.Unlock()
-		case <-timer.C:
-		case <-r.ctx.Done():
-			timer.Stop()
-			return
+			return peer.mux.send(message{Type: "state", References: names}) == nil
+		})
+		conn.Close()
+	})
+	_ = peer.mux.run(func() { conn.SetReadDeadline(time.Now().Add(12 * time.Second)) }, func(m message) error {
+		switch m.Type {
+		case "catalog":
+			if !validCatalog(m.Catalog) {
+				return errors.New("invalid gateway catalog")
+			}
+			r.mu.Lock()
+			peer.catalog = m.Catalog
+			r.mu.Unlock()
+		case "opened", "failed":
+			if s := peer.mux.find(m.Stream); s != nil {
+				var err error
+				if m.Type == "failed" {
+					err = errors.New("edge rejected the target or could not connect")
+				}
+				s.answer(err)
+			}
+		default:
+			return errors.New("invalid gateway message from the edge")
 		}
-		timer.Stop()
-		if err := write(conn, response); err != nil {
-			return
+		return nil
+	})
+}
+
+// every runs report now and then at each heartbeat, until it returns false or ctx ends.
+func every(ctx context.Context, report func() bool) {
+	ticker := time.NewTicker(heartbeat)
+	defer ticker.Stop()
+	for ctx.Err() == nil && report() {
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
 		}
 	}
 }
@@ -115,72 +126,29 @@ func (r *runtime) ready(dest endpoint, consumer string) bool {
 	return item.Consumer == consumer && slices.Contains(item.Revisions, dest.Revision)
 }
 
-func (r *runtime) open(ctx context.Context, dest endpoint, consumer, id string, probe bool) (net.Conn, error) {
+func (r *runtime) open(ctx context.Context, dest endpoint, consumer, id string, probe bool) (*stream, error) {
 	r.mu.Lock()
 	peer := r.edges[dest.Edge]
-	if !r.ready(dest, consumer) {
-		r.mu.Unlock()
+	ready := r.ready(dest, consumer)
+	r.mu.Unlock()
+	if !ready {
 		return nil, errors.New("edge disconnected or target revision unavailable")
 	}
-	pending := &pendingOpen{dest.Edge, peer, make(chan openResult), make(chan struct{})}
-	r.pending[id] = pending
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		delete(r.pending, id)
-		close(pending.done)
-	}()
+	s := peer.mux.open()
 	request := openRequest{id, dest.Target, dest.Revision, consumer, probe}
-	select {
-	case peer.requests <- request:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	default:
-		return nil, errors.New("edge open queue is full")
-	}
-	select {
-	case response := <-pending.output:
-		if response.failure != "" {
-			return nil, errors.New(response.failure)
-		}
-		return response.socket, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-func (r *runtime) attach(conn net.Conn, first message) bool {
-	r.mu.Lock()
-	p := r.pending[first.ID]
-	valid := p != nil && r.edges[p.edge] == p.owner && equal(r.state.Trusted[p.edge], hash(first.Key))
-	if valid {
-		delete(r.pending, first.ID)
-	}
-	r.mu.Unlock()
-	if !valid {
-		_ = write(conn, message{Type: "result", Failure: "unknown or unauthorized gateway stream"})
-		return false
-	}
-	if first.Failure != "" {
+	err := peer.mux.send(message{Type: "open", Stream: s.id, Open: &request})
+	if err == nil {
 		select {
-		case p.output <- openResult{failure: "edge rejected the target or could not connect"}:
-		case <-p.done:
-		case <-r.ctx.Done():
+		case err = <-s.opened:
+		case <-ctx.Done():
+			err = ctx.Err()
 		}
-		return false
 	}
-	if err := write(conn, message{Type: "attached"}); err != nil {
-		return false
+	if err != nil {
+		_ = s.Close()
+		return nil, err
 	}
-	conn.SetDeadline(time.Time{})
-	select {
-	case p.output <- openResult{socket: conn}:
-		return true
-	case <-p.done:
-	case <-r.ctx.Done():
-	}
-	return false
+	return s, nil
 }
 
 func (r *runtime) catalog() map[string]offer {
@@ -219,7 +187,7 @@ func (r *runtime) edgeLoop(dial DialHub) {
 			r.setEdgeStatus(false, "connecting")
 			conn, err := dial(r.ctx)
 			if err == nil {
-				status := r.edgeSession(conn, dial)
+				status := r.edgeSession(conn)
 				conn.Close()
 				r.setEdgeStatus(false, status)
 			} else {
@@ -243,44 +211,57 @@ func (r *runtime) setEdgeStatus(connected bool, status string) {
 	r.mu.Unlock()
 }
 
-func (r *runtime) edgeSession(c *hubclient.Conn, dial DialHub) string {
+// edgeSession serves the hub's requests over one SSH session until it fails or the policy is disabled, which closes every
+// connection it carries.
+func (r *runtime) edgeSession(c *hubclient.Conn) string {
 	if !c.Has(Capability) {
-		return "hub does not offer the gateway capability"
+		return "hub does not offer this version of the gateway; publish the same gitsi on both machines"
 	}
-	reply, err := exchange(c, message{Type: "register", ID: r.opts.ID, Key: r.opts.Token})
-	if err != nil || reply.Type != "registered" {
-		return "hub did not accept gateway registration; check trust and startup"
+	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID})
+	if err != nil || reply.Type != "ready" {
+		return "hub did not accept gateway registration; check trust, startup and that both run the same gitsi"
 	}
+	ctx, stop := context.WithCancel(r.ctx)
+	defer stop()
+	defer context.AfterFunc(ctx, func() { c.Close() })()
+	defer func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		clear(r.unused)
+	}()
 	r.setEdgeStatus(true, "connected")
-	for r.ctx.Err() == nil && r.allowed() {
-		reply, err := exchange(c, message{Type: "poll", Catalog: r.catalog()})
-		if err != nil {
-			return "gateway control channel ended"
-		}
-		if reply.Type == "idle" {
-			continue
-		}
-		if reply.Type != "open" || reply.Open == nil {
-			return "invalid gateway control response"
-		}
-		request := *reply.Open
-		select {
-		case r.slots <- struct{}{}:
-			r.start(func() { defer func() { <-r.slots }(); r.openTarget(request, dial) })
+	m := newMux(c.RW)
+	r.start(func() {
+		every(ctx, func() bool { return r.allowed() && m.send(message{Type: "catalog", Catalog: r.catalog()}) == nil })
+		stop()
+	})
+	silence := time.AfterFunc(10*time.Second, stop)
+	defer silence.Stop()
+	_ = m.run(func() { silence.Reset(10 * time.Second) }, func(msg message) error {
+		switch {
+		case msg.Type == "state":
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.noteReferences(msg.References, time.Now())
+		case msg.Type == "open" && msg.Open != nil:
+			s, request := m.add(msg.Stream), *msg.Open
+			select {
+			case r.slots <- struct{}{}:
+				r.start(func() { defer func() { <-r.slots }(); r.openTarget(ctx, m, s, request) })
+			default:
+				r.start(func() { refuse(m, s) })
+			}
 		default:
-			// An overloaded edge lets the queued connection hit the hub's open deadline.
+			return errors.New("invalid gateway control message")
 		}
-	}
-	return "gateway polling stopped"
+		return nil
+	})
+	return "gateway session ended"
 }
 
-func exchange(c *hubclient.Conn, request message) (message, error) {
-	timer := time.AfterFunc(10*time.Second, func() { c.Close() })
-	defer timer.Stop()
-	if err := write(c.RW, request); err != nil {
-		return message{}, err
-	}
-	return read(c.RW)
+func refuse(m *mux, s *stream) {
+	_ = m.send(message{Type: "failed", Stream: s.id})
+	_ = s.Close()
 }
 
 func (r *runtime) resolveTarget(request openRequest) (target, error) {
@@ -296,58 +277,33 @@ func (r *runtime) resolveTarget(request openRequest) (target, error) {
 	return dest, nil
 }
 
-func (r *runtime) replyFailure(request openRequest, dial DialHub) {
-	ctx, cancel := context.WithTimeout(r.ctx, openTimeout)
-	defer cancel()
-	channel, err := dial(ctx)
-	if err != nil {
-		return
-	}
-	defer channel.Close()
-	_ = write(channel.RW, message{Type: "attach", ID: request.ID, Key: r.opts.Token, Failure: "target unavailable"})
-}
-
-func (r *runtime) openTarget(request openRequest, dial DialHub) {
+func (r *runtime) openTarget(session context.Context, m *mux, s *stream, request openRequest) {
 	dest, err := r.resolveTarget(request)
 	if err != nil || !r.allowed() {
-		r.replyFailure(request, dial)
+		refuse(m, s)
 		return
 	}
 	event := logEntry{ID: request.ID, Consumer: request.Consumer, Destination: dest.Address, Revision: request.Revision}
 	finish := r.track(event)
 	result := "failed"
 	defer func() { finish(result) }()
-	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(session, 5*time.Second)
 	socket, err := (&net.Dialer{}).DialContext(ctx, "tcp", dest.Address)
 	cancel()
 	if err != nil {
-		r.replyFailure(request, dial)
+		refuse(m, s)
 		return
 	}
 	defer socket.Close()
-	// The SSH stream inherits this context for its entire lifetime, not just setup.
-	sessionCtx, stop := context.WithCancel(r.ctx)
-	defer stop()
-	timeout := time.AfterFunc(openTimeout, stop)
-	channel, err := dial(sessionCtx)
-	if err != nil {
-		timeout.Stop()
-		return
-	}
-	defer channel.Close()
-	if write(channel.RW, message{Type: "attach", ID: request.ID, Key: r.opts.Token}) != nil {
-		timeout.Stop()
-		return
-	}
-	reply, err := read(channel.RW)
-	if !timeout.Stop() || err != nil || reply.Type != "attached" {
+	if err := m.send(message{Type: "opened", Stream: s.id}); err != nil {
 		return
 	}
 	if request.Probe {
 		result = "reachable"
+		_ = s.Close()
 		return
 	}
-	if relayFrames(r.ctx, socket, channel.RW, channel, false) == nil {
+	if relayTCP(session, socket, s) == nil {
 		result = "closed"
 	}
 }
@@ -355,7 +311,7 @@ func (r *runtime) openTarget(request openRequest, dial DialHub) {
 func (r *runtime) probe(e endpoint, consumer string) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, openTimeout)
 	defer cancel()
-	var conn net.Conn
+	var conn io.Closer
 	var err error
 	if e.Edge == "" {
 		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", e.Address)

@@ -1,0 +1,78 @@
+package devstack
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestTargetProtocolChecks(t *testing.T) {
+	for _, tc := range []struct {
+		kind, response, request string
+	}{
+		{"postgres", "S", "\x00\x00\x00\x08\x04\xd2\x16\x2f"},
+		{"redis-tls", "-NOAUTH Authentication required.\r\n", "*1\r\n$4\r\nPING\r\n"},
+		{"sftp", "SSH-2.0-OpenSSH\r\n", ""},
+		{"smtp", "220 fixture ESMTP\r\n", ""},
+		{"smtps", "220-fixture ESMTP\r\n", ""},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			var sent bytes.Buffer
+			stream := struct {
+				io.Reader
+				io.Writer
+			}{strings.NewReader(tc.response), &sent}
+			if err := checkProtocol(&stream, checkOptions{kind: tc.kind}); err != nil || sent.String() != tc.request {
+				t.Fatalf("check returned %v, sent %q", err, sent.String())
+			}
+			stream.Reader = strings.NewReader("invalid protocol\r\n")
+			if err := checkProtocol(&stream, checkOptions{kind: tc.kind}); err == nil {
+				t.Fatal("invalid protocol response accepted")
+			}
+		})
+	}
+}
+
+func TestHTTPTargetCheckOnlySendsHead(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodHead || req.Host != "probe.example" || req.URL.RequestURI() != "/ready?scope=fixture" {
+			t.Errorf("unexpected probe method %s, host %s, path %s", req.Method, req.Host, req.URL.RequestURI())
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	check := Target{Protocol: "fixture HTTP", AddressVar: "TEST_DESTINATION", Check: &TargetCheck{
+		Kind: "http", PathVar: "TEST_PATH", TLSNameVar: "TEST_NAME",
+	}}
+	e := Engine{EdgeValues: map[string]string{
+		"TEST_DESTINATION": server.Listener.Addr().String(),
+		"TEST_PATH":        "/ready?scope=fixture",
+		"TEST_NAME":        "probe.example",
+	}}
+	if err := e.CheckTarget(t.Context(), check); err != nil {
+		t.Fatal(err)
+	}
+	e.EdgeValues["TEST_PATH"] = "//elsewhere.example/ready"
+	if _, err := e.targetOptions(check); err == nil {
+		t.Fatal("network-path reference accepted")
+	}
+}
+
+func TestTLSCheckRequiresNameForIPAndTrustsSystemRoots(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		t.Error("untrusted server received an HTTP request")
+	}))
+	defer server.Close()
+	check := Target{Protocol: "fixture HTTPS", AddressVar: "TEST_DESTINATION", Check: &TargetCheck{Kind: "https", TLSNameVar: "TEST_NAME"}}
+	e := Engine{EdgeValues: map[string]string{"TEST_DESTINATION": server.Listener.Addr().String()}}
+	if err := e.CheckTarget(t.Context(), check); err == nil || !strings.Contains(err.Error(), "TEST_NAME") {
+		t.Fatalf("missing TLS name error: %v", err)
+	}
+	e.EdgeValues["TEST_NAME"] = "example.com"
+	if err := e.CheckTarget(t.Context(), check); err == nil || !strings.Contains(err.Error(), "TLS verification failed") {
+		t.Fatalf("untrusted TLS error: %v", err)
+	}
+}

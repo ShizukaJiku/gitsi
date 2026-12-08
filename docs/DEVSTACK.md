@@ -1,0 +1,220 @@
+# Devstack
+
+A project declares its Compose configuration and startup graph in a version 1 YAML manifest. The manifest's root entry is
+`x-devstack`. Gitsi uses the installed Compose client to read YAML and to resolve Compose service references. Local mode works
+with the local Docker engine and a Gitsi profile without SSH pairing.
+
+~~~powershell
+gitsi devstack inspect api --manifest examples/devstack/devstack.yml
+gitsi devstack plan --manifest examples/devstack/devstack.yml --env local --service api --json
+gitsi devstack up --manifest examples/devstack/devstack.yml --env local --service api
+gitsi devstack status --manifest examples/devstack/devstack.yml --env local --json
+gitsi devstack stop --manifest examples/devstack/devstack.yml --env local
+~~~
+
+The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:18196/` returns Redis's `PONG`. Its
+`unrelated` service stays off. Add it explicitly with a second `--service` if needed.
+
+## Manifest
+
+| Entry | Meaning |
+| --- | --- |
+| `project`, `version`, `mode` | Workspace identifier, schema version 1, and execution location (`local` or `hub`). |
+| `files` | Public project assets referenced by Compose, setup commands, or the manifest. Paths are relative to the manifest. A listed directory includes its regular files. |
+| `compose` | Compose groups with ordered `files`, optional interpolation `values` files and an optional stable Compose project `name`. The directory of the first file resolves Compose paths. |
+| `components` | Each runtime entry names a Compose `group` and `service`. `kind` can be `infra`, `job`, `service` (default) or `virtual`. Components can add `requires`, document `uses`, declare `labels` and list required Compose interpolation variables. |
+| `repositories`, `build` | Repositories name an `origin` and `branch`. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile, `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
+| `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
+| `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, `protocol` and optional `consumers`. Set `check.kind` to `http`, `https`, `postgres`, `oracle`, `redis-tls`, `sftp` or `mail`. The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. The check is built in: a manifest cannot supply a command for the edge to run. |
+| `selections`, `conflicts` | Named lists of roots, and component sets that cannot be active together. Omitting `--service` selects `default` for plan and up. |
+| `setup`, `routing` | Idempotent setup steps can prepare a Docker bridge with `setup[].network`. `routing.gateway_compose` can start a project gateway on its private network, and `routing.connect_network` attaches the Nginx proxy when a selection includes remote targets. A route may specify a different `remote` component or share a TLS port with other routes via a machine-private `tls_name_var`. |
+
+A build command runs on the Compose machine. It receives `GITSI_DEVSTACK_SOURCE`, `GITSI_DEVSTACK_WORKSPACE`,
+`GITSI_DEVSTACK_REPO`, `GITSI_DEVSTACK_COMPONENT`, `GITSI_DEVSTACK_IMAGE`, `GITSI_DEVSTACK_BRANCH` and
+`GITSI_DEVSTACK_COMMIT`. `GITSI_DEVSTACK_DIRTY` indicates whether the build includes uncommitted source changes.
+Compose build directives use Docker's build cache. A project adapter image is reused when its input files,
+adapter and commit match and the image ID is still available. Jobs should be idempotent.
+
+A plan lists values by source, repository references and exact commits. `requires` and Compose startup references extend the
+selection. `uses` can be selected explicitly. A remote component's local prerequisites are omitted. Tempo traces can inform
+changes to the manifest and have no effect on an execution.
+
+## Hub mode
+
+Install Git, Docker and Compose on the hub and pair Gitsi over OpenSSH with SFTP enabled. Publish the same Gitsi build to the hub
+and the edge. Install the tools required by the build recipes on the hub. Maven uses the configured repositories or its local
+dependency cache and can use `JDK_<version>` to locate a specific JDK.
+`devstack plan` checks tool availability on the build host. In hub mode, remote operations use the environment of the
+hub's OpenSSH session, including its `PATH`.
+
+`devstack up` reports stages, builds and service health checks as they run. Long activities show elapsed time, including
+when the build is running on the hub over SSH. `plan`, `stop`, `debug`, `undo` and `follow` also report progress.
+Progress goes to stderr. Use `gitsi -q devstack ...` to suppress it, or redirect stdout to capture JSON.
+Maven and Docker output for native builds stays in the project's `build-logs` directory on the build host. When a command fails, the error ends with its last
+lines, with the values Gitsi passed to it hidden.
+
+An edge can run devstack without Docker Desktop. `gitsi update -publish` publishes the hub's Docker client and Compose plugin.
+Gitsi verifies and caches them automatically when the edge lacks a local Compose client. The Docker engine runs on the hub.
+
+On the hub, register the public project and import its authorized values. Replace `my-shop` and `orders` with the manifest names.
+
+~~~powershell
+gitsi devstack register --manifest .\devstack.yml
+gitsi devstack config list --project my-shop --env local --service orders
+gitsi devstack config template --project my-shop --env local --service orders --out C:\private\hub-values.json
+~~~
+
+Fill the template with the authorized values, then import the UTF-8 file.
+
+~~~powershell
+gitsi devstack config import --project my-shop --env local --file C:\private\hub-values.json
+~~~
+
+The template includes only missing keys for this machine. Each placeholder is `null`, and importing requires strings. An empty
+template means the selected settings are present. `template` writes JSON to standard output by default, and `--out` creates a
+new file. `import` accepts `--file` or standard input and merges the supplied keys into the saved settings.
+
+From any directory on the paired edge, enable access and start the selection. For a remote profile, list and import edge values
+using that profile and enable `gateway`.
+
+~~~powershell
+gitsi policy set exec on
+gitsi policy set send on
+gitsi devstack plan --project my-shop --env local --service orders --json
+gitsi devstack up --project my-shop --env local --service orders
+gitsi devstack status --project my-shop --env local --json
+~~~
+
+Registration publishes a SHA-256 of the public snapshot. The edge downloads and verifies each revision once, and passes that
+revision to the hub for validation and deployment. Register again whenever the public manifest or its declared files change.
+The edge synchronizes only the selected mirror branches. The hub uses its own Docker engine, registered files and local Git
+mirrors. Private values and edge target addresses stay on the machine that owns them. The default workspace base is
+`<Gitsi hub home>/devstack` on the hub and `~/.gitsi/devstack` in local mode or on the edge. Set `GITSI_DEVSTACK_HOME` on the
+executing machine to change the base.
+
+The older `--manifest path` workflow uploads public files from the edge. Its `plan` uses a temporary bundle on the hub and
+requires both `exec` and `send`. Both forms validate against the hub's private values. Planning leaves containers, mirrors, routing
+and the applied selection as they were.
+
+When needed, devstack starts an edge gateway within the current foreground session and authenticates it using the paired public
+key. Keep that session open while the remote selection runs. A project can reuse a hub gateway container with a declared
+`routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
+available through private hub listeners.
+
+A successful `up` adds roots to the applied selection in the same environment. In a different environment it applies the new
+selection to the project's one active workspace. The existing selection serves while the hub builds the candidate, starts its
+prerequisites and runs its jobs. The hub then publishes the listeners, tests and reloads Nginx, and waits for the consumer
+healthchecks. It records the selection after these complete.
+
+On first use or when adding services, Gitsi checks whether the selected Compose services already have containers outside its
+applied selection. `plan --json` returns the resolved components and any diagnostics in `errors`, with exit status 1 when a
+check fails. Retire the reported deployment before applying so Gitsi can record a complete rollback checkpoint. Gitsi records
+the IDs of containers it stops so the next apply can retry or resume the same workspace.
+
+Use `stop --service` to remove specific roots, or omit `--service` to stop all of them. The hub keeps shared prerequisites
+running and closes listeners for retired destinations. The running edge withdraws a destination after a minute without use, and ends once none is left. Named volumes persist.
+On failure during a switch, the hub restores the prior listeners, routes, and affected Compose services. `status` records the
+failed stage, component when available and recovery result. After an interruption, the next `up` or `stop` finishes recovery
+before it changes the selection.
+
+### Build edits from the hub
+
+After the first edge `up`, `gitsi devstack checkout --project my-shop --service orders-api` creates an editable copy from
+the hub mirror and prints its directory. Use `--path` to choose its location. Gitsi preserves existing directories.
+
+From the service's Git working copy on the hub, run these commands in order as you develop.
+
+~~~powershell
+gitsi devstack debug --project my-shop
+gitsi devstack undo --project my-shop
+gitsi devstack follow --project my-shop
+~~~
+
+Gitsi identifies the repository from the working copy and picks the service if the match is unique. `debug` builds the uncommitted
+source and replaces that service. The debugger listens on hub loopback. Gitsi creates an IntelliJ Remote JVM Debug configuration
+when the worktree has an IntelliJ project. Add `--idea` to create the configuration explicitly. Select that configuration in
+IntelliJ, place a breakpoint, attach, then run the application query from another terminal or the browser.
+Gitsi checks Docker's published loopback port before recording the debug deployment.
+
+`undo` restores the previous service's exact image and Compose settings and holds that deployment. `follow` builds the latest
+mirrored revision, removes the debugger and resumes automatic updates. A failed change restores the previous deployment.
+Adding services with `up` in the active environment preserves the held service's image, Compose settings and debugger port.
+`follow` uses the settings recorded by the last successful `up`. Use it before applying changes to the held service's image,
+Compose identity or a shared resource the held service still needs.
+
+`gitsi devstack test --project my-shop` runs the service's tests (`mvn test` with the recipe's JDK) in that working copy and
+prints Surefire's totals and failures; the full output stays in the workspace's `build-logs`. `--test FooTest#bar` narrows it.
+It builds no image and deploys nothing. The service must be in the applied selection and have a Maven build.
+
+After the edge has mirrored the selected branches, the hub can iterate on a local Git working copy. Run these commands from
+the project manifest's directory on the hub. Use a repository name from the manifest and the path of its editable clone.
+
+~~~powershell
+gitsi devstack plan --env local --service orders --worktree "orders-api=C:/work/orders-api"
+gitsi devstack up --env local --service orders --worktree "orders-api=C:/work/orders-api"
+~~~
+
+Gitsi snapshots tracked files and untracked files that Git includes, including uncommitted edits. The build runs against that
+snapshot. The plan and status record the local branch, HEAD commit and a digest of the source files. Other selected repositories
+use the hub's existing mirrors. Supply `--worktree` on each apply that should use local edits. Build tools still need their
+dependencies and base images available from their caches or configured registries.
+
+### Follow mirror updates
+
+On the edge, enable `gitsi config set watch.mirror on` and keep `gitsi watch` running. It checks the registered origin branches
+when it starts and every 10 minutes. Run `up` from the edge to register new selected branches in the mirror.
+
+After a successful `up` with this Gitsi version, run this on the hub for the profile you want to watch.
+
+~~~powershell
+gitsi devstack watch --project my-shop --env local
+~~~
+
+The hub checks the selected mirror refs every 15 seconds. When a ref advances, it builds the affected components and applies them
+using the saved Compose configuration. A failed build or healthcheck keeps the previous selection. The watcher tries a new mirror
+revision when it arrives. Restart the watcher to retry a failed revision after fixing its prerequisites.
+
+An applied build from `debug` or `--worktree` stays active when its configured mirror branch advances. The watcher prints the new
+commit and records it in `devstack status`, including advances that arrive between deployment and the first poll. Updates to
+other selected services continue to apply. Use `follow` to release an individual service back to the mirror.
+
+## Development tests
+
+Run the isolated Docker and Windows OpenSSH tests from the Gitsi source checkout.
+
+~~~powershell
+$env:GITSI_E2E_DEVSTACK_DOCKER = '1'
+go test ./internal/devstack -run '^TestDocker' -count=1
+pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run 'TestDevstack.*ThroughRealOpenSSH|TestGateway.*OpenSSH'
+~~~
+
+The Docker tests cover a JVM breakpoint during an HTTP query, local worktree and mirror revisions, image recovery, and gateway
+network preparation. The SSH tests cover registered project discovery, per-machine settings and retirement of edge listeners.
+The mirror test starts a clean fixture on an edge with no Docker installation on `PATH`. It uses the published Docker client,
+an HTTPS Git origin and real OpenSSH. A second `up` reuses the healthy container. After the edge mirrors a new commit, the hub
+builds it with the origin stopped and preserves the named volume.
+
+To exercise recovery across Nginx, the gateway container and an edge connected through OpenSSH, build the gateway test image
+and run the cutover case. The test serves a request during a failing build, checks recovery after an unhealthy consumer, and
+verifies that returning to local removes the remote listeners.
+
+~~~powershell
+docker build -f examples/gateway/Dockerfile -t gitsi-gateway-e2e .
+$env:GITSI_E2E_GATEWAY_IMAGE = 'gitsi-gateway-e2e'
+pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestDevstackCutoverThroughRealOpenSSH$'
+~~~
+
+To verify an upgrade between two Windows builds over the disposable SSH server, provide the executable paths and run the update
+subtests. The test publishes into its temporary hub and compares the downloaded edge executable against the candidate hash.
+
+~~~powershell
+$env:GITSI_E2E_UPGRADE_FROM = 'C:/test/gitsi-previous.exe'
+$env:GITSI_E2E_UPGRADE_TO = 'C:/test/gitsi-candidate.exe'
+pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestThroughRealOpenSSH$/^update'
+~~~
+
+## Retention
+
+After each change the hub keeps the build checkouts of the applied and previous commits, and the project snapshots that
+are current, previous, or still referenced by a container or the applied state. Older ones are removed. The edge keeps the
+two newest registered revisions it downloaded.

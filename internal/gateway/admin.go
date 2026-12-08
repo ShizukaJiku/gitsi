@@ -10,7 +10,7 @@ import (
 )
 
 func (r *runtime) execute(cmd Command) (json.RawMessage, error) {
-	if cmd.Verb != "check" && cmd.Verb != "switch" {
+	if cmd.Verb != "check" && cmd.Verb != "switch" && cmd.Verb != "devstack-probe" {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 	}
@@ -54,6 +54,12 @@ func (r *runtime) perform(cmd Command) (any, error) {
 		return r.configCommand(cmd.Action)
 	case "revision":
 		return r.revisionCommand(cmd)
+	case "devstack-listeners":
+		return r.devstackListeners(cmd)
+	case "devstack-probe":
+		return r.devstackProbe(cmd)
+	case "devstack-targets":
+		return r.devstackTargets(cmd)
 	}
 	if r.opts.Edge {
 		if cmd.Verb != "target" {
@@ -205,6 +211,9 @@ func (r *runtime) listenerCommand(cmd Command) (any, error) {
 	if cmd.Action == "remove" {
 		delete(cfg.Listeners, cmd.Name)
 	} else {
+		if cmd.EdgeOnly {
+			entry.Active, entry.Local = "edge", endpoint{}
+		}
 		if cmd.Port != 0 {
 			entry.Port = cmd.Port
 		}
@@ -248,7 +257,7 @@ func (r *runtime) profileCommand(cmd Command) (any, error) {
 
 func (r *runtime) targetCommand(cmd Command) (any, error) {
 	if cmd.Action == "list" {
-		return map[string]any{"revision": r.state.Current, "targets": r.state.active().Targets, "offered": r.offers()}, nil
+		return map[string]any{"revision": r.state.Current, "targets": r.state.active().Targets, "offered": r.offers(), "idle": r.idleTargets(time.Now())}, nil
 	}
 	if !identifier.MatchString(cmd.Name) {
 		return nil, errors.New("invalid target name")
@@ -317,10 +326,18 @@ func (r *runtime) edgeCommand(cmd Command) (any, error) {
 	next.Trusted = maps.Clone(next.Trusted)
 	switch cmd.Action {
 	case "trust":
-		if len(cmd.Token) < 32 || len(cmd.Token) > 512 {
-			return nil, errors.New("edge trust requires a token file")
+		switch {
+		case cmd.PublicKey != "" && cmd.Token == "":
+			key, err := normalizeEdgeKey(cmd.PublicKey)
+			if err != nil {
+				return nil, err
+			}
+			next.Trusted[cmd.Name] = edgeKeyPrefix + key
+		case cmd.PublicKey == "" && len(cmd.Token) >= 32 && len(cmd.Token) <= 512:
+			next.Trusted[cmd.Name] = hash(cmd.Token)
+		default:
+			return nil, errors.New("edge trust requires one SSH public key or legacy token")
 		}
-		next.Trusted[cmd.Name] = hash(cmd.Token)
 	case "revoke":
 		if next.Trusted[cmd.Name] == "" {
 			return nil, errors.New("unknown edge")
@@ -355,6 +372,9 @@ func (r *runtime) switchProfile(cmd Command) (any, error) {
 	r.mu.Unlock()
 	if !ok {
 		return nil, errors.New("unknown listener")
+	}
+	if cmd.Profile == "local" && entry.Local.Address == "" {
+		return nil, errors.New("this listener has only an edge destination")
 	}
 	if cmd.Profile == "edge" {
 		if _, err := r.probe(entry.Remote, entry.Consumer); err != nil {

@@ -43,11 +43,14 @@ func TestGatewayThroughRealOpenSSH(t *testing.T) {
 		return hubclient.Dial(ctx, ssh, gateway.Capability)
 	}
 
-	token := strings.Repeat("fixture", 9)
+	publicKey, err := os.ReadFile(ssh.KeyFile + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
 	hubOpts := gateway.Options{Directory: t.TempDir(), Control: address}
-	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: freeGatewayAddress(t), Edge: true, ID: "ssh-edge", Token: token}
+	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: freeGatewayAddress(t), Edge: true, ID: "ssh-edge", IdentityFile: ssh.KeyFile}
 	startGateway(t, hubOpts, nil)
-	gatewayCall(t, hubOpts, gateway.Command{Verb: "edge", Action: "trust", Name: "ssh-edge", Token: token})
+	gatewayCall(t, hubOpts, gateway.Command{Verb: "edge", Action: "trust", Name: "ssh-edge", PublicKey: string(publicKey)})
 	startGateway(t, edgeOpts, dial)
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -71,11 +74,9 @@ func TestGatewayThroughRealOpenSSH(t *testing.T) {
 	endpoint := freeGatewayAddress(t)
 	_, publicPort, _ := net.SplitHostPort(endpoint)
 	listenerPort, _ := strconv.Atoi(publicPort)
-	gatewayCall(t, hubOpts, gateway.Command{Verb: "listener", Action: "add", Name: "fixture", Port: listenerPort, Consumer: "fixture"})
-	gatewayCall(t, hubOpts, gateway.Command{Verb: "profile", Action: "set", Name: "fixture", Profile: "local", Address: destination.Addr().String()})
+	gatewayCall(t, hubOpts, gateway.Command{Verb: "listener", Action: "add", Name: "fixture", Port: listenerPort, Consumer: "fixture", EdgeOnly: true})
 	gatewayCall(t, hubOpts, gateway.Command{Verb: "profile", Action: "set", Name: "fixture", Profile: "edge", Edge: "ssh-edge", Target: "binary-service", Revision: 1})
 	gatewayCall(t, hubOpts, gateway.Command{Verb: "config", Action: "apply"})
-	gatewayCall(t, hubOpts, gateway.Command{Verb: "switch", Name: "fixture", Profile: "edge"})
 	conn, err := net.DialTimeout("tcp", endpoint, time.Second)
 	if err != nil {
 		t.Fatal(err)

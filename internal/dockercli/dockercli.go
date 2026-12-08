@@ -249,16 +249,23 @@ func ExecRunner(ctx context.Context, docker string, args ...string) (string, err
 	return string(out), err
 }
 
-// SetupContext creates (or updates) the gitsi-hub context with host=ssh://<alias>, makes it active and asks the hub's engine for
-// its version.
-func SetupContext(ctx context.Context, run Runner, docker, alias string) (server string, err error) {
+// EnsureContext creates or updates the gitsi-hub context without selecting it globally.
+func EnsureContext(ctx context.Context, run Runner, docker, alias string) error {
 	host := "host=ssh://" + alias
 	if _, err := run(ctx, docker, "context", "inspect", ContextName); err == nil {
 		if out, err := run(ctx, docker, "context", "update", ContextName, "--docker", host); err != nil {
-			return "", fmt.Errorf("docker context update: %v %s", err, strings.TrimSpace(out))
+			return fmt.Errorf("docker context update: %v %s", err, strings.TrimSpace(out))
 		}
 	} else if out, err := run(ctx, docker, "context", "create", ContextName, "--docker", host); err != nil {
-		return "", fmt.Errorf("docker context create: %v %s", err, strings.TrimSpace(out))
+		return fmt.Errorf("docker context create: %v %s", err, strings.TrimSpace(out))
+	}
+	return nil
+}
+
+// SetupContext configures the gitsi-hub context, makes it active and asks the hub's engine for its version.
+func SetupContext(ctx context.Context, run Runner, docker, alias string) (server string, err error) {
+	if err := EnsureContext(ctx, run, docker, alias); err != nil {
+		return "", err
 	}
 	if out, err := run(ctx, docker, "context", "use", ContextName); err != nil {
 		return "", fmt.Errorf("docker context use: %v %s", err, strings.TrimSpace(out))

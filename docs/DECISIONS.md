@@ -58,7 +58,24 @@ Received items go to `Downloads\gitsi` by default.
 
 ## Features
 
-**D29 - TCP gateway.** The hub publishes private listeners with two profiles. The edge offers versioned TCP targets and polls over the existing negotiated SSH protocol. A data connection uses a second SSH session opened by the edge, scoped to one authenticated pending request. Administrative operations use a private local control channel. The edge chooses the dial address and keeps it out of its catalog. Listeners use dedicated network scopes; sensitive operations require opt-in on the edge. See [GATEWAY.md](GATEWAY.md).
+**D29 - TCP gateway.** The edge offers approved, versioned TCP targets over one outbound session of the Gitsi SSH protocol. That session multiplexes every data connection, each with its own flow-control window, so a connection costs no login and a slow one does not stall the rest. The hub also reports there which devstack targets its listeners use; the edge retires one after a minute without use, so nothing polls the hub with new sessions. The edge resolves and connects to the target. It shares only the target name, consumer and revision with the hub.
+
+For the devstack migration, Nginx `stream` will own the local/DEV switch. Each client keeps a stable endpoint in Nginx. The local route goes directly to the local service and the DEV route goes to a private Gitsi listener on the hub with a single edge target. Nginx applies a route change to new connections. Existing connections keep their destination until they close. Gitsi listeners can be configured as edge-only. Existing two-profile listeners are supported during migration.
+
+The gateway will reuse the existing Gitsi SSH pairing for edge authentication. The hub associates the paired public key with the edge ID. The daemon challenges the edge to sign with that key when it registers its session, which then carries the data connections. This replaces the separately provisioned edge token after both sides upgrade. Gateway opt-in, target authorization and private local administration stay in effect.
+
+D1 and D2 are acceptance criteria for the migration. All gateway data listeners are on the hub. The edge initiates every SSH session and every connection to a target. It opens no network-accessible ports and uses no reverse port forwarding. Its CLI control listener is loopback-only.
+
+**D30 - Compose devstack.** A versioned manifest records selection, startup dependencies, repositories, and environments.
+Compose remains the source of container configuration and health checks. A registered project identifies its public assets
+by SHA-256. The paired edge can download the verified revision over SSH and request that revision for planning and deployment.
+The manifest upload workflow uses the verified mailbox. The hub builds from pinned mirror refs or from an explicit local
+working copy. Private configuration stays on the machine that consumes it.
+
+A transition records the running image and effective Compose configuration before a build can move the image tag. Successful
+deployments keep one checkpoint per changed repository-backed service in the active environment. Debugging holds the service
+at the worktree version and publishes JDWP on hub loopback. A mirror advance leaves a notice while the hold is active.
+`follow` applies the current mirror revision and clears that hold. See [DEVSTACK.md](DEVSTACK.md).
 
 **D11 - Repos through a bridge.** The hub keeps one bare repo per project. `share` creates it (with the right branch and owner) and
 pushes; `get` brings it (on the hub, it makes the working clone); `sync` pulls and pushes the current branch, without merging. When
@@ -186,3 +203,10 @@ Tab, asks `gitsi __complete`; completion thus follows the installed version with
 declares its options (`Command.Flags`, which a test compares with its FlagSet) and, optionally, the values it proposes
 (`Command.Complete`: services, repos, config keys). Whatever must be asked of the hub has a short deadline: when it does not arrive,
 nothing is proposed. gitsi does not change the execution policy: when it does not allow loading the profile, gitsi says so.
+
+## Uninstall
+
+`gitsi uninstall` removes what gitsi put on the machine where it runs, after listing it and asking. It never deletes what holds the
+user's work (repos, git remotes, received files, Docker resources) or what it cannot prove is its own (custom keys,
+`authorized_keys` lines without the `gitsi` comment it gives the keys it generates). On a hub it restores `sshd_config` and leaves `sshd` stopped: the earlier configuration may accept passwords.
+Devstack targets are checked only by built-in protocol checks: a manifest cannot make the edge run a command.

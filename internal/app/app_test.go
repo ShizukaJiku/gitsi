@@ -129,7 +129,7 @@ func TestHelpIsGroupedAndFilteredByRole(t *testing.T) {
 	if code != 0 {
 		t.Fatal(out)
 	}
-	for _, want := range []string{"EDGE", "Groups:", "setup", "repo", "svc", "job", "Daily use:", "send", "take", "check", "update"} {
+	for _, want := range []string{"EDGE", "Groups:", "setup", "repo", "svc", "job", "devstack", "Daily use:", "send", "take", "check", "update"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the edge's help must contain %q:\n%s", want, out)
 		}
@@ -139,7 +139,7 @@ func TestHelpIsGroupedAndFilteredByRole(t *testing.T) {
 			t.Errorf("the edge's help must not show %q:\n%s", hidden, out)
 		}
 	}
-	if lines := strings.Count(out, "\n"); lines > 24 {
+	if lines := strings.Count(out, "\n"); lines > 25 {
 		t.Errorf("the main help must be short, it has %d lines:\n%s", lines, out)
 	}
 

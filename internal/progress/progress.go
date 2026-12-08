@@ -105,6 +105,59 @@ func (r *Reporter) Phase(msg string) (end func()) {
 	}
 }
 
+// Track shows the current activity and repeats it with elapsed time while it is still running.
+// Call stop when the operation ends. Updates and heartbeats share the reporter's output lock.
+func (r *Reporter) Track(initial string) (update func(string), stop func()) {
+	if r == nil || r.opt.Quiet {
+		return func(string) {}, func() {}
+	}
+	var mu sync.Mutex
+	label := initial
+	started := r.opt.Now()
+	last := started
+	write := func(message string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.endLive()
+		fmt.Fprintln(r.opt.Out, "  "+message)
+	}
+	write(label)
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	ticker := time.NewTicker(r.opt.LineEvery)
+	go func() {
+		defer close(finished)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				mu.Lock()
+				now := r.opt.Now()
+				if now.Sub(last) >= r.opt.LineEvery {
+					write(fmt.Sprintf("%s (%s elapsed)", label, Duration(now.Sub(started))))
+					last = now
+				}
+				mu.Unlock()
+			}
+		}
+	}()
+	return func(next string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if next != label {
+				label = next
+				started = r.opt.Now()
+				last = started
+				write(label)
+			}
+		}, sync.OnceFunc(func() {
+			close(done)
+			<-finished
+		})
+}
+
 // Transfer returns the function to pass as the progress callback (done, total) of a transfer of total bytes, or nil when there
 // is nothing to show (Quiet or a small transfer). after, when not empty, is appended to the final line: what follows the
 // transfer ("verifying on the hub").

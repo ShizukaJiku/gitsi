@@ -13,14 +13,15 @@ import (
 
 // Command groups: each one is a workflow. A command belongs to a group through module.Command.Group.
 var (
-	groupOrder   = []string{"setup", "repo", "mirror", "svc", "job"}
+	groupOrder   = []string{"setup", "repo", "mirror", "svc", "job", "devstack"}
 	groupSummary = map[string]string{
-		"setup":   "Set this machine up as an edge or a hub and see its role",
-		"repo":    "Git repos through the hub's bridge",
-		"mirror":  "Origin branches the edge mirrors on the bridge",
-		"svc":     "Hub services through local tunnels (-L)",
-		"gateway": "Publish private TCP listeners and select local or edge targets",
-		"job":     "Long-running background jobs on the hub",
+		"setup":    "Set this machine up as an edge or a hub and see its role",
+		"repo":     "Git repos through the hub's bridge",
+		"mirror":   "Origin branches the edge mirrors on the bridge",
+		"svc":      "Hub services through local tunnels (-L)",
+		"gateway":  "Publish private TCP listeners and select local or edge targets",
+		"job":      "Long-running background jobs on the hub",
+		"devstack": "Plan and apply a versioned Compose selection",
 	}
 )
 

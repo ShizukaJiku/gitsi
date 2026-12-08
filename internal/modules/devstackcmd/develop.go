@@ -1,0 +1,338 @@
+package devstackcmd
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
+)
+
+func developmentCommands() []module.Command {
+	commands := []module.Command{{Group: "devstack", Name: "projects", Summary: "List registered and applied devstacks on the hub", Roles: module.Hub, Run: listProjects}}
+	for _, def := range []struct{ name, summary string }{
+		{"debug", "Build the working copy and replace its service with a JVM debugger"},
+		{"undo", "Restore the previous deployment of the selected service"},
+		{"follow", "Deploy the latest mirror revision and resume automatic updates"},
+		{"test", "Run the Maven tests of the working copy; deploys nothing"},
+	} {
+		flags := []string{"-project", "-service"}
+		if def.name == "debug" {
+			flags = append(flags, "-port", "-idea")
+		}
+		if def.name == "test" {
+			flags = append(flags, "-test")
+		}
+		commands = append(commands, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, Roles: module.Hub, Flags: flags,
+			Run: func(ctx context.Context, env *module.Env, args []string) error {
+				return develop(ctx, env, def.name, args)
+			}})
+	}
+	return commands
+}
+
+type appliedProject struct {
+	Name        string   `json:"project"`
+	Environment string   `json:"environment,omitempty"`
+	Requested   []string `json:"requested,omitempty"`
+	Registered  string   `json:"registration,omitempty"`
+	work        string
+	plan        *devstack.Plan
+}
+
+func loadedProjects(env *module.Env) ([]appliedProject, error) {
+	root, err := workspace(env, "", true)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return []appliedProject{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	projects := []appliedProject{}
+	for _, dir := range entries {
+		if !dir.IsDir() || !projectName.MatchString(dir.Name()) {
+			continue
+		}
+		work := filepath.Join(root, dir.Name())
+		s, err := (devstack.Engine{Work: work}).Status()
+		if err != nil {
+			return nil, err
+		}
+		info, _, err := devstack.RegisteredProject(work, "")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if info.Digest == "" && s.Applied == nil {
+			continue
+		}
+		project := appliedProject{Name: dir.Name(), Registered: info.Digest, work: work, plan: s.Applied}
+		if s.Applied != nil {
+			project.Environment, project.Requested = s.Applied.Environment, s.Applied.Requested
+		}
+		projects = append(projects, project)
+	}
+	return projects, nil
+}
+
+func listProjects(_ context.Context, env *module.Env, args []string) error {
+	fs := module.NewFlagSet("devstack projects", env.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("usage: gitsi devstack projects")
+	}
+	projects, err := loadedProjects(env)
+	if err != nil {
+		return err
+	}
+	if env.JSON {
+		return env.PrintJSON(projects)
+	}
+	if len(projects) == 0 {
+		fmt.Fprintln(env.Stdout, "No registered or applied devstack projects.")
+	}
+	for _, project := range projects {
+		if project.plan == nil {
+			fmt.Fprintf(env.Stdout, "%s (registered)\n", project.Name)
+			continue
+		}
+		fmt.Fprintf(env.Stdout, "%s (%s)  %s\n", project.Name, project.Environment, strings.Join(project.Requested, ", "))
+	}
+	return nil
+}
+
+func repoContext(ctx context.Context) (string, map[string]bool, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", nil, err
+	}
+	root, err := devstack.Exec(ctx, cwd, nil, nil, "git", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", nil, errors.New("run from the service repository on the hub")
+	}
+	dir := filepath.Clean(strings.TrimSpace(string(root)))
+	names := map[string]bool{strings.ToLower(filepath.Base(dir)): true}
+	if raw, err := devstack.Exec(ctx, dir, nil, nil, "git", "config", "--local", "--get", "gitsi.devstackRepo"); err == nil {
+		if name := strings.TrimSpace(string(raw)); projectName.MatchString(name) {
+			names[name] = true
+		}
+	}
+	out, err := devstack.Exec(ctx, dir, nil, nil, "git", "config", "--get-regexp", "^remote\\..*\\.url$")
+	if err == nil {
+		for line := range strings.SplitSeq(string(out), "\n") {
+			_, url, ok := strings.Cut(strings.TrimSpace(line), " ")
+			if !ok {
+				continue
+			}
+			repo := strings.TrimSuffix(filepath.Base(filepath.ToSlash(strings.TrimRight(url, "/\\"))), ".git")
+			names[strings.ToLower(repo)] = true
+		}
+	}
+	return dir, names, nil
+}
+
+type serviceMatch struct {
+	project appliedProject
+	item    devstack.Planned
+}
+
+func develop(ctx context.Context, env *module.Env, action string, args []string) error {
+	fs := module.NewFlagSet("devstack "+action, env.Stderr)
+	project := fs.String("project", "", "select an applied devstack")
+	service := fs.String("service", "", "select a component in the devstack")
+	var port int
+	var idea bool
+	var filter string
+	if action == "test" {
+		fs.StringVar(&filter, "test", "", "run only these tests (Surefire pattern, e.g. FooTest#bar)")
+	}
+	if action == "debug" {
+		fs.IntVar(&port, "port", 0, "debugger loopback port (default automatic)")
+		fs.BoolVar(&idea, "idea", true, "write an IntelliJ configuration (automatic if .idea exists)")
+	}
+	pos, err := module.ParseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 || *project != "" && !projectName.MatchString(*project) {
+		return fmt.Errorf("usage: gitsi devstack %s [--project name] [--service component]", action)
+	}
+	fromRepo := action == "debug" || action == "test" || *project == "" || *service == ""
+	dir, repos := "", map[string]bool{}
+	if fromRepo {
+		dir, repos, err = repoContext(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	projects, err := loadedProjects(env)
+	if err != nil {
+		return err
+	}
+	var matches []serviceMatch
+	for _, p := range projects {
+		if p.plan == nil || *project != "" && *project != p.Name {
+			continue
+		}
+		for _, item := range p.plan.Components {
+			if item.Kind != "service" || item.Repo == "" || *service != "" && *service != item.Name {
+				continue
+			}
+			if !fromRepo || repos[strings.ToLower(item.Repo)] {
+				matches = append(matches, serviceMatch{p, item})
+			}
+		}
+	}
+	chosen, err := chooseService(env, matches)
+	if err != nil {
+		return err
+	}
+	lay, err := env.HubLayout(ctx)
+	if err != nil {
+		return err
+	}
+	e := devstack.Engine{Work: chosen.project.work, Run: devstack.Exec, DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos)}
+	if action == "test" {
+		return runTests(ctx, env, e, chosen.item.Name, dir, filter)
+	}
+	report, stop := env.Progress().Track(fmt.Sprintf("Preparing devstack %s for %s", action, chosen.item.Name))
+	defer stop()
+	e.Progress = report
+	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+	s, err := e.Develop(bound, devstack.Development{
+		Action: action, Service: chosen.item.Name, Repository: chosen.item.Repo, Worktree: dir, Port: port,
+	})
+	stop()
+	if err != nil {
+		return err
+	}
+	version := s.Applied.ServiceSource(chosen.item)
+	var runConfig string
+	if idea && version.DebugPort != 0 {
+		var explicit bool
+		fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "idea" })
+		info, statErr := os.Stat(filepath.Join(dir, ".idea"))
+		if explicit || statErr == nil && info.IsDir() {
+			runConfig, err = writeIdeaAttach(dir, chosen.project.Name, chosen.item.Name, version.DebugPort)
+			if err != nil {
+				fmt.Fprintln(env.Stderr, err)
+			}
+		}
+	}
+	if env.JSON {
+		return env.PrintJSON(struct {
+			Project     string                  `json:"project"`
+			Environment string                  `json:"environment"`
+			Service     string                  `json:"service"`
+			Version     devstack.ServiceVersion `json:"version"`
+			IDEConfig   string                  `json:"idea_config,omitempty"`
+		}{chosen.project.Name, s.Applied.Environment, chosen.item.Name, version, runConfig})
+	}
+	fmt.Fprintf(env.Stdout, "%s/%s (%s) %s @ %s\n", chosen.project.Name, chosen.item.Name, s.Applied.Environment, version.Branch, version.Commit)
+	if version.DebugPort != 0 {
+		fmt.Fprintf(env.Stdout, "JVM debugger at 127.0.0.1:%d\n", version.DebugPort)
+	}
+	if runConfig != "" {
+		fmt.Fprintln(env.Stdout, "IntelliJ Remote JVM Debug:", runConfig)
+	}
+	return nil
+}
+
+func runTests(ctx context.Context, env *module.Env, e devstack.Engine, service, dir, filter string) error {
+	_, stop := env.Progress().Track("Testing " + service)
+	defer stop()
+	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+	report, err := e.Test(bound, service, dir, filter)
+	stop()
+	if env.JSON {
+		return errors.Join(env.PrintJSON(report), err)
+	}
+	for _, line := range report.Summary {
+		fmt.Fprintln(env.Stdout, line)
+	}
+	if err == nil {
+		fmt.Fprintf(env.Stdout, "%s: tests passed (log: %s)\n", service, report.Log)
+	}
+	return err
+}
+
+func chooseService(env *module.Env, matches []serviceMatch) (serviceMatch, error) {
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) == 0 {
+		return serviceMatch{}, errors.New("no applied service matched this repository; see gitsi devstack projects")
+	}
+	in, interactive := env.Stdin.(*os.File)
+	if !interactive || !progress.IsTerminal(in) || env.JSON {
+		var names []string
+		for _, match := range matches {
+			names = append(names, fmt.Sprintf("%s/%s (%s)", match.project.Name, match.item.Name, match.project.Environment))
+		}
+		return serviceMatch{}, fmt.Errorf("select --project and --service: %s", strings.Join(names, ", "))
+	}
+	for i, match := range matches {
+		fmt.Fprintf(env.Stderr, "%d  %s/%s (%s)\n", i+1, match.project.Name, match.item.Name, match.project.Environment)
+	}
+	fmt.Fprint(env.Stderr, "Select a service: ")
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil {
+		return serviceMatch{}, err
+	}
+	index, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || index < 1 || index > len(matches) {
+		return serviceMatch{}, errors.New("invalid service selection")
+	}
+	return matches[index-1], nil
+}
+
+const ideaMarker = "<!-- Generated by Gitsi devstack -->\n"
+
+func writeIdeaAttach(worktree, project, service string, port int) (string, error) {
+	dir := filepath.Join(worktree, ".idea", "runConfigurations")
+	file := filepath.Join(dir, "Gitsi_"+project+"_"+service+".xml")
+	data, err := os.ReadFile(file)
+	if err == nil && !bytes.HasPrefix(data, []byte(ideaMarker)) {
+		return "", fmt.Errorf("IntelliJ configuration %s already exists", file)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	var title bytes.Buffer
+	if err := xml.EscapeText(&title, []byte("Gitsi "+project+" "+service)); err != nil {
+		return "", err
+	}
+	config := fmt.Sprintf(`%s<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="%s" type="Remote">
+    <option name="USE_SOCKET_TRANSPORT" value="true" />
+    <option name="SERVER_MODE" value="false" />
+    <option name="HOST" value="127.0.0.1" />
+    <option name="PORT" value="%d" />
+    <method v="2" />
+  </configuration>
+</component>
+`, ideaMarker, title.String(), port)
+	if err := fsx.WriteFileAtomic(file, []byte(config), 0o600); err != nil {
+		return "", err
+	}
+	return file, nil
+}

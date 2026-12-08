@@ -1,0 +1,151 @@
+package devstack
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
+)
+
+type listenerChange struct {
+	PreviousGateway bool
+	Before          map[string]*gateway.DevstackListener
+	After           map[string]*gateway.DevstackListener
+}
+
+func remoteComponents(p *Plan) map[string]Planned {
+	result := map[string]Planned{}
+	if p != nil {
+		for _, item := range p.Components {
+			if item.Kind == "remote" {
+				result[gateway.DevstackListenerName(p.Project, item.Name)] = item
+			}
+		}
+	}
+	return result
+}
+
+func (e Engine) gatewayContainer() string {
+	if e.Manifest.Routing != nil {
+		return e.Manifest.Routing.Gateway
+	}
+	return ""
+}
+
+func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *Plan, stop bool) ([]listenerChange, error) {
+	previous, desired := remoteComponents(prior), remoteComponents(next)
+	names := maps.Clone(previous)
+	maps.Copy(names, desired)
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if e.Gateway == nil {
+		return nil, errors.New("remote selections require a project gateway")
+	}
+	snapshot := func(engine Engine, scope map[string]Planned) (map[string]*gateway.DevstackListener, error) {
+		keys := make(map[string]*gateway.DevstackListener, len(scope))
+		for name := range scope {
+			keys[name] = nil
+		}
+		var before map[string]*gateway.DevstackListener
+		raw, err := e.Gateway(ctx, engine, gateway.Command{Verb: "devstack-listeners", Action: "snapshot", Before: keys})
+		if err == nil {
+			err = json.Unmarshal(raw, &before)
+		}
+		if err == nil && len(before) != len(keys) {
+			err = errors.New("gateway snapshot did not include the selected listener scope")
+		}
+		return before, componentFailure("gateway", err)
+	}
+	var changes []listenerChange
+	if len(previous) != 0 && old.gatewayContainer() != e.gatewayContainer() {
+		before, err := snapshot(old, previous)
+		if err != nil {
+			return nil, err
+		}
+		after := make(map[string]*gateway.DevstackListener, len(before))
+		for name := range before {
+			after[name] = nil
+		}
+		changes = append(changes, listenerChange{PreviousGateway: true, Before: before, After: after})
+		names = desired
+	}
+	if len(names) == 0 {
+		return changes, nil
+	}
+	before, err := snapshot(e, names)
+	if err != nil {
+		return nil, err
+	}
+	after := make(map[string]*gateway.DevstackListener, len(before))
+	for name := range before {
+		after[name] = nil
+	}
+	for name, item := range desired {
+		if stop {
+			after[name] = before[name]
+			continue
+		}
+		binding := e.Candidates[name]
+		if binding == nil || binding.Port != item.Port || binding.Network != item.Network || binding.Revision == 0 {
+			return nil, componentFailure(item.Name, errors.New("edge candidate was not prepared for the selected listener"))
+		}
+		after[name] = binding
+	}
+	return append(changes, listenerChange{Before: before, After: after}), nil
+}
+
+func (e Engine) changeListeners(ctx context.Context, old Engine, changes []listenerChange, action string) error {
+	var result error
+	for _, change := range changes {
+		engine := e
+		if change.PreviousGateway {
+			engine = old
+		}
+		before, after := map[string]*gateway.DevstackListener{}, map[string]*gateway.DevstackListener{}
+		for name, binding := range change.After {
+			switch action {
+			case "restore":
+				before[name], after[name] = binding, change.Before[name]
+			case "activate":
+				if binding != nil {
+					before[name], after[name] = change.Before[name], binding
+				}
+			case "retire":
+				if binding == nil && change.Before[name] != nil {
+					before[name], after[name] = change.Before[name], nil
+				}
+			}
+		}
+		if len(before) == 0 {
+			continue
+		}
+		cmd := gateway.Command{Verb: "devstack-listeners", Action: "apply", Before: before, After: after}
+		if action == "restore" {
+			cmd.Action = action
+		}
+		if _, err := e.Gateway(ctx, engine, cmd); err != nil {
+			result = errors.Join(result, componentFailure("gateway", fmt.Errorf("%s listeners: %w", action, err)))
+		}
+	}
+	return result
+}
+
+func (e Engine) verifyListeners(ctx context.Context, plan Plan) error {
+	for _, item := range plan.Components {
+		if item.Kind != "remote" {
+			continue
+		}
+		name := gateway.DevstackListenerName(plan.Project, item.Name)
+		binding := e.Candidates[name]
+		if _, err := e.Gateway(ctx, e, gateway.Command{
+			Verb: "devstack-probe", Name: name, Edge: binding.Edge, Revision: binding.Revision,
+		}); err != nil {
+			return componentFailure(item.Name, fmt.Errorf("gateway check after cutover: %w", err))
+		}
+	}
+	return nil
+}

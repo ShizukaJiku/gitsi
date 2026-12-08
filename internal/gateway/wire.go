@@ -20,25 +20,30 @@ import (
 )
 
 // Capability identifies the opt-in TCP feature in the existing SSH handshake.
-const Capability = "gateway-tcp-v1"
+const Capability = "gateway-tcp-v2"
 
 const openTimeout = 15 * time.Second
-const pollTimeout = 2 * time.Second
 
 // Command describes a CLI operation sent over the private local control connection.
 type Command struct {
-	Verb     string `json:"verb"`
-	Action   string `json:"action,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Profile  string `json:"profile,omitempty"`
-	Address  string `json:"address,omitempty"`
-	Edge     string `json:"edge,omitempty"`
-	Target   string `json:"target,omitempty"`
-	Network  string `json:"network,omitempty"`
-	Consumer string `json:"consumer,omitempty"`
-	Token    string `json:"token,omitempty"`
-	Port     int    `json:"port,omitempty"`
-	Revision uint64 `json:"revision,omitempty"`
+	Verb      string                       `json:"verb"`
+	Action    string                       `json:"action,omitempty"`
+	Name      string                       `json:"name,omitempty"`
+	Profile   string                       `json:"profile,omitempty"`
+	Address   string                       `json:"address,omitempty"`
+	Edge      string                       `json:"edge,omitempty"`
+	Target    string                       `json:"target,omitempty"`
+	Network   string                       `json:"network,omitempty"`
+	Consumer  string                       `json:"consumer,omitempty"`
+	Token     string                       `json:"token,omitempty"`
+	PublicKey string                       `json:"public_key,omitempty"`
+	Port      int                          `json:"port,omitempty"`
+	EdgeOnly  bool                         `json:"edge_only,omitempty"`
+	Revision  uint64                       `json:"revision,omitempty"`
+	Before    map[string]*DevstackListener `json:"before,omitempty"`
+	After     map[string]*DevstackListener `json:"after,omitempty"`
+	Retired   map[string]uint64            `json:"retired,omitempty"`
+	Targets   map[string]string            `json:"targets,omitempty"`
 }
 
 type openRequest struct {
@@ -50,6 +55,10 @@ type openRequest struct {
 }
 
 type message struct {
+	Stream     uint32   `json:"stream,omitempty"`
+	Bytes      int      `json:"bytes,omitempty"`
+	References []string `json:"references,omitempty"`
+
 	Type    string           `json:"type"`
 	ID      string           `json:"id,omitempty"`
 	Key     string           `json:"key,omitempty"`
@@ -169,8 +178,8 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 func CheckSSHFrame(frame proto.Frame) error {
 	var first message
 	if frame.Kind != proto.KindGateway || len(frame.Payload) > 4096 ||
-		json.Unmarshal(frame.Payload, &first) != nil || first.Type != "register" && first.Type != "attach" {
-		return errors.New("gateway SSH accepts edge registration and data streams")
+		json.Unmarshal(frame.Payload, &first) != nil || first.Type != "register" {
+		return errors.New("gateway SSH accepts edge registration only")
 	}
 	return nil
 }

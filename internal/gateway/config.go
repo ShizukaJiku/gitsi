@@ -201,10 +201,14 @@ func validate(cfg configuration, edge bool, networks map[string]network) error {
 		if _, ok := networks[entry.Network]; !ok {
 			return fmt.Errorf("unknown network %q", entry.Network)
 		}
-		if previous := consumers[entry.Network]; previous != "" && previous != entry.Consumer {
-			return fmt.Errorf("network %q must be dedicated to a single consumer", entry.Network)
+		// Devstack targets share the proxy's client subnet. Each listener
+		// still checks that subnet and grants its own target on the edge.
+		if !devstackOwned(name, entry) {
+			if previous := consumers[entry.Network]; previous != "" && previous != entry.Consumer {
+				return fmt.Errorf("network %q must be dedicated to a single consumer", entry.Network)
+			}
+			consumers[entry.Network] = entry.Consumer
 		}
-		consumers[entry.Network] = entry.Consumer
 		addr := bindAddress(entry, networks)
 		if bound[addr] {
 			return fmt.Errorf("duplicate listener address %s", addr)
@@ -213,9 +217,12 @@ func validate(cfg configuration, edge bool, networks map[string]network) error {
 		if entry.Active != "local" && entry.Active != "edge" {
 			return fmt.Errorf("invalid active profile for %q", name)
 		}
-		if !addressOK(entry.Local.Address) || !identifier.MatchString(entry.Remote.Edge) ||
+		if (entry.Local.Address != "" || entry.Active == "local") && !addressOK(entry.Local.Address) {
+			return fmt.Errorf("listener %q needs a valid local address when the local profile is configured", name)
+		}
+		if !identifier.MatchString(entry.Remote.Edge) ||
 			!identifier.MatchString(entry.Remote.Target) || entry.Remote.Revision == 0 {
-			return fmt.Errorf("listener %q needs a local address and an edge, target and revision", name)
+			return fmt.Errorf("listener %q needs an edge, target and revision", name)
 		}
 	}
 	return nil
@@ -223,14 +230,15 @@ func validate(cfg configuration, edge bool, networks map[string]network) error {
 
 // Options configure a gateway process. Directories and control addresses are local to its machine.
 type Options struct {
-	Directory string
-	Control   string
-	Listen    string
-	Networks  string
-	Edge      bool
-	ID        string
-	Token     string
-	Allowed   func() bool
+	Directory    string
+	Control      string
+	Listen       string
+	Networks     string
+	Edge         bool
+	ID           string
+	Token        string
+	IdentityFile string
+	Allowed      func() bool
 }
 
 // LocalOptions locates the private CLI control endpoint and state directory.

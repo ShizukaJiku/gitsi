@@ -6,6 +6,17 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ## Unreleased
 
 - Added the native TCP gateway with CLI-managed listeners, local and edge profiles, revision pinning and connection logs.
+- Added `gitsi devstack` for versioned Compose selections, local or paired hub execution, pinned build inputs and private gateway routing.
+- Added hub project registration, private configuration import, editable checkout from the mirror, and JVM debugging with IntelliJ attachment, exact service rollback and mirror follow.
+- Added native Maven and Docker build recipes, Docker network setup and edge protocol checks for devstack manifests.
+- Kept held service images and debugger ports when expanding a selection, and detected pre-existing Compose deployments before cutover.
+- Reported deployment conflicts in JSON plans, allowed retries with containers the workspace stopped, and enabled long paths for Git checkouts on Windows.
+- Carried every gateway connection of an edge over its single SSH session (`gateway-tcp-v2`; update both machines together), and replaced the devstack status polling with reports over that session.
+- Showed the cause when a devstack command or build fails.
+- Added `gitsi devstack test`, which runs a service's Maven tests in the working copy without deploying anything.
+- Added `gitsi uninstall`, which lists what it will remove from this machine and asks first (`-dry-run`, `-yes`).
+- Removed the `probe` command of devstack targets: a manifest can no longer make the edge run a command (use `check`).
+- Kept only the current and previous devstack checkouts and snapshots, and closed open gateway connections when the policy is turned off.
 
 ## [1.5.0] - 2026-11-27
 

@@ -166,6 +166,38 @@ func (r *rig) pushes() int {
 
 // The whole cycle: add, sync, ls. The mirror lands in the hidden ref; the bridge's branches (here, a development branch pushed by
 // an old script) stay as they were.
+func TestDevstackSyncSelectsOnlyRequestedRefs(t *testing.T) {
+	r := newRig(t)
+	work := r.origin("app", "development", "unrelated")
+	bare := filepath.Join(r.repos, "app.git")
+	run(t, "", "init", "-q", "--bare", "-b", "development", bare)
+	unrelated := []string{"unrelated:refs/heads/unrelated", "unrelated:refs/gitsi/mirror/unrelated"}
+	run(t, work, "push", "-q", bare, unrelated[0], unrelated[1])
+	want := []config.MirrorRepo{{Name: "app", URL: "https://origin.test/app.git", Branches: []string{"development"}}}
+	tip := run(t, work, "rev-parse", "development")
+	assertSync := func() {
+		t.Helper()
+		r.gitArgs = nil
+		got, err := SyncSelection(t.Context(), r.env, want)
+		if err != nil || got["app"] != tip {
+			t.Fatalf("sync confirmed %v, %v, want %s", got, err, tip)
+		}
+		for _, args := range r.gitArgs {
+			for _, arg := range args {
+				if strings.Contains(arg, "unrelated") || strings.Contains(arg, "refs/heads/*") || strings.Contains(arg, "refs/gitsi/mirror/*") {
+					t.Fatalf("sync queried or fetched an unselected branch: %v", args)
+				}
+			}
+		}
+	}
+	assertSync()
+	run(t, work, "push", "-q", "-f", bare, "unrelated:refs/gitsi/mirror/development")
+	assertSync()
+	if got := r.bridgeRef("app", "refs/gitsi/mirror/development"); got != tip {
+		t.Fatalf("bridge has %s, want %s", got, tip)
+	}
+}
+
 func TestAddSyncAndLs(t *testing.T) {
 	r := newRig(t)
 	work := r.origin("app", "development")

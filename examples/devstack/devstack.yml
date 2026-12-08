@@ -1,0 +1,25 @@
+x-devstack:
+  version: 1
+  project: devstack-example
+  mode: local
+  files: [server.py]
+  compose:
+    app:
+      files: [compose.yml]
+  components:
+    api:
+      group: app
+      service: api
+      uses: [unrelated]
+    db:
+      group: app
+      service: db
+      kind: infra
+    unrelated:
+      group: app
+      service: unrelated
+  environments:
+    local: {}
+  selections:
+    default: [api]
+

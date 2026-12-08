@@ -214,6 +214,21 @@ The hub publishes the client with `gitsi update -publish` (when Docker Desktop i
 the hub. Remember: `-p 5432:5432` publishes the port on the hub (to use it from the edge: `gitsi svc up`) and `-v C:\path:/x`
 mounts a hub folder.
 
+## Guide: Compose devstack (`devstack`)
+
+`gitsi devstack inspect` shows the dependencies of a component. `gitsi devstack plan` shows the versions and startup order.
+`gitsi devstack up` prepares the selected services, `gitsi devstack status` reports progress, and `gitsi devstack stop`
+stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.md) for the manifest and the local example.
+
+`gitsi devstack register` registers a public manifest snapshot on the hub so the paired edge can use `--project <name>`.
+`gitsi devstack checkout` creates an editable clone from a mirrored branch on the hub.
+`gitsi devstack projects` lists registered and applied projects. From a service repository, `gitsi devstack debug` builds and
+attaches a JVM debug port to that service, `gitsi devstack undo` restores its previous deployment, and
+`gitsi devstack follow` returns it to the mirror. `gitsi devstack test` runs the working copy's Maven tests without deploying
+anything (`--test` narrows them). Use `gitsi devstack watch` to follow mirror changes on the hub.
+`gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
+from standard input into the current machine's private configuration.
+
 ## Guide: hub notices (`watch`)
 The edge keeps a terminal listening and the hub tells it what happens. The edge opens the session and only notices travel, never
 commands ([`docs/WATCH.md`](docs/WATCH.md)).
@@ -358,6 +373,7 @@ also tests `send -clip` (it overwrites your session's clipboard). Contribution r
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)
+- [`docs/DEVSTACK.md`](docs/DEVSTACK.md) - manifest, selection and Compose workspace for `gitsi devstack`
 - [`docs/CLIP.md`](docs/CLIP.md) - the shared clipboard between hub and edge (design and behavior)
 - [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md) - what gitsi does on a managed machine, for security reviewers
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) - planned improvements

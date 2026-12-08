@@ -1,0 +1,126 @@
+package devstackcmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
+)
+
+func registerProject(ctx context.Context, env *module.Env, args []string) error {
+	fs := module.NewFlagSet("devstack register", env.Stderr)
+	file := fs.String("manifest", "devstack.yml", "path to the versioned devstack YAML")
+	pos, err := module.ParseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 0 {
+		return errors.New("usage: gitsi devstack register [--manifest path]")
+	}
+	path, err := filepath.Abs(*file)
+	if err != nil {
+		return err
+	}
+	manifest, err := devstack.Read(ctx, devstack.Exec, path)
+	if err != nil {
+		return err
+	}
+	if manifest.Mode != "hub" {
+		return errors.New("registration requires a manifest with mode: hub")
+	}
+	work, err := workspace(env, manifest.Project, true)
+	if err != nil {
+		return err
+	}
+	info, err := devstack.RegisterProject(work, path, manifest)
+	if err != nil {
+		return err
+	}
+	if env.JSON {
+		return env.PrintJSON(map[string]string{"project": manifest.Project, "sha256": info.Digest})
+	}
+	fmt.Fprintf(env.Stdout, "Registered %s (%s).\n", manifest.Project, info.Digest[:12])
+	return nil
+}
+
+// selectManifest returns the local source and, for registered projects, the pinned revision.
+func selectManifest(ctx context.Context, env *module.Env, filename, project string) (string, string, error) {
+	if project == "" {
+		if filename == "" {
+			filename = "devstack.yml"
+		}
+		file, err := filepath.Abs(filename)
+		return file, "", err
+	}
+	if filename != "" || !projectName.MatchString(project) || safe.FileName(project) != nil {
+		return "", "", errors.New("use --project with a registered project name or --manifest with a file path")
+	}
+	if env.Config.Role == config.RoleEdge {
+		return fetchRegisteredProject(ctx, env, project)
+	}
+	work, err := workspace(env, project, true)
+	if err != nil {
+		return "", "", err
+	}
+	info, dir, err := devstack.RegisteredProject(work, "")
+	if err != nil {
+		return "", "", fmt.Errorf("registered project %s: %w", project, err)
+	}
+	return filepath.Join(dir, "devstack.yml"), info.Digest, nil
+}
+
+func fetchRegisteredProject(ctx context.Context, env *module.Env, project string) (string, string, error) {
+	if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
+		return "", "", err
+	}
+	fetch, ok := env.Transport.(transport.Fetcher)
+	if !ok {
+		return "", "", errors.New("a paired SSH hub is required to load a registered devstack project")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	var info devstack.Registration
+	if err := remote(ctx, env, request{Verb: "registered", Project: project}, &info); err != nil {
+		return "", "", err
+	}
+	work, err := workspace(env, project, false)
+	if err != nil {
+		return "", "", err
+	}
+	dir, err := devstack.CachedProject(work, info.Digest)
+	if errors.Is(err, os.ErrNotExist) {
+		dir, err = downloadProject(ctx, fetch, work, info)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("registered project %s: %w", project, err)
+	}
+	return filepath.Join(dir, "devstack.yml"), info.Digest, nil
+}
+
+func downloadProject(ctx context.Context, fetch transport.Fetcher, work string, info devstack.Registration) (string, error) {
+	archive := filepath.ToSlash(info.Archive)
+	if err := safe.Path("registered project archive", archive); err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp("", "gitsi-registered-*.tar.gz")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := fetch.Fetch(ctx, archive, f.Name()); err != nil {
+		return "", err
+	}
+	return devstack.CacheProject(work, info.Digest, f.Name())
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/app"
 	"github.com/ShizukaJiku/gitsi/internal/clip"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -535,6 +536,51 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		code, out, errb := run("", "update", "-check")
 		if code != 0 || !(strings.Contains(out, "different version") || strings.Contains(out, "up to date")) {
 			t.Fatalf("update -check: %d\n%s%s", code, out, errb)
+		}
+	})
+
+	t.Run("update publishes and replaces the disposable edge binary", func(t *testing.T) {
+		from, to := os.Getenv("GITSI_E2E_UPGRADE_FROM"), os.Getenv("GITSI_E2E_UPGRADE_TO")
+		if from == "" || to == "" {
+			t.Skip("set GITSI_E2E_UPGRADE_FROM and GITSI_E2E_UPGRADE_TO to two Windows builds")
+		}
+		edgeBin := filepath.Join(t.TempDir(), "gitsi.exe")
+		baseline, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(edgeBin, baseline, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		want, err := install.FileSHA256(to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before, err := install.FileSHA256(edgeBin); err != nil || before == want {
+			t.Fatalf("expected an older copy, got %s (%v)", before, err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		invoke := func(bin, profile string, args ...string) string {
+			t.Helper()
+			cmd := procx.Background(exec.CommandContext(ctx, bin, args...))
+			cmd.Env = append(os.Environ(), "USERPROFILE="+profile)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %v\n%s", args, err, out)
+			}
+			return string(out)
+		}
+		invoke(to, hubHome, "update", "-publish")
+		if got, err := install.FileSHA256(hubBin); got != want || err != nil {
+			t.Fatalf("published hub checksum = %s (%v), want %s", got, err, want)
+		}
+		invoke(edgeBin, edgeHome, "update")
+		if got, err := install.FileSHA256(edgeBin); got != want || err != nil {
+			t.Fatalf("edge checksum = %s (%v), want %s", got, err, want)
+		}
+		if got, expected := invoke(edgeBin, edgeHome, "version"), invoke(to, hubHome, "version"); got != expected {
+			t.Fatalf("updated edge reports %q, want %q", got, expected)
 		}
 	})
 

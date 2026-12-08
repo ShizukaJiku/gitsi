@@ -45,7 +45,7 @@ type runtime struct {
 	networks     map[string]network
 	sockets      map[string]net.Listener
 	edges        map[string]*edgeSession
-	pending      map[string]*pendingOpen
+	unused       map[string]time.Time
 	connections  map[string]logEntry
 	logs         []logEntry
 	connected    bool
@@ -55,10 +55,12 @@ type runtime struct {
 	controlSlots chan struct{}
 }
 
+const maxStreams = 128
+
 // Run starts the configured role in the foreground and closes its sessions on cancellation.
 func Run(ctx context.Context, o Options, dial DialHub) error {
-	if o.Edge && (!identifier.MatchString(o.ID) || len(o.Token) < 32 || dial == nil) {
-		return errors.New("edge startup requires -id, -token-file and a configured Gitsi hub")
+	if o.Edge && (!identifier.MatchString(o.ID) || (len(o.Token) < 32 && o.IdentityFile == "") || dial == nil) {
+		return errors.New("edge startup requires -id and a configured Gitsi hub and SSH identity")
 	}
 	bind := o.Listen
 	if bind == "" {
@@ -90,8 +92,8 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 	r := &runtime{
 		opts: o, ctx: ctx, stop: cancel, key: key, networks: networks,
 		path: filepath.Join(o.Directory, "state.json"), sockets: map[string]net.Listener{},
-		edges: map[string]*edgeSession{}, pending: map[string]*pendingOpen{},
-		connections: map[string]logEntry{}, slots: make(chan struct{}, 128), controlSlots: make(chan struct{}, 256),
+		edges: map[string]*edgeSession{}, unused: map[string]time.Time{},
+		connections: map[string]logEntry{}, slots: make(chan struct{}, maxStreams), controlSlots: make(chan struct{}, 256),
 	}
 	r.state, err = loadState(r.path)
 	if err != nil {
@@ -143,8 +145,7 @@ func (r *runtime) start(fn func()) {
 	r.workers.Go(fn)
 }
 
-func (r *runtime) acceptControl(raw net.Conn) {
-	conn := &managedConn{Conn: raw, done: make(chan struct{})}
+func (r *runtime) acceptControl(conn net.Conn) {
 	defer conn.Close()
 	closeOnStop := context.AfterFunc(r.ctx, func() { conn.Close() })
 	defer closeOnStop()
@@ -171,27 +172,9 @@ func (r *runtime) acceptControl(raw net.Conn) {
 		}
 	case "register":
 		if !r.opts.Edge {
-			r.registerEdge(conn, first)
-		}
-	case "attach":
-		if !r.opts.Edge && r.attach(conn, first) {
-			// The waiting client owns the connection while the data channel is in use.
-			// Its Close releases the handler, which keeps shutdown cancellation installed.
-			<-conn.done
+			r.registerEdge(conn, first, r.authenticateEdge(conn, first, first.ID))
 		}
 	}
-}
-
-type managedConn struct {
-	net.Conn
-	done chan struct{}
-	once sync.Once
-}
-
-func (c *managedConn) Close() error {
-	err := c.Conn.Close()
-	c.once.Do(func() { close(c.done) })
-	return err
 }
 
 func (r *runtime) prepareSockets(cfg configuration) (map[string]net.Listener, error) {
@@ -304,10 +287,10 @@ func (r *runtime) forward(client net.Conn, name string, entry listener, revision
 	}
 	finish := r.track(event)
 	if entry.Active == "edge" {
-		var stream net.Conn
-		stream, err = r.open(ctx, entry.Remote, entry.Consumer, event.ID, false)
+		var s *stream
+		s, err = r.open(ctx, entry.Remote, entry.Consumer, event.ID, false)
 		if err == nil {
-			err = relayFrames(r.ctx, client, stream, stream, true)
+			err = relayTCP(r.ctx, client, s)
 		}
 	} else {
 		var server net.Conn
