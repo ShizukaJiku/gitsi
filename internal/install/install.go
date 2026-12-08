@@ -71,7 +71,7 @@ var rename = fsx.RenameRetry
 // Replace puts newFile in place of dst, which may be an executable in use: Windows does not allow overwriting it, but it does
 // allow renaming it, so dst is first moved aside to dst.old-<n> (its own name: an earlier copy may still be running). If the new
 // one cannot be put in place, the previous one goes back; if that fails too, the error says where the previous one is, because
-// dst no longer exists.
+// dst no longer exists. The same holds if the process dies between the two renames: the previous one stays at dst.old-<n>.
 func Replace(dst, newFile string) error {
 	cleanupAside(dst)
 	aside := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())

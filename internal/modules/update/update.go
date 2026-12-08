@@ -212,6 +212,10 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		_ = os.Remove(tmp)
 		return fmt.Errorf("the downloaded hash does not match (expected %s, got %s); nothing was replaced", want, got)
 	}
+	if err := checkBinary(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("the hub publishes a gitsi this machine cannot run (%w); nothing was replaced", err)
+	}
 	trace("hash correct: moving the current executable aside and putting the new one in place")
 	if err := install.Replace(self, tmp); err != nil {
 		_ = os.Remove(tmp)

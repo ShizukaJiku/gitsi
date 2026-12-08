@@ -66,6 +66,8 @@ func (f *fakeT) Fetch(_ context.Context, _, local string) error {
 func setup(t *testing.T, cur, remote string) (*module.Env, *bytes.Buffer, string, *fakeT) {
 	dir := t.TempDir()
 	self := filepath.Join(dir, "gitsi.exe")
+	checkBinary = func(string) error { return nil } // the downloads here are text, not executables
+	t.Cleanup(func() { checkBinary = checkPlatform })
 	if err := os.WriteFile(self, []byte(cur), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -265,5 +267,21 @@ func TestStaleDownloadsAreRemovedButRecentOnesKept(t *testing.T) {
 	removeStaleDownloads(self)
 	if left, _ := filepath.Glob(self + ".new*"); len(left) != 1 || left[0] != recent {
 		t.Fatalf("only the recent download must remain: %v", left)
+	}
+}
+
+// A download with the right hash but for another system or processor leaves the current executable as it was.
+func TestApplyRefusesABinaryThisMachineCannotRun(t *testing.T) {
+	env, _, self, ft := setup(t, "stale", "not an executable")
+	checkBinary = checkPlatform
+	err := apply(context.Background(), env, ft, self, false)
+	if err == nil || !strings.Contains(err.Error(), "cannot run") {
+		t.Fatalf("%v", err)
+	}
+	if b, _ := os.ReadFile(self); string(b) != "stale" {
+		t.Fatal("the executable must not change")
+	}
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
+		t.Fatalf("the download must not remain: %v", left)
 	}
 }
