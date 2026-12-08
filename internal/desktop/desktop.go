@@ -133,6 +133,9 @@ func HotkeyLabel(s string) string {
 // RunKey is the registry key (under HKEY_CURRENT_USER) whose values Windows starts when the user logs on.
 const RunKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
+// WatchEntry is the name of the logon entry that starts the tray.
+const WatchEntry = "gitsi-watch"
+
 // Autostart is one value of a Run key: a command Windows starts at logon. Only the hub uses it (docs/PHILOSOPHY.md: nothing
 // starts on its own on the edge).
 type Autostart struct {

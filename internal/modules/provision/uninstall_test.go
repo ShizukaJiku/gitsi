@@ -1,0 +1,124 @@
+package provision
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+)
+
+type uninstallSystem struct {
+	realSystem
+	scripts []string
+}
+
+func (s *uninstallSystem) PowerShell(_ context.Context, script string) (string, error) {
+	s.scripts = append(s.scripts, script)
+	return "", nil
+}
+func (s *uninstallSystem) Run(context.Context, string, ...string) (string, error) { return "", nil }
+
+func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	write := func(rel, text string) string {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	gone := []string{
+		write("home/.gitsi/config.json", "{}"),
+		write("home/gitsi/mailbox/item", "x"),
+		write("home/.ssh/gitsi_ed25519", "key"),
+		write("cache/gitsi/watch.log", "x"),
+	}
+	self := write("home/gitsi/gitsi.exe", "running")
+	kept := []string{
+		self,
+		write("home/gitsi/repos/app.git/HEAD", "ref"),
+		write("home/gitsi/mine.txt", "x"),
+		write("home/.ssh/id_ed25519", "mine"),
+	}
+	sshConfig := write("home/.ssh/config", "Host other\n    User me\n"+blockStart+"\nHost gitsi-hub\n"+blockEnd+"\n")
+	sshd := write("pd/ssh/sshd_config", "# --- gitsi (other wording) ---\nPort 22\n") // a block written by another version
+	write("pd/ssh/sshd_config.gitsi.bak", "original\n")
+
+	keys := write("pd/ssh/administrators_authorized_keys", "ssh-ed25519 AAAA gitsi\r\nssh-ed25519 BBBB me@pc\r\n")
+
+	cfg := config.Default()
+	cfg.Role = config.RoleHub
+	sys := &uninstallSystem{}
+	logon := 0
+	u := uninstaller{
+		cfg: cfg, home: home, cache: filepath.Join(root, "cache"), programData: filepath.Join(root, "pd"), self: self, sys: sys,
+		removeLogon:      func() error { logon++; return nil },
+		removeCompletion: func(context.Context) error { return nil },
+	}
+	var out bytes.Buffer
+	env := &module.Env{Stdin: strings.NewReader("\n"), Stdout: &out, Stderr: &out, Config: cfg}
+	untouched := func(why string) {
+		t.Helper()
+		if _, err := os.Stat(gone[0]); err != nil || len(sys.scripts) != 0 || logon != 0 {
+			t.Fatalf("%s must change nothing", why)
+		}
+	}
+
+	if err := u.run(context.Background(), env, true, true); err != nil {
+		t.Fatal(err)
+	}
+	untouched("-dry-run")
+	if err := u.run(context.Background(), env, false, true); err == nil {
+		t.Fatal("a hub needs administrator rights")
+	}
+	untouched("without administrator rights it")
+	u.admin = true
+	if err := u.run(context.Background(), env, false, false); err == nil {
+		t.Fatal("the default answer is no")
+	}
+	untouched("a refusal")
+
+	env.Stdin = strings.NewReader("y\n")
+	if err := u.run(context.Background(), env, false, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range gone {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s must be removed: %v", p, err)
+		}
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s must be kept: %v", p, err)
+		}
+	}
+	read := func(p string) string {
+		b, err := fs.ReadFile(os.DirFS(filepath.Dir(p)), filepath.Base(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := read(sshConfig); got != "Host other\n    User me\n" {
+		t.Errorf("ssh config: %q", got)
+	}
+	if got := read(sshd); got != "original\n" {
+		t.Errorf("sshd_config: %q", got)
+	}
+	if got := read(keys); got != "ssh-ed25519 BBBB me@pc\r\n" {
+		t.Errorf("authorized keys: %q", got)
+	}
+	if logon != 1 || !strings.Contains(strings.Join(sys.scripts, "\n"), "Stop-Service sshd") {
+		t.Errorf("logon entry and sshd must be handled: %d", logon)
+	}
+}

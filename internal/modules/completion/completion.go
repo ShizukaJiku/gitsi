@@ -119,6 +119,16 @@ func run(ctx context.Context, env *module.Env, args []string) error {
 	return nil
 }
 
+// Remove takes gitsi's block out of every PowerShell profile.
+func Remove(ctx context.Context) error {
+	for _, sh := range shells(ctx) {
+		if _, err := Apply(sh.Profile, false); err != nil {
+			return fmt.Errorf("%s: %w", sh.Name, err)
+		}
+	}
+	return nil
+}
+
 // loadsProfiles reports whether PowerShell runs the profile (a local script) with that policy.
 func loadsProfiles(policy string) bool {
 	switch strings.ToLower(policy) {

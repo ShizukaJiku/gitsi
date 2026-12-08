@@ -84,6 +84,19 @@ completion -off` removes it. In Windows PowerShell 5.1 options appear with Tab a
 also completes `gitsi take -l<Tab>`. If the execution policy does not allow loading the profile, gitsi says so; then, per console:
 `gitsi setup completion -print | Out-String | Invoke-Expression`.
 
+## Uninstall
+
+```powershell
+gitsi uninstall -dry-run    # what it would remove from this machine
+gitsi uninstall             # removes it after asking (-yes skips the question); on a hub, as Administrator
+```
+
+It closes gitsi, removes its settings and state, its SSH block and default key, the tab completion, the PATH entries, the logon
+entry and the docker context. On a hub it also restores `sshd_config`, leaves `sshd` stopped, removes the firewall rule and the
+keys gitsi generated from `authorized_keys`. It keeps repos, git remotes, received files, other keys, custom key files, Docker
+resources and OpenSSH itself. It acts only on
+the machine where it runs, and ends by naming the program file to delete.
+
 ## Commands at a glance
 | Group | Purpose | Commands |
 |---|---|---|

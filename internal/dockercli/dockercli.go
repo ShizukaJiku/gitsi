@@ -205,6 +205,20 @@ Set-ItemProperty -LiteralPath $key -Name Path -Value $new -Type ExpandString
 'ADDED'`, q(key), q(dir))
 }
 
+// RemovePathScript takes dir out of the account's PATH, keeping the other entries unexpanded (like UserPathScript).
+func RemovePathScript(key, dir string) string {
+	q := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
+	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$key = '%s'; $dir = '%s'
+if (-not (Test-Path -LiteralPath $key)) { exit 0 }
+$raw = [string](Get-Item -LiteralPath $key).GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+$parts = @($raw -split ';' | Where-Object { $_ -ne '' })
+$keep = @($parts | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ine $dir.TrimEnd('\') })
+if ($keep.Count -eq $parts.Count) { exit 0 }
+Set-ItemProperty -LiteralPath $key -Name Path -Value ($keep -join ';') -Type ExpandString
+[Environment]::SetEnvironmentVariable('GITSI_PATH_REFRESH', '1', 'User'); [Environment]::SetEnvironmentVariable('GITSI_PATH_REFRESH', $null, 'User')`, q(key), q(dir))
+}
+
 // UserPathKey is the real key of the account's PATH.
 const UserPathKey = `HKCU:\Environment`
 

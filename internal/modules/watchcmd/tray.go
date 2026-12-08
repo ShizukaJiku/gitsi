@@ -105,7 +105,7 @@ type autostarter interface {
 	Get() (string, bool, error)
 }
 
-var autostart autostarter = desktop.Autostart{Key: desktop.RunKey, Name: "gitsi-watch"}
+var autostart autostarter = desktop.Autostart{Key: desktop.RunKey, Name: desktop.WatchEntry}
 
 // autostartCmd adds or removes the logon entry that starts 'gitsi watch -tray' on the hub. The edge never gets one: nothing
 // starts on its own there (docs/PHILOSOPHY.md).
