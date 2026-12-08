@@ -8,6 +8,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
   saves a setting) no longer lose one of the changes.
+- Two `gitsi update` at the same time no longer share the download file: one could delete or overwrite the other's.
+- When `gitsi update` cannot put the new executable in place nor bring the previous one back, it no longer says the previous
+  one was restored: it says where it is and how to use it again.
+- `gitsi update` refuses an answer from the hub that is not a SHA256 in hexadecimal, instead of reporting a different version.
 
 ## [1.9.0] - 2026-12-08
 

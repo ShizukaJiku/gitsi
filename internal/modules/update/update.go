@@ -6,6 +6,8 @@ package update
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +18,6 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
-	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -93,14 +94,16 @@ func remoteHashCmd(remote string) string {
 	return "$f = Get-Item -LiteralPath '" + remote + "'; (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash + '|' + $f.Length"
 }
 
-// parseHashAndSize interprets remoteHashCmd's answer ("HASH|BYTES"). When it does not have that form it returns an empty hash.
+// parseHashAndSize interprets remoteHashCmd's answer ("HASH|BYTES"). When it does not have that form, with a SHA256 in
+// hexadecimal, it returns an empty hash.
 func parseHashAndSize(out string) (hash string, size int64) {
 	hash, rest, ok := strings.Cut(strings.TrimSpace(out), "|")
 	n, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
-	if !ok || err != nil || n <= 0 {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if sum, herr := hex.DecodeString(hash); !ok || err != nil || n <= 0 || herr != nil || len(sum) != sha256.Size {
 		return "", 0
 	}
-	return strings.ToLower(strings.TrimSpace(hash)), n
+	return hash, n
 }
 
 // watchSize reports to cb the size a file reaches while it downloads (scp does not report its progress without a console). The
@@ -150,7 +153,7 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		return err
 	}
 	want, size := parseHashAndSize(res.Stdout)
-	if res.ExitCode != 0 || len(want) != 64 {
+	if res.ExitCode != 0 || want == "" {
 		return fmt.Errorf("the hub has no binary published at %s (run 'gitsi update -publish' on the hub): %s",
 			remote, strings.TrimSpace(res.Stderr))
 	}
@@ -168,8 +171,14 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		fmt.Fprintf(env.Stdout, "The hub has a different version (%s). Run 'gitsi update'.\n", want[:12])
 		return nil
 	}
-	tmp := self + ".new"
-	_ = os.Remove(tmp)
+	removeStaleDownloads(self)
+	// a name of its own: another update running at the same time must not delete or overwrite this download
+	tf, err := os.CreateTemp(filepath.Dir(self), filepath.Base(self)+".new-*")
+	if err != nil {
+		return fmt.Errorf("could not create the download file next to %s: %w", self, err)
+	}
+	tmp := tf.Name()
+	tf.Close()
 	trace("downloading with scp to %s", tmp)
 	cb := env.Progress().Transfer("Downloading gitsi", size, "verifying")
 	var endDownload func()
@@ -204,7 +213,7 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		return fmt.Errorf("the downloaded hash does not match (expected %s, got %s); nothing was replaced", want, got)
 	}
 	trace("hash correct: moving the current executable aside and putting the new one in place")
-	if err := replaceExe(self, tmp); err != nil {
+	if err := install.Replace(self, tmp); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -222,6 +231,17 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	}
 	fmt.Fprintf(env.Stdout, "Updated. SHA256 %s\n", want[:12])
 	return nil
+}
+
+// removeStaleDownloads removes the downloads an interrupted update left next to the executable. A recent one may belong to an
+// update running right now, so only those older than an hour go.
+func removeStaleDownloads(self string) {
+	left, _ := filepath.Glob(self + ".new*")
+	for _, p := range left {
+		if st, err := os.Stat(p); err == nil && time.Since(st.ModTime()) > time.Hour {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 // postCheckDelay is the wait, only with -v, before the second check of the installed executable. A variable: tests do not wait.
@@ -246,24 +266,5 @@ func verifyInstalled(self, want string) error {
 	if got != want {
 		return fmt.Errorf("after replacing, the installed executable does not match the published one (expected %s, found %s)", want[:12], got[:12])
 	}
-	return nil
-}
-
-// replaceExe swaps the executable in use: Windows does not allow overwriting it, but it does allow renaming it.
-func replaceExe(self, newFile string) error {
-	// a name of its own: an earlier copy may still be running (tray, tunnel), and then it can be neither removed nor replaced
-	older, _ := filepath.Glob(self + ".old*")
-	for _, o := range older {
-		_ = os.Remove(o)
-	}
-	old := fmt.Sprintf("%s.old-%d", self, time.Now().UnixNano())
-	if err := fsx.RenameRetry(self, old); err != nil {
-		return fmt.Errorf("could not move the current executable aside: %w", err)
-	}
-	if err := fsx.RenameRetry(newFile, self); err != nil {
-		_ = os.Rename(old, self) // undo
-		return fmt.Errorf("could not put the new executable in place (the previous one was restored): %w", err)
-	}
-	_ = os.Remove(old) // if still in use it is removed on the next update
 	return nil
 }

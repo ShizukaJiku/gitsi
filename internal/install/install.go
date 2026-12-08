@@ -57,12 +57,35 @@ func sameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(sa, sb)
 }
 
-// cleanupAside removes the dst.old-* of earlier publishes; those still in use fail silently and are retried later.
+// cleanupAside removes the dst.old* left by earlier replacements; those still in use fail silently and are retried later.
 func cleanupAside(dst string) {
-	old, _ := filepath.Glob(dst + ".old-*")
+	old, _ := filepath.Glob(dst + ".old*")
 	for _, o := range old {
 		_ = os.Remove(o)
 	}
+}
+
+// rename is fsx.RenameRetry; a variable so tests can make a step fail.
+var rename = fsx.RenameRetry
+
+// Replace puts newFile in place of dst, which may be an executable in use: Windows does not allow overwriting it, but it does
+// allow renaming it, so dst is first moved aside to dst.old-<n> (its own name: an earlier copy may still be running). If the new
+// one cannot be put in place, the previous one goes back; if that fails too, the error says where the previous one is, because
+// dst no longer exists.
+func Replace(dst, newFile string) error {
+	cleanupAside(dst)
+	aside := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
+	if err := rename(dst, aside); err != nil {
+		return fmt.Errorf("could not move the current executable aside: %w", err)
+	}
+	if err := rename(newFile, dst); err != nil {
+		if rerr := rename(aside, dst); rerr != nil {
+			return fmt.Errorf("could not put the new executable in place (%w) nor bring the previous one back (%v): the previous one is now %s; rename it to %s to use it again", err, rerr, aside, dst)
+		}
+		return fmt.Errorf("could not put the new executable in place (the previous one was restored): %w", err)
+	}
+	_ = os.Remove(aside) // still in use: removed by a later replacement
+	return nil
 }
 
 func copyFile(src, dst string) (err error) {
@@ -95,14 +118,5 @@ func copyFile(src, dst string) (err error) {
 	if err = os.Rename(tmp, dst); err == nil {
 		return nil
 	}
-	// dst in use: move it aside (renaming an executable in use is allowed) and put the new one in its place
-	aside := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
-	if aerr := fsx.RenameRetry(dst, aside); aerr != nil {
-		return fmt.Errorf("%w (and the previous one could not be moved aside: %v)", err, aerr)
-	}
-	if err = fsx.RenameRetry(tmp, dst); err != nil {
-		_ = os.Rename(aside, dst) // undo: the previous one goes back to its place
-		return err
-	}
-	return nil
+	return Replace(dst, tmp) // dst in use
 }

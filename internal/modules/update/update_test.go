@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/install"
@@ -90,7 +92,7 @@ func TestApplyReplaces(t *testing.T) {
 	if b, _ := os.ReadFile(self); string(b) != "fresh" {
 		t.Fatalf("it was not replaced: %q", b)
 	}
-	if _, err := os.Stat(self + ".new"); err == nil {
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
 		t.Fatal("the temporary file remained")
 	}
 }
@@ -191,26 +193,77 @@ func TestApplyFetchFailureLeavesNothingBehind(t *testing.T) {
 	if b, _ := os.ReadFile(self); string(b) != "stale" {
 		t.Fatal("the executable must not change")
 	}
-	if _, err := os.Stat(self + ".new"); err == nil {
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
 		t.Fatal("the temporary file must not remain")
 	}
 }
 
-func TestReplaceExeRestoresOnFailure(t *testing.T) {
-	dir := t.TempDir()
-	self := filepath.Join(dir, "gitsi.exe")
-	if err := os.WriteFile(self, []byte("current"), 0o755); err != nil {
-		t.Fatal(err)
+// meetingFetch holds each download until both updates are downloading, and records where each one writes.
+type meetingFetch struct {
+	*fakeT
+	mu    sync.Mutex
+	paths []string
+	both  sync.WaitGroup
+}
+
+func (f *meetingFetch) Fetch(_ context.Context, _, local string) error {
+	f.mu.Lock()
+	f.paths = append(f.paths, local)
+	f.mu.Unlock()
+	f.both.Done()
+	met := make(chan struct{})
+	go func() { f.both.Wait(); close(met) }()
+	select {
+	case <-met:
+	case <-time.After(2 * time.Second):
 	}
-	// the new one does not exist: the second rename fails and the first must be undone
-	err := replaceExe(self, filepath.Join(dir, "missing.new"))
-	if err == nil || !strings.Contains(err.Error(), "was restored") {
-		t.Fatalf("%v", err)
+	return os.WriteFile(local, []byte(f.content), 0o755)
+}
+
+// Two updates at once (two consoles, or the tray and a console) must not share a temporary file: one would delete or overwrite
+// the other's download in the middle.
+func TestTwoUpdatesAtOnceDoNotShareTheDownload(t *testing.T) {
+	env, _, self, ft := setup(t, "stale", "fresh")
+	f := &meetingFetch{fakeT: ft}
+	f.both.Add(2)
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			e := *env
+			e.Stdout, e.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+			errs <- apply(context.Background(), &e, f, self, false)
+		}()
 	}
-	if b, _ := os.ReadFile(self); string(b) != "current" {
-		t.Fatalf("the executable should be restored: %q", b)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
 	}
-	if left, _ := filepath.Glob(self + ".old*"); len(left) != 0 {
-		t.Fatal("no .old may remain after restoring")
+	if len(f.paths) != 2 || f.paths[0] == f.paths[1] {
+		t.Fatalf("each update needs its own temporary file: %v", f.paths)
+	}
+	if b, _ := os.ReadFile(self); string(b) != ft.content {
+		t.Fatalf("the installed executable is not the published one: %q", b)
+	}
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
+		t.Fatalf("temporary files remained: %v", left)
+	}
+}
+
+// An interrupted update leaves its download behind; the next one removes it, but not a recent one that may be another update's.
+func TestStaleDownloadsAreRemovedButRecentOnesKept(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "gitsi.exe")
+	stale, recent := self+".new-1", self+".new-2"
+	for _, p := range []string{stale, recent, self + ".new"} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(stale, old, old)
+	os.Chtimes(self+".new", old, old) // the fixed name of 1.x
+	removeStaleDownloads(self)
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 1 || left[0] != recent {
+		t.Fatalf("only the recent download must remain: %v", left)
 	}
 }

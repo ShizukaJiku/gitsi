@@ -55,7 +55,7 @@ func TestIncompleteDownloadIsReportedWithSizes(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "incomplete") || !strings.Contains(err.Error(), "1000 of 4096") {
 		t.Fatalf("%v", err)
 	}
-	if _, serr := os.Stat(self + ".new"); serr == nil {
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
 		t.Fatal("the temporary file must not remain")
 	}
 }
