@@ -148,7 +148,7 @@ func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan,
 	}
 	e.report("Checking devstack configuration and build tools")
 	p.Report(e.checkSelectionOwnership(ctx, p, old, state))
-	p.Report(e.validateTools(p))
+	p.Report(e.validateTools(ctx, p))
 	if err := e.LoadPrivate(); err != nil {
 		p.Report(err)
 	} else {

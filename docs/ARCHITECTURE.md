@@ -40,6 +40,7 @@ internal/
   app                composition root: registers the modules, dispatches, enforces preconditions (policy, hub) and help
   module             Module/Command/Env contract, roles (edge|hub) and interleaved flag parsing
   -- core (leaves or nearly) --
+  par                a bounded number of independent tasks at a time
   config             ~/.gitsi/config.json: role, hub, policy, services (atomic writes)
   fault              errors with category, cause and action; exit codes (leaf)
   fsx                atomic file writes and reads with retry (leaf)

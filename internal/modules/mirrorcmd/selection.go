@@ -3,13 +3,17 @@ package mirrorcmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/par"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -44,20 +48,28 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	if err := safe.Path("repos", lay.Repos); err != nil {
 		return nil, err
 	}
-	for _, repo := range want {
+	// the repos are independent: several at a time, each one opening its own SSH connections
+	out := *env
+	out.Stdout = &lockedWriter{w: env.Stdout}
+	err = par.Each(ctx, syncParallel, len(want), func(ctx context.Context, n int) error {
+		repo := want[n]
 		i := find(current.Mirror, repo.Name)
 		dir, err := localDir(repo.Name)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		_, statErr := os.Stat(filepath.Join(dir, "HEAD"))
 		if i < 0 || statErr != nil || slices.ContainsFunc(repo.Branches, func(b string) bool {
 			return !slices.Contains(current.Mirror.Repos[i].Branches, b)
 		}) {
-			if err := prepare(ctx, env, lay.Repos, repo); err != nil {
-				return nil, fmt.Errorf("%s: %w", repo.Name, err)
+			if err := prepare(ctx, &out, lay.Repos, repo); err != nil {
+				return fmt.Errorf("%s: %w", repo.Name, err)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	current.Mirror = merged
 	if err := current.Save(); err != nil {
@@ -65,66 +77,107 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	}
 	cfg.Mirror = merged
 	st := loadState()
-	commits := map[string]string{}
-	for _, repo := range want {
-		branch := repo.Branches[0]
-		dir, err := localDir(repo.Name)
-		if err != nil {
-			return nil, err
-		}
-		bridgeURL, err := bridgeFor(env)(ctx, repo.Name)
-		if err != nil {
-			return nil, err
-		}
-		check, cancel := context.WithTimeout(ctx, perRepo)
-		g := newGit(dir)
-		remote, err := g.Out(check, "ls-remote", "--refs", bridgeURL, bridgeRef(branch))
-		if err != nil {
-			err = prepare(check, env, lay.Repos, repo)
-			if err == nil {
-				remote, err = g.Out(check, "ls-remote", "--refs", bridgeURL, bridgeRef(branch))
-			}
-		}
+	results := make([]repoResult, len(want))
+	tips := make([]string, len(want))
+	started := time.Now()
+	syncErr := par.Each(ctx, syncParallel, len(want), func(ctx context.Context, n int) error {
+		begin := time.Now()
+		var err error
+		results[n], tips[n], err = syncSelected(ctx, &out, lay.Repos, want[n])
 		if err == nil {
-			fields := strings.Fields(remote)
-			switch {
-			case len(fields) == 0:
-				// A rebuilt hub or a removed ref invalidates the edge's old push record.
-				_, err = g.Out(check, "update-ref", "-d", pushedNS+branch)
-			case len(fields) != 2 || fields[1] != bridgeRef(branch):
-				err = fmt.Errorf("unexpected mirror ref")
-			case fields[0] != ref(check, g, pushedNS+branch):
-				// Another edge may have published since this machine last synchronized.
-				_, err = g.Out(check, "fetch", "--no-tags", "--quiet", bridgeURL, "+"+bridgeRef(branch)+":"+seedNS+"mirror/"+branch)
-				if err == nil {
-					_, err = g.Out(check, "update-ref", pushedNS+branch, seedNS+"mirror/"+branch)
-				}
-			}
+			fmt.Fprintf(out.Stdout, "%-20s on the hub (%s)\n", want[n].Name, time.Since(begin).Round(time.Second))
 		}
-		cancel()
-		if err != nil {
-			return nil, fmt.Errorf("%s: could not confirm mirror branch %s on the hub", repo.Name, branch)
+		return err
+	})
+	// the state and the audit log are written from here only
+	commits := map[string]string{}
+	for n, repo := range want {
+		if results[n].Name != "" {
+			record(env, st, repo, results[n], now())
 		}
-		result := syncRepo(ctx, repo, bridgeFor(env))
-		record(env, st, repo, result, now())
-		if result.Error != "" {
-			return nil, fmt.Errorf("%s: mirror of %s failed", repo.Name, strings.Join(repo.Branches, ", "))
+		if tips[n] != "" {
+			commits[repo.Name] = tips[n]
 		}
-		if len(result.Branches) != 1 || result.Branches[0].Tip == "" {
-			return nil, fmt.Errorf("%s: expected one confirmed branch", repo.Name)
-		}
-		check, cancel = context.WithTimeout(ctx, perRepo)
-		remote, err = g.Out(check, "ls-remote", "--refs", "--exit-code", bridgeURL, bridgeRef(branch))
-		cancel()
-		fields := strings.Fields(remote)
-		if err != nil || len(fields) != 2 || fields[1] != bridgeRef(branch) || fields[0] != result.Branches[0].Tip {
-			return nil, fmt.Errorf("%s: bridge did not confirm the synchronized branch %s", repo.Name, branch)
-		}
-		commits[repo.Name] = fields[0]
 	}
+	if syncErr != nil {
+		return nil, syncErr
+	}
+	fmt.Fprintf(env.Stdout, "%d repo(s) synchronized in %s\n", len(want), time.Since(started).Round(time.Second))
 	if err := st.save(); err != nil {
 		return nil, err
 	}
 	_ = report(ctx, env, st, now())
 	return commits, nil
+}
+
+// syncSelected brings one repo's branch from the origin to the hub and returns the commit the hub confirms.
+func syncSelected(ctx context.Context, env *module.Env, reposDir string, repo config.MirrorRepo) (repoResult, string, error) {
+	var none repoResult
+	branch := repo.Branches[0]
+	dir, err := localDir(repo.Name)
+	if err != nil {
+		return none, "", err
+	}
+	bridgeURL, err := bridgeFor(env)(ctx, repo.Name)
+	if err != nil {
+		return none, "", err
+	}
+	check, cancel := context.WithTimeout(ctx, perRepo)
+	defer cancel()
+	g := newGit(dir)
+	remote, err := g.Out(check, "ls-remote", "--refs", bridgeURL, bridgeRef(branch))
+	if err != nil {
+		err = prepare(check, env, reposDir, repo)
+		if err == nil {
+			remote, err = g.Out(check, "ls-remote", "--refs", bridgeURL, bridgeRef(branch))
+		}
+	}
+	if err == nil {
+		fields := strings.Fields(remote)
+		switch {
+		case len(fields) == 0:
+			// A rebuilt hub or a removed ref invalidates the edge's old push record.
+			_, err = g.Out(check, "update-ref", "-d", pushedNS+branch)
+		case len(fields) != 2 || fields[1] != bridgeRef(branch):
+			err = fmt.Errorf("unexpected mirror ref")
+		case fields[0] != ref(check, g, pushedNS+branch):
+			// Another edge may have published since this machine last synchronized.
+			_, err = g.Out(check, "fetch", "--no-tags", "--quiet", bridgeURL, "+"+bridgeRef(branch)+":"+seedNS+"mirror/"+branch)
+			if err == nil {
+				_, err = g.Out(check, "update-ref", pushedNS+branch, seedNS+"mirror/"+branch)
+			}
+		}
+	}
+	if err != nil {
+		return none, "", fmt.Errorf("%s: could not confirm mirror branch %s on the hub", repo.Name, branch)
+	}
+	result := syncRepo(ctx, repo, bridgeFor(env))
+	if result.Error != "" {
+		return result, "", fmt.Errorf("%s: mirror of %s failed", repo.Name, strings.Join(repo.Branches, ", "))
+	}
+	if len(result.Branches) != 1 || result.Branches[0].Tip == "" {
+		return result, "", fmt.Errorf("%s: expected one confirmed branch", repo.Name)
+	}
+	confirm, done := context.WithTimeout(ctx, perRepo)
+	defer done()
+	remote, err = g.Out(confirm, "ls-remote", "--refs", "--exit-code", bridgeURL, bridgeRef(branch))
+	fields := strings.Fields(remote)
+	if err != nil || len(fields) != 2 || fields[1] != bridgeRef(branch) || fields[0] != result.Branches[0].Tip {
+		return result, "", fmt.Errorf("%s: bridge did not confirm the synchronized branch %s", repo.Name, branch)
+	}
+	return result, fields[0], nil
+}
+
+// syncParallel is how many repos travel at once: below sshd's limit of connections waiting to log in (10).
+const syncParallel = 4
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -134,6 +135,7 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 		return fmt.Errorf("hub %s: %s", r.Verb, detail)
 	}
 	if result != nil {
+		reflect.ValueOf(result).Elem().SetZero() // a reply omits empty fields: keep none of an earlier one
 		if err := json.Unmarshal([]byte(reply.Stdout), result); err != nil {
 			return fmt.Errorf("hub %s returned invalid JSON: %w", r.Verb, err)
 		}
@@ -328,6 +330,9 @@ func hubCommand(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil || len(pos) > 0 || len(raw) > 128<<10 || json.Unmarshal(raw, &r) != nil ||
 		!projectName.MatchString(r.Project) || safe.FileName(r.Project) != nil || r.Verb != "registered" && !projectName.MatchString(r.Environment) {
 		return errors.New("invalid devstack request")
+	}
+	if err := useSessionDockerConfig(env); err != nil {
+		return fmt.Errorf("prepare Docker's configuration for the SSH session: %w", err)
 	}
 	work, err := workspace(env, r.Project, true)
 	if err != nil {

@@ -68,7 +68,7 @@ func TestPreviewReportsMissingBuildToolForSelection(t *testing.T) {
 	e.Manifest.Components["api"] = api
 
 	p, err := e.Preview(t.Context(), []string{"api"}, State{})
-	if err != nil || len(p.Errors) != 1 || !strings.Contains(p.Errors[0], "api: required tool "+tool) {
+	if err != nil || len(p.Errors) != 1 || !strings.Contains(p.Errors[0], "api: "+tool+" was not found") {
 		t.Fatalf("plan errors = %v, preview error = %v", p.Errors, err)
 	}
 	p, err = e.Preview(t.Context(), []string{"worker"}, State{})

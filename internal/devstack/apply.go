@@ -17,9 +17,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/par"
 )
 
 // State records the applied plan and enough progress to retry a failed selection.
@@ -103,6 +105,8 @@ func (e Engine) stateStage(s *State, stage string, action func() error) error {
 		return err
 	}
 	e.report("Devstack stage: " + stage)
+	begin := time.Now()
+	defer func() { e.report(fmt.Sprintf("Stage %s took %s", stage, time.Since(begin).Round(time.Second))) }()
 	if err := action(); err != nil {
 		s.Failure = err.Error()
 		var component *componentError
@@ -304,13 +308,13 @@ func (e Engine) preflight(ctx context.Context, p Plan) error {
 	if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "compose", "version")...); err != nil {
 		return fmt.Errorf("Docker Compose is unavailable: %w", err)
 	}
-	if err := e.validateTools(p); err != nil {
+	if err := e.validateTools(ctx, p); err != nil {
 		return err
 	}
 	return e.ValidateValues(ctx, p)
 }
 
-func (e Engine) validateTools(p Plan) error {
+func (e Engine) validateTools(ctx context.Context, p Plan) error {
 	tools := map[string]string{}
 	if len(p.Revisions) > 0 {
 		tools["git"] = "repositories"
@@ -330,7 +334,24 @@ func (e Engine) validateTools(p Plan) error {
 	var problems []error
 	for _, tool := range sortedKeys(tools) {
 		if _, err := exec.LookPath(tool); err != nil {
-			problems = append(problems, fmt.Errorf("%s: required tool %s is unavailable in the build host's PATH", tools[tool], tool))
+			problems = append(problems, fmt.Errorf("%s: %s", tools[tool], missingTool(tool, filepath.SplitList(os.Getenv("PATH")), exec.LookPath)))
+		}
+	}
+	jdks := map[string]string{}
+	for _, item := range p.Components {
+		if b := e.Manifest.Components[item.Name].Build; b != nil && b.Maven != nil && item.Compose != "" {
+			jdks[b.Maven.Java] = item.Name
+		}
+	}
+	for _, version := range sortedKeys(jdks) {
+		if problem := jdkProblem(version, e.runtimeEnv(), javaStarts); problem != "" {
+			problems = append(problems, fmt.Errorf("%s: %s", jdks[version], problem))
+		} else if mvn, err := exec.LookPath("mvn"); err == nil && tools["mvn"] != "" {
+			// finding it is not enough: an installation can have parts this session cannot read
+			env := e.runtimeEnv()
+			if _, err := e.Run(ctx, e.Source, env, nil, mavenCommand(MavenImage{Java: version}, env, "-v")...); err != nil {
+				problems = append(problems, fmt.Errorf("%s: %s", jdks[version], brokenTool("mvn", mvn, err)))
+			}
 		}
 	}
 	return errors.Join(problems...)
@@ -412,24 +433,52 @@ func fingerprint(value any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+// buildJob is an image that has to be built, with what identifies its inputs.
+type buildJob struct {
+	item     Planned
+	c        Component
+	key      string
+	revision string
+	tree     WorktreeVersion
+	local    bool
+	number   int
+}
+
+// buildParallel is how many images are built at once on this machine (GITSI_DEVSTACK_PARALLEL).
+func buildParallel() int {
+	if n, err := strconv.Atoi(os.Getenv("GITSI_DEVSTACK_PARALLEL")); err == nil && n >= 1 && n <= 16 {
+		return n
+	}
+	return 2
+}
+
 func (e Engine) build(ctx context.Context, p Plan, s *State) error {
-	checkouts := map[string]string{}
+	var mu sync.Mutex // the progress lines, and the state while builds run
+	if progress := e.Progress; progress != nil {
+		var out sync.Mutex
+		e.Progress = func(message string) {
+			out.Lock()
+			defer out.Unlock()
+			progress(message)
+		}
+	}
 	var builds []Planned
 	for _, item := range p.Components {
 		if strings.HasPrefix(item.Action, "build image and ") {
 			builds = append(builds, item)
 		}
 	}
+	imageID := func(ctx context.Context, image string) (string, error) {
+		out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", image)...)
+		return strings.TrimSpace(string(out)), err
+	}
+	// first, one at a time: what Compose builds itself, and which of the others changed
+	var groups [][]buildJob // builds of one repository share its folder: they go one after another
+	byRepo := map[string]int{}
 	for i, item := range builds {
 		c := e.Manifest.Components[item.Name]
-		tool := "Docker"
 		if c.Build == nil {
-			tool = "Docker Compose"
-		} else if c.Build.Maven != nil {
-			tool = "Maven and Docker"
-		}
-		e.report(fmt.Sprintf("Build %d/%d: %s (%s)", i+1, len(builds), item.Name, tool))
-		if c.Build == nil {
+			e.report(fmt.Sprintf("Build %d/%d: %s (Docker Compose)", i+1, len(builds), item.Name))
 			if _, err := e.compose(ctx, c, "build", c.Service); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("Compose build: %w", err))
 			}
@@ -445,55 +494,76 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 		if p.Services[item.Name].Hold {
 			continue
 		}
-		revision := p.Revisions[c.Repo]
-		tree, local := p.Worktrees[c.Repo]
-		key := fingerprint([]any{c.Build, c.Image, revision, item.Branch, input})
-		if local {
-			key = fingerprint([]any{key, tree})
+		job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo], number: i + 1}
+		job.tree, job.local = p.Worktrees[c.Repo]
+		job.key = fingerprint([]any{c.Build, c.Image, job.revision, item.Branch, input})
+		if job.local {
+			job.key = fingerprint([]any{job.key, job.tree})
 		}
-		imageID := func() (string, error) {
-			out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", c.Image)...)
-			return strings.TrimSpace(string(out)), err
-		}
-		if id, err := imageID(); err == nil && s.Builds[item.Name] == key+":"+id {
+		if id, err := imageID(ctx, c.Image); err == nil && s.Builds[item.Name] == job.key+":"+id {
 			continue
 		}
+		if n, ok := byRepo[c.Repo]; ok && c.Repo != "" {
+			groups[n] = append(groups[n], job)
+			continue
+		}
+		byRepo[c.Repo] = len(groups)
+		groups = append(groups, []buildJob{job})
+	}
+
+	limit := buildParallel()
+	return par.Each(ctx, limit, len(groups), func(ctx context.Context, g int) error {
 		dir := e.Source
-		if c.Repo != "" {
-			dir = checkouts[c.Repo]
-			if dir == "" {
-				if local {
-					dir, err = os.MkdirTemp(e.Work, "build-worktree-")
-					if err == nil {
-						defer os.RemoveAll(dir)
-						err = e.snapshotWorktree(ctx, e.Worktrees[c.Repo], dir, tree)
-					}
-				} else {
-					dir, err = e.checkout(ctx, c.Repo, revision)
+		first := groups[g][0]
+		if first.c.Repo != "" {
+			var err error
+			if first.local {
+				dir, err = os.MkdirTemp(e.Work, "build-worktree-")
+				if err == nil {
+					defer os.RemoveAll(dir)
+					err = e.snapshotWorktree(ctx, e.Worktrees[first.c.Repo], dir, first.tree)
 				}
-				if err != nil {
-					return componentFailure(item.Name, err)
-				}
-				checkouts[c.Repo] = dir
+			} else {
+				dir, err = e.checkout(ctx, first.c.Repo, first.revision)
+			}
+			if err != nil {
+				return componentFailure(first.item.Name, err)
 			}
 		}
-		env := e.runtimeEnv()
-		env["GITSI_DEVSTACK_REPO"], env["GITSI_DEVSTACK_COMPONENT"] = dir, item.Name
-		env["GITSI_DEVSTACK_IMAGE"], env["GITSI_DEVSTACK_COMMIT"], env["GITSI_DEVSTACK_BRANCH"] = c.Image, revision, item.Branch
-		env["GITSI_DEVSTACK_DIRTY"] = strconv.FormatBool(local && tree.Dirty)
-		if err := e.runBuild(ctx, c.Build, env); err != nil {
-			return componentFailure(item.Name, fmt.Errorf("build of %s failed: %w", c.Image, err))
+		for _, job := range groups[g] {
+			item, c := job.item, job.c
+			tool := "Docker"
+			if c.Build.Maven != nil {
+				tool = "Maven and Docker"
+			}
+			e.report(fmt.Sprintf("Build %d/%d: %s (%s)", job.number, len(builds), item.Name, tool))
+			begin := time.Now()
+			env := e.runtimeEnv()
+			env["GITSI_DEVSTACK_REPO"], env["GITSI_DEVSTACK_COMPONENT"] = dir, item.Name
+			env["GITSI_DEVSTACK_IMAGE"], env["GITSI_DEVSTACK_COMMIT"], env["GITSI_DEVSTACK_BRANCH"] = c.Image, job.revision, item.Branch
+			env["GITSI_DEVSTACK_DIRTY"] = strconv.FormatBool(job.local && job.tree.Dirty)
+			if limit > 1 {
+				// Maven processes share the local repository: lock it per artifact (Maven 3.9; older ones ignore it)
+				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav")
+			}
+			if err := e.runBuild(ctx, c.Build, env); err != nil {
+				return componentFailure(item.Name, fmt.Errorf("build of %s failed: %w", c.Image, err))
+			}
+			id, err := imageID(ctx, c.Image)
+			if err != nil || id == "" {
+				return fmt.Errorf("%s: build did not produce %s", item.Name, c.Image)
+			}
+			e.report(fmt.Sprintf("Built %s in %s", item.Name, time.Since(begin).Round(time.Second)))
+			mu.Lock()
+			s.Builds[item.Name] = job.key + ":" + id
+			err = e.save(s)
+			mu.Unlock()
+			if err != nil {
+				return err
+			}
 		}
-		id, err := imageID()
-		if err != nil || id == "" {
-			return fmt.Errorf("%s: build did not produce %s", item.Name, c.Image)
-		}
-		s.Builds[item.Name] = key + ":" + id
-		if err := e.save(s); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (e Engine) runStep(ctx context.Context, step Step) error {

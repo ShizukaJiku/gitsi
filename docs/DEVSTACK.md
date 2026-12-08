@@ -47,6 +47,25 @@ dependency cache and can use `JDK_<version>` to locate a specific JDK.
 `devstack plan` checks tool availability on the build host. In hub mode, remote operations use the environment of the
 hub's OpenSSH session, including its `PATH`.
 
+### The hub's SSH session
+
+From the edge, builds run in an SSH session, which differs from the hub's console. `devstack plan` reports what it cannot
+use there.
+
+- **Tools:** a folder of the account's `PATH` that goes through a link or junction (as some package managers create) may not
+  be reachable. Add the real folder instead; the plan names it. To look from the edge: `ssh gitsi-hub 'Get-Command mvn'`.
+- **Installations with links inside:** the plan runs `mvn -v`; if it fails there, use a copy of the installation without
+  links.
+- **Java:** set `JDK_<version>` on the hub to the folder of each JDK the Maven recipes ask for.
+- **Docker:** Windows does not open its credential store in that session, so gitsi uses a copy of the account's Docker
+  configuration without it, in `<Gitsi hub home>/docker-ssh`. Public images and logins stored in `config.json` work; for a
+  registry whose login lives in the credential store, pull the image on the hub first. A `DOCKER_CONFIG` set by the account
+  is used as it is.
+
+The edge synchronizes four repositories at a time. The hub builds two images at a time; set `GITSI_DEVSTACK_PARALLEL` (1 to
+16) on the hub to change it, 1 builds one after another. Images of the same repository are always built in turn. The output
+shows how long each repository, build and stage took.
+
 `devstack up` reports stages, builds and service health checks as they run. Long activities show elapsed time, including
 when the build is running on the hub over SSH. `plan`, `stop`, `debug`, `undo` and `follow` also report progress.
 Progress goes to stderr. Use `gitsi -q devstack ...` to suppress it, or redirect stdout to capture JSON.

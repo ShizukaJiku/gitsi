@@ -3,6 +3,18 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-08
+
+### Added
+- `devstack up` from the edge synchronizes four repositories at a time, and the hub builds two images at a time
+  (`GITSI_DEVSTACK_PARALLEL`). It shows how long each repository, build and stage took.
+- `devstack plan` runs the build tool and checks the JDK of each Maven recipe before anything is built.
+
+### Fixed
+- `devstack up` from the edge no longer reports the failure of an earlier attempt after succeeding.
+- `devstack up` from the edge no longer fails with "A specified logon session does not exist" when Docker pulls an image.
+- `devstack plan` says why a build tool is not found or does not run in the hub's SSH session, naming the links that hide it.
+
 ## [1.7.0] - 2026-12-07
 
 Update the hub and the edges together: the gateway protocol is `gateway-tcp-v2`.
@@ -166,6 +178,7 @@ First public release.
   completion for PowerShell, global `-v`, `-q` and `--json`, and stable exit codes per error category.
 - Release archives for Windows amd64 and arm64 with SHA256 checksums.
 
+[1.8.0]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.8.0
 [1.7.0]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.7.0
 [1.3.1]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.3.1
 [1.3.0]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.3.0

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,6 +71,7 @@ type rig struct {
 	out     *strings.Builder
 	layouts int        // times the hub was asked for its layout
 	gitArgs [][]string // every git command the module ran
+	mu      sync.Mutex // several repos are synchronized at a time
 }
 
 func newRig(t *testing.T) *rig {
@@ -99,7 +102,9 @@ func newRig(t *testing.T) *rig {
 		g := prevGit(dir)
 		inner := g.Run
 		g.Run = func(ctx context.Context, d string, args ...string) (string, string, error) {
+			r.mu.Lock()
 			r.gitArgs = append(r.gitArgs, args)
+			r.mu.Unlock()
 			return inner(ctx, d, args...)
 		}
 		return g
@@ -111,7 +116,12 @@ func newRig(t *testing.T) *rig {
 	cfg.Hub.Host, cfg.Hub.User = "192.0.2.1", "user"
 	r.env = &module.Env{
 		Stdin: strings.NewReader(""), Stdout: r.out, Stderr: r.out, Config: cfg, Transport: fakeHub{t},
-		LayoutFn: func(context.Context) (layout.Layout, error) { r.layouts++; return layout.Layout{Repos: repos}, nil },
+		LayoutFn: func(context.Context) (layout.Layout, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.layouts++
+			return layout.Layout{Repos: repos}, nil
+		},
 	}
 	return r
 }
@@ -162,6 +172,29 @@ func (r *rig) pushes() int {
 		}
 	}
 	return n
+}
+
+func TestDevstackSyncCarriesSeveralRepositories(t *testing.T) {
+	r := newRig(t)
+	var want []config.MirrorRepo
+	tips := map[string]string{}
+	for i := range 6 {
+		name := fmt.Sprintf("app%d", i)
+		tips[name] = run(t, r.origin(name, "development"), "rev-parse", "development")
+		want = append(want, config.MirrorRepo{Name: name, URL: "https://origin.test/" + name + ".git", Branches: []string{"development"}})
+	}
+	got, err := SyncSelection(t.Context(), r.env, want)
+	if err != nil || !maps.Equal(got, tips) {
+		t.Fatalf("%v %v %s", got, err, r.out)
+	}
+	for name, tip := range tips {
+		if r.bridgeRef(name, "refs/gitsi/mirror/development") != tip || !strings.Contains(r.out.String(), name+" ") {
+			t.Errorf("%s did not reach the hub: %s", name, r.out)
+		}
+	}
+	if !strings.Contains(r.out.String(), "6 repo(s) synchronized in") {
+		t.Error(r.out)
+	}
 }
 
 // The whole cycle: add, sync, ls. The mirror lands in the hidden ref; the bridge's branches (here, a development branch pushed by
