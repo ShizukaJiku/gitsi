@@ -296,7 +296,8 @@ func TestHotkeyTakenIsReported(t *testing.T) {
 // The tray's "Send every copy" switches auto mode and saves it in the configuration read again from disk.
 func TestTrayMenuTogglesAutoAndSavesIt(t *testing.T) {
 	env, _ := clipHubEnv(t, true)
-	if err := env.Config.Save(); err != nil {
+	want := *env.Config
+	if err := env.Config.Update(func(c *config.Config) error { *c = want; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	_, u := trayMenu(t, env, &fakeGitsi{})

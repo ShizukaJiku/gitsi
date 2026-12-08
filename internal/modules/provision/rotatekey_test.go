@@ -112,6 +112,7 @@ func newKeyWorld(t *testing.T) *keyWorld {
 	}
 	w.cfg = config.Default()
 	w.cfg.Hub = config.Hub{Host: "192.0.2.3", User: "user", KeyFile: w.oldKey, Alias: "gitsi-hub"}
+	persist(t, w.cfg)
 	return w
 }
 

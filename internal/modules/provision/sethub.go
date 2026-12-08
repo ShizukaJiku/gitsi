@@ -309,24 +309,24 @@ func setupHubCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// Hub role and layout: THIS machine decides it (defaults unless given) and announces it to the edges.
-	if *homeDir != "" {
-		env.Config.Home = *homeDir
-	}
-	if *reposDir != "" {
-		env.Config.ReposDir = *reposDir
-	}
-	env.Config.Role = config.RoleHub
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
+	err = env.Config.Update(func(c *config.Config) error {
+		if *homeDir != "" {
+			c.Home = *homeDir
+		}
+		if *reposDir != "" {
+			c.ReposDir = *reposDir
+		}
+		c.Role = config.RoleHub
+		return EnsureHubDirs(layout.ForHub(c, userHome)) // the folders before the role that announces them
+	})
+	if err != nil {
+		return err
+	}
 	lay := layout.ForHub(env.Config, userHome)
-	if err := EnsureHubDirs(lay); err != nil {
-		return err
-	}
-	if err := env.Config.Save(); err != nil {
-		return err
-	}
 	// The hub publishes itself in its Home: without this step the edge could neither start `serve` nor download updates.
 	published := ""
 	if self, serr := os.Executable(); serr == nil {

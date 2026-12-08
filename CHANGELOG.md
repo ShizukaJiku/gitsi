@@ -3,6 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - unreleased
+
+### Fixed
+- Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
+  saves a setting) no longer lose one of the changes.
+
 ## [1.9.0] - 2026-12-08
 
 ### Added

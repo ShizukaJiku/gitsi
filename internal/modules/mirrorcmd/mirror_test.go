@@ -114,6 +114,7 @@ func newRig(t *testing.T) *rig {
 
 	cfg := config.Default()
 	cfg.Hub.Host, cfg.Hub.User = "192.0.2.1", "user"
+	persist(t, cfg)
 	r.env = &module.Env{
 		Stdin: strings.NewReader(""), Stdout: r.out, Stderr: r.out, Config: cfg, Transport: fakeHub{t},
 		LayoutFn: func(context.Context) (layout.Layout, error) {

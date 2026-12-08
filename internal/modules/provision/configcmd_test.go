@@ -21,6 +21,7 @@ func cfgEnv(t *testing.T, role config.Role) (*module.Env, *bytes.Buffer, string)
 	c.Role = role
 	c.Hub = config.Hub{Host: "192.0.2.3", User: "user", KeyFile: "C:/k/key"}
 	c.ReposDir = "C:/Users/user/repos"
+	persist(t, c)
 	var out bytes.Buffer
 	return &module.Env{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out, Config: c}, &out, home
 }

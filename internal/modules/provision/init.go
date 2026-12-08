@@ -87,12 +87,15 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// 3. gitsi's configuration
-	cfg.Role = config.RoleEdge
-	cfg.Hub = config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
-	if cfg.RemoteName == "" {
-		cfg.RemoteName = "hub"
-	}
-	if err := cfg.Save(); err != nil {
+	err = cfg.Update(func(c *config.Config) error {
+		c.Role = config.RoleEdge
+		c.Hub = config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
+		if c.RemoteName == "" {
+			c.RemoteName = "hub"
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	p, _ := config.Path()
