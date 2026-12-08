@@ -3,20 +3,19 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [1.7.0] - 2026-12-07
 
-- Added the native TCP gateway with CLI-managed listeners, local and edge profiles, revision pinning and connection logs.
-- Added `gitsi devstack` for versioned Compose selections, local or paired hub execution, pinned build inputs and private gateway routing.
-- Added hub project registration, private configuration import, editable checkout from the mirror, and JVM debugging with IntelliJ attachment, exact service rollback and mirror follow.
-- Added native Maven and Docker build recipes, Docker network setup and edge protocol checks for devstack manifests.
-- Kept held service images and debugger ports when expanding a selection, and detected pre-existing Compose deployments before cutover.
-- Reported deployment conflicts in JSON plans, allowed retries with containers the workspace stopped, and enabled long paths for Git checkouts on Windows.
-- Carried every gateway connection of an edge over its single SSH session (`gateway-tcp-v2`; update both machines together), and replaced the devstack status polling with reports over that session.
-- Showed the cause when a devstack command or build fails.
-- Added `gitsi devstack test`, which runs a service's Maven tests in the working copy without deploying anything.
-- Added `gitsi uninstall`, which lists what it will remove from this machine and asks first (`-dry-run`, `-yes`).
-- Removed the `probe` command of devstack targets: a manifest can no longer make the edge run a command (use `check`).
-- Kept only the current and previous devstack checkouts and snapshots, and closed open gateway connections when the policy is turned off.
+Update the hub and the edges together: the gateway protocol is `gateway-tcp-v2`.
+
+### Added
+- Native TCP gateway (`docs/GATEWAY.md`): CLI-managed listeners, local and edge profiles, revision pinning and connection logs,
+  with every connection of an edge carried over its single SSH session.
+- `gitsi devstack` (`docs/DEVSTACK.md`): versioned Compose selections, local or on the paired hub, with pinned build inputs,
+  native Maven and Docker recipes, Docker network setup and private gateway routing. Remote destinations are checked from the
+  edge with built-in protocol checks.
+- Devstack project registration, private configuration import, editable checkout from the mirror, JVM debugging with IntelliJ
+  attachment, exact service rollback, mirror follow and `devstack test` (a service's Maven tests, without deploying).
+- `gitsi uninstall`: lists what it will remove from this machine and asks first (`-dry-run`, `-yes`).
 
 ## [1.5.0] - 2026-11-27
 
@@ -160,6 +159,7 @@ First public release.
   completion for PowerShell, global `-v`, `-q` and `--json`, and stable exit codes per error category.
 - Release archives for Windows amd64 and arm64 with SHA256 checksums.
 
+[1.7.0]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.7.0
 [1.3.1]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.3.1
 [1.3.0]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.3.0
 [1.2.0]: https://github.com/ShizukaJiku/gitsi/releases/tag/v1.2.0
