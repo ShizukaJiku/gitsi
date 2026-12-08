@@ -210,7 +210,7 @@ func TestReplaceExeRestoresOnFailure(t *testing.T) {
 	if b, _ := os.ReadFile(self); string(b) != "current" {
 		t.Fatalf("the executable should be restored: %q", b)
 	}
-	if _, err := os.Stat(self + ".old"); err == nil {
+	if left, _ := filepath.Glob(self + ".old*"); len(left) != 0 {
 		t.Fatal("no .old may remain after restoring")
 	}
 }

@@ -17,6 +17,9 @@ Update the hub and the edges together: the gateway protocol is `gateway-tcp-v2`.
   attachment, exact service rollback, mirror follow and `devstack test` (a service's Maven tests, without deploying).
 - `gitsi uninstall`: lists what it will remove from this machine and asks first (`-dry-run`, `-yes`).
 
+### Fixed
+- `gitsi update` no longer fails with "access denied" when a gitsi started before an earlier update is still running.
+
 ## [1.5.0] - 2026-11-27
 
 ### Added

@@ -251,8 +251,12 @@ func verifyInstalled(self, want string) error {
 
 // replaceExe swaps the executable in use: Windows does not allow overwriting it, but it does allow renaming it.
 func replaceExe(self, newFile string) error {
-	old := self + ".old"
-	_ = os.Remove(old)
+	// a name of its own: an earlier copy may still be running (tray, tunnel), and then it can be neither removed nor replaced
+	older, _ := filepath.Glob(self + ".old*")
+	for _, o := range older {
+		_ = os.Remove(o)
+	}
+	old := fmt.Sprintf("%s.old-%d", self, time.Now().UnixNano())
 	if err := fsx.RenameRetry(self, old); err != nil {
 		return fmt.Errorf("could not move the current executable aside: %w", err)
 	}

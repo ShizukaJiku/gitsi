@@ -118,6 +118,9 @@ func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
 	if got := read(keys); got != "ssh-ed25519 BBBB me@pc\r\n" {
 		t.Errorf("authorized keys: %q", got)
 	}
+	if !strings.Contains(strings.Join(sys.scripts, " "), filepath.Join(home, ".gitsi", "bin")) {
+		t.Error("an install under .gitsi/bin must leave the PATH too")
+	}
 	if logon != 1 || !strings.Contains(strings.Join(sys.scripts, "\n"), "Stop-Service sshd") {
 		t.Errorf("logon entry and sshd must be handled: %d", logon)
 	}

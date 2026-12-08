@@ -65,7 +65,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	add("remove tab completion from the PowerShell profiles", u.removeCompletion)
 
 	clientDir := filepath.Join(u.cache, "gitsi", "docker", dockercli.Dir)
-	dirs := []string{filepath.Join(u.cache, "gitsi", "bin"), clientDir}
+	dirs := []string{filepath.Join(u.cache, "gitsi", "bin"), filepath.Join(u.home, ".gitsi", "bin"), clientDir}
 	var hubHome string
 	if u.cfg.Role == config.RoleHub {
 		hubHome = filepath.FromSlash(layout.ForHub(u.cfg, u.home).Home)
