@@ -3,6 +3,19 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - unreleased
+
+### Fixed
+- Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
+  saves a setting) no longer lose one of the changes.
+- A second `gitsi update` while another one runs stops at once and says so: the two could delete each other's download or
+  cross their renames and leave no executable in place.
+- When `gitsi update` cannot put the new executable in place nor bring the previous one back, it no longer says the previous
+  one was restored: it says where it is and how to use it again.
+- `gitsi update` refuses a download this machine cannot run (another system or processor) and keeps the current executable;
+  amd64 builds are still accepted on arm64 Windows and macOS, which run them through emulation.
+- `gitsi update` refuses an answer from the hub that is not a SHA256 in hexadecimal, instead of reporting a different version.
+
 ## [1.9.0] - 2026-12-08
 
 ### Added

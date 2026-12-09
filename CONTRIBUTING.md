@@ -60,8 +60,9 @@ consumes. A single Go binary. Before changing something, read what applies:
   `safe.Branch` or a dedicated validation) and goes between single quotes. When a script must fail on an error, it starts with
   `$ErrorActionPreference = 'Stop'`. Long hub scripts live in `*_hub.go` files.
 - **User files**: `fsx.WriteFileAtomic` (never `os.WriteFile` for the config, `~/.ssh/config`, `known_hosts`), a single place in
-  the code writes each file, temporaries are deleted. The config is saved (`Config.Save`) before any long wait, never after: a
-  process that saves late would overwrite what another changed in the meantime. Nothing piles up: whatever gitsi leaves has a
+  the code writes each file, temporaries are deleted. The config is changed only with `Config.Update`: under a lock between
+  processes it reads the file again, applies the change and saves, so a command never brings back an old value another process
+  changed meanwhile. The change itself never waits on the network or the user. Nothing piles up: whatever gitsi leaves has a
   retention (`cleanup`).
 - **Concurrency**: `context.Context` in everything that waits; deadlines on everything that goes over the network; no races
   (`scripts/race.ps1`).

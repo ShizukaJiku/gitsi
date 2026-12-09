@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/install"
@@ -64,6 +65,8 @@ func (f *fakeT) Fetch(_ context.Context, _, local string) error {
 func setup(t *testing.T, cur, remote string) (*module.Env, *bytes.Buffer, string, *fakeT) {
 	dir := t.TempDir()
 	self := filepath.Join(dir, "gitsi.exe")
+	checkBinary = func(string) error { return nil } // the downloads here are text, not executables
+	t.Cleanup(func() { checkBinary = checkPlatform })
 	if err := os.WriteFile(self, []byte(cur), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +93,7 @@ func TestApplyReplaces(t *testing.T) {
 	if b, _ := os.ReadFile(self); string(b) != "fresh" {
 		t.Fatalf("it was not replaced: %q", b)
 	}
-	if _, err := os.Stat(self + ".new"); err == nil {
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
 		t.Fatal("the temporary file remained")
 	}
 }
@@ -191,26 +194,78 @@ func TestApplyFetchFailureLeavesNothingBehind(t *testing.T) {
 	if b, _ := os.ReadFile(self); string(b) != "stale" {
 		t.Fatal("the executable must not change")
 	}
-	if _, err := os.Stat(self + ".new"); err == nil {
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
 		t.Fatal("the temporary file must not remain")
 	}
 }
 
-func TestReplaceExeRestoresOnFailure(t *testing.T) {
-	dir := t.TempDir()
-	self := filepath.Join(dir, "gitsi.exe")
-	if err := os.WriteFile(self, []byte("current"), 0o755); err != nil {
+// heldFetch signals when the download starts and finishes it only when released.
+type heldFetch struct {
+	*fakeT
+	started, release chan struct{}
+}
+
+func (f heldFetch) Fetch(_ context.Context, _, local string) error {
+	close(f.started)
+	<-f.release
+	return os.WriteFile(local, []byte(f.content), 0o755)
+}
+
+// Two updates at once (two consoles, or the tray and a console) would cross their renames: one moving the executable aside
+// right after the other did. The second one stops at once and says why; the first one finishes.
+func TestASecondUpdateWhileOneRunsStopsAndSaysWhy(t *testing.T) {
+	env, _, self, ft := setup(t, "stale", "fresh")
+	f := heldFetch{ft, make(chan struct{}), make(chan struct{})}
+	first := make(chan error, 1)
+	go func() { first <- apply(context.Background(), env, f, self, false) }()
+	<-f.started
+	e := *env
+	e.Stdout, e.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+	if err := apply(context.Background(), &e, ft, self, false); err == nil || !strings.Contains(err.Error(), "another gitsi update") {
+		t.Fatalf("the second update must stop and say why: %v", err)
+	}
+	close(f.release)
+	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
-	// the new one does not exist: the second rename fails and the first must be undone
-	err := replaceExe(self, filepath.Join(dir, "missing.new"))
-	if err == nil || !strings.Contains(err.Error(), "was restored") {
+	if b, _ := os.ReadFile(self); string(b) != "fresh" {
+		t.Fatalf("the first update must finish: %q", b)
+	}
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
+		t.Fatalf("temporary files remained: %v", left)
+	}
+}
+
+// An interrupted update leaves its download behind; the next one removes it, but not a recent one that may be another update's.
+func TestStaleDownloadsAreRemovedButRecentOnesKept(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "gitsi.exe")
+	stale, recent := self+".new-1", self+".new-2"
+	for _, p := range []string{stale, recent, self + ".new"} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	os.Chtimes(stale, old, old)
+	os.Chtimes(self+".new", old, old) // the fixed name of 1.x
+	removeStaleDownloads(self)
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 1 || left[0] != recent {
+		t.Fatalf("only the recent download must remain: %v", left)
+	}
+}
+
+// A download with the right hash but for another system or processor leaves the current executable as it was.
+func TestApplyRefusesABinaryThisMachineCannotRun(t *testing.T) {
+	env, _, self, ft := setup(t, "stale", "not an executable")
+	checkBinary = checkPlatform
+	err := apply(context.Background(), env, ft, self, false)
+	if err == nil || !strings.Contains(err.Error(), "cannot run") {
 		t.Fatalf("%v", err)
 	}
-	if b, _ := os.ReadFile(self); string(b) != "current" {
-		t.Fatalf("the executable should be restored: %q", b)
+	if b, _ := os.ReadFile(self); string(b) != "stale" {
+		t.Fatal("the executable must not change")
 	}
-	if left, _ := filepath.Glob(self + ".old*"); len(left) != 0 {
-		t.Fatal("no .old may remain after restoring")
+	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
+		t.Fatalf("the download must not remain: %v", left)
 	}
 }

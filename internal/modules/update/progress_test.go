@@ -24,6 +24,9 @@ func TestParseHashAndSize(t *testing.T) {
 		{h + "|-5", "", 0},                            // absurd size
 		{"  " + h + " | 77 ", strings.ToLower(h), 77}, // spaces
 		{"", "", 0},
+		{strings.Repeat("zz", 32) + "|5", "", 0}, // 64 characters but not hexadecimal (G01)
+		{strings.Repeat("ab", 31) + "|5", "", 0}, // hexadecimal but too short
+		{"Get-FileHash : error...|5", "", 0},     // PowerShell's error text in its place
 	} {
 		if hash, size := parseHashAndSize(tc.in); hash != tc.wantHash || size != tc.wantSize {
 			t.Errorf("%q -> (%q, %d), want (%q, %d)", tc.in, hash, size, tc.wantHash, tc.wantSize)

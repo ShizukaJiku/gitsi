@@ -274,15 +274,10 @@ func (s *session) refresh() {
 	}
 }
 
-// saveAuto stores clip.auto in the configuration read again from disk: this process has been running for a while and its copy
-// may be older than what another command saved since.
+// saveAuto stores clip.auto in the configuration as it is on disk: this process has been running for a while and its copy may be
+// older than what another command saved since. The session's own copy is left alone (another goroutine reads it).
 var saveAuto = func(on bool) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	cfg.Clip.Auto = on
-	return cfg.Save()
+	return new(config.Config).Update(func(c *config.Config) error { c.Clip.Auto = on; return nil })
 }
 
 // background runs f on a goroutine that close waits for; once close has begun, f does not run.

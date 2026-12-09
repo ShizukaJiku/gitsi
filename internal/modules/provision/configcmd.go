@@ -215,11 +215,8 @@ func setSetting(env *module.Env, key, value string) error {
 	if s.hubOnly && env.Config.Role != config.RoleHub {
 		return fmt.Errorf("%s is decided by the hub (its folder layout): run 'gitsi config set %s <path>' on the hub; the edges discover it on their own", key, key)
 	}
-	old := s.get(env.Config)
-	if err := s.set(env.Config, value); err != nil {
-		return err
-	}
-	if err := env.Config.Save(); err != nil {
+	var old string
+	if err := env.Config.Update(func(c *config.Config) error { old = s.get(c); return s.set(c, value) }); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "%s: %q -> %q\n", key, old, s.get(env.Config))

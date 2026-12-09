@@ -26,6 +26,7 @@ func TestSetupEdgeValidatesBeforeTouchingAnything(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			env, _, home := cfgEnv(t, config.RoleEdge)
+			os.Remove(filepath.Join(home, ".gitsi", "config.json")) // a machine never set up
 			err := initCmd(context.Background(), env, c.args)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("expected an error with %q: %v", c.want, err)
@@ -91,6 +92,7 @@ func TestConfigSetHubOnlyKeysAreRefusedInAnEdgeAndExplainedInTheHub(t *testing.T
 	}
 	hub, out, _ := cfgEnv(t, config.RoleHub)
 	hub.Config.ReposDir = "" // without an explicit repos_dir, the repos go under the new home (an explicit repos_dir wins)
+	persist(t, hub.Config)
 	if err := setSetting(hub, "home", "D:/my-gitsi"); err != nil {
 		t.Fatal(err)
 	}

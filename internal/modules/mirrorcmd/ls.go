@@ -69,7 +69,17 @@ func rm(ctx context.Context, env *module.Env, args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: gitsi mirror rm <name> [-branch <branch>...]")
 	}
-	m := env.Config.Mirror
+	release, err := lock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	// read again under the lock: a mirror add that ended after this process started may follow more branches of this repo
+	current, err := config.Load()
+	if err != nil {
+		return err
+	}
+	m := current.Mirror
 	i := find(m, strings.TrimSuffix(pos[0], ".git"))
 	if i < 0 {
 		return fmt.Errorf("%s is not mirrored (see gitsi mirror ls)", pos[0])
@@ -86,11 +96,6 @@ func rm(ctx context.Context, env *module.Env, args []string) error {
 			drop = append(drop, r.Branches[j])
 		}
 	}
-	release, err := lock()
-	if err != nil {
-		return err
-	}
-	defer release()
 
 	// The bridge first: if the hub does not answer, nothing local is forgotten, so no mirror ref is left behind unknowingly.
 	dir, err := localDir(r.Name)
@@ -128,21 +133,32 @@ func rm(ctx context.Context, env *module.Env, args []string) error {
 		delete(st[r.Name], b)
 	}
 	if len(keep) == 0 {
-		m.Repos = slices.Delete(slices.Clone(m.Repos), i, i+1)
 		delete(st, r.Name)
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("could not remove the local copy %s: %w", dir, err)
 		}
 	} else {
-		m.Repos = slices.Clone(m.Repos)
-		m.Repos[i].Branches = keep
 		for _, b := range drop {
 			_, _ = g.Out(ctx, "update-ref", "-d", "refs/heads/"+b)
 			_, _ = g.Out(ctx, "update-ref", "-d", pushedNS+b)
 		}
 	}
-	env.Config.Mirror = m
-	if err := env.Config.Save(); err != nil {
+	// applied to the configuration as it is on disk now: the bridge took network time
+	err = env.Config.Update(func(c *config.Config) error {
+		i := find(c.Mirror, r.Name)
+		if i < 0 {
+			return nil
+		}
+		c.Mirror.Repos = slices.Clone(c.Mirror.Repos)
+		left := slices.DeleteFunc(slices.Clone(c.Mirror.Repos[i].Branches), func(b string) bool { return slices.Contains(drop, b) })
+		if len(left) == 0 {
+			c.Mirror.Repos = slices.Delete(c.Mirror.Repos, i, i+1)
+		} else {
+			c.Mirror.Repos[i].Branches = left
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	if err := st.save(); err != nil {

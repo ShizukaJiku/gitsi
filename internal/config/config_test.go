@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +30,7 @@ func TestSaveWritesSchemaVersionAndRoundTrips(t *testing.T) {
 	home := isolate(t)
 	c := Default()
 	c.Role, c.ReposDir = RoleHub, "C:/x/repos"
-	if err := c.Save(); err != nil {
+	if err := c.save(); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(home, ".gitsi", "config.json"))
@@ -69,7 +71,7 @@ func TestLoadWithoutFileGivesDefaults(t *testing.T) {
 	if err != nil || c.Role != RoleEdge || c.Version != SchemaVersion || Exists() {
 		t.Fatalf("%+v %v exists=%v", c, err, Exists())
 	}
-	c.Save()
+	c.save()
 	if !Exists() {
 		t.Fatal("it must exist after saving")
 	}
@@ -90,7 +92,7 @@ func TestConcurrentSavesNeverLeaveACorruptFile(t *testing.T) {
 	for _, c := range []*Config{long, short} {
 		go func(c *Config) {
 			for i := 0; i < 150; i++ {
-				_ = c.Save()
+				_ = c.save()
 			}
 			done <- struct{}{}
 		}(c)
@@ -199,11 +201,69 @@ func TestMirrorRoundTrip(t *testing.T) {
 	c := Default()
 	c.Watch.Mirror = true
 	c.Mirror.Repos = []MirrorRepo{{Name: "app", URL: "https://github.com/acme/app.git", Branches: []string{"development"}}}
-	if err := c.Save(); err != nil {
+	if err := c.save(); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Load()
 	if err != nil || !got.Watch.Mirror || len(got.Mirror.Repos) != 1 || got.Mirror.Repos[0].Branches[0] != "development" {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// Two commands that change different settings at once (svc add while watch saves clip.auto) must both persist: saving a whole
+// copy loaded earlier would bring back the other one's old value.
+func TestConcurrentUpdatesKeepEveryChange(t *testing.T) {
+	isolate(t)
+	const n = 30
+	done := make(chan error, 2)
+	for _, add := range []func(c *Config, i int){
+		func(c *Config, i int) {
+			c.Services = append(c.Services, Service{Name: fmt.Sprintf("svc%d", i), RemotePort: 1000 + i, LocalPort: 20000 + i})
+		},
+		func(c *Config, i int) {
+			c.Mirror.Repos = append(c.Mirror.Repos, MirrorRepo{Name: fmt.Sprintf("repo%d", i)})
+		},
+	} {
+		go func() {
+			for i := 0; i < n; i++ {
+				if err := new(Config).Update(func(c *Config) error { add(c, i); return nil }); err != nil {
+					done <- err
+					return
+				}
+			}
+			done <- nil
+		}()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Services) != n || len(got.Mirror.Repos) != n {
+		t.Fatalf("lost updates: %d services and %d mirrors, want %d of each", len(got.Services), len(got.Mirror.Repos), n)
+	}
+}
+
+// Update leaves the receiver with what it saved, so a command that goes on using its configuration sees the result.
+func TestUpdateRefreshesTheReceiver(t *testing.T) {
+	isolate(t)
+	other := Default()
+	other.RemoteName = "other"
+	if err := other.save(); err != nil {
+		t.Fatal(err)
+	}
+	c := Default() // a copy loaded before the other process saved
+	if err := c.Update(func(c *Config) error { c.Clip.Auto = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if c.RemoteName != "other" || !c.Clip.Auto {
+		t.Fatalf("%+v", c)
+	}
+	if err := c.Update(func(*Config) error { return errors.New("no") }); err == nil {
+		t.Fatal("fn's error must be returned")
 	}
 }

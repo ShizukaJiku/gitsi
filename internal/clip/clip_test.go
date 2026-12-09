@@ -351,6 +351,7 @@ func TestPrivateAndSizeLimits(t *testing.T) {
 func TestChangedDebouncesAndHonorsAuto(t *testing.T) {
 	fc := &fakeClip{}
 	s, out, _ := newSharer(t, fc)
+	s.Debounce = 300 * time.Millisecond // far above the gaps between copies below, even on a loaded machine
 	ctx := context.Background()
 	fc.copy(clipboard.Content{Kind: clipboard.Text, Text: "x"})
 	s.Changed(ctx)
