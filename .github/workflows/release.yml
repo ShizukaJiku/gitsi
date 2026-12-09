@@ -8,14 +8,26 @@ permissions:
   contents: write
 
 jobs:
+  # the full CI on the tagged commit: a release never ships with a red check (1.8.0 did, on its own run of the tests)
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   release:
     name: Build and publish the release
+    needs: ci
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the history of main, to check where the tag points
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: The tag points to a commit on main
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor "$env:GITHUB_SHA" origin/main
+          if ($LASTEXITCODE -ne 0) { throw "the tag ${{ github.ref_name }} does not point to a commit on main: merge first, then tag" }
       - name: The tag matches the code's version
         shell: pwsh
         run: |
@@ -23,13 +35,6 @@ jobs:
           $m = Select-String -Path internal/version/version.go -Pattern 'Version = "([^"]+)"' | Select-Object -First 1
           $code = $m.Matches[0].Groups[1].Value
           if ($tag -ne $code) { throw "tag v$tag does not match internal/version/version.go ($code)" }
-      - name: Vet and test
-        shell: pwsh
-        run: |
-          go vet ./...
-          if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
-          go test -count=1 ./...
-          if ($LASTEXITCODE -ne 0) { throw "the tests failed" }
       - name: Package
         shell: pwsh
         run: ./scripts/build.ps1 -Dist -SkipTests
