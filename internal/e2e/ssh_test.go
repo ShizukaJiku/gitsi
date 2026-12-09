@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,12 +47,6 @@ func TestThroughRealOpenSSH(t *testing.T) {
 	hubBin := filepath.Join(hubRoot, "gitsi.exe")
 	os.MkdirAll(hubRoot, 0o755)
 	buildGitsi(t, hubBin)
-	// and in its folder for this system, as update -publish leaves it: a 2.0 edge's update asks for that one
-	platformBin := filepath.Join(hubRoot, "bin", runtime.GOOS+"-"+runtime.GOARCH, "gitsi.exe")
-	os.MkdirAll(filepath.Dir(platformBin), 0o755)
-	if b, err := os.ReadFile(hubBin); err != nil || os.WriteFile(platformBin, b, 0o755) != nil {
-		t.Fatalf("copy the hub binary: %v", err)
-	}
 	hubRepos := filepath.Join(hubRoot, "repos") // does not exist yet: the first 'share' creates it
 
 	// Hub configuration: only its role (everything else by default), in the USERPROFILE the test sshd sets.

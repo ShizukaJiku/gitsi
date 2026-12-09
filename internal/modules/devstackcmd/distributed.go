@@ -82,9 +82,8 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 // broke, the hub's gitsi stopped, the edge was cancelled) the edge cannot know whether the change ran: it shows the hub's state
 // instead of guessing success or failure, and never applies again on its own.
 func unansweredUp(ctx context.Context, env *module.Env, r request, err error, jsonOutput bool) error {
-	var answered *hubop.Error
-	if errors.As(err, &answered) {
-		return err
+	if !hubop.Unanswered(err) {
+		return err // the hub answered, or nothing reached it: that is the outcome
 	}
 	kind := fault.Other
 	if fe, ok := fault.As(err); ok {

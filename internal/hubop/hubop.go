@@ -206,25 +206,17 @@ func Call(ctx context.Context, c transport.Caller, binary, op, id string, args, 
 	code, err := c.Call(ctx, transport.Invoke(transport.OSOf(c), binary, "__hub"), bytes.NewReader(body), &stdout, lines)
 	lines.flush()
 	if err != nil {
-		return err
+		return unanswered{err} // ssh failed: the request may or may not have run
 	}
 	var resp Response
 	if json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &resp) != nil || resp.V == 0 {
 		if cerr := ctx.Err(); cerr != nil {
-			return fmt.Errorf("the %s operation was stopped before the hub answered: %w", op, cerr)
+			return unanswered{fmt.Errorf("the %s operation was stopped before the hub answered: %w", op, cerr)}
 		}
-		return notAnswered(op, code, lines.tail())
+		return unanswered{notAnswered(op, code, lines.tail())}
 	}
 	if !resp.OK {
-		e := resp.Error
-		if e == nil {
-			e = &Error{Code: CodeFailed, Message: "it failed without saying why"}
-		}
-		if e.Exit != 0 {
-			return fault.New(fault.KindOf(e.Exit), "the hub answered: "+e.Message, e.Hint)
-		}
-		e.Message = "the hub answered: " + e.Message
-		return e
+		return answeredError(resp.Error)
 	}
 	if result != nil && len(resp.Result) > 0 {
 		if err := json.Unmarshal(resp.Result, result); err != nil {
@@ -232,6 +224,39 @@ func Call(ctx context.Context, c transport.Caller, binary, op, id string, args, 
 		}
 	}
 	return nil
+}
+
+// answeredError is the error the hub answered, with its category and the action it suggests, so the edge shows them and exits
+// with the category's code. A hub that lacks the operation or the envelope's version needs the same gitsi as this edge.
+func answeredError(e *Error) error {
+	if e == nil {
+		e = &Error{Code: CodeFailed, Message: "it failed without saying why"}
+	}
+	kind, hint := fault.KindOf(e.Exit), e.Hint
+	if e.Exit == 0 {
+		kind = fault.Other
+		if e.Code == CodeUnknownOp || e.Code == CodeVersion {
+			kind = fault.HubBinary
+		}
+	}
+	if hint == "" && kind == fault.HubBinary {
+		hint = "publish the same gitsi on both machines: on the hub, gitsi update -publish"
+	}
+	// the hub's error stays the cause (its code: errors.As), and gives the message; Msg stays empty so it is not repeated
+	e.Message = "the hub answered: " + e.Message
+	return &fault.Error{Kind: kind, Hint: hint, Err: e}
+}
+
+// unanswered marks a call that was sent but got no answer: the edge cannot know whether the operation ran.
+type unanswered struct{ error }
+
+func (u unanswered) Unwrap() error { return u.error }
+
+// Unanswered says whether err is a call that was sent and got no answer (not an answered failure, nor one that stopped before
+// anything was sent): the operation may have run on the hub.
+func Unanswered(err error) bool {
+	var u unanswered
+	return errors.As(err, &u)
 }
 
 // notAnswered explains a call without an answer: the connection ended (ssh's own exit code 255), or the hub did not keep to the

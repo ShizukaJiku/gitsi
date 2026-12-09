@@ -96,8 +96,16 @@ func TestCallRebuildsTheHubsFaultAndCodes(t *testing.T) {
 	}}
 	err := Call(context.Background(), h, bin, "off", "", nil, nil, nil, nil)
 	fe, ok := fault.As(err)
-	if !ok || fe.Kind != fault.FeatureOff || fe.Hint != "gitsi policy set jobs on" || !strings.Contains(fe.Msg, "jobs are disabled") {
+	if !ok || fe.Kind != fault.FeatureOff || fe.Hint != "gitsi policy set jobs on" || !strings.Contains(err.Error(), "jobs are disabled") {
 		t.Fatalf("%#v", err)
+	}
+	// a hub without the operation (an older 2.0) needs the same gitsi: exit 14 and the action, as when it lacks __hub
+	if fe, ok := fault.As(Call(context.Background(), h, bin, "missing", "", nil, nil, nil, nil)); !ok || fe.Kind != fault.HubBinary ||
+		!strings.Contains(fe.Hint, "update -publish") || strings.Count(fault.Format(fe), "no operation") != 1 {
+		t.Fatalf("%#v", fe)
+	}
+	if Unanswered(Call(context.Background(), h, bin, "plain", "", nil, nil, nil, nil)) {
+		t.Fatal("an answered failure is not unanswered")
 	}
 	for op, code := range map[string]string{"plain": CodeFailed, "missing": CodeUnknownOp} {
 		var he *Error
@@ -131,7 +139,7 @@ func TestCallWithoutAnswerTellsTheConnectionFromAnOldHub(t *testing.T) {
 		stdout string
 	}{255, ""}}
 	err := Call(context.Background(), h, bin, "devstack.up", "", nil, nil, nil, nil)
-	if fe, ok := fault.As(err); !ok || fe.Kind == fault.HubBinary || !strings.Contains(err.Error(), "connection") {
+	if fe, ok := fault.As(err); !ok || fe.Kind == fault.HubBinary || !strings.Contains(err.Error(), "connection") || !Unanswered(err) {
 		t.Fatalf("%#v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

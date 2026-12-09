@@ -186,6 +186,22 @@ func TestRunRepoNeedsASharedRepoAndNoCwd(t *testing.T) {
 	}
 }
 
+// A remote pointing to another bridge folder (the hub's repos moved since share, or set by hand) is refused before pushing: the
+// hub would prepare its clone from the repo it keeps, not from the one that got the folder.
+func TestRunRepoRefusesARemoteThatIsNotTheHubsBridge(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the hub's script is PowerShell")
+	}
+	hub := &localHub{}
+	e, proj, _ := repoRig(t, hub)
+	other := filepath.ToSlash(t.TempDir()) + "/old/proy.git"
+	git(t, proj, "remote", "set-url", "hub", "gitsi-hub:"+other)
+	err := run(context.Background(), e, []string{"-repo", "make"})
+	if err == nil || !strings.Contains(err.Error(), "gitsi share again") || hub.exec != "" {
+		t.Fatalf("%v (ran %q)", err, hub.exec)
+	}
+}
+
 // jobsHub is the test hub for jobs: it prepares the real clone (localHub) but does NOT start the job (it records the script) and
 // lists the jobs it is told.
 type jobsHub struct {

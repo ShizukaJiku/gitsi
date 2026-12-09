@@ -53,6 +53,11 @@ func prepareRepo(ctx context.Context, env *module.Env) (work, name string, err e
 	if err != nil {
 		return "", "", err
 	}
+	// the push goes where the remote points and the hub prepares from its own bridge: both must be the same repo
+	if bridge := path.Join(lay.Repos, name+".git"); !strings.EqualFold(path.Clean(strings.TrimPrefix(url, prefix)), bridge) {
+		return "", "", fmt.Errorf("the '%s' remote points to %s, but the hub keeps %s at %s: run gitsi share again to point it there",
+			rn, strings.TrimPrefix(url, prefix), name, bridge)
+	}
 	work = workDir(lay, name)
 	// preparing the clone makes it equal to the edge's folder: if a job is still running there, its files would change under it
 	if id, err := runningIn(ctx, env, work); err != nil {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -186,20 +187,32 @@ func TestUpWithoutAnswerShowsTheHubsState(t *testing.T) {
 
 // An error the hub answered is up's outcome: there is nothing unknown to ask about.
 func TestUpAnsweredErrorIsTheOutcome(t *testing.T) {
-	h := &hubFake{ops: map[string]hubop.Handler{
-		"devstack.up": func(_ context.Context, _ json.RawMessage, emit func(hubop.Event)) (any, error) {
-			emit(hubop.Event{Type: "progress", Message: "Devstack stage: build"})
-			return nil, errors.New("build orders failed")
-		},
-	}}
-	env, _, stderr := edgeEnv(h)
-	r := request{Verb: "up", Project: "shop", Environment: "local"}
-	err := unansweredUp(t.Context(), env, r, remote(t.Context(), env, r, &devstack.State{}), false)
-	if err == nil || !strings.Contains(err.Error(), "build orders failed") || len(h.calls) != 1 {
-		t.Fatalf("%v %v", err, h.calls)
+	// a plain failure and one with a category (its exit code travels): both are the hub's answer, so no status is asked
+	for _, failure := range []error{errors.New("build orders failed"), fault.New(fault.Timeout, "build orders failed", "")} {
+		h := &hubFake{ops: map[string]hubop.Handler{
+			"devstack.up": func(_ context.Context, _ json.RawMessage, emit func(hubop.Event)) (any, error) {
+				emit(hubop.Event{Type: "progress", Message: "Devstack stage: build"})
+				return nil, failure
+			},
+		}}
+		env, _, stderr := edgeEnv(h)
+		r := request{Verb: "up", Project: "shop", Environment: "local"}
+		err := unansweredUp(t.Context(), env, r, remote(t.Context(), env, r, &devstack.State{}), false)
+		if err == nil || !strings.Contains(err.Error(), "build orders failed") || len(h.calls) != 1 {
+			t.Fatalf("%v %v", err, h.calls)
+		}
+		if !strings.Contains(stderr.String(), "Devstack stage: build") {
+			t.Fatalf("the progress before the failure must show: %q", stderr)
+		}
 	}
-	if !strings.Contains(stderr.String(), "Devstack stage: build") {
-		t.Fatalf("the progress before the failure must show: %q", stderr)
+	// nothing reached the hub (the policy stopped it): that is the outcome, and the hub is not asked for its state either
+	h := &hubFake{ops: map[string]hubop.Handler{}}
+	env, _, _ := edgeEnv(h)
+	env.Config.Policy.AllowExec = false
+	r := request{Verb: "up", Project: "shop", Environment: "local"}
+	if err := unansweredUp(t.Context(), env, r, remote(t.Context(), env, r, &devstack.State{}), false); err == nil ||
+		!strings.Contains(err.Error(), "exec") || strings.Contains(err.Error(), "no answer") || len(h.calls) != 0 {
+		t.Fatalf("%v %v", err, h.calls)
 	}
 }
 

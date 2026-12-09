@@ -60,6 +60,27 @@ func TestHubPublishesAndServesOneBinaryPerPlatform(t *testing.T) {
 	}
 }
 
+// A hub set up with setup hub has only <home>/gitsi.exe: an edge of the hub's own platform gets that one.
+func TestHubServesItsSetupBinaryForItsOwnPlatform(t *testing.T) {
+	home := filepath.ToSlash(t.TempDir())
+	self, _ := os.Executable()
+	b, err := os.ReadFile(self)
+	if err != nil || os.WriteFile(filepath.Join(home, "gitsi.exe"), b, 0o755) != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Role, cfg.Home = config.RoleHub, home
+	raw, _ := json.Marshal(binaryArgs{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	got, err := hubBinary(context.Background(), &module.Env{Config: cfg}, raw, nil)
+	if r, _ := got.(binaryResult); err != nil || r.Path != home+"/gitsi.exe" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	raw, _ = json.Marshal(binaryArgs{OS: "plan9", Arch: runtime.GOARCH})
+	if _, err := hubBinary(context.Background(), &module.Env{Config: cfg}, raw, nil); err == nil {
+		t.Fatal("another system never gets the hub's own binary")
+	}
+}
+
 func asHubErr(err error, he **hubop.Error) bool {
 	e, ok := err.(*hubop.Error)
 	*he = e

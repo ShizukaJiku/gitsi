@@ -126,3 +126,34 @@ func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
 		t.Errorf("logon entry and sshd must be handled: %d", logon)
 	}
 }
+
+// A hub home the user chose may hold a bin folder of the user's: uninstall removes only the gitsi it published there.
+func TestUninstallHubKeepsTheUsersBinFolder(t *testing.T) {
+	root := t.TempDir()
+	tools := filepath.Join(root, "tools")
+	mine := filepath.Join(tools, "bin", "mine.exe")
+	published := filepath.Join(tools, "bin", "windows-amd64", "gitsi.exe")
+	for _, p := range []string{mine, published} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil || os.WriteFile(p, []byte("x"), 0o600) != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Default()
+	cfg.Role, cfg.Home = config.RoleHub, filepath.ToSlash(tools)
+	u := uninstaller{
+		cfg: cfg, home: filepath.Join(root, "home"), cache: filepath.Join(root, "cache"), programData: filepath.Join(root, "pd"),
+		self: filepath.Join(root, "gitsi.exe"), sys: &uninstallSystem{}, admin: true,
+		removeLogon: func() error { return nil }, removeCompletion: func(context.Context) error { return nil },
+	}
+	var out bytes.Buffer
+	env := &module.Env{Stdin: strings.NewReader("y\n"), Stdout: &out, Stderr: &out, Config: cfg}
+	if err := u.run(context.Background(), env, false, false); err != nil {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatalf("the user's file must stay: %v\n%s", err, &out)
+	}
+	if _, err := os.Stat(filepath.Dir(published)); !os.IsNotExist(err) {
+		t.Fatalf("gitsi's published binary and its folder must go: %v\n%s", err, &out)
+	}
+}

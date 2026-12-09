@@ -145,12 +145,27 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	list = append(list, hub...)
 
 	if hubHome != "" && hubHome != own { // a folder the user chose: only what gitsi creates there
-		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "docker-ssh", dockercli.Dir, ".cleanup", "bin", layout.BinaryName} {
+		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
 			remove(filepath.Join(hubHome, n))
 		}
 		old, _ := filepath.Glob(filepath.Join(hubHome, layout.BinaryName+".old-*"))
 		for _, p := range old {
 			remove(p)
+		}
+		// bin may be a folder of the user's: only the per-platform gitsi update -publish put there, then what is left empty
+		bin := filepath.Join(hubHome, "bin")
+		if published, _ := filepath.Glob(filepath.Join(bin, "*-*", "gitsi*")); len(published) > 0 {
+			for _, p := range published {
+				remove(p)
+			}
+			add("delete the folders under "+bin+" that are left empty", func(context.Context) error {
+				dirs, _ := filepath.Glob(filepath.Join(bin, "*-*"))
+				for _, d := range dirs {
+					_ = os.Remove(d) // only an empty folder is removed
+				}
+				_ = os.Remove(bin)
+				return nil
+			})
 		}
 	}
 	remove(filepath.Join(u.cache, "gitsi"))

@@ -57,7 +57,8 @@ func platformPath(home, goos, goarch string) string {
 }
 
 // hubBinary is update.binary on the hub: the gitsi it publishes for the edge's system and processor. An arm64 Windows or macOS
-// edge also gets the amd64 one, which it runs through emulation.
+// edge also gets the amd64 one, which it runs through emulation. For the hub's own platform, <home>/gitsi.exe also counts: setup
+// hub publishes only that one.
 func hubBinary(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
 	var a binaryArgs
 	if err := hubop.Args(raw, &a); err != nil {
@@ -74,8 +75,14 @@ func hubBinary(ctx context.Context, env *module.Env, raw json.RawMessage, _ func
 	if a.Arch == "arm64" && (a.OS == "windows" || a.OS == "darwin") {
 		arches = append(arches, "amd64")
 	}
+	var candidates []string
 	for _, arch := range arches {
-		p := platformPath(lay.Home, a.OS, arch)
+		candidates = append(candidates, platformPath(lay.Home, a.OS, arch))
+		if a.OS == runtime.GOOS && arch == runtime.GOARCH {
+			candidates = append(candidates, lay.Binary)
+		}
+	}
+	for _, p := range candidates {
 		st, err := os.Stat(filepath.FromSlash(p))
 		if err != nil {
 			continue
