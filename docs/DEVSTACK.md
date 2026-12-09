@@ -271,6 +271,15 @@ $env:GITSI_E2E_UPGRADE_TO = 'C:/test/gitsi-candidate.exe'
 pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestThroughRealOpenSSH$/^update'
 ~~~
 
+Compatibility with the previous major version: with `GITSI_E2E_UPGRADE_FROM` set to a 1.x build (built from its tag), the
+same subtest checks that a 1.x edge updates from a 2.0 hub. `GITSI_E2E_OLD_HUB` set to a 1.x build puts it on the temporary hub
+and checks that a 2.0 edge refuses it, naming the hub's version:
+
+~~~powershell
+$env:GITSI_E2E_OLD_HUB = 'C:/test/gitsi-1.9.0.exe'
+pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestThroughRealOpenSSH$/^an_edge_on_2.0'
+~~~
+
 ## Retention
 
 After each change the hub keeps the build checkouts of the applied and previous commits, and the project snapshots that
