@@ -1,0 +1,45 @@
+name: Version and tag
+
+# Every change to main carries a version higher than the last tag. On a pull request this is a check;
+# after the merge the tag vX.Y.Z is created and the Release workflow publishes it.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: The version is higher than the last tag
+        id: v
+        shell: bash
+        run: |
+          code="$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/version/version.go)"
+          [[ "$code" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::internal/version/version.go has no X.Y.Z version"; exit 1; }
+          echo "version=$code" >> "$GITHUB_OUTPUT"
+          last="$(git tag --list 'v[0-9]*' | sed 's/^v//' | sort -V | tail -n1)"
+          # on main after the merge the tag may already exist (re-run): that is fine
+          if [[ "$GITHUB_EVENT_NAME" == push && "$code" == "$last" ]]; then echo "exists=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [[ "$code" == "$last" || "$(printf '%s\n%s\n' "$last" "$code" | sort -V | tail -n1)" != "$code" ]]; then
+            echo "::error::version $code is not higher than the last tag v$last: bump internal/version/version.go and CHANGELOG.md"
+            exit 1
+          fi
+      - name: Tag the merge and start the release
+        if: github.event_name == 'push' && steps.v.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        shell: bash
+        run: |
+          # a tag made with GITHUB_TOKEN starts no workflow, so the release is dispatched explicitly
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/v$V" -f "sha=$GITHUB_SHA" --silent
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "v$V"
