@@ -19,6 +19,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi check` shows the public fingerprint of the key this edge presents, to compare with the hub's authorized_keys; with
   `-v` it also shows the options OpenSSH really applies to the hub (`ssh -G`), such as a proxy or another identity that
   `~/.ssh/config` adds.
+- While `watch` runs, quick hub operations (`repo list`, `job ls`, the Docker container list, `devstack status` and the list of
+  registered projects) travel through a session that `watch` keeps open instead of starting an ssh each (decision D35). Without
+  `watch`, or when the hub's gitsi lacks it, they go through ssh as before; `-v` says which way a call went.
 
 ### Changed (breaking)
 - The edge asks the hub's own gitsi for its operations (`gitsi __hub`, JSON in and out; `docs/HUB-OPS.md`) instead of

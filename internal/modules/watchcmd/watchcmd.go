@@ -214,6 +214,7 @@ func (s *session) runEdge(ctx context.Context) error {
 	if err := s.startUI(ctx); err != nil {
 		return err
 	}
+	s.startRelay(ctx, env)
 	go r.mirrorLoop(ctx) // its own connections: it goes on while the watch session reconnects
 	return c.Run(ctx)
 }

@@ -77,6 +77,15 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
   hub's own layout, never from the request.
 - The request is read with a size limit and parsed into a fixed type. Unknown fields are ignored, never executed.
 
+## Through the session of `watch`
+
+A `Quick` operation (a short read: a list or a status) may travel inside an operations session instead of a new ssh (decision
+D35). The hub announces `ops/1` in its greeting; the edge's `watch` opens `gitsi serve --stdio` for it and sends `KindOp`
+frames `{s, body}` (the same request JSON `__hub` reads from stdin); the hub answers `KindOpOut` frames `{s, err}` (the event
+lines of stderr) and a last one `{s, out, done}` (the response line of stdout), and `KindOpCancel {s}` stops one. The envelope,
+versions, errors and events are exactly the ones above; only the carrier changes. An older hub simply does not announce
+`ops/1`, and the edge goes through ssh.
+
 ## Versions
 - `v` changes only when this envelope changes (fields, encoding, how errors travel).
 - An operation's `args` and `result` may gain fields: the other side ignores what it does not know.

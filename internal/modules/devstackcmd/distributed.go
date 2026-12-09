@@ -301,7 +301,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 func (mod) HubOps() []module.HubOp {
 	var ops []module.HubOp
 	for _, verb := range hubVerbs {
-		ops = append(ops, module.HubOp{Name: "devstack." + verb, Feature: policy.Exec,
+		ops = append(ops, module.HubOp{Name: "devstack." + verb, Feature: policy.Exec, Quick: verb == "status" || verb == "registered",
 			Run: func(ctx context.Context, env *module.Env, raw json.RawMessage, emit func(hubop.Event)) (any, error) {
 				return hubRun(ctx, env, verb, raw, emit)
 			}})

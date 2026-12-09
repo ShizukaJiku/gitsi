@@ -224,6 +224,19 @@ flight (each ends and its client retries), and an operation with effects is neve
 state first. A network parameter that changes a format (frame size, credit window) is a protocol change: it changes only with a
 capability both sides announced, never as a constant edited on one side.
 
+**D35 - Quick operations share the session of `watch`.** Win32-OpenSSH has no ControlMaster, so every command started an ssh
+(connect, authenticate, start PowerShell: hundreds of ms). While `watch` runs, it keeps one more `gitsi serve --stdio` session
+with the capability `ops/1` and listens on `127.0.0.1` (random port; `~/.gitsi/ops/endpoint.json` holds port and key). A command
+whose operation is marked `Quick` (lists and statuses: `repo.list`, `jobs.list`, `services.docker-ps`, `devstack.status|registered`)
+hands its `__hub` request to that relay, and the hub runs the same `hubop.Serve` and the same lookup (role check included) in
+the session. Rules: nothing is exposed (the hub never connects to the edge; the listener is loopback only); the key never crosses
+the socket (the relay proves it knows it before the CLI sends the request, and the request carries an HMAC), so a stale file whose
+port another process took gets nothing; at most 8 operations at once and one more goes through ssh; a command that is interrupted
+cancels its operation on the hub; whatever has effects, is long or answers big (`up`, `plan`, jobs, transfers) keeps its own
+ssh. The edge's policy is still checked by `CallHub` before anything. Without `watch`, with another hub, without a session or
+over the limit, nothing was forwarded and the call goes through ssh as before; once the hub may have seen the request, a failure
+is an unanswered call and is never repeated. `gitsi -v` says when a call went through the session.
+
 ## Uninstall
 
 `gitsi uninstall` removes what gitsi put on the machine where it runs, after listing it and asking. It never deletes what holds the

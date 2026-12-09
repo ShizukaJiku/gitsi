@@ -83,7 +83,7 @@ func listJobs(ctx context.Context, env *module.Env, ps psRunner) ([]Job, error) 
 
 func jobOps(ps psRunner) []module.HubOp {
 	return []module.HubOp{
-		{Name: "jobs.list", Feature: policy.Exec, Run: func(ctx context.Context, env *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
+		{Name: "jobs.list", Feature: policy.Exec, Quick: true, Run: func(ctx context.Context, env *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
 			return listJobs(ctx, env, ps)
 		}},
 		{Name: "jobs.logs", Feature: policy.Exec, Run: func(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {

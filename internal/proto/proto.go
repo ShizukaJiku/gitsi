@@ -42,10 +42,13 @@ const (
 	KindGateway                      // registration and control of the gateway session and its streams
 	KindGatewayData                  // a stream identifier and its bytes; no bytes is a half-close
 	KindGatewayClose                 // a stream identifier that the sender discards
+	KindOp                           // the edge asks for one hub operation inside an ops session (internal/opsrelay)
+	KindOpOut                        // the hub's output of one operation: stderr chunks, then the stdout with Done
+	KindOpCancel                     // the edge gives up on an operation
 )
 
 // Known reports whether the kind exists in this protocol version.
-func (k Kind) Known() bool { return k >= KindHello && k <= KindGatewayClose }
+func (k Kind) Known() bool { return k >= KindHello && k <= KindOpCancel }
 
 // Frame is a complete frame.
 type Frame struct {

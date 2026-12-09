@@ -1,0 +1,275 @@
+package opsrelay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
+)
+
+type duplex struct {
+	io.Reader
+	io.Writer
+}
+
+// rig is a hub's serve loop and an edge's relay joined by pipes, and a CLI's Via over the relay's endpoint.
+type rig struct {
+	t       *testing.T
+	dir     string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	inner   *innerCaller
+	via     *Via
+	release chan struct{}
+	started atomic.Int32
+	cut     func() // ends the session as a dropped connection would
+	opCtxs  chan context.Context
+}
+
+type innerCaller struct{ calls atomic.Int32 }
+
+func (c *innerCaller) Call(_ context.Context, _ string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
+	c.calls.Add(1)
+	_, _ = io.Copy(io.Discard, stdin)
+	b, _ := hubop.Marshal(hubop.Response{V: hubop.Version, OK: true, Result: json.RawMessage(`"by ssh"`)})
+	_, err := stdout.Write(append(b, '\n'))
+	return 0, err
+}
+
+func newRig(t *testing.T, dialOK bool) *rig {
+	t.Helper()
+	r := &rig{t: t, dir: t.TempDir(), inner: &innerCaller{}, release: make(chan struct{}), opCtxs: make(chan context.Context, 32)}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	t.Cleanup(r.cancel)
+	lookup := func(name string) (hubop.Handler, error) {
+		switch name {
+		case "echo":
+			return func(_ context.Context, args json.RawMessage, emit func(hubop.Event)) (any, error) {
+				emit(hubop.Event{Type: "progress", Message: "working"})
+				return json.RawMessage(args), nil
+			}, nil
+		case "block":
+			return func(ctx context.Context, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
+				r.started.Add(1)
+				r.opCtxs <- ctx
+				select {
+				case <-r.release:
+					return "released", nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}, nil
+		}
+		return nil, &hubop.Error{Code: hubop.CodeUnknownOp, Message: "no such operation"}
+	}
+	toHubR, toHubW := io.Pipe()
+	toEdgeR, toEdgeW := io.Pipe()
+	go func() {
+		_ = hub.Serve(r.ctx, toHubR, toEdgeW, hub.Config{Agent: "test", Caps: []string{Cap}, Handler: hub.Mux{Router{Lookup: lookup}}})
+	}()
+	r.cut = func() { toHubW.Close(); toEdgeW.Close(); toEdgeR.Close() }
+	relay := &Relay{Dir: r.dir, Hub: "u@h:22", Dial: func(ctx context.Context) (io.ReadWriter, func(), error) {
+		if !dialOK {
+			return nil, nil, errors.New("no hub")
+		}
+		rw := duplex{toEdgeR, toHubW}
+		if _, err := proto.ClientHello(rw, proto.Hello{Agent: "edge", Caps: []string{Cap}}); err != nil {
+			return nil, nil, err
+		}
+		return rw, func() {}, nil
+	}}
+	go func() { _ = relay.Run(r.ctx) }()
+	r.via = &Via{Inner: r.inner, Dir: r.dir, Hub: "u@h:22"}
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(r.dir, endpointName)); return err == nil })
+	if dialOK {
+		waitFor(t, func() bool { return relay.current() != nil })
+	}
+	return r
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 400; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting")
+}
+
+func (r *rig) call(ctx context.Context, op string, args any, result any, onEvent func(hubop.Event)) error {
+	return hubop.Call(ctx, r.via, "/opt/gitsi", op, "id1", args, result, onEvent, nil)
+}
+
+func TestRelayCarriesAnOperationWithItsEvents(t *testing.T) {
+	r := newRig(t, true)
+	var got map[string]int
+	var events []string
+	if err := r.call(r.ctx, "echo", map[string]int{"n": 7}, &got, func(e hubop.Event) { events = append(events, e.Message) }); err != nil {
+		t.Fatal(err)
+	}
+	if got["n"] != 7 || len(events) != 1 || events[0] != "working" {
+		t.Fatalf("got %v, events %v", got, events)
+	}
+	if !r.via.Relayed() || r.inner.calls.Load() != 0 {
+		t.Fatalf("relayed=%v, ssh calls=%d: it must not start an ssh", r.via.Relayed(), r.inner.calls.Load())
+	}
+}
+
+func TestAnAnsweredFailureIsNotRetriedThroughSSH(t *testing.T) {
+	r := newRig(t, true)
+	err := r.call(r.ctx, "nope", nil, nil, nil)
+	if err == nil || hubop.Unanswered(err) || r.inner.calls.Load() != 0 {
+		t.Fatalf("err=%v ssh calls=%d", err, r.inner.calls.Load())
+	}
+}
+
+func TestWithoutARelayItGoesThroughSSH(t *testing.T) {
+	var s string
+	r := &rig{inner: &innerCaller{}}
+	r.via = &Via{Inner: r.inner, Dir: t.TempDir(), Hub: "u@h:22"}
+	if err := hubop.Call(context.Background(), r.via, "/opt/gitsi", "echo", "", nil, &s, nil, nil); err != nil || s != "by ssh" || r.via.Relayed() {
+		t.Fatalf("err=%v s=%q relayed=%v", err, s, r.via.Relayed())
+	}
+}
+
+func TestAnotherHubsRelayIsNotUsed(t *testing.T) {
+	r := newRig(t, true)
+	r.via.Hub = "someone@else:22"
+	var s string
+	if err := r.call(r.ctx, "echo", "x", &s, nil); err != nil || s != "by ssh" || r.inner.calls.Load() != 1 {
+		t.Fatalf("err=%v s=%q ssh=%d", err, s, r.inner.calls.Load())
+	}
+}
+
+func TestWithoutASessionItGoesThroughSSH(t *testing.T) {
+	r := newRig(t, false)
+	var s string
+	if err := r.call(r.ctx, "echo", "x", &s, nil); err != nil || s != "by ssh" || r.inner.calls.Load() != 1 {
+		t.Fatalf("err=%v s=%q ssh=%d", err, s, r.inner.calls.Load())
+	}
+}
+
+// Operations run at once, up to the limit; the one over it goes through ssh instead of waiting.
+func TestTheOperationOverTheLimitGoesThroughSSH(t *testing.T) {
+	r := newRig(t, true)
+	var wg sync.WaitGroup
+	for range maxConcurrent {
+		wg.Add(1)
+		go func() { defer wg.Done(); var s string; _ = r.call(r.ctx, "block", nil, &s, nil) }()
+	}
+	waitFor(t, func() bool { return r.started.Load() == maxConcurrent })
+	var s string
+	if err := r.call(r.ctx, "echo", "x", &s, nil); err != nil || s != "by ssh" || r.inner.calls.Load() != 1 {
+		t.Fatalf("err=%v s=%q ssh=%d", err, s, r.inner.calls.Load())
+	}
+	close(r.release)
+	wg.Wait()
+}
+
+// A command interrupted on the edge stops the operation on the hub.
+func TestInterruptingTheCommandCancelsTheOperation(t *testing.T) {
+	r := newRig(t, true)
+	ctx, stop := context.WithCancel(r.ctx)
+	done := make(chan error, 1)
+	go func() { done <- r.call(ctx, "block", nil, nil, nil) }()
+	waitFor(t, func() bool { return r.started.Load() == 1 })
+	opCtx := <-r.opCtxs
+	stop()
+	select {
+	case <-opCtx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hub's operation was not cancelled")
+	}
+	if err := <-done; err == nil {
+		t.Fatal("an interrupted call must fail")
+	}
+}
+
+// A session that ends after the request went out is an unanswered call: it is not sent again by ssh (it may have run).
+func TestALostSessionIsUnansweredAndNotRepeated(t *testing.T) {
+	r := newRig(t, true)
+	done := make(chan error, 1)
+	go func() { done <- r.call(r.ctx, "block", nil, nil, nil) }()
+	waitFor(t, func() bool { return r.started.Load() == 1 })
+	r.cut()
+	select {
+	case err := <-done:
+		if !hubop.Unanswered(err) || r.inner.calls.Load() != 0 {
+			t.Fatalf("err=%v ssh=%d", err, r.inner.calls.Load())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer after the session ended")
+	}
+}
+
+// A stale endpoint whose port another process now owns gets no request and does not answer in the hub's name.
+func TestAStaleEndpointNeverReceivesTheRequest(t *testing.T) {
+	dir := t.TempDir()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	received := make(chan string, 4)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+				b, _ := io.ReadAll(c)
+				received <- string(b)
+			}()
+		}
+	}()
+	data, _ := json.Marshal(endpoint{Hub: "u@h:22", Port: ln.Addr().(*net.TCPAddr).Port, Key: "k"})
+	if err := os.WriteFile(filepath.Join(dir, endpointName), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inner := &innerCaller{}
+	via := &Via{Inner: inner, Dir: dir, Hub: "u@h:22"}
+	var s string
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() { time.Sleep(300 * time.Millisecond); ln.Close() }()
+	if err := hubop.Call(ctx, via, "/opt/gitsi", "echo", "secret-argument", "x", &s, nil, nil); err != nil && s != "by ssh" {
+		t.Logf("fallback result: %v", err)
+	}
+	for {
+		select {
+		case got := <-received:
+			if got != "" && containsAny(got, "secret-argument") {
+				t.Fatalf("the request reached a process that does not know the key: %q", got)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+	}
+	return false
+}

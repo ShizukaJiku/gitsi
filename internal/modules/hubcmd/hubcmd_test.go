@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -54,4 +55,28 @@ func TestTwoOperationsWithOneNameArePanics(t *testing.T) {
 	}()
 	op := module.HubOp{Name: "x.a", Run: func(context.Context, *module.Env, json.RawMessage, func(hubop.Event)) (any, error) { return nil, nil }}
 	New([]module.HubOp{op, op})
+}
+
+// The operations session has the same gate as __hub: a machine that is not a hub runs nothing, whatever way the request comes.
+func TestTheOperationsSessionHasTheSameGate(t *testing.T) {
+	ran := 0
+	ops := module.IndexHubOps([]module.HubOp{{Name: "x.echo", Run: func(context.Context, *module.Env, json.RawMessage, func(hubop.Event)) (any, error) {
+		ran++
+		return "hi", nil
+	}}})
+	for role, want := range map[config.Role]string{config.RoleEdge: hubop.CodeForbidden, config.RoleHub: ""} {
+		cfg := config.Default()
+		cfg.Role = role
+		_, err := module.HubLookup(&module.Env{Config: cfg}, ops)("x.echo")
+		var he *hubop.Error
+		if want == "" && err != nil || want != "" && (!errors.As(err, &he) || he.Code != want) {
+			t.Fatalf("role %s: %v", role, err)
+		}
+	}
+	if router, caps := HubHandler(&module.Env{Config: config.Default(), HubOps: ops}); router == nil || len(caps) != 1 || caps[0] != "ops/1" {
+		t.Fatalf("%v %v", router, caps)
+	}
+	if ran != 0 {
+		t.Fatal("a lookup must not run the operation")
+	}
 }
