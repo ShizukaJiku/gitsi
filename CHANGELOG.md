@@ -38,6 +38,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `devstack up` whose connection to the hub breaks asks the hub for its state and shows it, instead of reporting an outcome
   it cannot know; it never applies again on its own.
 
+### Internal
+- The devstack graph is built from already loaded Compose models, the gateway's connection history lives apart from its
+  runtime, and new tests cover the build proxy's cleanup after cancelled concurrent downloads and that the JVM debug port
+  belongs to the deployed service.
+
 ### Fixed
 - When the hub could not create the bridge repo, `share` and `mirror add` now say so instead of reporting it created.
 - The hub refuses devstack requests when it is not a hub (the old `__devstack_hub` did not check its role).

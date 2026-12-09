@@ -209,6 +209,21 @@ declares its options (`Command.Flags`, which a test compares with its FlagSet) a
 (`Command.Complete`: services, repos, config keys). Whatever must be asked of the hub has a short deadline: when it does not arrive,
 nothing is proposed. gitsi does not change the execution policy: when it does not allow loading the profile, gitsi says so.
 
+**D32 - The edge asks the hub's gitsi (`gitsi __hub`).** Since 2.0 the edge sends no PowerShell to do gitsi's own work: it runs one
+hidden command on the hub with a versioned JSON request, and the hub validates it and runs the operation in Go (`docs/HUB-OPS.md`).
+The policy is demanded on the edge, which is where the user decides; the hub demands the hub role and validates its inputs. The
+hub announces its system and `hub-ops` version in the greeting, so an edge 2.0 against an older hub stops before running anything.
+It breaks the pairing (edge 2.0 needs hub 2.0) and that is why it is 2.0.0. The `update` hash query stays frozen so a 1.x edge can
+still update from a 2.0 hub; `<home>/gitsi.exe` stays for them.
+
+**D33 - The configuration changes under a lock.** Every read-modify-write of `config.json` takes `fsx.Lock` and decides with the
+file read under it, never after network work; `update` takes its own lock and a second one stops at once.
+
+**D34 - Recovery and network parameters.** When the transport drops, the gateway reconnects; it does not resume the streams in
+flight (each ends and its client retries), and an operation with effects is never repeated on its own: the edge asks the hub for its
+state first. A network parameter that changes a format (frame size, credit window) is a protocol change: it changes only with a
+capability both sides announced, never as a constant edited on one side.
+
 ## Uninstall
 
 `gitsi uninstall` removes what gitsi put on the machine where it runs, after listing it and asking. It never deletes what holds the
