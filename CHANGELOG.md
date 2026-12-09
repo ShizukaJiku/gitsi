@@ -5,6 +5,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.0.0] - unreleased
 
+### Added
+- `gitsi -v config show` also lists each setting's effective value and whether it comes from the file or the default, and
+  the `GITSI_` variables set (the value only of those that cannot be private).
+
 ### Fixed
 - Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
   saves a setting) no longer lose one of the changes.

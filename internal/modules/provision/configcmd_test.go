@@ -145,3 +145,27 @@ func TestWatchSettings(t *testing.T) {
 		t.Fatal("off turns it off")
 	}
 }
+
+// With -v, config show tells where each value comes from and which GITSI_ variables are set, never a private variable's value.
+func TestConfigShowVerboseExplainsEffectiveValues(t *testing.T) {
+	env, out, _ := cfgEnv(t, config.RoleEdge)
+	var diag bytes.Buffer
+	env.Stderr, env.Verbose = &diag, true
+	t.Setenv("GITSI_DEVSTACK_PARALLEL", "4")
+	t.Setenv("GITSI_GATEWAY_CONTROL", "private-token")
+	if err := configCmd(context.Background(), env, []string{"show"}); err != nil {
+		t.Fatal(err)
+	}
+	d := diag.String()
+	for _, want := range []string{`hub.host           "192.0.2.3"`, "file", `remote_name        "hub"`, "default", "GITSI_DEVSTACK_PARALLEL=4", "GITSI_GATEWAY_CONTROL=(set; value not shown)"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("missing %q:\n%s", want, d)
+		}
+	}
+	if strings.Contains(d, "private-token") || strings.Contains(d, "repos_dir") {
+		t.Errorf("a private value or a hub-only key leaked:\n%s", d)
+	}
+	if strings.Contains(out.String(), "Effective") {
+		t.Error("the explanation goes to stderr: stdout keeps only the configuration")
+	}
+}

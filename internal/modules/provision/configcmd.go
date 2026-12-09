@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -162,7 +163,43 @@ func keyNames() string {
 	return strings.Join(n, ", ")
 }
 
-const configUsage = "usage: gitsi config [show] | get <key> | set <key> <value> | path"
+// shownEnv are the GITSI_ variables whose value config show -v prints; any other one set is named without its value, since it
+// may carry something private.
+var shownEnv = map[string]bool{"GITSI_VERBOSE": true, "GITSI_QUIET": true, "GITSI_DEVSTACK_PARALLEL": true}
+
+// writeEffective tells, on stderr, the value each setting takes on this machine and where it comes from, and which GITSI_
+// variables are set: two machines that behave differently can be compared without guessing.
+func writeEffective(env *module.Env) {
+	def := config.Default()
+	fmt.Fprintf(env.Stderr, "\nEffective values (role %s):\n", env.Config.Role)
+	for _, s := range settings() {
+		if s.hubOnly && env.Config.Role != config.RoleHub {
+			continue
+		}
+		source := "file"
+		if s.get(env.Config) == s.get(def) {
+			source = "default"
+		}
+		fmt.Fprintf(env.Stderr, "  %-18s %-30q %s\n", s.name, s.get(env.Config), source)
+	}
+	var vars []string
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(strings.ToUpper(k), "GITSI_") {
+			continue
+		}
+		if !shownEnv[strings.ToUpper(k)] {
+			v = "(set; value not shown)"
+		}
+		vars = append(vars, fmt.Sprintf("  %s=%s", k, v))
+	}
+	if len(vars) > 0 {
+		slices.Sort(vars)
+		fmt.Fprintln(env.Stderr, "Environment:\n"+strings.Join(vars, "\n"))
+	}
+}
+
+const configUsage ="usage: gitsi config [show] | get <key> | set <key> <value> | path"
 
 func configCmd(_ context.Context, env *module.Env, args []string) error {
 	if len(args) == 0 || args[0] == "show" {
@@ -171,6 +208,9 @@ func configCmd(_ context.Context, env *module.Env, args []string) error {
 			return err
 		}
 		fmt.Fprintln(env.Stdout, string(b))
+		if env.Verbose {
+			writeEffective(env)
+		}
 		return nil
 	}
 	switch args[0] {
