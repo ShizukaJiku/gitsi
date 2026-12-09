@@ -3,62 +3,78 @@ package update
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
-// Where the published binary is is decided by the hub (its Home), not by the edge: here the hub announces another folder.
-func TestEdgeFetchesTheBinaryFromWhereTheHubSaysIt(t *testing.T) {
+// The edge asks for the gitsi of its own system and downloads it from where the hub says, not from a path it configures.
+func TestEdgeFetchesItsPlatformsBinaryFromWhereTheHubSaysIt(t *testing.T) {
 	env, _, self, ft := setup(t, "stale", "fresh")
-	var asked string
-	env.LayoutFn = func(context.Context) (layout.Layout, error) {
-		return layout.Layout{Binary: "D:/other/place/gitsi.exe", Home: "D:/other/place", Repos: "D:/r", Mailbox: "D:/m", Jobs: "D:/j"}, nil
-	}
-	ft.onRun = func(c string) { asked = c }
+	ft.path = "D:/other/place/bin/x-y/gitsi.exe"
 	if err := apply(context.Background(), env, ft, self, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(asked, "D:/other/place/gitsi.exe") {
-		t.Fatalf("it must ask for the hash where the hub says: %q", asked)
+	if ft.asked != (binaryArgs{OS: runtime.GOOS, Arch: runtime.GOARCH}) || ft.fetched != ft.path {
+		t.Fatalf("asked %+v, fetched %q", ft.asked, ft.fetched)
 	}
 }
 
+// fakeT is a hub that answers update.binary with a file of the given hash and content (no hash: it publishes none).
 type fakeT struct {
 	hash    string
 	content string
-	code    int
-	onRun   func(string)
-	size    int64 // size the hub reports; 0 = content's
+	path    string // where the hub says the binary is
+	size    int64  // size the hub reports; 0 = content's
+	asked   binaryArgs
+	fetched string
 }
 
-func (f *fakeT) Run(_ context.Context, c string) (transport.Result, error) {
-	if f.onRun != nil {
-		f.onRun(c)
+func (f *fakeT) Call(_ context.Context, _ string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
+	var req hubop.Request
+	if err := json.NewDecoder(stdin).Decode(&req); err != nil || req.Op != binaryOp {
+		return 1, fmt.Errorf("unexpected request %q: %v", req.Op, err)
 	}
-	out := strings.ToUpper(f.hash)
-	if f.hash != "" {
+	json.Unmarshal(req.Args, &f.asked)
+	resp := hubop.Response{V: hubop.Version, OK: f.hash != ""}
+	if f.hash == "" {
+		resp.Error = &hubop.Error{Code: hubop.CodeFailed, Message: "the hub publishes no gitsi for this system"}
+	} else {
 		size := f.size
 		if size == 0 {
 			size = int64(len(f.content))
 		}
-		out += "|" + itoa64(size)
+		p := f.path
+		if p == "" {
+			p = "C:/Users/user/.gitsi/bin/windows-amd64/gitsi.exe"
+		}
+		resp.Result, _ = json.Marshal(binaryResult{Path: p, SHA256: strings.ToUpper(f.hash), Size: size})
 	}
-	return transport.Result{Stdout: out + "\r\n", ExitCode: f.code}, nil
+	return 0, json.NewEncoder(stdout).Encode(resp)
+}
+func (f *fakeT) Run(context.Context, string) (transport.Result, error) {
+	return transport.Result{}, errors.New("update sends no script to the hub")
 }
 func (f *fakeT) Stream(context.Context, string) (transport.Stream, error) { return nil, nil }
 func (f *fakeT) Forward(context.Context, []transport.Forward) (transport.Tunnel, error) {
 	return nil, nil
 }
-func (f *fakeT) Fetch(_ context.Context, _, local string) error {
+func (f *fakeT) Fetch(_ context.Context, remote, local string) error {
+	f.fetched = remote
 	return os.WriteFile(local, []byte(f.content), 0o755)
 }
 
@@ -78,7 +94,7 @@ func setup(t *testing.T, cur, remote string) (*module.Env, *bytes.Buffer, string
 	ft := &fakeT{hash: h, content: remote}
 	var out bytes.Buffer
 	cfg := config.Default()
-	env := &module.Env{Stdout: &out, Stderr: &out, Config: cfg, Transport: ft}
+	env := &module.Env{Stdout: &out, Stderr: &out, Config: cfg, Transport: ft, HubOps: module.IndexHubOps(mod{}.HubOps())}
 	env.LayoutFn = func(context.Context) (layout.Layout, error) {
 		return layout.ForHub(&config.Config{ReposDir: "C:/Users/user/repos"}, "C:/Users/user"), nil
 	}
@@ -125,9 +141,14 @@ func TestApplyRejectsHashMismatch(t *testing.T) {
 
 func TestApplyNoPublishedBinary(t *testing.T) {
 	env, _, self, ft := setup(t, "stale", "fresh")
-	ft.code, ft.hash = 1, ""
-	if err := apply(context.Background(), env, ft, self, false); err == nil {
-		t.Fatal("it should fail")
+	ft.hash = ""
+	if err := apply(context.Background(), env, ft, self, false); err == nil || !strings.Contains(err.Error(), "publishes no gitsi") {
+		t.Fatalf("it should fail: %v", err)
+	}
+	// a hash that is not SHA256 hex is refused before downloading (G01)
+	ft.hash = strings.Repeat("zz", 32)
+	if err := apply(context.Background(), env, ft, self, false); err == nil || ft.fetched != "" {
+		t.Fatalf("%v, fetched %q", err, ft.fetched)
 	}
 }
 
@@ -170,14 +191,16 @@ func TestPublishSelfInHub(t *testing.T) {
 	if err := run(context.Background(), env, []string{"-publish"}); err != nil {
 		t.Fatal(err)
 	}
-	pub := filepath.Join(home, ".gitsi", "gitsi.exe")
-	if _, err := os.Stat(pub); err != nil {
-		t.Fatalf("it was not published in the hub's home: %v\n%s", err, out)
-	}
 	self, _ := os.Executable()
 	want, _ := install.FileSHA256(self)
-	if got, _ := install.FileSHA256(pub); got != want || !strings.Contains(out.String(), want) {
-		t.Fatalf("the published binary must be identical and announce its hash: %s", out)
+	// where 1.x edges look, and this system's folder for 2.0 edges
+	for _, pub := range []string{filepath.Join(home, ".gitsi", "gitsi.exe"), filepath.Join(home, ".gitsi", "bin", runtime.GOOS+"-"+runtime.GOARCH, exeName(runtime.GOOS))} {
+		if got, err := install.FileSHA256(pub); err != nil || got != want {
+			t.Fatalf("%s: %v\n%s", pub, err, out)
+		}
+	}
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("it must announce the hash: %s", out)
 	}
 }
 

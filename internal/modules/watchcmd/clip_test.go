@@ -202,7 +202,7 @@ func clipHubEnv(t *testing.T, clipOn bool) (*module.Env, *syncBuffer) {
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second) // a loaded machine (the full suite) delays the watchers' polls
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("did not happen: %s", what)

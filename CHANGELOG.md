@@ -20,7 +20,27 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `-v` it also shows the options OpenSSH really applies to the hub (`ssh -G`), such as a proxy or another identity that
   `~/.ssh/config` adds.
 
+### Changed (breaking)
+- The edge asks the hub's own gitsi for its operations (`gitsi __hub`, JSON in and out; `docs/HUB-OPS.md`) instead of
+  sending PowerShell. An edge on 2.0 needs a hub on 2.0: against an older hub it stops before running anything, names the
+  hub's version and says to publish the same gitsi on both machines. The hub's greeting now also announces its system and
+  processor; `setup edge` saves the system (`hub.os`) and the edge starts its commands in that system's shell (PowerShell on
+  Windows, sh elsewhere). Configurations from 1.x have no `hub.os` and keep working as Windows.
+  Moved so far: `repo list`, `share` and `mirror add` (the bridge repo), `run -repo`, `run -get` and `job get`, the jobs (`job start`, `ls`, `logs`, `stop`, `get`, the jobs line of `status`), the Docker
+  client's hashes (`docker`, `devstack`), `svc up -docker`'s container list (the hub runs `docker ps` itself) and every
+  devstack call (`plan`, `up`, `status`, `stop`, registered projects); the hidden `__devstack_hub` command is gone.
+- `update -publish` also keeps the hub's gitsi in `<home>/bin/<os>-<arch>/`, plus any other system's gitsi given as a file
+  (`update -publish <file>...`, placed by its header); `update` on an edge downloads the one for its system. `<home>/gitsi.exe`
+  stays, so 1.x edges still update from a 2.0 hub.
+- `job start` repeated after its answer was lost finds the job it already started instead of starting a second one.
+- `share` repeated after a cut reuses the hub's repo and says which branches it already holds; when `share` fails after the
+  hub created the repo, the error says what was left on each machine and that the same `share` goes on from there.
+- `devstack up` whose connection to the hub breaks asks the hub for its state and shows it, instead of reporting an outcome
+  it cannot know; it never applies again on its own.
+
 ### Fixed
+- When the hub could not create the bridge repo, `share` and `mirror add` now say so instead of reporting it created.
+- The hub refuses devstack requests when it is not a hub (the old `__devstack_hub` did not check its role).
 - Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
   saves a setting) no longer lose one of the changes.
 - A second `gitsi update` while another one runs stops at once and says so: the two could delete each other's download or

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -132,6 +134,7 @@ func (r *runTr) Forward(context.Context, []transport.Forward) (transport.Tunnel,
 
 func envWith(t *testing.T, tr transport.Transport) *module.Env {
 	e, _ := env(t, tr)
+	e.Config.Policy.AllowExec = true // the job commands declare it; app checks it before they run
 	e.LayoutFn = func(context.Context) (layout.Layout, error) {
 		return layout.ForHub(&config.Config{ReposDir: "C:/Users/user/repos"}, "C:/Users/user"), nil
 	}
@@ -201,14 +204,57 @@ func TestJobsCommandsDeclarePolicy(t *testing.T) {
 	}
 }
 
-// The jobs folder is announced by the hub (its layout), not deduced from anything the edge configures.
-func TestJobsDirComesFromTheHubLayout(t *testing.T) {
-	e, _ := env(t, &runTr{})
-	e.LayoutFn = func(context.Context) (layout.Layout, error) {
-		return layout.Layout{Home: "D:/h", Repos: "D:/r", Binary: "D:/h/gitsi.exe", Mailbox: "D:/h/mailbox", Jobs: "D:/h/my-jobs"}, nil
+// The jobs folder is the hub's own (its layout): the edge sends none, so it cannot point the hub's scripts elsewhere.
+func TestJobsDirIsTheHubsOwn(t *testing.T) {
+	cfg := config.Default()
+	cfg.Role, cfg.Home = config.RoleHub, "D:/h"
+	got, err := hubJobsDir(context.Background(), &module.Env{Config: cfg})
+	if want := layout.ForHub(cfg, "C:/Users/x").Jobs; err != nil || got != want || !strings.HasPrefix(got, "D:/h/") {
+		t.Fatalf("%q %v (want %q)", got, err, want)
 	}
-	got, err := jobsDirOf(context.Background(), e)
-	if err != nil || got != "D:/h/my-jobs" {
-		t.Fatalf("%q %v", got, err)
+}
+
+// A hub that never started a job has no jobs folder: the list is empty, without running PowerShell (which would fail on it).
+func TestJobsListOfAHubWithoutJobsFolder(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	never := func(context.Context, string) (string, error) { t.Fatal("no script may run"); return "", nil }
+	got, err := module.IndexHubOps(jobOps(never))["jobs.list"].Run(context.Background(), hubEnvFor(nil), nil, nil)
+	if jobs, ok := got.([]Job); err != nil || !ok || len(jobs) != 0 {
+		t.Fatalf("%#v %v", got, err)
+	}
+}
+
+// The hub validates a job request itself (the edge may be anything), and a start repeated with the same id after its answer
+// was lost finds the job instead of starting a second one.
+func TestJobOpsValidateAndStartOnce(t *testing.T) {
+	tr := &runTr{}
+	e := envWith(t, tr)
+	call := func(op string, args any) error { return e.CallHub(context.Background(), op, args, nil, nil) }
+	e.Config.Policy.AllowExec = true
+	for name, a := range map[string]startArgs{
+		"id":      {ID: "x'; calc", Command: "echo"},
+		"cwd":     {ID: "aaaaaaaa", Cwd: "C:/x'; calc", Command: "echo"},
+		"command": {ID: "aaaaaaaa", Command: strings.Repeat("x", maxCommandLen+1)},
+	} {
+		if err := call("jobs.start", a); err == nil || !strings.Contains(err.Error(), "invalid") && !strings.Contains(err.Error(), "longer") || len(tr.cmds) != 0 {
+			t.Fatalf("%s: %v, scripts %d", name, err, len(tr.cmds))
+		}
+	}
+	if err := call("jobs.logs", logsArgs{ID: "../../x"}); err == nil || len(tr.cmds) != 0 {
+		t.Fatalf("logs: %v", err)
+	}
+	tr.out = "STARTED|bbbbbbbb|42"
+	if err := call("jobs.start", startArgs{ID: "bbbbbbbb", Command: "echo"}); err != nil || len(tr.cmds) != 1 {
+		t.Fatalf("%v %d", err, len(tr.cmds))
+	}
+	// the job's folder now exists on the hub (the real script creates it)
+	dir, _ := hubJobsDir(context.Background(), hubEnvFor(e))
+	if err := os.MkdirAll(filepath.Join(filepath.FromSlash(dir), "bbbbbbbb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var again startResult
+	if err := e.CallHub(context.Background(), "jobs.start", startArgs{ID: "bbbbbbbb", Command: "echo"}, &again, nil); err != nil || !again.Existing || len(tr.cmds) != 1 {
+		t.Fatalf("a repeated start must not start again: %+v %v %d", again, err, len(tr.cmds))
 	}
 }

@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -89,40 +89,37 @@ func Publish(home string, out io.Writer) (int, error) {
 
 // ---------------- edge: download and verify
 
+// HashesOp is the hub operation that answers Hashes (declared by the docker module, also called by devstack).
+const HashesOp = "docker.client-hashes"
+
 // Remote is what the hub reports about a published piece.
 type Remote struct {
-	SHA256 string
-	Size   int64
-	Found  bool
+	SHA256 string `json:"sha256,omitempty"` // lowercase hex
+	Size   int64  `json:"size,omitempty"`
+	Found  bool   `json:"found"`
 }
 
-// HashScript asks the hub, in a single call, for the SHA256 and size of each piece: "rel|HASH|BYTES" or "rel|MISSING".
-func HashScript(home string) string {
-	var b strings.Builder
-	base := strings.TrimRight(home, "/") + "/" + Dir + "/"
-	for _, f := range Files {
-		fmt.Fprintf(&b, "$p = '%s%s'; if (Test-Path -LiteralPath $p) { $i = Get-Item -LiteralPath $p; '%s|' + (Get-FileHash -Algorithm SHA256 -LiteralPath $i.FullName).Hash + '|' + $i.Length } else { '%s|MISSING' }; ",
-			base, f.Rel, f.Rel, f.Rel)
-	}
-	return b.String()
-}
-
-// ParseHashes interprets HashScript's output.
-func ParseHashes(out string) map[string]Remote {
+// Hashes is, on the hub, the SHA256 and size of each piece published in <home>/docker-cli, by its relative path. A missing
+// piece is not Found; one that exists but cannot be read is an error.
+func Hashes(home string) (map[string]Remote, error) {
 	m := map[string]Remote{}
-	for _, l := range strings.Split(out, "\n") {
-		p := strings.Split(strings.TrimSpace(l), "|")
-		if len(p) == 2 && p[1] == "MISSING" {
-			m[p[0]] = Remote{}
+	for _, f := range Files {
+		p := filepath.Join(filepath.FromSlash(home), Dir, filepath.FromSlash(f.Rel))
+		st, err := os.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			m[f.Rel] = Remote{}
 			continue
 		}
-		if len(p) != 3 || len(p[1]) != 64 {
-			continue
+		if err != nil {
+			return nil, err
 		}
-		n, _ := strconv.ParseInt(p[2], 10, 64)
-		m[p[0]] = Remote{SHA256: strings.ToLower(p[1]), Size: n, Found: true}
+		sum, err := install.FileSHA256(p)
+		if err != nil {
+			return nil, fmt.Errorf("the hub could not read its published %s: %w", f.Rel, err)
+		}
+		m[f.Rel] = Remote{SHA256: sum, Size: st.Size(), Found: true}
 	}
-	return m
+	return m, nil
 }
 
 // LocalPath is where each piece lives on the edge: docker.exe in the client folder (which goes on the PATH) and the plugins in
@@ -144,7 +141,7 @@ func Sync(ctx context.Context, home, clientDir, dockerHome string, remote map[st
 	var lines []string
 	for _, f := range Files {
 		r := remote[f.Rel]
-		if !r.Found {
+		if !r.Found || len(r.SHA256) != 64 { // a hash that is not SHA256 hex is no published piece
 			if f.Required {
 				return lines, errors.New("the hub does not publish the docker client: on the hub, with Docker Desktop installed, run 'gitsi update -publish'")
 			}

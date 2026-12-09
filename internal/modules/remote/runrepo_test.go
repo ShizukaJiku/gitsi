@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -124,8 +123,11 @@ func TestRunRepoBringsTheFolderToTheHubWorkingClone(t *testing.T) {
 		t.Skip("the hub's script is PowerShell")
 	}
 	gitIdentity(t)
+	hub := &localHub{}
+	e, lay := hubLayoutEnv(t, hub)
+	home := lay.Home
 	tmp := filepath.ToSlash(t.TempDir())
-	bridge := tmp + "/hub/repos/proy.git"
+	bridge := lay.Repos + "/proy.git"
 	git(t, tmp, "init", "-q", "--bare", "-b", "main", bridge)
 	proj := filepath.Join(tmp, "proy")
 	git(t, tmp, "init", "-q", "-b", "main", proj)
@@ -137,14 +139,6 @@ func TestRunRepoBringsTheFolderToTheHubWorkingClone(t *testing.T) {
 	git(t, proj, "remote", "add", "hub", "gitsi-hub:"+bridge)
 	git(t, proj, "config", "url."+bridge+".insteadOf", "gitsi-hub:"+bridge)
 	git(t, proj, "push", "-q", "hub", "main")
-
-	hub := &localHub{}
-	e, _ := env(t, hub)
-	e.Config.Policy.AllowExec = true
-	home := tmp + "/hub"
-	e.LayoutFn = func(context.Context) (layout.Layout, error) {
-		return layout.ForHub(&config.Config{Home: home}, home), nil
-	}
 	t.Chdir(proj)
 
 	write(t, filepath.Join(proj, "app.txt"), "v2 uncommitted")
@@ -192,6 +186,22 @@ func TestRunRepoNeedsASharedRepoAndNoCwd(t *testing.T) {
 	}
 }
 
+// A remote pointing to another bridge folder (the hub's repos moved since share, or set by hand) is refused before pushing: the
+// hub would prepare its clone from the repo it keeps, not from the one that got the folder.
+func TestRunRepoRefusesARemoteThatIsNotTheHubsBridge(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the hub's script is PowerShell")
+	}
+	hub := &localHub{}
+	e, proj, _ := repoRig(t, hub)
+	other := filepath.ToSlash(t.TempDir()) + "/old/proy.git"
+	git(t, proj, "remote", "set-url", "hub", "gitsi-hub:"+other)
+	err := run(context.Background(), e, []string{"-repo", "make"})
+	if err == nil || !strings.Contains(err.Error(), "gitsi share again") || hub.exec != "" {
+		t.Fatalf("%v (ran %q)", err, hub.exec)
+	}
+}
+
 // jobsHub is the test hub for jobs: it prepares the real clone (localHub) but does NOT start the job (it records the script) and
 // lists the jobs it is told.
 type jobsHub struct {
@@ -216,8 +226,9 @@ func (h *jobsHub) Run(ctx context.Context, script string) (transport.Result, err
 func repoRig(t *testing.T, hub transport.Transport) (*module.Env, string, string) {
 	t.Helper()
 	gitIdentity(t)
+	e, lay := hubLayoutEnv(t, hub)
 	tmp := filepath.ToSlash(t.TempDir())
-	bridge := tmp + "/hub/repos/proy.git"
+	bridge := lay.Repos + "/proy.git"
 	git(t, tmp, "init", "-q", "--bare", "-b", "main", bridge)
 	proj := filepath.Join(tmp, "proy")
 	git(t, tmp, "init", "-q", "-b", "main", proj)
@@ -226,14 +237,22 @@ func repoRig(t *testing.T, hub transport.Transport) (*module.Env, string, string
 	git(t, proj, "commit", "-qm", "base")
 	git(t, proj, "remote", "add", "hub", "gitsi-hub:"+bridge)
 	git(t, proj, "config", "url."+bridge+".insteadOf", "gitsi-hub:"+bridge)
+	t.Chdir(proj)
+	return e, proj, lay.Home + "/work/proy"
+}
+
+// hubLayoutEnv is an edge environment whose hub layout is the one the in-process hub (overHub) computes for itself, as an edge
+// learns it from the hub's greeting.
+func hubLayoutEnv(t *testing.T, hub transport.Transport) (*module.Env, layout.Layout) {
+	t.Helper()
 	e, _ := env(t, hub)
 	e.Config.Policy.AllowExec = true
-	home := tmp + "/hub"
-	e.LayoutFn = func(context.Context) (layout.Layout, error) {
-		return layout.ForHub(&config.Config{Home: home}, home), nil
+	lay, err := hubEnvFor(e).HubLayout(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Chdir(proj)
-	return e, proj, home + "/work/proy"
+	e.LayoutFn = func(context.Context) (layout.Layout, error) { return lay, nil }
+	return e, lay
 }
 
 func TestJobStartRepoLaunchesInTheWorkingCloneAndRemembersIt(t *testing.T) {

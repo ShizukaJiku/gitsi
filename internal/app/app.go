@@ -23,6 +23,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/doctor"
 	"github.com/ShizukaJiku/gitsi/internal/modules/drop"
 	"github.com/ShizukaJiku/gitsi/internal/modules/gatewaycmd"
+	"github.com/ShizukaJiku/gitsi/internal/modules/hubcmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/mirrorcmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/policycmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/provision"
@@ -41,7 +42,7 @@ import (
 
 // Modules returns the registered modules. To add a feature, add it here.
 func Modules() []module.Module {
-	return []module.Module{
+	mods := []module.Module{
 		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler), gatewaycmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
@@ -51,6 +52,19 @@ func Modules() []module.Module {
 			statuscmd.Probe{Label: "repo", Roles: module.Both, Run: repo.Here},
 		),
 	}
+	// the hub operations each module declares are served by __hub (docs/HUB-OPS.md); no module imports another
+	return append(mods, hubcmd.New(hubOps(mods)))
+}
+
+// hubOps are the hub operations the modules declare.
+func hubOps(mods []module.Module) []module.HubOp {
+	var ops []module.HubOp
+	for _, m := range mods {
+		if p, ok := m.(module.HubOpsProvider); ok {
+			ops = append(ops, p.HubOps()...)
+		}
+	}
+	return ops
 }
 
 // Run runs gitsi and returns the process exit code.
@@ -60,7 +74,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	reg, err := newRegistry(Modules())
+	mods := Modules()
+	reg, err := newRegistry(mods)
 	if err != nil {
 		fmt.Fprintln(stderr, "internal error:", err)
 		return 1
@@ -152,10 +167,11 @@ func newOpID() string {
 // newEnv builds a command's environment: on an edge with a configured hub, the ssh transport and the hub's layout (the hub
 // decides it: the edge asks for it and caches it).
 func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode outputMode) *module.Env {
-	env := &module.Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Config: cfg, Verbose: mode.verbose, Quiet: mode.quiet, JSON: mode.json}
+	env := &module.Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Config: cfg, Verbose: mode.verbose, Quiet: mode.quiet, JSON: mode.json,
+		HubOps: module.IndexHubOps(hubOps(Modules()))}
 	// a hand-edited config.json with an invalid value gets no transport: authorize explains it (and 'gitsi config set' fixes it)
 	if cfg.Role == config.RoleEdge && cfg.Hub.Host != "" && cfg.Hub.Validate() == nil {
-		ssh := &transport.SSHExec{Host: cfg.Hub.Host, User: cfg.Hub.User, Port: cfg.Hub.Port, KeyFile: cfg.Hub.KeyFile}
+		ssh := &transport.SSHExec{Host: cfg.Hub.Host, User: cfg.Hub.User, Port: cfg.Hub.Port, KeyFile: cfg.Hub.KeyFile, OS: cfg.Hub.OS}
 		if env.Verbose {
 			ssh.Trace = func(line string) { fmt.Fprintln(stderr, "[ssh] "+line) }
 		}

@@ -1,0 +1,125 @@
+# Hub operations: the `gitsi __hub` contract
+
+Since 2.0, the edge no longer sends PowerShell to the hub to do gitsi's work. It runs one hidden command, `gitsi __hub`, and
+names the operation it wants. The hub's own gitsi validates the request and runs the operation in Go. PowerShell is left only
+for what is the user's own (`run`, `job start`).
+
+This file is the contract between an edge and a hub. Both sides of a 2.0 pair must keep to it; a change that breaks it needs a
+new version (see Versions).
+
+## One call
+
+The edge runs, through the ssh it already uses:
+
+```
+& '<hub binary>' __hub
+```
+
+`<hub binary>` is the path the hub announced in its greeting (`hubview`), validated with `safe.Path`. The edge never builds a
+path on the hub.
+
+### Request: stdin
+One JSON object, then end of input. At most 1 MiB. Only ASCII: other characters go escaped (`ñ`), because the hub's shell
+may re-encode text.
+
+```json
+{"v": 1, "op": "repo.list", "id": "9bc2a1ca", "args": {}}
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | Contract version: 1. |
+| `op` | Operation, `<area>.<verb>`. |
+| `id` | The edge's operation ID (the `op` of `gitsi -v`). It ties both sides' diagnostics together, and operations that create something use it so a repeated request does not create it twice. |
+| `args` | The operation's arguments; each operation documents and validates its own. Absent is `{}`. |
+
+### Response: stdout
+Exactly one JSON object, ASCII only.
+
+```json
+{"v": 1, "ok": true, "result": ["app", "lib"]}
+{"v": 1, "ok": false, "error": {"code": "invalid-args", "message": "...", "hint": "...", "exit": 0}}
+```
+
+| `error.code` | When |
+|---|---|
+| `version` | The hub does not speak this `v`. |
+| `unknown-op` | The hub has no such operation (an older hub). |
+| `invalid-args` | The arguments do not parse or do not pass validation. |
+| `forbidden` | The operation is not allowed here: the policy disables it, or this machine is not a hub. |
+| `failed` | The operation ran and failed. |
+
+`exit` is set when the failure has a category (`docs/ARCHITECTURE.md`, exit codes 10 to 17): the edge rebuilds it, so its exit
+code and advice match the case where the edge itself failed.
+
+### Exit code
+0 whenever a response was written, even `ok: false`. Any other outcome means the hub did not answer the contract: an old hub
+without `__hub`, a gitsi that could not start, a crash. The edge then reports stderr's last lines.
+
+### Events: stderr
+While it runs, an operation may report progress, one line per event:
+
+```
+gitsi-event 1 {"type": "progress", "message": "Starting app"}
+```
+
+`1` is the event format's version. A line that does not start with `gitsi-event ` is a diagnostic: the edge shows it with
+`-v`, and in the error when the hub gave no response.
+
+## Trust boundary
+`__hub` runs on the hub with the hub user's rights, with input from an edge. Its rules:
+- It only runs on a machine whose role is hub; elsewhere it answers `forbidden`.
+- The policy is the edge's opt-in, as for every command: each operation declares the feature it needs (`module.HubOp.Feature`)
+  and `Env.CallHub` checks it against the edge's policy before ssh runs, whatever the calling command declares. An operation no
+  module declares never leaves the edge. The hub does not check a policy of its own: it cannot verify the edge's, and the
+  edge's user already logs in to the hub as the same user.
+- Each operation validates its arguments (`safe.*` for names and paths) before touching anything. A path always comes from the
+  hub's own layout, never from the request.
+- The request is read with a size limit and parsed into a fixed type. Unknown fields are ignored, never executed.
+
+## Versions
+- `v` changes only when this envelope changes (fields, encoding, how errors travel).
+- An operation's `args` and `result` may gain fields: the other side ignores what it does not know.
+- Removing or changing the meaning of a field gets a new operation name; the old one stays while edges of the previous
+  version exist.
+- A 2.0 hub announces in its greeting `hub-ops: 1` (this envelope's version), `os` and `arch` (Go's names: `windows`,
+  `amd64`). An edge that does not see `hub-ops` stops before running anything and says the hub runs a gitsi older than 2.0.
+  The edge's layout cache keeps `hub_ops`; a cache without it is asked again.
+
+## Operations
+| Operation | Args | Result | Feature |
+|---|---|---|---|
+| `repo.list` | none | names of the bridge's repos (`[]string`) | none |
+| `jobs.list` | none | the hub's jobs: `id`, `state` (running, exited, lost), `exit`, `started`, `exe`, `cwd` | exec |
+| `jobs.logs` | `id`, `offset` (negative: from the end) | `state`, `exit`, `offset` after the read, `data` (at most 1 MiB, base64), `no_job` | exec |
+| `jobs.stop` | `id` | `outcome`: stopped, not-running, no-job | exec |
+| `jobs.start` | `id` (8 hex, chosen by the edge), `cwd`, `command` (at most 6000 characters) | `id`, `existing` when a job with that id was already started: a repeated request never starts a second one | exec |
+| `repo.ensure-bare` | `name`, `branch` (HEAD of a new repo) | `created`; `branches` of a repo that already existed. A repeated request creates nothing | none |
+| `run.prepare` | `name` (the bridge repo) | `work`: the repo's working clone, made equal to the snapshot the edge pushed to `refs/gitsi/run` | exec |
+| `run.get` | `repo` (run -repo's working clone) or `job` (the folder that job ran in), and `path` relative to it | `id` of the outbox item, or `no_path` | take |
+| `update.binary` | `os`, `arch` (Go's names) | `path` on the hub, `sha256`, `size` of the gitsi published for that platform (an arm64 Windows or macOS edge also gets amd64) | none |
+| `docker.client-hashes` | none | the published Docker client's pieces by relative path (`docker.exe`, `cli-plugins/docker-compose.exe`, `cli-plugins/docker-buildx.exe`): `found`, `sha256` (lowercase hex), `size`; from the hub's own `<home>/docker-cli` | exec |
+| `services.docker-ps` | none | the TCP ports the hub's running containers publish: `name`, `remote_port`, `local_port` (the edge checks each and uses `remote_port` on both sides) | services |
+| `devstack.registered` | `project` | the registered revision: `Digest`, `Archive` | exec |
+| `devstack.status` | `project`, `environment`, `observe` | the project's `State` (applied plan, stage, failure, in_progress, destinations) | exec |
+| `devstack.plan` | `project`, `environment`, `roots`, `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` | exec |
+| `devstack.check` | as plan | none: an error when a prerequisite is missing | exec |
+| `devstack.recover` | `project`, `environment` | the `State` after finishing an interrupted change | exec |
+| `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback) | the applied `State`; progress as `progress` events | exec |
+| `devstack.stop` | `project`, `environment`, `roots` | the `State` after stopping | exec |
+| `devstack.gateway` | `project`, `environment`, `command` (a gateway command) | the gateway's JSON answer | exec |
+
+The devstack operations run the hub's devstack engine with the request validated (project and environment names, bundle
+ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
+
+The hub derives every folder from its own layout or its own job record, never from the request. `repo.ensure-bare` creates
+the repo in Go; `run.prepare` and `run.get` run the hub's own scripts (`internal/modules/remote/runrepo_hub.go`).
+
+The jobs operations run the hub's own job scripts with the hub's PowerShell (`internal/modules/remote/jobs_hub.go`); the job
+itself is started through WMI so it outlives the SSH session.
+
+## Code
+- `internal/hubop`: the envelope, `Serve` (hub) and `Call` (edge). It knows no operation.
+- `module.HubOp`: an operation, declared by the module that owns it (`HubOps()`); `app` collects them and gives them to `__hub`
+  (`internal/modules/hubcmd`), as it does with `serve`'s handlers. A module never imports another.
+- `module.Env.CallHub`: what a command uses on the edge.

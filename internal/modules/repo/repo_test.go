@@ -47,12 +47,6 @@ func newEnv(reposDir string) (*module.Env, *bytes.Buffer) {
 	return env, &out
 }
 
-func TestListCmd(t *testing.T) {
-	if c := listCmd("C:/r"); !strings.Contains(c, `Get-ChildItem 'C:/r'`) || !strings.Contains(c, `\.git$`) {
-		t.Fatal(c)
-	}
-}
-
 // A bare repo with HEAD=main but the real branch master: clone must leave the checkout on master.
 func TestCloneFallsBackToRealBranch(t *testing.T) {
 	gitEnv(t)

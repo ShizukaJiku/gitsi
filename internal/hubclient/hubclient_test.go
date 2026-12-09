@@ -188,3 +188,35 @@ func (e *errTr) Stream(_ context.Context, _ string) (transport.Stream, error) {
 	}()
 	return pipeStream{cl}, nil
 }
+
+type osTr struct {
+	*fakeTr
+	os string
+}
+
+func (o osTr) RemoteOS() string { return o.os }
+
+// The hub's system chooses the shell's launch forms: a known Windows hub gets only PowerShell's, a Linux hub only sh's, and a
+// hub not known yet (setup edge's first greeting) tries PowerShell's first.
+func TestLaunchFormsFollowTheHubsSystem(t *testing.T) {
+	fast(t)
+	for _, c := range []struct {
+		os    string
+		forms int
+		first string
+	}{{"windows", 2, "$c.home"}, {"linux", 2, `"$HOME/.gitsi/gitsi" serve --stdio`}, {"", 4, "$c.home"}} {
+		tr := osTr{&fakeTr{works: func(string) bool { return false }}, c.os}
+		if _, err := Dial(context.Background(), tr); err == nil {
+			t.Fatal("nobody serves")
+		}
+		if len(tr.cmds) != c.forms || !strings.Contains(tr.cmds[0], c.first) {
+			t.Errorf("%q: %q", c.os, tr.cmds)
+		}
+	}
+	tr := osTr{&fakeTr{works: func(cmd string) bool { return !strings.Contains(cmd, "&") }}, "linux"}
+	c, err := Dial(context.Background(), tr)
+	if err != nil || c.Method != "posix-home" {
+		t.Fatalf("%v", err)
+	}
+	c.Close()
+}

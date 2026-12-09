@@ -2,20 +2,35 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
-// listCmd builds the (PowerShell) command that lists the bridge's bare repos.
-func listCmd(reposDir string) string {
-	// the hub creates the folder with the first 'share': if it does not exist yet, the list is empty (not an error)
-	return "if (Test-Path -LiteralPath '" + reposDir + "') { Get-ChildItem '" + reposDir + "' -Directory -Filter *.git | ForEach-Object { $_.Name -replace '\\.git$','' } }"
+// HubOps are the operations the hub serves for this module (docs/HUB-OPS.md).
+func (mod) HubOps() []module.HubOp {
+	return []module.HubOp{{Name: "repo.list", Run: hubList}, {Name: bridge.EnsureOp, Run: hubEnsureBare}}
+}
+
+// hubList is repo.list on the hub: its own bridge's repos. It takes no arguments.
+func hubList(ctx context.Context, env *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
+	lay, err := env.HubLayout(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names, err := localNames(lay.Repos)
+	if names == nil {
+		names = []string{}
+	}
+	return names, err
 }
 
 func list(ctx context.Context, env *module.Env, _ []string) error {
@@ -55,14 +70,11 @@ func repoNames(ctx context.Context, env *module.Env) ([]string, error) {
 	if env.Config.Role == config.RoleHub {
 		return localNames(lay.Repos)
 	}
-	res, err := env.RunOnHub(ctx, listCmd(lay.Repos))
-	if err != nil {
+	var names []string
+	if err := env.CallHub(ctx, "repo.list", nil, &names, nil); err != nil {
 		return nil, err
 	}
-	if res.ExitCode != 0 {
-		return nil, fmt.Errorf("could not list (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
-	}
-	return strings.Fields(res.Stdout), nil
+	return names, nil
 }
 
 // completeRepos proposes the bridge's repos for 'repo get'. Without a reachable hub (or when it is slow), it proposes nothing.

@@ -44,12 +44,25 @@ type method struct{ name, command string }
 const launchFromHubConfig = `$c = $null; try { $c = Get-Content -Raw -LiteralPath (Join-Path $env:USERPROFILE '.gitsi\config.json') -ErrorAction Stop | ConvertFrom-Json } catch { }; ` +
 	`$h = if ($c -and $c.home) { $c.home } else { Join-Path $env:USERPROFILE '.gitsi' }; & (Join-Path $h 'gitsi.exe') serve --stdio`
 
-// launchMethods are the ways to start the server in the remote shell, in order. Each must be verified before it goes here.
-func launchMethods() []method {
-	return []method{
+// launchMethods are the ways to start the server in the hub's shell, in order: PowerShell's on Windows, sh's elsewhere, both
+// (Windows first) when the hub's system is not known yet. The Windows forms are verified against a real powershell.exe.
+func launchMethods(hubOS string) []method {
+	windows := []method{
 		{"hub-config", launchFromHubConfig},
 		{"path", "& gitsi serve --stdio"}, // fallback: gitsi is on the PATH of the hub's user
 	}
+	// shortcut: a POSIX hub's config.home is not read here (no JSON parser in sh); add it with the Linux hub (plan 2.1).
+	posix := []method{
+		{"posix-home", `"$HOME/.gitsi/gitsi" serve --stdio`},
+		{"posix-path", "gitsi serve --stdio"},
+	}
+	switch {
+	case hubOS == "":
+		return append(windows, posix...)
+	case transport.IsWindows(hubOS):
+		return windows
+	}
+	return posix
 }
 
 // Dial opens a session with `gitsi serve --stdio` on the hub. It needs no path: the hub knows where its gitsi is.
@@ -58,7 +71,7 @@ func Dial(ctx context.Context, tr transport.Transport, caps ...string) (*Conn, e
 		return nil, fault.New(fault.NotConfigured, "this machine has no hub configured", "gitsi setup edge -host <hub-ip> -user <user>")
 	}
 	var errs []string
-	for _, m := range launchMethods() {
+	for _, m := range launchMethods(transport.OSOf(tr)) {
 		c, err := try(ctx, tr, m, caps)
 		if err == nil {
 			return c, nil

@@ -32,6 +32,9 @@ type Hub struct {
 	// PrevKeyFile is the key used before 'setup key': it stays registered on the hub until 'setup key -retire-old'.
 	PrevKeyFile string `json:"prev_key_file,omitempty"`
 	Alias       string `json:"alias,omitempty"` // alias in ~/.ssh/config used by git (default "gitsi-hub")
+	// OS is the hub's system as its greeting announced it to setup edge ("windows", "linux"...); empty before 2.0, when every
+	// hub ran Windows. It chooses how commands are started in the hub's shell.
+	OS string `json:"os,omitempty"`
 }
 
 // HostAlias returns the SSH alias git uses to reach the hub.

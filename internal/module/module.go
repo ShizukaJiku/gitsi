@@ -17,9 +17,11 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -60,6 +62,8 @@ type Env struct {
 	LayoutFn func(ctx context.Context) (layout.Layout, error)
 	// RefreshLayoutFn ignores the cache and asks the hub again; it also returns the version of the hub's gitsi. Diagnostics use it.
 	RefreshLayoutFn func(ctx context.Context) (layout.Layout, string, error)
+	// HubOps are the hub operations the modules declare (set by app); CallHub checks each one's policy feature with them.
+	HubOps map[string]HubOp
 
 	progress *progress.Reporter
 }
@@ -73,21 +77,13 @@ func (e *Env) Progress() *progress.Reporter {
 	return e.progress
 }
 
-// RunOnHub runs a command in the hub's remote shell. It is the common place that says "could not run ssh", and it avoids the
-// panic of a nil transport: on an edge without a hub it says how to set one up; on a hub (which connects to nobody) it says the
-// command belongs to the edge.
-func (e *Env) RunOnHub(ctx context.Context, command string) (transport.Result, error) {
-	if e.Transport == nil {
-		if e.Config != nil && e.Config.Role == config.RoleHub {
-			return transport.Result{}, errors.New("this command runs from the edge: this machine is the hub and connects to no other")
-		}
-		return transport.Result{}, fault.New(fault.NotConfigured, "this machine has no hub configured", "gitsi setup edge -host <hub-ip> -user <user>")
+// noHub explains a hub call without a transport instead of panicking: on an edge without a hub it says how to set one up; on a
+// hub (which connects to nobody) it says the command belongs to the edge.
+func (e *Env) noHub() error {
+	if e.Config != nil && e.Config.Role == config.RoleHub {
+		return errors.New("this command runs from the edge: this machine is the hub and connects to no other")
 	}
-	res, err := e.Transport.Run(ctx, command)
-	if err != nil {
-		return res, fmt.Errorf("could not run ssh: %w", err)
-	}
-	return res, nil
+	return fault.New(fault.NotConfigured, "this machine has no hub configured", "gitsi setup edge -host <hub-ip> -user <user>")
 }
 
 // RefreshHubLayout is HubLayout without the cache (for diagnostics): it asks the hub again and returns the version of its gitsi.
@@ -157,6 +153,57 @@ type Command struct {
 type Module interface {
 	Name() string
 	Commands() []Command
+}
+
+// HubOp is an operation the hub serves to an edge through `gitsi __hub` (docs/HUB-OPS.md), declared by the module that owns
+// it. Run validates its own arguments (hubop.Args, safe.*) and takes every hub path from env.HubLayout, never from args.
+type HubOp struct {
+	Name string // "<area>.<verb>"
+	// Feature is the edge's policy feature the operation needs ("" when none). CallHub checks it on the edge before calling,
+	// whatever the command declares: the policy is the edge's opt-in (docs/HUB-OPS.md, trust boundary).
+	Feature policy.Feature
+	Run     func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
+}
+
+// IndexHubOps indexes operations by name (Env.HubOps).
+func IndexHubOps(ops []HubOp) map[string]HubOp {
+	m := make(map[string]HubOp, len(ops))
+	for _, op := range ops {
+		m[op.Name] = op
+	}
+	return m
+}
+
+// HubOpsProvider is optional: a Module whose operations the hub serves.
+type HubOpsProvider interface {
+	HubOps() []HubOp
+}
+
+// CallHub asks the hub, from the edge, for one operation (docs/HUB-OPS.md) and decodes its result into result. onEvent
+// receives its progress (nil: ignored); the hub's diagnostics show with -v.
+func (e *Env) CallHub(ctx context.Context, op string, args, result any, onEvent func(hubop.Event)) error {
+	decl, ok := e.HubOps[op]
+	if !ok {
+		return fmt.Errorf("internal error: the hub operation %s is not declared by any module", op)
+	}
+	if decl.Feature != "" {
+		if err := policy.Check(e.Config.Policy, decl.Feature); err != nil {
+			return err
+		}
+	}
+	if e.Transport == nil {
+		return e.noHub()
+	}
+	c, ok := e.Transport.(transport.Caller)
+	if !ok {
+		return errors.New("this connection to the hub cannot run hub operations")
+	}
+	lay, err := e.HubLayout(ctx)
+	if err != nil {
+		return err
+	}
+	id, _ := proto.OpOf(ctx)
+	return hubop.Call(ctx, c, lay.Binary, op, id, args, result, onEvent, func(line string) { e.Debugf("hub: %s", line) })
 }
 
 // ParseInterleaved parses mixed flags and positionals ("send a.txt -name x b.txt"), which flag does not allow. It returns the

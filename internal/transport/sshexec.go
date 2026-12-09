@@ -28,9 +28,14 @@ type SSHExec struct {
 	SCPBinary string
 	// Trace, when not nil, receives one line per ssh/scp run (command and duration). gitsi -v turns it on.
 	Trace func(line string)
+	// OS is the hub's system (config hub.os; "" = not known, tried as Windows first).
+	OS string
 }
 
 var _ Transport = (*SSHExec)(nil)
+
+// RemoteOS is the hub's system (see OSOf).
+func (s *SSHExec) RemoteOS() string { return s.OS }
 
 func (s *SSHExec) binary() string {
 	if s.Binary != "" {
@@ -374,12 +379,21 @@ func (s *SSHExec) Fetch(ctx context.Context, remotePath, localPath string) error
 	return nil
 }
 
-var _ Executor = (*SSHExec)(nil)
+var (
+	_ Executor = (*SSHExec)(nil)
+	_ Caller   = (*SSHExec)(nil)
+)
 
 // Exec implements Executor.
-func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Writer) (code int, err error) {
+func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Writer) (int, error) {
+	return s.Call(ctx, command, nil, stdout, stderr)
+}
+
+// Call implements Caller. A nil stdin is an empty input.
+func (s *SSHExec) Call(ctx context.Context, command string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, s.binary(), s.runArgs(command)...)
+	cmd.Stdin = stdin
 	errb := &lockedBuffer{}
 	cmd.Stdout, cmd.Stderr = stdout, io.MultiWriter(stderr, errb) // live for the user and a copy to classify
 	ph := s.phases(cmd.Stderr)

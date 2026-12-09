@@ -553,8 +553,8 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		}
 	})
 
-	// update -check asks over a real ssh for the published binary's hash AND size (without downloading or replacing anything: the
-	// test executable must not be touched). It validates the PowerShell command through the real sshd and its shell.
+	// update -check asks the hub's gitsi over a real ssh for this system's published binary, its hash and size (update.binary),
+	// without downloading or replacing anything: the test executable must not be touched.
 	t.Run("update -check asks for the published binary's hash and size", func(t *testing.T) {
 		code, out, errb := run("", "update", "-check")
 		if code != 0 || !(strings.Contains(out, "different version") || strings.Contains(out, "up to date")) {
@@ -605,6 +605,39 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		if got, expected := invoke(edgeBin, edgeHome, "version"), invoke(to, hubHome, "version"); got != expected {
 			t.Fatalf("updated edge reports %q, want %q", got, expected)
 		}
+	})
+
+	// An edge on 2.0 against a hub that still runs 1.x stops before running anything and says which gitsi the hub runs
+	// (opt-in: GITSI_E2E_OLD_HUB=<a gitsi 1.x build>, e.g. built from the v1.9.0 tag). The hub's binary is put back afterwards.
+	t.Run("an edge on 2.0 refuses a 1.x hub clearly", func(t *testing.T) {
+		old := os.Getenv("GITSI_E2E_OLD_HUB")
+		if old == "" {
+			t.Skip("set GITSI_E2E_OLD_HUB to a gitsi 1.x build")
+		}
+		current, err := os.ReadFile(hubBin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache := filepath.Join(edgeHome, ".gitsi", "hub-layout.json")
+		t.Cleanup(func() {
+			if err := os.WriteFile(hubBin, current, 0o755); err != nil {
+				t.Errorf("put the hub's binary back: %v", err)
+			}
+			os.Remove(cache)
+		})
+		if err := os.WriteFile(hubBin, b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(cache) // the edge learns the hub from its greeting, as after the hub changed
+		code, out, errb := run("", "repo", "list")
+		if code != 14 || !strings.Contains(errb, "needs gitsi 2.0") || !strings.Contains(errb, "publish the same gitsi") {
+			t.Fatalf("code=%d\n%s%s", code, out, errb)
+		}
+		t.Log(errb)
 	})
 
 	// Performance measurement (opt-in: GITSI_E2E_BIG_MB=64): how long send and take of a big file take over a real SSH.
