@@ -69,7 +69,17 @@ func rm(ctx context.Context, env *module.Env, args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: gitsi mirror rm <name> [-branch <branch>...]")
 	}
-	m := env.Config.Mirror
+	release, err := lock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	// read again under the lock: a mirror add that ended after this process started may follow more branches of this repo
+	current, err := config.Load()
+	if err != nil {
+		return err
+	}
+	m := current.Mirror
 	i := find(m, strings.TrimSuffix(pos[0], ".git"))
 	if i < 0 {
 		return fmt.Errorf("%s is not mirrored (see gitsi mirror ls)", pos[0])
@@ -86,11 +96,6 @@ func rm(ctx context.Context, env *module.Env, args []string) error {
 			drop = append(drop, r.Branches[j])
 		}
 	}
-	release, err := lock()
-	if err != nil {
-		return err
-	}
-	defer release()
 
 	// The bridge first: if the hub does not answer, nothing local is forgotten, so no mirror ref is left behind unknowingly.
 	dir, err := localDir(r.Name)

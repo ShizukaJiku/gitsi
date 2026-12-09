@@ -244,13 +244,14 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	return nil
 }
 
-// lockUpdate takes the lock that lets only one update run for this user. It does not wait: a download can take minutes.
+// lockUpdate takes the lock that lets only one update run for this user. It waits only briefly (a program that opened the
+// file without sharing): another update can take minutes.
 func lockUpdate() (func(), error) {
 	p, err := config.Path()
 	if err != nil {
 		return nil, err
 	}
-	release, err := fsx.Lock(filepath.Join(filepath.Dir(p), "update.lock"), 0)
+	release, err := fsx.Lock(filepath.Join(filepath.Dir(p), "update.lock"), 2*time.Second)
 	if errors.Is(err, fsx.ErrLocked) {
 		return nil, errors.New("another gitsi update is running: wait for it to end")
 	}

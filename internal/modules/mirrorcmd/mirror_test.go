@@ -526,3 +526,26 @@ func TestRm(t *testing.T) {
 		t.Fatalf("%+v", loadState())
 	}
 }
+
+// rm decides from the configuration read under the mirror lock: a mirror add that ended after this process loaded its copy
+// must not leave the configuration following a repo whose local copy rm already removed.
+func TestRmDecidesFromTheConfigurationOnDisk(t *testing.T) {
+	r := newRig(t)
+	r.origin("app", "main", "dev")
+	if err := r.do(add, "app", "https://origin.test/app.git", "-branch", "main", "-branch", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	r.env.Config.Mirror.Repos[0].Branches = []string{"main"} // the copy rm loaded before the add of dev ended
+	if err := r.do(rm, "app"); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	onDisk, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := localDir("app")
+	_, statErr := os.Stat(dir)
+	if len(onDisk.Mirror.Repos) != 0 || !os.IsNotExist(statErr) {
+		t.Fatalf("configuration and local copy disagree: %+v, local copy: %v", onDisk.Mirror.Repos, statErr)
+	}
+}
