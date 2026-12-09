@@ -42,6 +42,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   it cannot know; it never applies again on its own.
 
 ### Internal
+- The tray menu reads the mailbox list in its own process (`internal/mailview`, shared with `take`) instead of running
+  `gitsi take -list` as a child; the other lists still run gitsi as a child (D27).
 - The devstack graph is built from already loaded Compose models, the gateway's connection history lives apart from its
   runtime, and new tests cover the build proxy's cleanup after cancelled concurrent downloads and that the JVM debug port
   belongs to the deployed service.

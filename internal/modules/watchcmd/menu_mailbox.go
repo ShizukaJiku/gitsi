@@ -10,6 +10,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -19,6 +20,9 @@ import (
 // read as an option, say) is left out of the menu.
 var itemID = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
+// listMailbox reads the mailbox in this process, with the take policy as the command has it (a variable in tests).
+var listMailbox = mailview.List
+
 // refreshMailbox reads the mailbox this machine takes from (the hub's outbox on the edge, the inbox on the hub) and rebuilds the
 // menu.
 func (s *session) refreshMailbox(ctx context.Context) {
@@ -26,10 +30,13 @@ func (s *session) refreshMailbox(ctx context.Context) {
 		return
 	}
 	s.mailbox.load(func() ([]mailbox.Item, string) {
-		var items, ok []mailbox.Item
-		if reason := listJSON(ctx, &items, "take", "-list"); reason != "" {
-			return nil, reason
+		lctx, cancel := context.WithTimeout(ctx, listTimeout)
+		defer cancel()
+		items, err := listMailbox(lctx, s.liveConfig(), s.env.Transport)
+		if err != nil {
+			return nil, lastLine("", err)
 		}
+		var ok []mailbox.Item
 		for _, it := range items {
 			if itemID.MatchString(it.ID) {
 				ok = append(ok, it)
