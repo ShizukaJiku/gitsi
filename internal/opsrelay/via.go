@@ -30,6 +30,10 @@ type Via struct {
 	relayed atomic.Bool
 }
 
+// RemoteOS is the hub's system as the transport underneath knows it: hubop.Call builds the command for that system, and the
+// fallback runs it through Inner.
+func (v *Via) RemoteOS() string { return transport.OSOf(v.Inner) }
+
 // Relayed says whether the last call went through the relay (diagnostics with -v).
 func (v *Via) Relayed() bool { return v.relayed.Load() }
 
@@ -81,13 +85,11 @@ func (v *Via) relay(ctx context.Context, body []byte, stdout, stderr io.Writer) 
 	}{body, mac(ep.Key, nonce, body)}) != nil {
 		return 0, false, nil
 	}
-	forwarded := false
+	// From here the relay has proved it is ours and has the request: unless it says it ran nothing, the hub may have seen it, so a
+	// silence or a cut is an unanswered call and never a second try through ssh.
 	for {
 		var m message
 		if err := readLine(rd, &m, 2*maxAnswer); err != nil {
-			if !forwarded {
-				return 0, false, nil
-			}
 			if cerr := ctx.Err(); cerr != nil {
 				return 0, true, cerr
 			}
@@ -95,7 +97,6 @@ func (v *Via) relay(ctx context.Context, body []byte, stdout, stderr io.Writer) 
 		}
 		switch m.T {
 		case "go":
-			forwarded = true
 			_ = conn.SetDeadline(time.Time{})
 		case "err":
 			_, _ = stderr.Write(m.D)

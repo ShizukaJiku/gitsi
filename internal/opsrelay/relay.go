@@ -92,6 +92,9 @@ func (r *Relay) maintain(ctx context.Context) {
 			case <-time.After(wait):
 			}
 			wait = min(wait*2, 30*time.Second)
+			if errors.Is(err, ErrNoOps) {
+				wait = 10 * time.Minute // an older hub does not change while watch runs
+			}
 			continue
 		}
 		wait = time.Second

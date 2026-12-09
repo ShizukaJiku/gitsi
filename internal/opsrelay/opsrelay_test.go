@@ -38,10 +38,17 @@ type rig struct {
 	opCtxs  chan context.Context
 }
 
-type innerCaller struct{ calls atomic.Int32 }
+type innerCaller struct {
+	calls atomic.Int32
+	os    string
+	last  atomic.Value // the last command line it was asked to run
+}
 
-func (c *innerCaller) Call(_ context.Context, _ string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
+func (c *innerCaller) RemoteOS() string { return c.os }
+
+func (c *innerCaller) Call(_ context.Context, command string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
 	c.calls.Add(1)
+	c.last.Store(command)
 	_, _ = io.Copy(io.Discard, stdin)
 	b, _ := hubop.Marshal(hubop.Response{V: hubop.Version, OK: true, Result: json.RawMessage(`"by ssh"`)})
 	_, err := stdout.Write(append(b, '\n'))
@@ -268,12 +275,24 @@ func TestAStaleEndpointNeverReceivesTheRequest(t *testing.T) {
 	}
 }
 
-// An answer larger than a frame carries is an error the hub answered, not a hang and not a second try through ssh.
-func TestAnAnswerTooLargeForTheRelayIsAnError(t *testing.T) {
+// An answer larger than a frame carries goes through ssh, which has no such limit: asking again through the relay would fail again.
+func TestAnAnswerTooLargeForTheRelayGoesThroughSSH(t *testing.T) {
 	r := newRig(t, true)
-	err := r.call(r.ctx, "big", nil, nil, nil)
-	if err == nil || hubop.Unanswered(err) || r.inner.calls.Load() != 0 {
-		t.Fatalf("err=%v ssh=%d", err, r.inner.calls.Load())
+	var s string
+	if err := r.call(r.ctx, "big", nil, &s, nil); err != nil || s != "by ssh" || r.inner.calls.Load() != 1 {
+		t.Fatalf("err=%v s=%q ssh=%d", err, s, r.inner.calls.Load())
+	}
+}
+
+// The fallback builds its command for the hub's system, not for Windows: Via must tell it, as the transport underneath would.
+func TestTheFallbackCommandIsForTheHubsSystem(t *testing.T) {
+	r := &rig{inner: &innerCaller{os: "linux"}}
+	r.via = &Via{Inner: r.inner, Dir: t.TempDir(), Hub: "u@h:22"}
+	if err := hubop.Call(context.Background(), r.via, "/home/u/.gitsi/gitsi", "echo", "", nil, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if cmd, _ := r.inner.last.Load().(string); strings.HasPrefix(cmd, "&") || !strings.Contains(cmd, "/home/u/.gitsi/gitsi") {
+		t.Fatalf("a Linux hub got %q", cmd)
 	}
 }
 

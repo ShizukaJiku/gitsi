@@ -13,6 +13,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,6 +35,10 @@ const (
 // a VPN that changed) looks alive until ssh's keep-alive ends it, about 90 s; without this a command would hang that long
 // where its own ssh failed in 10 s. A variable so a test can shorten it.
 var opTimeout = 60 * time.Second
+
+// ErrNoOps is what a Dialer returns when the hub does not serve operations over a session (it is older than 2.0): the relay then
+// asks again only rarely.
+var ErrNoOps = errors.New("the hub's gitsi does not serve operations over a session (it is older than 2.0)")
 
 // opFrame is the payload of proto.KindOp: the request envelope, byte for byte, as `gitsi __hub` would read it from stdin.
 type opFrame struct {

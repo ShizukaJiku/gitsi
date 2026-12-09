@@ -116,9 +116,9 @@ func (r Router) run(ctx context.Context, op opFrame, send func(outFrame)) {
 		return len(p), nil
 	})
 	if err := hubop.Serve(ctx, bytes.NewReader(op.Body), &stdout, events, r.Lookup); err != nil || stdout.over {
-		b, _ := hubop.Marshal(hubop.Response{V: hubop.Version, Error: &hubop.Error{Code: hubop.CodeFailed, Message: "the result is larger than the hub's relay carries; ask again"}})
-		stdout.Reset()
-		stdout.Write(append(b, '\n'))
+		// too large for a frame: it ran, but this carrier cannot deliver the answer; Busy sends the edge to ssh, which can
+		send(outFrame{S: op.S, Done: true, Busy: true})
+		return
 	}
 	send(outFrame{S: op.S, Out: stdout.Bytes(), Done: true})
 }
