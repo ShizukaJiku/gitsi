@@ -94,6 +94,9 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 | `jobs.logs` | `id`, `offset` (negative: from the end) | `state`, `exit`, `offset` after the read, `data` (at most 1 MiB, base64), `no_job` | exec |
 | `jobs.stop` | `id` | `outcome`: stopped, not-running, no-job | exec |
 | `jobs.start` | `id` (8 hex, chosen by the edge), `cwd`, `command` (at most 6000 characters) | `id`, `existing` when a job with that id was already started: a repeated request never starts a second one | exec |
+| `repo.ensure-bare` | `name`, `branch` (HEAD of a new repo) | `created`; `branches` of a repo that already existed. A repeated request creates nothing | none |
+| `run.prepare` | `name` (the bridge repo) | `work`: the repo's working clone, made equal to the snapshot the edge pushed to `refs/gitsi/run` | exec |
+| `run.get` | `repo` (run -repo's working clone) or `job` (the folder that job ran in), and `path` relative to it | `id` of the outbox item, or `no_path` | take |
 | `docker.client-hashes` | none | the published Docker client's pieces by relative path (`docker.exe`, `cli-plugins/docker-compose.exe`, `cli-plugins/docker-buildx.exe`): `found`, `sha256` (lowercase hex), `size`; from the hub's own `<home>/docker-cli` | exec |
 | `services.docker-ps` | none | the TCP ports the hub's running containers publish: `name`, `remote_port`, `local_port` (the edge checks each and uses `remote_port` on both sides) | services |
 | `devstack.registered` | `project` | the registered revision: `Digest`, `Archive` | exec |
@@ -107,6 +110,9 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 
 The devstack operations run the hub's devstack engine with the request validated (project and environment names, bundle
 ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
+
+The hub derives every folder from its own layout or its own job record, never from the request. `repo.ensure-bare` creates
+the repo in Go; `run.prepare` and `run.get` run the hub's own scripts (`internal/modules/remote/runrepo_hub.go`).
 
 The jobs operations run the hub's own job scripts with the hub's PowerShell (`internal/modules/remote/jobs_hub.go`); the job
 itself is started through WMI so it outlives the SSH session.
