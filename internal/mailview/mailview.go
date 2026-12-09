@@ -23,14 +23,14 @@ func Store(cfg *config.Config) *mailbox.Store {
 	return &mailbox.Store{Root: filepath.FromSlash(layout.ForHub(cfg, home).Mailbox)}
 }
 
-// List returns what waits to be taken, oldest first, with the same gate as `take`: the take policy. Reading it changes and audits
-// nothing.
+// List returns what waits to be taken, oldest first, with the same gate as `take`: the take policy on an edge, none on the hub.
+// Reading it changes and audits nothing.
 func List(ctx context.Context, cfg *config.Config, tr transport.Transport) ([]mailbox.Item, error) {
+	if cfg.Role == config.RoleHub { // the hub's own inbox: as for `take`, the policy is the edge's opt-in (policy.Check is not asked here)
+		return Store(cfg).List(mailbox.Inbox)
+	}
 	if err := policy.Check(cfg.Policy, policy.Take); err != nil {
 		return nil, err
-	}
-	if cfg.Role == config.RoleHub {
-		return Store(cfg).List(mailbox.Inbox)
 	}
 	c, err := hubclient.Dial(ctx, tr, mailbox.CapDrop)
 	if err != nil {

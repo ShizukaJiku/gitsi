@@ -32,7 +32,11 @@ func (s *session) refreshMailbox(ctx context.Context) {
 	s.mailbox.load(func() ([]mailbox.Item, string) {
 		lctx, cancel := context.WithTimeout(ctx, listTimeout)
 		defer cancel()
-		items, err := listMailbox(lctx, s.liveConfig(), s.env.Transport)
+		cfg := s.liveConfig()
+		if cfg.Hub != s.env.Config.Hub { // the transport was built when watch started: reading another hub's mailbox through it would lie
+			return nil, "the hub changed: restart watch"
+		}
+		items, err := listMailbox(lctx, cfg, s.env.Transport)
 		if err != nil {
 			return nil, lastLine("", err)
 		}

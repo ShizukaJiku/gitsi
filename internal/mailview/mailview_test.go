@@ -26,7 +26,7 @@ func TestListOnTheHubReadsTheInbox(t *testing.T) {
 	t.Setenv("HOME", home)
 	cfg := config.Default()
 	cfg.Role = config.RoleHub
-	cfg.Policy.AllowTake = true
+	cfg.Policy.AllowTake = false // the hub reads its inbox whatever the policy says, as `take -list` does
 	st := Store(cfg)
 	for _, name := range []string{"a.txt", "b.txt"} {
 		if _, err := st.Add(mailbox.Inbox, mailbox.Text, name, strings.NewReader("x")); err != nil {
