@@ -17,9 +17,11 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -157,6 +159,37 @@ type Command struct {
 type Module interface {
 	Name() string
 	Commands() []Command
+}
+
+// HubOp is an operation the hub serves to an edge through `gitsi __hub` (docs/HUB-OPS.md), declared by the module that owns
+// it. Run validates its own arguments (hubop.Args, safe.*) and takes every hub path from env.HubLayout, never from args.
+type HubOp struct {
+	Name string // "<area>.<verb>"
+	Run  func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
+}
+
+// HubOpsProvider is optional: a Module whose operations the hub serves.
+type HubOpsProvider interface {
+	HubOps() []HubOp
+}
+
+// CallHub asks the hub, from the edge, for one operation (docs/HUB-OPS.md) and decodes its result into result. onEvent
+// receives its progress (nil: ignored); the hub's diagnostics show with -v.
+func (e *Env) CallHub(ctx context.Context, op string, args, result any, onEvent func(hubop.Event)) error {
+	if e.Transport == nil {
+		_, err := e.RunOnHub(ctx, "") // the same explanation as any hub command without a hub
+		return err
+	}
+	c, ok := e.Transport.(transport.Caller)
+	if !ok {
+		return errors.New("this connection to the hub cannot run hub operations")
+	}
+	lay, err := e.HubLayout(ctx)
+	if err != nil {
+		return err
+	}
+	id, _ := proto.OpOf(ctx)
+	return hubop.Call(ctx, c, lay.Binary, op, id, args, result, onEvent, func(line string) { e.Debugf("hub: %s", line) })
 }
 
 // ParseInterleaved parses mixed flags and positionals ("send a.txt -name x b.txt"), which flag does not allow. It returns the

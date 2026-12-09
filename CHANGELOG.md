@@ -20,6 +20,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `-v` it also shows the options OpenSSH really applies to the hub (`ssh -G`), such as a proxy or another identity that
   `~/.ssh/config` adds.
 
+### Changed (breaking)
+- The edge asks the hub's own gitsi for its operations (`gitsi __hub`, JSON in and out; `docs/HUB-OPS.md`) instead of
+  sending PowerShell. An edge on 2.0 needs a hub on 2.0: against an older hub it says to publish the same gitsi on both
+  machines. First operation: `repo list`.
+
 ### Fixed
 - Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
   saves a setting) no longer lose one of the changes.

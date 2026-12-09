@@ -2,7 +2,9 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -23,6 +27,32 @@ import (
 type fakeHub struct {
 	run   func(cmd string) (transport.Result, error)
 	calls []string
+	repos string // the hub's bridge, for the hub operations
+	// call replaces the in-process hub of Call (a hub that fails or that does not keep to the contract)
+	call func(stdout, stderr io.Writer) (int, error)
+}
+
+// Call serves a hub operation (docs/HUB-OPS.md) in process with this module's own operations, as `gitsi __hub` on a hub whose
+// bridge is the rig's folder.
+func (f *fakeHub) Call(ctx context.Context, cmd string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	f.calls = append(f.calls, cmd)
+	if f.call != nil {
+		return f.call(stdout, stderr)
+	}
+	cfg := config.Default()
+	cfg.Role, cfg.ReposDir = config.RoleHub, f.repos
+	hub := &module.Env{Config: cfg, Stdout: stdout, Stderr: stderr}
+	err := hubop.Serve(ctx, stdin, stdout, stderr, func(name string) (hubop.Handler, error) {
+		for _, op := range (mod{}).HubOps() {
+			if op.Name == name {
+				return func(ctx context.Context, a json.RawMessage, emit func(hubop.Event)) (any, error) {
+					return op.Run(ctx, hub, a, emit)
+				}, nil
+			}
+		}
+		return nil, &hubop.Error{Code: hubop.CodeUnknownOp, Message: name}
+	})
+	return 0, err
 }
 
 func (f *fakeHub) Run(_ context.Context, cmd string) (transport.Result, error) {
@@ -83,9 +113,12 @@ func newHubRig(t *testing.T) *hubRig {
 	cfg.Hub.User = "user"
 	r.env = &module.Env{
 		Stdout: r.out, Stderr: r.out, Config: cfg, Transport: r.hub,
-		Stdin:    strings.NewReader(""),
-		LayoutFn: func(context.Context) (layout.Layout, error) { return layout.Layout{Repos: repos}, nil },
+		Stdin: strings.NewReader(""),
+		LayoutFn: func(context.Context) (layout.Layout, error) {
+			return layout.Layout{Repos: repos, Binary: "C:/hub/.gitsi/gitsi.exe"}, nil
+		},
 	}
+	r.hub.repos = repos
 	return r
 }
 
@@ -250,21 +283,40 @@ func TestGetValidatesInput(t *testing.T) {
 
 func TestListOutputAndErrors(t *testing.T) {
 	r := newHubRig(t)
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{Stdout: "uno\r\ndos\r\n"}, nil }
-	if err := list(context.Background(), r.env, nil); err != nil || !strings.Contains(r.out.String(), "uno") || !strings.Contains(r.out.String(), "dos") {
-		t.Fatalf("%v\n%s", err, r.out)
-	}
-	r.out.Reset()
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{}, nil }
 	if err := list(context.Background(), r.env, nil); err != nil || !strings.Contains(r.out.String(), "No repos") {
 		t.Fatalf("%v\n%s", err, r.out)
 	}
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{ExitCode: 2, Stderr: "boom"}, nil }
-	if err := list(context.Background(), r.env, nil); err == nil || !strings.Contains(err.Error(), "boom") {
+	for _, d := range []string{"uno.git", "dos.git", "not-a-repo"} {
+		if err := os.MkdirAll(filepath.Join(r.repos, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.out.Reset()
+	if err := list(context.Background(), r.env, nil); err != nil || r.out.String() != "dos\nuno\n" {
+		t.Fatalf("%v\n%q", err, r.out)
+	}
+	if last := r.hub.calls[len(r.hub.calls)-1]; last != "& 'C:/hub/.gitsi/gitsi.exe' __hub" {
+		t.Fatalf("the edge asks the hub's gitsi, never PowerShell: %s", last)
+	}
+	// a hub without __hub (1.x) is told apart from a failure: the advice is to publish the same gitsi
+	r.hub.call = func(_, stderr io.Writer) (int, error) {
+		io.WriteString(stderr, "unknown command: __hub\n")
+		return 2, nil
+	}
+	if err := list(context.Background(), r.env, nil); err == nil || !strings.Contains(fault.Format(mustFault(t, err)), "update -publish") {
 		t.Fatalf("%v", err)
 	}
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{}, errors.New("no network") }
-	if err := list(context.Background(), r.env, nil); err == nil {
-		t.Fatal("an ssh failure must be returned")
+	r.hub.call = func(io.Writer, io.Writer) (int, error) { return 0, errors.New("no network") }
+	if err := list(context.Background(), r.env, nil); err == nil || err.Error() != "no network" {
+		t.Fatalf("an ssh failure must be returned: %v", err)
 	}
+}
+
+func mustFault(t *testing.T, err error) *fault.Error {
+	t.Helper()
+	fe, ok := fault.As(err)
+	if !ok {
+		t.Fatalf("not a fault: %v", err)
+	}
+	return fe
 }

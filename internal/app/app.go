@@ -23,6 +23,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/doctor"
 	"github.com/ShizukaJiku/gitsi/internal/modules/drop"
 	"github.com/ShizukaJiku/gitsi/internal/modules/gatewaycmd"
+	"github.com/ShizukaJiku/gitsi/internal/modules/hubcmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/mirrorcmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/policycmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/provision"
@@ -41,7 +42,7 @@ import (
 
 // Modules returns the registered modules. To add a feature, add it here.
 func Modules() []module.Module {
-	return []module.Module{
+	mods := []module.Module{
 		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler), gatewaycmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
@@ -51,6 +52,14 @@ func Modules() []module.Module {
 			statuscmd.Probe{Label: "repo", Roles: module.Both, Run: repo.Here},
 		),
 	}
+	// the hub operations each module declares are served by __hub (docs/HUB-OPS.md); no module imports another
+	var ops []module.HubOp
+	for _, m := range mods {
+		if p, ok := m.(module.HubOpsProvider); ok {
+			ops = append(ops, p.HubOps()...)
+		}
+	}
+	return append(mods, hubcmd.New(ops))
 }
 
 // Run runs gitsi and returns the process exit code.

@@ -151,7 +151,8 @@ One way to do each thing: no aliases.
 ### 3.4 Patterns
 
 Dependencies (checked with `go list`): no cycles. **No module depends on another module**; `app` is the only composition root
-(e.g. the mailbox and watch handlers reach `serve` as functions: `servecmd.New(drop.HubHandler, watchcmd.HubHandler)`). The leaves
+(e.g. the mailbox and watch handlers reach `serve` as functions: `servecmd.New(drop.HubHandler, watchcmd.HubHandler)`, and the
+hub operations each module declares with `HubOps()` reach `gitsi __hub` through `hubcmd.New`; docs/HUB-OPS.md). The leaves
 (`fault`, `fsx`, `safe`, `proto`, `progress`, `version`, `winps`) depend on nothing internal. Every local `powershell.exe` is
 launched with `winps` (or with its environment, `winps.Env`).
 
