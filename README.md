@@ -374,6 +374,7 @@ also tests `send -clip` (it overwrites your session's clipboard). Contribution r
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) - layers, mailbox, protocol, CLI map
 - [`docs/HUB-OPS.md`](docs/HUB-OPS.md) - the `gitsi __hub` contract: how the edge asks the hub for an operation
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) - current design decisions, by topic
+- [`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md) - what the CI proves and what to check by hand before a release
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)

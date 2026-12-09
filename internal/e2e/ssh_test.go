@@ -653,7 +653,15 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		}
 		cache := filepath.Join(edgeHome, ".gitsi", "hub-layout.json")
 		t.Cleanup(func() {
-			if err := os.WriteFile(hubBin, current, 0o755); err != nil {
+			// a gitsi the hub started for an earlier test may take a moment to exit and still hold the file
+			var err error
+			for range 40 {
+				if err = os.WriteFile(hubBin, current, 0o755); err == nil {
+					break
+				}
+				time.Sleep(250 * time.Millisecond)
+			}
+			if err != nil {
 				t.Errorf("put the hub's binary back: %v", err)
 			}
 			os.Remove(cache)

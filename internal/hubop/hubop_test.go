@@ -183,3 +183,23 @@ func TestCallInvokesTheHubsShell(t *testing.T) {
 		t.Fatalf("%v %q", err, h.command)
 	}
 }
+
+// Whatever the edge writes on stdin, the hub answers one valid response line and never panics.
+func FuzzServe(f *testing.F) {
+	f.Add([]byte(`{"v":1,"op":"x.echo","args":{"n":1}}`))
+	f.Add([]byte(`{"v":2}`))
+	f.Add([]byte(`not json`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		var out bytes.Buffer
+		lookup := func(string) (Handler, error) {
+			return func(_ context.Context, args json.RawMessage, _ func(Event)) (any, error) { return args, nil }, nil
+		}
+		if err := Serve(context.Background(), bytes.NewReader(data), &out, io.Discard, lookup); err != nil {
+			t.Fatal(err)
+		}
+		var r Response
+		if json.Unmarshal(bytes.TrimSpace(out.Bytes()), &r) != nil || r.V != Version {
+			t.Fatalf("not a response: %q", out.String())
+		}
+	})
+}

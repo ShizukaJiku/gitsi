@@ -199,6 +199,9 @@ func clipHubEnv(t *testing.T, clipOn bool) (*module.Env, *syncBuffer) {
 	cfg.Role = config.RoleHub
 	cfg.Home = filepath.ToSlash(t.TempDir())
 	cfg.Policy.AllowClip = clipOn
+	old := loadConfig // the menu reads the configuration live: a hub test must not depend on what another test left on disk
+	loadConfig = func() (*config.Config, error) { return cfg, nil }
+	t.Cleanup(func() { loadConfig = old })
 	out := &syncBuffer{}
 	return &module.Env{Stdin: strings.NewReader(""), Stdout: out, Stderr: io.Discard, Config: cfg}, out
 }
