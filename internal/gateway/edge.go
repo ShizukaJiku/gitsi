@@ -303,6 +303,7 @@ func (r *runtime) openTarget(session context.Context, m *mux, s *stream, request
 		_ = s.Close()
 		return
 	}
+	r.attach(event.ID, s)
 	if relayTCP(session, socket, s) == nil {
 		result = "closed"
 	}

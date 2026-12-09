@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
@@ -34,6 +35,7 @@ type Config struct {
 	Caps    []string          // capabilities this hub offers
 	Info    map[string]string // data the hub announces in the greeting (layout, version...)
 	Handler Handler           // nil: only the greeting is served
+	Log     io.Writer         // when the edge asks for it (Hello.Verbose), one line per frame served; nil: none
 }
 
 // Serve serves frames until the channel closes cleanly (nil) or there is a protocol error. Only frames go out on out. A Handler
@@ -62,6 +64,20 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, cfg Config) error {
 	if err := proto.WriteJSON(out, proto.KindHello, proto.Hello{Version: proto.Version, Agent: cfg.Agent, Caps: cfg.Caps, Info: cfg.Info}); err != nil {
 		return err
 	}
+	logf := func(string, ...any) {}
+	if peer.Verbose && cfg.Log != nil {
+		logf = func(format string, a ...any) {
+			fmt.Fprintf(cfg.Log, "[hub] op %s: "+format+"\n", append([]any{peer.Op}, a...)...)
+		}
+	}
+	served := func(k proto.Kind, start time.Time, err error) {
+		if err != nil {
+			logf("frame %d in %d ms, error: %v", k, time.Since(start).Milliseconds(), err)
+			return
+		}
+		logf("frame %d in %d ms", k, time.Since(start).Milliseconds())
+	}
+	logf("session from %s", peer.Agent)
 
 	// 2. Frame loop.
 	for {
@@ -88,13 +104,18 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, cfg Config) error {
 			_ = proto.WriteError(out, "operation not supported by this hub")
 			continue
 		}
+		start := time.Now()
 		if sh, ok := cfg.Handler.(SessionHandler); ok && sh.TakesOver(f.Kind) {
-			if err := sh.HandleSession(ctx, f, in, out); err != nil {
+			err := sh.HandleSession(ctx, f, in, out)
+			if err != nil {
 				_ = proto.WriteError(out, err.Error())
 			}
+			served(f.Kind, start, err)
 			return nil // the handler owned the rest of the session
 		}
-		if err := cfg.Handler.Handle(ctx, f, out); err != nil {
+		err = cfg.Handler.Handle(ctx, f, out)
+		served(f.Kind, start, err)
+		if err != nil {
 			if werr := proto.WriteError(out, err.Error()); werr != nil {
 				return werr
 			}

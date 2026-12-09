@@ -130,6 +130,12 @@ One way to do each thing: no aliases.
 - **Output modes** (`module.Env`: `Verbose`, `Quiet`, `JSON`): global flags only *before* the command. `-v` turns on
   `SSHExec.Trace` (one line per ssh/scp with the shortened command and its duration, to stderr); `-q` suppresses progress and
   side information; `--json` makes stdout JSON only.
+- **Diagnostics with `-v`, no log files**: each command is one operation with a random ID (`app.newOpID`, shown in the first
+  `[v]` line). It travels in the edge's greeting (`proto.Hello.Op`, `Verbose`; `proto.WithOp` carries it in the context). A hub
+  asked for it writes one `[hub] op <id>: ...` line per frame served (time, error) to its stderr, and the edge shows it. ssh
+  runs with its own `-v`, whose lines never reach classification or the user: `transport.sshPhases` turns them into milestones
+  (connected, authenticated, command, first output) on each `[ssh]` line. `scripts/measure-ssh.ps1` summarizes them on a real
+  edge.
 
 ### 3.3 The hub's layout: the hub decides it and announces it
 - `layout.ForHub(cfg, profile)` computes `Home` (config.home or `<profile>/.gitsi`), `Repos` (config.repos_dir or `<Home>/repos`)

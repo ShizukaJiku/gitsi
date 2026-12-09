@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,12 +85,16 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 	if h.KeyFile != "" {
 		if d.FileExists(h.KeyFile) {
 			add(&rs, Pass, "SSH key", "%s", h.KeyFile)
+			keyFingerprint(ctx, d, h.KeyFile, &rs)
 		} else {
 			add(&rs, Fail, "SSH key", "%s does not exist", h.KeyFile)
 		}
 	}
 
 	vpnCheck(ctx, d, &rs)
+	if o.SSHConfig {
+		sshOptions(ctx, d, h, &rs)
+	}
 
 	port := h.Port
 	if port == 0 {
@@ -162,6 +167,42 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		serveCheck(ctx, cfg, tr, &rs)
 	}
 	return rs
+}
+
+// keyFingerprint shows the public fingerprint of the key this machine presents: the one the hub's authorized_keys must hold
+// when the login is rejected. Only the public part is read.
+func keyFingerprint(ctx context.Context, d Deps, key string, rs *[]Result) {
+	pub := key + ".pub"
+	if !d.FileExists(pub) {
+		return
+	}
+	out, err := d.Output(ctx, "ssh-keygen", "-lf", pub)
+	if fp := strings.Fields(out); err == nil && len(fp) >= 2 {
+		add(rs, Info, "SSH key fingerprint", "%s (the hub's authorized_keys must have this key)", fp[1])
+	}
+}
+
+// sshShown are the options of ssh -G that change how the hub is reached or who logs in.
+var sshShown = []string{"hostname", "user", "port", "identityfile", "proxycommand", "proxyjump", "controlmaster", "connecttimeout",
+	"stricthostkeychecking", "userknownhostsfile"}
+
+// sshOptions shows what OpenSSH will really apply to the hub (ssh -G evaluates ~/.ssh/config without connecting).
+func sshOptions(ctx context.Context, d Deps, h config.Hub, rs *[]Result) {
+	// the same options gitsi's own runs pass (key, BatchMode, timeout...), or -G would describe an ssh gitsi never runs
+	ssh := transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: h.KeyFile}
+	out, err := d.Output(ctx, "ssh", ssh.ConfigArgs()...)
+	if err != nil {
+		add(rs, Warn, "SSH options", "ssh -G failed: %v", err)
+		return
+	}
+	var kept []string
+	for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+		k, _, _ := strings.Cut(line, " ")
+		if slices.Contains(sshShown, strings.ToLower(k)) { // Windows' OpenSSH prints "User" capitalized
+			kept = append(kept, line)
+		}
+	}
+	add(rs, Info, "SSH options", "%s", strings.Join(kept, " | "))
 }
 
 // LayoutFunc returns the hub's layout (normally env.HubLayout).

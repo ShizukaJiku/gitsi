@@ -88,7 +88,8 @@ func try(ctx context.Context, tr transport.Transport, m method, caps []string) (
 	}
 	ch := make(chan result, 1)
 	go func() {
-		h, err := proto.ClientHandshake(rw, "gitsi-edge", caps...)
+		id, verbose := proto.OpOf(ctx)
+		h, err := proto.ClientHello(rw, proto.Hello{Agent: "gitsi-edge", Caps: caps, Op: id, Verbose: verbose})
 		ch <- result{h, err}
 	}()
 	select {
