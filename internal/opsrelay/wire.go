@@ -15,6 +15,8 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strconv"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 )
@@ -27,6 +29,11 @@ const (
 	maxAnswer     = 4 << 20
 	maxConcurrent = 8 // operations a session runs at once; one more is refused and goes through its own ssh
 )
+
+// opTimeout is how long a quick operation may take through the relay. A session whose link broke silently (a laptop that slept,
+// a VPN that changed) looks alive until ssh's keep-alive ends it, about 90 s; without this a command would hang that long
+// where its own ssh failed in 10 s. A variable so a test can shorten it.
+var opTimeout = 60 * time.Second
 
 // opFrame is the payload of proto.KindOp: the request envelope, byte for byte, as `gitsi __hub` would read it from stdin.
 type opFrame struct {
@@ -50,20 +57,7 @@ type cancelFrame struct {
 }
 
 // HubID names the hub an endpoint serves, so a CLI pointed at another hub never uses it.
-func HubID(h config.Hub) string { return h.User + "@" + h.Host + ":" + itoa(h.Port) }
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [12]byte
-	i := len(b)
-	for ; n > 0; n /= 10 {
-		i--
-		b[i] = byte('0' + n%10)
-	}
-	return string(b[i:])
-}
+func HubID(h config.Hub) string { return h.User + "@" + h.Host + ":" + strconv.Itoa(h.Port) }
 
 // DefaultDir is where the relay publishes its endpoint: next to the configuration, in the user's own folder.
 func DefaultDir() (string, error) {

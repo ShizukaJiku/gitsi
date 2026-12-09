@@ -171,6 +171,35 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		}
 	})
 
+	// S1 over a real ssh: while watch runs, a quick operation goes through its session (no new ssh); when watch stops it goes
+	// through ssh again, with the same answer.
+	t.Run("a quick operation goes through the session of watch", func(t *testing.T) {
+		const via = "went through the session of watch"
+		_, want, _ := run("", "repo", "list")
+		ctx, cancel := context.WithCancel(context.Background())
+		var out, errb lockedBuf
+		done := make(chan int, 1)
+		go func() { done <- app.Run(ctx, []string{"watch"}, strings.NewReader(""), &out, &errb) }()
+		deadline := time.Now().Add(40 * time.Second)
+		var got, diag string
+		for time.Now().Before(deadline) {
+			if _, got, diag = run("", "-v", "repo", "list"); strings.Contains(diag, via) {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if !strings.Contains(diag, via) || got != want {
+			cancel()
+			<-done
+			t.Fatalf("the operation did not use the session (or answered differently):\n%s\n%s\nwatch: %s%s", diag, got, out.String(), errb.String())
+		}
+		cancel()
+		<-done
+		if _, got, diag = run("", "-v", "repo", "list"); strings.Contains(diag, via) || got != want {
+			t.Fatalf("without watch it must go through ssh with the same answer:\n%s\n%s", diag, got)
+		}
+	})
+
 	// The shared clipboard over a real ssh (docs/CLIP.md): inside one watch session the edge's copy reaches the hub's slot, and a
 	// copy the hub stores there reaches the edge. The clipboard itself is not touched: the items go in and out of the session.
 	t.Run("watch carries the clipboard both ways", func(t *testing.T) {

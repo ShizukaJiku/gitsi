@@ -178,6 +178,8 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 		s.cancel(id)
 		return
 	}
+	timeout := time.NewTimer(opTimeout)
+	defer timeout.Stop()
 	gone := make(chan struct{}) // the CLI went away (its command was interrupted): the hub stops the operation
 	go func() { _, _ = io.Copy(io.Discard, rd); close(gone) }()
 	for {
@@ -210,6 +212,10 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 			}
 		case <-gone:
 			s.cancel(id)
+			return
+		case <-timeout.C: // the hub did not answer in time: the CLI reports it unanswered, as with a broken ssh
+			s.cancel(id)
+			_ = enc.Encode(message{T: "lost"})
 			return
 		case <-ctx.Done():
 			return

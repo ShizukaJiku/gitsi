@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -58,6 +59,10 @@ func newRig(t *testing.T, dialOK bool) *rig {
 			return func(_ context.Context, args json.RawMessage, emit func(hubop.Event)) (any, error) {
 				emit(hubop.Event{Type: "progress", Message: "working"})
 				return json.RawMessage(args), nil
+			}, nil
+		case "big":
+			return func(context.Context, json.RawMessage, func(hubop.Event)) (any, error) {
+				return strings.Repeat("x", maxAnswer+1), nil
 			}, nil
 		case "block":
 			return func(ctx context.Context, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
@@ -254,7 +259,7 @@ func TestAStaleEndpointNeverReceivesTheRequest(t *testing.T) {
 	for {
 		select {
 		case got := <-received:
-			if got != "" && containsAny(got, "secret-argument") {
+			if got != "" && strings.Contains(got, "secret-argument") {
 				t.Fatalf("the request reached a process that does not know the key: %q", got)
 			}
 		default:
@@ -263,13 +268,37 @@ func TestAStaleEndpointNeverReceivesTheRequest(t *testing.T) {
 	}
 }
 
-func containsAny(s string, subs ...string) bool {
-	for _, sub := range subs {
-		for i := 0; i+len(sub) <= len(s); i++ {
-			if s[i:i+len(sub)] == sub {
-				return true
-			}
-		}
+// An answer larger than a frame carries is an error the hub answered, not a hang and not a second try through ssh.
+func TestAnAnswerTooLargeForTheRelayIsAnError(t *testing.T) {
+	r := newRig(t, true)
+	err := r.call(r.ctx, "big", nil, nil, nil)
+	if err == nil || hubop.Unanswered(err) || r.inner.calls.Load() != 0 {
+		t.Fatalf("err=%v ssh=%d", err, r.inner.calls.Load())
 	}
-	return false
+}
+
+// A session that looks alive but never answers must not hang the command: it ends as an unanswered call and the hub's operation
+// is cancelled.
+func TestASilentSessionEndsAsUnanswered(t *testing.T) {
+	old := opTimeout
+	opTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { opTimeout = old })
+	r := newRig(t, true)
+	done := make(chan error, 1)
+	go func() { done <- r.call(r.ctx, "block", nil, nil, nil) }()
+	waitFor(t, func() bool { return r.started.Load() == 1 })
+	opCtx := <-r.opCtxs
+	select {
+	case err := <-done:
+		if !hubop.Unanswered(err) || r.inner.calls.Load() != 0 {
+			t.Fatalf("err=%v ssh=%d", err, r.inner.calls.Load())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command hung")
+	}
+	select {
+	case <-opCtx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hub's operation was not cancelled")
+	}
 }
