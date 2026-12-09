@@ -13,6 +13,8 @@ What the CI proves, and what only a person on real machines can prove. Run the m
 | End-to-end (Windows) | the real binary against a real `sshd` started for the run: every command family, `watch` and the session it shares, and compatibility with the previous release (an edge of that release updates from this hub; this edge stops clearly against that hub) |
 | Fuzz | the parsers that read foreign bytes (frames, the base64 channel, the `__hub` envelope) survive 20 s of random input |
 | govulncheck | no known vulnerability in the standard library in use |
+| staticcheck | no dead code, deprecated calls or suspicious constructs, for Windows, Linux and macOS (`staticcheck.conf`) |
+| CodeQL | GitHub's security queries over the Go code, on each PR and weekly |
 | Coverage | informative only |
 
 ## What the CI cannot prove: do it by hand
