@@ -1,18 +1,19 @@
 name: Tag merges to main
 
 on:
+  push:
+    branches: [fix/merge-tag]
   pull_request_target:
     branches: [main]
     types: [closed]
 
-permissions: {}
+permissions:
+  contents: write
 
 jobs:
   tag:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       # Use GitHub's merge metadata only. Never check out or execute PR code in this job.
       - name: Tag the merged commit
