@@ -117,4 +117,3 @@ func TestApplyWithQuietOrUnknownSizeShowsNoPercentage(t *testing.T) {
 	}
 
 }
-
