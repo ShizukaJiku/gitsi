@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
@@ -77,16 +76,36 @@ func fakeHub(t *testing.T, files map[string]string) string {
 	return home
 }
 
-func TestHashScriptAndParseAgainstRealPowerShell(t *testing.T) {
+// The hub's hashes are the ones PowerShell's Get-FileHash gives (what the hub reported before 2.0), and a piece it does not
+// publish is reported as missing, not as an error.
+func TestHashesMatchGetFileHashAndReportMissingPieces(t *testing.T) {
 	needWindows(t)
 	home := fakeHub(t, map[string]string{"docker.exe": "cliente", "cli-plugins/docker-compose.exe": "compose"})
-	got := ParseHashes(ps(t, HashScript(filepath.ToSlash(home))))
-	want, _ := install.FileSHA256(filepath.Join(home, Dir, "docker.exe"))
+	got, err := Hashes(filepath.ToSlash(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.ToLower(ps(t, "(Get-FileHash -Algorithm SHA256 -LiteralPath '"+filepath.Join(home, Dir, "docker.exe")+"').Hash"))
 	if r := got["docker.exe"]; !r.Found || r.SHA256 != want || r.Size != 7 {
 		t.Fatalf("%+v (want %s)", r, want)
 	}
 	if !got["cli-plugins/docker-compose.exe"].Found || got["cli-plugins/docker-buildx.exe"].Found {
 		t.Fatalf("buildx is not published: %+v", got)
+	}
+
+	// a hub that never published the client: every piece missing, no error
+	got, err = Hashes(filepath.ToSlash(filepath.Join(t.TempDir(), "no-home")))
+	if err != nil || len(got) != len(Files) || got["docker.exe"].Found {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// A hash that is not SHA256 hex counts as not published: it is never sliced or trusted.
+func TestSyncRejectsAMalformedHash(t *testing.T) {
+	remote := map[string]Remote{"docker.exe": {SHA256: "abc", Found: true}}
+	_, err := Sync(context.Background(), "C:/h", t.TempDir(), t.TempDir(), remote, copyFetch(false))
+	if err == nil || !strings.Contains(err.Error(), "does not publish") {
+		t.Fatalf("%v", err)
 	}
 }
 
@@ -105,15 +124,9 @@ func copyFetch(corrupt bool) Fetch {
 }
 
 func remoteOf(t *testing.T, home string) map[string]Remote {
-	m := map[string]Remote{}
-	for _, f := range Files {
-		p := filepath.Join(home, Dir, filepath.FromSlash(f.Rel))
-		if sum, err := install.FileSHA256(p); err == nil {
-			st, _ := os.Stat(p)
-			m[f.Rel] = Remote{SHA256: sum, Size: st.Size(), Found: true}
-		} else {
-			m[f.Rel] = Remote{}
-		}
+	m, err := Hashes(filepath.ToSlash(home))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return m
 }
