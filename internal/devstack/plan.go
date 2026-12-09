@@ -618,9 +618,13 @@ func Exec(ctx context.Context, dir string, env map[string]string, stdin io.Reade
 			return nil, err
 		}
 		defer log.Close()
+		var from int64 // the log is shared by the commands of a build: this one's cause starts where it began writing
+		if info, err := log.Stat(); err == nil {
+			from = info.Size()
+		}
 		cmd.Stdout, cmd.Stderr = log, log
 		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("%s: %w (%v): %s", filepath.Base(args[0]), errCommand, err, failureCause(logTail(logPath), env))
+			return nil, fmt.Errorf("%s: %w (%v): %s", filepath.Base(args[0]), errCommand, err, failureCause(logTail(logPath, from), env))
 		}
 		return nil, nil
 	}
@@ -657,11 +661,20 @@ func failureCause(stderr []byte, env map[string]string) string {
 	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
 }
 
-// logTail is the end of a build log, where the failure is.
-func logTail(path string) []byte {
-	raw, err := os.ReadFile(path)
+// logTail is the end of a build log from offset from on, where the failure is: what an earlier command wrote is not this one's
+// cause, and the file is not read whole.
+func logTail(path string, from int64) []byte {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
-	return raw[max(0, len(raw)-8<<10):]
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() <= from {
+		return nil
+	}
+	start := max(from, info.Size()-8<<10)
+	buf := make([]byte, info.Size()-start)
+	n, _ := f.ReadAt(buf, start)
+	return buf[:n]
 }
