@@ -4,17 +4,23 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # the release runs the same checks on the tagged commit before publishing
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Actions are pinned by commit: a moved tag cannot change what runs here. Dependabot proposes the updates.
 jobs:
   windows:
     name: Windows (vet, test, build)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -34,9 +40,108 @@ jobs:
     name: Linux (race detector)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: go test -race
-        run: go test -race -count=1 ./...
+      - name: go test -race, shuffled so no test depends on the order of the others
+        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+      - name: Report coverage
+        run: |
+          go tool cover -func=coverage.out > coverage-summary.txt
+          tail -n 1 coverage-summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-coverage
+          path: |
+            coverage.out
+            coverage-summary.txt
+          if-no-files-found: error
+
+  macos:
+    name: macOS (vet, test)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+
+  cross:
+    name: Cross-compile (every target)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: vet and build
+        run: |
+          for target in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            echo "== $target"
+            GOOS=${target%/*} GOARCH=${target#*/} go vet ./...
+            GOOS=${target%/*} GOARCH=${target#*/} go build ./...
+          done
+
+  e2e-windows:
+    name: End-to-end over a real sshd (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the previous release's tag is built below
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: OpenSSH server
+        shell: pwsh
+        run: |
+          $sshd = Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe'
+          if (-not (Test-Path $sshd)) { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null }
+          if (-not (Test-Path $sshd)) { throw "the runner has no OpenSSH server and it could not be added" }
+          # what `gitsi setup hub` does: the hub's commands run in Windows PowerShell, not in the cmd.exe an sshd starts with
+          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+      - name: Build this commit and the previous release (for the compatibility tests)
+        shell: pwsh
+        run: |
+          go build -o "$env:RUNNER_TEMP\gitsi-current.exe" ./cmd/gitsi
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          git worktree add "$env:RUNNER_TEMP\previous" v1.9.0
+          Push-Location "$env:RUNNER_TEMP\previous"
+          go build -o "$env:RUNNER_TEMP\gitsi-1.9.0.exe" ./cmd/gitsi
+          if ($LASTEXITCODE -ne 0) { throw "build of v1.9.0 failed" }
+          Pop-Location
+          "GITSI_E2E_OLD_HUB=$env:RUNNER_TEMP\gitsi-1.9.0.exe" | Add-Content $env:GITHUB_ENV
+          "GITSI_E2E_UPGRADE_FROM=$env:RUNNER_TEMP\gitsi-1.9.0.exe" | Add-Content $env:GITHUB_ENV
+          "GITSI_E2E_UPGRADE_TO=$env:RUNNER_TEMP\gitsi-current.exe" | Add-Content $env:GITHUB_ENV
+      - name: End-to-end tests
+        shell: pwsh
+        run: ./scripts/e2e-ssh.ps1
+
+  fuzz:
+    name: Fuzz the parsers that read foreign bytes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # 20 s each: a smoke run that finds a crash someone could provoke, not a campaign
+      - run: go test ./internal/proto -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime=20s
+      - run: go test ./internal/proto -run '^$' -fuzz '^FuzzArmor$' -fuzztime=20s
+      - run: go test ./internal/hubop -run '^$' -fuzz '^FuzzServe$' -fuzztime=20s
+
+  vulncheck:
+    name: Known vulnerabilities (govulncheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # go run keeps the tool out of go.mod; the standard library has advisories too
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

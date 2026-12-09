@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # go.mod has no dependencies: only the pinned actions need updates
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

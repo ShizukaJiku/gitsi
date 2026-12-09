@@ -116,12 +116,14 @@ var Effects = map[Feature]string{
 
 // Set turns a feature on or off, saves the configuration and records it in the audit log.
 func Set(cfg *config.Config, f Feature, on bool) error {
-	v, err := Field(&cfg.Policy, f)
-	if err != nil {
+	err := cfg.Update(func(c *config.Config) error {
+		v, err := Field(&c.Policy, f)
+		if err == nil {
+			*v = on
+		}
 		return err
-	}
-	*v = on
-	if err := cfg.Save(); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	state := "off"

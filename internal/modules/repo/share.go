@@ -2,15 +2,20 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -47,8 +52,7 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 		*branch = g.CurrentBranch(ctx)
 	}
 	for _, check := range []error{
-		safe.Name("repo name", *name), safe.Branch(*branch), safe.Name("remote", *remote),
-		safe.Path("repos", lay.Repos), safe.Name("user", cfg.Hub.User),
+		safe.Name("repo name", *name), safe.Branch(*branch), safe.Name("remote", *remote), safe.Path("repos", lay.Repos),
 	} {
 		if check != nil {
 			return check
@@ -63,22 +67,29 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	fmt.Fprintln(env.Stdout, "Preparing the repo on the hub...")
-	res, err := env.RunOnHub(ctx, bridge.EnsureBareScript(bare, *branch, cfg.Hub.User))
-	if err != nil {
+	// idempotent: a share repeated after a cut finds the repo and says what it holds
+	var made bridge.EnsureResult
+	if err := env.CallHub(ctx, bridge.EnsureOp, bridge.EnsureArgs{Name: *name, Branch: *branch}, &made, nil); err != nil {
 		return err
 	}
+	onHub := "the repo " + bare + " already existed"
 	switch {
-	case strings.Contains(res.Stdout, "CREATED"):
+	case made.Created:
+		onHub = "the repo " + bare + " was created"
 		fmt.Fprintln(env.Stdout, "Repo created on the hub.")
-	case strings.Contains(res.Stdout, "EXISTS"):
-		fmt.Fprintln(env.Stdout, "The repo already existed on the hub; it is reused.")
+	case len(made.Branches) > 0:
+		fmt.Fprintf(env.Stdout, "The repo already existed on the hub (branches: %s); it is reused.\n", strings.Join(made.Branches, ", "))
 	default:
-		return fmt.Errorf("could not prepare the repo on the hub (exit code %d): %s %s", res.ExitCode, strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr))
+		fmt.Fprintln(env.Stdout, "The repo already existed on the hub, without branches; it is reused.")
+	}
+	// a failure from here on leaves effects on both machines: say which, and that the same share goes on from them
+	left := func(err error, here string) error {
+		return fmt.Errorf("%w (on the hub, %s; here, %s; running the same share again goes on)", err, onHub, here)
 	}
 
 	url := cfg.Hub.HostAlias() + ":" + bare
 	if err := g.SetRemote(ctx, *remote, url); err != nil {
-		return err
+		return left(err, "nothing changed")
 	}
 	fmt.Fprintf(env.Stdout, "Remote '%s' -> %s\n", *remote, url)
 	remember(ctx, g, root, *remote)
@@ -90,9 +101,48 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	}
 	// No -u: branches keep tracking origin and a plain 'git push' does not go to the hub.
 	if err := g.Passthrough(ctx, env.Stdout, env.Stderr, "push", *remote, "--all"); err != nil {
-		return err
+		return left(fmt.Errorf("could not push to the hub: %w", err), fmt.Sprintf("the remote '%s' points to it", *remote))
 	}
 	_ = g.Passthrough(ctx, env.Stdout, env.Stderr, "push", *remote, "--tags")
 	fmt.Fprintf(env.Stdout, "\nDone. On the hub run:  gitsi repo get %s\n", *name)
 	return nil
+}
+
+// hubEnsureBare is repo.ensure-bare on the hub (share and mirror add call it): it creates <repos>/<name>.git with HEAD on the
+// branch (a clone then never finds "remote HEAD refers to nonexistent ref"), or reports the branches of the one that exists.
+func hubEnsureBare(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+	var a bridge.EnsureArgs
+	if err := hubop.Args(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(safe.Name("repo name", a.Name), safe.Branch(a.Branch)); err != nil {
+		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
+	}
+	lay, err := env.HubLayout(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bare := filepath.Join(filepath.FromSlash(lay.Repos), a.Name+".git")
+	g := gitx.New("")
+	if _, err := os.Stat(filepath.Join(bare, "HEAD")); err == nil {
+		// safe.directory: a repo an administrator session created may belong to the Administrators group
+		out, err := g.Out(ctx, "-c", "safe.directory=*", "--git-dir", bare, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+		if err != nil {
+			return nil, err
+		}
+		return bridge.EnsureResult{Branches: strings.Fields(out)}, nil
+	}
+	if _, err := g.Out(ctx, "init", "--bare", "--quiet", "-b", a.Branch, bare); err != nil {
+		return nil, err
+	}
+	setOwner(ctx, bare)
+	return bridge.EnsureResult{Created: true}, nil
+}
+
+// setOwner hands the new repo to the hub's user: an administrator SSH session creates it owned by the Administrators group, and
+// git then refuses it in the user's other sessions ("dubious ownership"). Best effort, as icacls /C: the repo already exists.
+func setOwner(ctx context.Context, dir string) {
+	if user := os.Getenv("USERNAME"); user != "" {
+		_ = procx.Background(exec.CommandContext(ctx, "icacls", dir, "/setowner", user, "/T", "/C", "/Q")).Run()
+	}
 }

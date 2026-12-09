@@ -41,17 +41,9 @@ func (r *runtime) perform(cmd Command) (any, error) {
 		if cmd.Action != "list" {
 			return nil, errors.New("use connection list")
 		}
-		return r.connections, nil
+		return r.history.list(), nil
 	case "logs":
-		r.logs = nil
-		r.readLogs() // the build proxy records its connections in the same file from another process
-		entries := make([]logEntry, 0)
-		for _, entry := range r.logs {
-			if cmd.Name == "" || entry.ID == cmd.Name {
-				entries = append(entries, entry)
-			}
-		}
-		return entries, nil
+		return readHistory(r.opts.Directory, cmd.Name), nil
 	case "config":
 		return r.configCommand(cmd.Action)
 	case "revision":
@@ -157,7 +149,7 @@ func (r *runtime) publish(draft configuration, event string) (any, error) {
 	if err := r.commit(next, !r.opts.Edge); err != nil {
 		return nil, err
 	}
-	r.log(logEntry{Event: event, Revision: next.Current, At: time.Now().UTC()})
+	r.history.record(logEntry{Event: event, Revision: next.Current, At: time.Now().UTC()})
 	return map[string]uint64{"revision": next.Current}, nil
 }
 
@@ -355,7 +347,7 @@ func (r *runtime) edgeCommand(cmd Command) (any, error) {
 		delete(r.edges, cmd.Name)
 		peer.socket.Close()
 	}
-	r.log(logEntry{Event: "edge-" + cmd.Action, Destination: cmd.Name, At: time.Now().UTC()})
+	r.history.record(logEntry{Event: "edge-" + cmd.Action, Destination: cmd.Name, At: time.Now().UTC()})
 	return map[string]string{"edge": cmd.Name, "action": cmd.Action}, nil
 }
 

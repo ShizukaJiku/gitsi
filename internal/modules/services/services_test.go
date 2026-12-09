@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -124,7 +125,8 @@ func env(t *testing.T, tr transport.Transport) (*module.Env, *bytes.Buffer) {
 	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	var out bytes.Buffer
-	return &module.Env{Stdout: &out, Stderr: &out, Config: config.Default(), Transport: tr}, &out
+	return &module.Env{Stdout: &out, Stderr: &out, Config: config.Default(), Transport: tr, HubOps: module.IndexHubOps(dockerOps(nil)),
+		LayoutFn: func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "C:/hub/gitsi.exe"}, nil }}, &out
 }
 
 func freeLocalPort() int {

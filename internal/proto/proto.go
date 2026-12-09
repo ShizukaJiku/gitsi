@@ -5,6 +5,7 @@
 package proto
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -41,10 +42,13 @@ const (
 	KindGateway                      // registration and control of the gateway session and its streams
 	KindGatewayData                  // a stream identifier and its bytes; no bytes is a half-close
 	KindGatewayClose                 // a stream identifier that the sender discards
+	KindOp                           // the edge asks for one hub operation inside an ops session (internal/opsrelay)
+	KindOpOut                        // the hub's output of one operation: stderr chunks, then the stdout with Done
+	KindOpCancel                     // the edge gives up on an operation
 )
 
 // Known reports whether the kind exists in this protocol version.
-func (k Kind) Known() bool { return k >= KindHello && k <= KindGatewayClose }
+func (k Kind) Known() bool { return k >= KindHello && k <= KindOpCancel }
 
 // Frame is a complete frame.
 type Frame struct {
@@ -106,6 +110,28 @@ type Hello struct {
 	// Info is data the hub announces about itself (folder layout, version...). It is an open map: adding keys does not break a
 	// client that does not know them (it ignores them), so the protocol Version does not need to change.
 	Info map[string]string `json:"info,omitempty"`
+	// Op identifies the edge's operation (one gitsi command), so what each side reports about it can be matched. With Verbose
+	// the hub writes to its stderr what it did with each frame; the edge shows it with -v. Both are only sent by the edge.
+	Op      string `json:"op,omitempty"`
+	Verbose bool   `json:"verbose,omitempty"`
+}
+
+type opKey struct{}
+
+type op struct {
+	id      string
+	verbose bool
+}
+
+// WithOp records in ctx the operation an edge command runs as (and whether it runs with -v), for the sessions it opens.
+func WithOp(ctx context.Context, id string, verbose bool) context.Context {
+	return context.WithValue(ctx, opKey{}, op{id, verbose})
+}
+
+// OpOf returns the operation WithOp recorded ("" when none).
+func OpOf(ctx context.Context) (id string, verbose bool) {
+	o, _ := ctx.Value(opKey{}).(op)
+	return o.id, o.verbose
 }
 
 // ErrorPayload is the payload of KindError.
@@ -151,7 +177,13 @@ func Expect(r io.Reader, k Kind) (Frame, error) {
 
 // ClientHandshake runs on the edge: it sends its Hello and validates the hub's.
 func ClientHandshake(rw io.ReadWriter, agent string, caps ...string) (Hello, error) {
-	if err := WriteJSON(rw, KindHello, Hello{Version: Version, Agent: agent, Caps: caps}); err != nil {
+	return ClientHello(rw, Hello{Agent: agent, Caps: caps})
+}
+
+// ClientHello is ClientHandshake with the whole Hello to send (its Version is set here).
+func ClientHello(rw io.ReadWriter, mine Hello) (Hello, error) {
+	mine.Version = Version
+	if err := WriteJSON(rw, KindHello, mine); err != nil {
 		return Hello{}, err
 	}
 	f, err := Expect(rw, KindHello)

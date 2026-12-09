@@ -41,11 +41,11 @@ func prepareDocker(ctx context.Context, env *module.Env) (devstack.Runner, strin
 	}
 	clientDir := filepath.Join(cache, "gitsi", "docker", dockercli.Dir)
 	contextDir := filepath.Join(home, ".docker")
-	res, err := env.RunOnHub(ctx, dockercli.HashScript(lay.Home))
-	if err != nil {
+	var remote map[string]dockercli.Remote // the docker module declares the operation; devstack calls it by name
+	if err := env.CallHub(ctx, dockercli.HashesOp, nil, &remote, nil); err != nil {
 		return nil, "", err
 	}
-	if _, err := dockercli.Sync(ctx, lay.Home, clientDir, contextDir, dockercli.ParseHashes(res.Stdout), fetch.Fetch); err != nil {
+	if _, err := dockercli.Sync(ctx, lay.Home, clientDir, contextDir, remote, fetch.Fetch); err != nil {
 		return nil, "", fmt.Errorf("install the verified Docker client from the hub: %w", err)
 	}
 	binary := filepath.Join(clientDir, "docker.exe")

@@ -3,6 +3,66 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - unreleased
+
+### Added
+- `gitsi -v config show` also lists each setting's effective value and whether it comes from the file or the default, and
+  the `GITSI_` variables set (the value only of those that cannot be private).
+- With `-v`, each ssh run also tells where its time went: connected, authenticated, command sent and first output, in ms
+  since ssh started; a session with the hub reports it when it closes.
+- With `-v`, each command has an operation ID that the edge sends to the hub; the hub reports each request it served under
+  that ID (time and error), and the edge shows it. No log files.
+- `gitsi gateway connection list` shows how each connection's data flows through the SSH session (bytes, credit, unread
+  bytes, last data) and, when a transfer stopped, which side stopped reading.
+- `scripts/measure-ssh.ps1` measures on a real edge where short commands spend their time (median and 95th percentile of each
+  milestone), with read-only commands only.
+- `gitsi check` shows the public fingerprint of the key this edge presents, to compare with the hub's authorized_keys; with
+  `-v` it also shows the options OpenSSH really applies to the hub (`ssh -G`), such as a proxy or another identity that
+  `~/.ssh/config` adds.
+- While `watch` runs, quick hub operations (`repo list`, `job ls`, the Docker container list, `devstack status` and the list of
+  registered projects) travel through a session that `watch` keeps open instead of starting an ssh each (decision D35). Without
+  `watch`, or when the hub's gitsi lacks it, they go through ssh as before; `-v` says which way a call went.
+
+### Changed (breaking)
+- The edge asks the hub's own gitsi for its operations (`gitsi __hub`, JSON in and out; `docs/HUB-OPS.md`) instead of
+  sending PowerShell. An edge on 2.0 needs a hub on 2.0: against an older hub it stops before running anything, names the
+  hub's version and says to publish the same gitsi on both machines. The hub's greeting now also announces its system and
+  processor; `setup edge` saves the system (`hub.os`) and the edge starts its commands in that system's shell (PowerShell on
+  Windows, sh elsewhere). Configurations from 1.x have no `hub.os` and keep working as Windows.
+  Moved so far: `repo list`, `share` and `mirror add` (the bridge repo), `run -repo`, `run -get` and `job get`, the jobs (`job start`, `ls`, `logs`, `stop`, `get`, the jobs line of `status`), the Docker
+  client's hashes (`docker`, `devstack`), `svc up -docker`'s container list (the hub runs `docker ps` itself) and every
+  devstack call (`plan`, `up`, `status`, `stop`, registered projects); the hidden `__devstack_hub` command is gone.
+- `update -publish` also keeps the hub's gitsi in `<home>/bin/<os>-<arch>/`, plus any other system's gitsi given as a file
+  (`update -publish <file>...`, placed by its header); `update` on an edge downloads the one for its system. `<home>/gitsi.exe`
+  stays, so 1.x edges still update from a 2.0 hub.
+- `job start` repeated after its answer was lost finds the job it already started instead of starting a second one.
+- `share` repeated after a cut reuses the hub's repo and says which branches it already holds; when `share` fails after the
+  hub created the repo, the error says what was left on each machine and that the same `share` goes on from there.
+- `devstack up` whose connection to the hub breaks asks the hub for its state and shows it, instead of reporting an outcome
+  it cannot know; it never applies again on its own.
+
+### Internal
+- The tray menu reads the mailbox list in its own process (`internal/mailview`, shared with `take`) instead of running
+  `gitsi take -list` as a child; the other lists still run gitsi as a child (D27).
+- The devstack graph is built from already loaded Compose models, the gateway's connection history lives apart from its
+  runtime, and new tests cover the build proxy's cleanup after cancelled concurrent downloads and that the JVM debug port
+  belongs to the deployed service.
+
+### Fixed
+- When the hub could not create the bridge repo, `share` and `mirror add` now say so instead of reporting it created.
+- A failed `devstack` build command no longer shows what an earlier command of the same build wrote to the shared log: its
+  cause is read from where that command began writing.
+- The hub refuses devstack requests when it is not a hub (the old `__devstack_hub` did not check its role).
+- Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
+  saves a setting) no longer lose one of the changes.
+- A second `gitsi update` while another one runs stops at once and says so: the two could delete each other's download or
+  cross their renames and leave no executable in place.
+- When `gitsi update` cannot put the new executable in place nor bring the previous one back, it no longer says the previous
+  one was restored: it says where it is and how to use it again.
+- `gitsi update` refuses a download this machine cannot run (another system or processor) and keeps the current executable;
+  amd64 builds are still accepted on arm64 Windows and macOS, which run them through emulation.
+- `gitsi update` refuses an answer from the hub that is not a SHA256 in hexadecimal, instead of reporting a different version.
+
 ## [1.9.0] - 2026-12-08
 
 ### Added

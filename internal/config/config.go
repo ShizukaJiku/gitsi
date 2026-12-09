@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
@@ -31,6 +32,9 @@ type Hub struct {
 	// PrevKeyFile is the key used before 'setup key': it stays registered on the hub until 'setup key -retire-old'.
 	PrevKeyFile string `json:"prev_key_file,omitempty"`
 	Alias       string `json:"alias,omitempty"` // alias in ~/.ssh/config used by git (default "gitsi-hub")
+	// OS is the hub's system as its greeting announced it to setup edge ("windows", "linux"...); empty before 2.0, when every
+	// hub ran Windows. It chooses how commands are started in the hub's shell.
+	OS string `json:"os,omitempty"`
 }
 
 // HostAlias returns the SSH alias git uses to reach the hub.
@@ -239,9 +243,40 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
-// Save writes the configuration atomically: to its own temporary file, then renamed over the target. Even if two gitsi processes
+// Update changes the configuration on disk: under a lock between processes it reads the file again, applies fn and saves the
+// result, which is also left in c. It is the only way to save: a command saving the whole copy it loaded at the start would
+// bring back the old value of whatever another process changed meanwhile. fn must not wait on the network or the user: other
+// gitsi processes wait for it.
+func (c *Config) Update(fn func(*Config) error) error {
+	p, err := Path()
+	if err != nil {
+		return err
+	}
+	release, err := fsx.Lock(p+".lock", 10*time.Second)
+	if errors.Is(err, fsx.ErrLocked) {
+		return fmt.Errorf("another gitsi process is changing the configuration (%s): try again", p)
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	fresh, err := Load()
+	if err != nil {
+		return err
+	}
+	if err := fn(fresh); err != nil {
+		return err
+	}
+	if err := fresh.save(); err != nil {
+		return err
+	}
+	*c = *fresh
+	return nil
+}
+
+// save writes the configuration atomically: to its own temporary file, then renamed over the target. Even if two gitsi processes
 // save at once or power is lost, a reader sees either the old or the new version, never a mix or a half-written file.
-func (c *Config) Save() error {
+func (c *Config) save() error {
 	c.Version = SchemaVersion
 	p, err := Path()
 	if err != nil {

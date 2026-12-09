@@ -2,6 +2,7 @@ package fsx
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,4 +131,21 @@ func TestRenameRetryWaitsForAShortLock(t *testing.T) {
 	if _, err := os.Stat(dst); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestLockExcludesAnotherHolderUntilReleased(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.lock")
+	release, err := Lock(p, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Lock(p, 50*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("a held lock must not be taken again: %v", err)
+	}
+	release()
+	again, err := Lock(p, time.Second)
+	if err != nil {
+		t.Fatalf("a released lock must be free: %v", err)
+	}
+	again()
 }

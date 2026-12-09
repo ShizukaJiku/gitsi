@@ -175,9 +175,12 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 		fmt.Fprintln(d.Out, "Login with the new key: OK")
 
 		// 3. Use it (and remember the previous one to retire it later with -retire-old)
-		cfg.Hub.PrevKeyFile = current
-		cfg.Hub.KeyFile = newKey
-		if err := cfg.Save(); err != nil {
+		err = cfg.Update(func(c *config.Config) error {
+			c.Hub.PrevKeyFile = current
+			c.Hub.KeyFile = newKey
+			return nil
+		})
+		if err != nil {
 			return "", err
 		}
 		if o.ConfigSSH {
@@ -227,11 +230,14 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	if err := loginWorks(ctx, nt); err != nil {
 		return newKey, fmt.Errorf("after retiring the previous one, logging in with the new one failed (check the hub as administrator): %w", err)
 	}
-	if samePath(cfg.Hub.PrevKeyFile, oldKey) {
-		cfg.Hub.PrevKeyFile = ""
-		if err := cfg.Save(); err != nil {
-			return newKey, err
+	err = cfg.Update(func(c *config.Config) error {
+		if samePath(c.Hub.PrevKeyFile, oldKey) {
+			c.Hub.PrevKeyFile = ""
 		}
+		return nil
+	})
+	if err != nil {
+		return newKey, err
 	}
 	fmt.Fprintf(d.Out, "Login with the new key: OK. The previous one no longer gives access; its files are still in %s(.pub) and you can delete them.\n", oldKey)
 	return newKey, nil
@@ -265,7 +271,7 @@ func setupKeyCmd(ctx context.Context, env *module.Env, args []string) error {
 	d := KeyDeps{
 		Current: env.Transport,
 		Dial: func(k string) transport.Transport {
-			return &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: k}
+			return &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: k, OS: h.OS}
 		},
 		Keygen: sshKeygen,
 		Out:    env.Stdout,

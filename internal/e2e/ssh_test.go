@@ -171,6 +171,35 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		}
 	})
 
+	// S1 over a real ssh: while watch runs, a quick operation goes through its session (no new ssh); when watch stops it goes
+	// through ssh again, with the same answer.
+	t.Run("a quick operation goes through the session of watch", func(t *testing.T) {
+		const via = "went through the session of watch"
+		_, want, _ := run("", "repo", "list")
+		ctx, cancel := context.WithCancel(context.Background())
+		var out, errb lockedBuf
+		done := make(chan int, 1)
+		go func() { done <- app.Run(ctx, []string{"watch"}, strings.NewReader(""), &out, &errb) }()
+		deadline := time.Now().Add(40 * time.Second)
+		var got, diag string
+		for time.Now().Before(deadline) {
+			if _, got, diag = run("", "-v", "repo", "list"); strings.Contains(diag, via) {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if !strings.Contains(diag, via) || got != want {
+			cancel()
+			<-done
+			t.Fatalf("the operation did not use the session (or answered differently):\n%s\n%s\nwatch: %s%s", diag, got, out.String(), errb.String())
+		}
+		cancel()
+		<-done
+		if _, got, diag = run("", "-v", "repo", "list"); strings.Contains(diag, via) || got != want {
+			t.Fatalf("without watch it must go through ssh with the same answer:\n%s\n%s", diag, got)
+		}
+	})
+
 	// The shared clipboard over a real ssh (docs/CLIP.md): inside one watch session the edge's copy reaches the hub's slot, and a
 	// copy the hub stores there reaches the edge. The clipboard itself is not touched: the items go in and out of the session.
 	t.Run("watch carries the clipboard both ways", func(t *testing.T) {
@@ -251,6 +280,29 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		if code, _, _ := run("", "run", "Get-Item", "C:/does/not/exist/xyz"); code == 0 {
 			t.Error("a failing cmdlet must give a non-zero code")
 		}
+	})
+
+	// With -v each ssh run reports where its time went (connection, authentication, command, output) and ssh's own -v chatter
+	// never reaches the command's output or errors.
+	t.Run("-v times each ssh run's milestones", func(t *testing.T) {
+		code, out, errb := run("", "-v", "run", "Write-Output", "timed")
+		if code != 0 || strings.TrimSpace(out) != "timed" {
+			t.Fatalf("%d %q %q", code, out, errb)
+		}
+		if !strings.Contains(errb, "connected ") || !strings.Contains(errb, "authenticated ") || strings.Contains(errb, "debug1:") {
+			t.Fatalf("milestones missing or chatter leaked:\n%s", errb)
+		}
+		code, _, errb = run("", "-v", "status")
+		if code != 0 || !strings.Contains(errb, "closed; connected ") || strings.Contains(errb, "debug1:") {
+			t.Fatalf("the serve session must report its milestones when it closes: %d\n%s", code, errb)
+		}
+		// the hub reports each frame under the edge's operation (D1)
+		_, after, _ := strings.Cut(errb, ", op ")
+		op, _, _ := strings.Cut(after, "\n")
+		if len(op) != 8 || !strings.Contains(errb, "[hub] op "+op+": frame ") {
+			t.Fatalf("the hub's lines must carry the edge's op %q:\n%s", op, errb)
+		}
+		t.Log("\n" + errb)
 	})
 
 	// Each run() call opens a new SSH session and closes it at the end: the job staying alive between calls proves it does NOT
@@ -530,8 +582,8 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		}
 	})
 
-	// update -check asks over a real ssh for the published binary's hash AND size (without downloading or replacing anything: the
-	// test executable must not be touched). It validates the PowerShell command through the real sshd and its shell.
+	// update -check asks the hub's gitsi over a real ssh for this system's published binary, its hash and size (update.binary),
+	// without downloading or replacing anything: the test executable must not be touched.
 	t.Run("update -check asks for the published binary's hash and size", func(t *testing.T) {
 		code, out, errb := run("", "update", "-check")
 		if code != 0 || !(strings.Contains(out, "different version") || strings.Contains(out, "up to date")) {
@@ -582,6 +634,47 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		if got, expected := invoke(edgeBin, edgeHome, "version"), invoke(to, hubHome, "version"); got != expected {
 			t.Fatalf("updated edge reports %q, want %q", got, expected)
 		}
+	})
+
+	// An edge on 2.0 against a hub that still runs 1.x stops before running anything and says which gitsi the hub runs
+	// (opt-in: GITSI_E2E_OLD_HUB=<a gitsi 1.x build>, e.g. built from the v1.9.0 tag). The hub's binary is put back afterwards.
+	t.Run("an edge on 2.0 refuses a 1.x hub clearly", func(t *testing.T) {
+		old := os.Getenv("GITSI_E2E_OLD_HUB")
+		if old == "" {
+			t.Skip("set GITSI_E2E_OLD_HUB to a gitsi 1.x build")
+		}
+		current, err := os.ReadFile(hubBin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache := filepath.Join(edgeHome, ".gitsi", "hub-layout.json")
+		t.Cleanup(func() {
+			// a gitsi the hub started for an earlier test may take a moment to exit and still hold the file
+			var err error
+			for range 40 {
+				if err = os.WriteFile(hubBin, current, 0o755); err == nil {
+					break
+				}
+				time.Sleep(250 * time.Millisecond)
+			}
+			if err != nil {
+				t.Errorf("put the hub's binary back: %v", err)
+			}
+			os.Remove(cache)
+		})
+		if err := os.WriteFile(hubBin, b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(cache) // the edge learns the hub from its greeting, as after the hub changed
+		code, out, errb := run("", "repo", "list")
+		if code != 14 || !strings.Contains(errb, "needs gitsi 2.0") || !strings.Contains(errb, "publish the same gitsi") {
+			t.Fatalf("code=%d\n%s%s", code, out, errb)
+		}
+		t.Log(errb)
 	})
 
 	// Performance measurement (opt-in: GITSI_E2E_BIG_MB=64): how long send and take of a big file take over a real SSH.

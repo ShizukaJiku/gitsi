@@ -146,9 +146,11 @@ Full design in `CLIP.md`.
 **D27 - The tray menu runs gitsi itself.** For whoever prefers not to type commands, `watch -tray` offers the daily part of gitsi
 in its menu: mailbox, repos' working folders, services, jobs, edges, settings and features. Each entry runs the same binary as a
 child (`gitsi take -clip <id>`, `gitsi repo sync` in the folder) without interactive input, instead of calling the modules: the
-same policies, audit and messages, and `watchcmd` depends on no other module. Lists come from caches read in the background
-(`--json`), so the menu opens at once. Turning a policy on from the menu explains it, asks with No as the default and goes through
-`gitsi policy set`. Tunnels opened from the menu live in a job object and close with it. To list working folders, `repo share`,
+same policies, audit and messages, and `watchcmd` depends on no other module. The one exception is the mailbox list, which the
+menu reads in its own process through `internal/mailview` (a leaf package `take` shares, with the same take-policy gate), typed
+and without a child: it is the only list worth sharing code for, and a leaf package keeps the rule that no module imports
+another. Lists come from caches read in the background (`--json` for the rest), so the menu opens at once. Turning a policy on
+from the menu explains it, asks with No as the default and goes through `gitsi policy set`. Tunnels opened from the menu live in a job object and close with it. To list working folders, `repo share`,
 `repo get` and `repo sync` record them in `~/.gitsi/workdirs.json` (at most 50, missing ones forgotten). The menu is native (Win32
 through `syscall`, submenus, glyphs, dark mode); the icon, the glyphs and the executable's icon are drawn in code. Details in
 `TRAY.md`.
@@ -170,6 +172,9 @@ moment.
 edge downloads it with `gitsi update`, verifies the SHA256 and puts it in place, moving the current one aside (it may be in use).
 Publishing does not fail with the hub's binary in use either. The build keeps the symbol table and uses `-trimpath`: a stripped
 binary is harder to inspect, and some endpoint protection products quarantine stripped Go executables.
+Since 2.0 the hub keeps one gitsi per system and processor in `<home>/bin/<os>-<arch>/` (its own, plus any given as files to
+`update -publish`, placed by their header) and an edge asks for its own with `update.binary`; `<home>/gitsi.exe` stays where
+1.x edges look for it, so they can still update from a 2.0 hub.
 
 **D19 - Retention: nothing piles up.** Mailbox items and finished jobs on the hub, after 14 days; partial downloads and `take -clip`
 copies on the receiving machine, after 7; the hub's clipboard slot, after 10 minutes; an edge's mirror report on the hub, after 14 days
@@ -205,6 +210,34 @@ Tab, asks `gitsi __complete`; completion thus follows the installed version with
 declares its options (`Command.Flags`, which a test compares with its FlagSet) and, optionally, the values it proposes
 (`Command.Complete`: services, repos, config keys). Whatever must be asked of the hub has a short deadline: when it does not arrive,
 nothing is proposed. gitsi does not change the execution policy: when it does not allow loading the profile, gitsi says so.
+
+**D32 - The edge asks the hub's gitsi (`gitsi __hub`).** Since 2.0 the edge sends no PowerShell to do gitsi's own work: it runs one
+hidden command on the hub with a versioned JSON request, and the hub validates it and runs the operation in Go (`docs/HUB-OPS.md`).
+The policy is demanded on the edge, which is where the user decides; the hub demands the hub role and validates its inputs. The
+hub announces its system and `hub-ops` version in the greeting, so an edge 2.0 against an older hub stops before running anything.
+It breaks the pairing (edge 2.0 needs hub 2.0) and that is why it is 2.0.0. The `update` hash query stays frozen so a 1.x edge can
+still update from a 2.0 hub; `<home>/gitsi.exe` stays for them.
+
+**D33 - The configuration changes under a lock.** Every read-modify-write of `config.json` takes `fsx.Lock` and decides with the
+file read under it, never after network work; `update` takes its own lock and a second one stops at once.
+
+**D34 - Recovery and network parameters.** When the transport drops, the gateway reconnects; it does not resume the streams in
+flight (each ends and its client retries), and an operation with effects is never repeated on its own: the edge asks the hub for its
+state first. A network parameter that changes a format (frame size, credit window) is a protocol change: it changes only with a
+capability both sides announced, never as a constant edited on one side.
+
+**D35 - Quick operations share the session of `watch`.** Win32-OpenSSH has no ControlMaster, so every command started an ssh
+(connect, authenticate, start PowerShell: hundreds of ms). While `watch` runs, it keeps one more `gitsi serve --stdio` session
+with the capability `ops/1` and listens on `127.0.0.1` (random port; `~/.gitsi/ops/endpoint.json` holds port and key). A command
+whose operation is marked `Quick` (lists and statuses: `repo.list`, `jobs.list`, `services.docker-ps`, `devstack.status|registered`)
+hands its `__hub` request to that relay, and the hub runs the same `hubop.Serve` and the same lookup (role check included) in
+the session. Rules: nothing is exposed (the hub never connects to the edge; the listener is loopback only); the key never crosses
+the socket (the relay proves it knows it before the CLI sends the request, and the request carries an HMAC), so a stale file whose
+port another process took gets nothing; at most 8 operations at once and one more goes through ssh; a command that is interrupted
+cancels its operation on the hub; whatever has effects, is long or answers big (`up`, `plan`, jobs, transfers) keeps its own
+ssh. The edge's policy is still checked by `CallHub` before anything. Without `watch`, with another hub, without a session or
+over the limit, nothing was forwarded and the call goes through ssh as before; once the hub may have seen the request, a failure
+is an unanswered call and is never repeated. `gitsi -v` says when a call went through the session.
 
 ## Uninstall
 

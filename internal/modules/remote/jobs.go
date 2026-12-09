@@ -11,29 +11,18 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
-	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
-// jobsDirOf returns the hub's jobs folder, which the hub announces (the edge does not configure it).
-func jobsDirOf(ctx context.Context, env *module.Env) (string, error) {
-	lay, err := env.HubLayout(ctx)
-	if err != nil {
-		return "", err
-	}
-	return lay.Jobs, safe.Path("jobs folder", lay.Jobs)
-}
-
 // resolveJob interprets arg as a `job ls` number ("2") or as a job id, and returns the id.
-func resolveJob(ctx context.Context, env *module.Env, dir, arg string) (string, error) {
+func resolveJob(ctx context.Context, env *module.Env, arg string) (string, error) {
 	n, ok := module.Index(arg)
 	if !ok {
 		return arg, checkID(arg)
 	}
-	res, err := env.RunOnHub(ctx, listScript(dir))
+	jobs, err := hubJobs(ctx, env)
 	if err != nil {
 		return "", err
 	}
-	jobs := parseJobs(res.Stdout)
 	if n > len(jobs) {
 		return "", fmt.Errorf("there is no job number %d: there are %d (see gitsi job ls)", n, len(jobs))
 	}
@@ -60,20 +49,13 @@ func runBG(ctx context.Context, env *module.Env, cwd, command string) error {
 	if len(command) > maxCommandLen {
 		return fmt.Errorf("the command is too long (%d > %d); save it in a script on the hub", len(command), maxCommandLen)
 	}
-	dir, err := jobsDirOf(ctx, env)
-	if err != nil {
-		return err
-	}
 	id, err := newJobID()
 	if err != nil {
 		return err
 	}
-	res, err := env.RunOnHub(ctx, startScript(dir, id, cwd, command))
-	if err != nil {
+	var started startResult
+	if err := env.CallHub(ctx, "jobs.start", startArgs{ID: id, Cwd: cwd, Command: command}, &started, nil); err != nil {
 		return err
-	}
-	if !strings.Contains(res.Stdout, "STARTED|"+id) {
-		return fmt.Errorf("the hub could not start the job (exit code %d): %s%s", res.ExitCode, strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr))
 	}
 	_ = policy.Audit(env.Config.Policy, "run.bg", fmt.Sprintf("id=%s exe=%s cwd=%s", id, exeName(command), cwd))
 	fmt.Fprintf(env.Stdout, "Job %s in the background. See: gitsi job ls | gitsi job logs %s -f | gitsi job stop %s\n", id, id, id)
@@ -81,15 +63,10 @@ func runBG(ctx context.Context, env *module.Env, cwd, command string) error {
 }
 
 func jobsCmd(ctx context.Context, env *module.Env, _ []string) error {
-	dir, err := jobsDirOf(ctx, env)
+	jobs, err := hubJobs(ctx, env)
 	if err != nil {
 		return err
 	}
-	res, err := env.RunOnHub(ctx, listScript(dir))
-	if err != nil {
-		return err
-	}
-	jobs := parseJobs(res.Stdout)
 	if env.JSON {
 		if jobs == nil {
 			jobs = []Job{}
@@ -124,25 +101,17 @@ func logsCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err := checkJobArg(pos[0]); err != nil {
 		return err
 	}
-	dir, err := jobsDirOf(ctx, env)
-	if err != nil {
-		return err
-	}
-	id, err := resolveJob(ctx, env, dir, pos[0])
+	id, err := resolveJob(ctx, env, pos[0])
 	if err != nil {
 		return err
 	}
 	if !*follow && *tail > 0 {
-		return tailLogs(ctx, env, dir, id, *tail)
+		return tailLogs(ctx, env, id, *tail)
 	}
 	var offset int64
 	var all []byte
 	for {
-		res, err := env.RunOnHub(ctx, logsScript(dir, id, offset))
-		if err != nil {
-			return err
-		}
-		c, err := parseLogs(res.Stdout)
+		c, err := hubLogs(ctx, env, id, offset)
 		if err != nil {
 			return err
 		}
@@ -189,14 +158,10 @@ func reportEnd(env *module.Env, id string, c logChunk) {
 // tailLogs shows the last n lines asking the hub only for the end of the log (a negative offset counts from the end) instead of
 // downloading it all: a 64 KiB window that grows (256 KiB, 1 MiB) when it does not hold n complete lines. With huge lines it may
 // show fewer than n: the limit is 1 MiB per query.
-func tailLogs(ctx context.Context, env *module.Env, dir, id string, n int) error {
-	var c logChunk
+func tailLogs(ctx context.Context, env *module.Env, id string, n int) error {
 	for back := int64(64 << 10); ; back *= 4 {
-		res, err := env.RunOnHub(ctx, logsScript(dir, id, -back))
+		c, err := hubLogs(ctx, env, id, -back)
 		if err != nil {
-			return err
-		}
-		if c, err = parseLogs(res.Stdout); err != nil {
 			return err
 		}
 		if c.NoJob {
@@ -236,22 +201,18 @@ func stopCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err := checkJobArg(args[0]); err != nil {
 		return err
 	}
-	dir, err := jobsDirOf(ctx, env)
+	id, err := resolveJob(ctx, env, args[0])
 	if err != nil {
 		return err
 	}
-	id, err := resolveJob(ctx, env, dir, args[0])
-	if err != nil {
+	var res stopResult
+	if err := env.CallHub(ctx, "jobs.stop", jobArgs{ID: id}, &res, nil); err != nil {
 		return err
 	}
-	res, err := env.RunOnHub(ctx, stopScript(dir, id))
-	if err != nil {
-		return err
-	}
-	switch {
-	case strings.Contains(res.Stdout, "NOJOB"):
+	switch res.Outcome {
+	case "no-job":
 		return fmt.Errorf("there is no job %s", id)
-	case strings.Contains(res.Stdout, "STOPPED"):
+	case "stopped":
 		_ = policy.Audit(env.Config.Policy, "run.stop", "id="+id)
 		fmt.Fprintf(env.Stdout, "Job %s stopped.\n", id)
 	default:

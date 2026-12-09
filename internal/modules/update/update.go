@@ -10,8 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"runtime"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -43,7 +42,7 @@ func (mod) Commands() []module.Command {
 
 func run(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("update", env.Stderr)
-	publish := fs.Bool("publish", false, "(hub) publish this binary for the edges to download")
+	publish := fs.Bool("publish", false, "(hub) publish this binary, and the other systems' gitsi given as files, for the edges")
 	check := fs.Bool("check", false, "(edge) only check whether a different version exists")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -56,10 +55,13 @@ func run(ctx context.Context, env *module.Env, args []string) error {
 		if !*publish {
 			return errors.New("on the hub use 'gitsi update -publish'")
 		}
-		return publishSelf(ctx, env, self)
+		return publishSelf(ctx, env, self, fs.Args())
 	}
 	if *publish {
 		return errors.New("-publish only applies on the hub")
+	}
+	if fs.NArg() > 0 {
+		return errors.New("usage: gitsi update [-check]")
 	}
 	f, ok := env.Transport.(transport.Fetcher)
 	if !ok {
@@ -68,7 +70,7 @@ func run(ctx context.Context, env *module.Env, args []string) error {
 	return apply(ctx, env, f, self, *check)
 }
 
-func publishSelf(ctx context.Context, env *module.Env, self string) error {
+func publishSelf(ctx context.Context, env *module.Env, self string, extra []string) error {
 	lay, err := env.HubLayout(ctx) // on the hub it is computed from its own configuration
 	if err != nil {
 		return err
@@ -80,27 +82,19 @@ func publishSelf(ctx context.Context, env *module.Env, self string) error {
 	}
 	fmt.Fprintln(env.Stdout, "Published: "+dst)
 	fmt.Fprintln(env.Stdout, "SHA256:    "+sum)
+	// dst is where 1.x edges look (frozen); 2.0 edges ask for their system's copy (update.binary)
+	lines, err := publishPlatforms(lay.Home, self, extra)
+	for _, l := range lines {
+		fmt.Fprintln(env.Stdout, l)
+	}
+	if err != nil {
+		return err
+	}
 	// and the official docker client, when this hub has it, for 'gitsi docker' on the edges
 	if _, err := dockercli.Publish(lay.Home, env.Stdout); err != nil {
 		return err
 	}
 	return nil
-}
-
-// remoteHashCmd asks for the published binary's SHA256 and size (PowerShell on the hub): "HASH|BYTES". The size makes it
-// possible to show the download's progress.
-func remoteHashCmd(remote string) string {
-	return "$f = Get-Item -LiteralPath '" + remote + "'; (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash + '|' + $f.Length"
-}
-
-// parseHashAndSize interprets remoteHashCmd's answer ("HASH|BYTES"). When it does not have that form it returns an empty hash.
-func parseHashAndSize(out string) (hash string, size int64) {
-	hash, rest, ok := strings.Cut(strings.TrimSpace(out), "|")
-	n, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
-	if !ok || err != nil || n <= 0 {
-		return "", 0
-	}
-	return strings.ToLower(strings.TrimSpace(hash)), n
 }
 
 // watchSize reports to cb the size a file reaches while it downloads (scp does not report its progress without a console). The
@@ -135,24 +129,20 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	trace := func(format string, a ...any) {
 		env.Debugf("update +%dms: "+format, append([]any{time.Since(t0).Milliseconds()}, a...)...)
 	}
-	lay, err := env.HubLayout(ctx) // the hub says where its published binary is
-	if err != nil {
-		return err
-	}
-	remote := lay.Binary
-	if err := safe.Path("binary path", remote); err != nil {
-		return err
-	}
+	// the hub says where its gitsi for this system is, and its hash
 	endAsk := env.Progress().Phase("Asking the hub")
-	res, err := env.RunOnHub(ctx, remoteHashCmd(remote))
+	var bin binaryResult
+	err := env.CallHub(ctx, binaryOp, binaryArgs{OS: runtime.GOOS, Arch: runtime.GOARCH}, &bin, nil)
 	endAsk()
 	if err != nil {
 		return err
 	}
-	want, size := parseHashAndSize(res.Stdout)
-	if res.ExitCode != 0 || len(want) != 64 {
-		return fmt.Errorf("the hub has no binary published at %s (run 'gitsi update -publish' on the hub): %s",
-			remote, strings.TrimSpace(res.Stderr))
+	remote, want, size := bin.Path, validSum(bin.SHA256), bin.Size
+	if err := safe.Path("binary path", remote); err != nil {
+		return err
+	}
+	if want == "" || size <= 0 {
+		return fmt.Errorf("the hub announced an invalid hash or size for %s; nothing was replaced", remote)
 	}
 	trace("the hub publishes %s: sha256 %s, %d bytes", remote, want[:12], size)
 	cur, err := install.FileSHA256(self)
@@ -168,8 +158,20 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		fmt.Fprintf(env.Stdout, "The hub has a different version (%s). Run 'gitsi update'.\n", want[:12])
 		return nil
 	}
-	tmp := self + ".new"
-	_ = os.Remove(tmp)
+	// one update at a time: two would cross their renames (one moving the executable aside while the other has just done so)
+	release, err := lockUpdate()
+	if err != nil {
+		return err
+	}
+	defer release()
+	removeStaleDownloads(self)
+	// a name of its own: another update running at the same time must not delete or overwrite this download
+	tf, err := os.CreateTemp(filepath.Dir(self), filepath.Base(self)+".new-*")
+	if err != nil {
+		return fmt.Errorf("could not create the download file next to %s: %w", self, err)
+	}
+	tmp := tf.Name()
+	tf.Close()
 	trace("downloading with scp to %s", tmp)
 	cb := env.Progress().Transfer("Downloading gitsi", size, "verifying")
 	var endDownload func()
@@ -203,8 +205,12 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		_ = os.Remove(tmp)
 		return fmt.Errorf("the downloaded hash does not match (expected %s, got %s); nothing was replaced", want, got)
 	}
+	if err := checkBinary(tmp); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("the hub publishes a gitsi this machine cannot run (%w); nothing was replaced", err)
+	}
 	trace("hash correct: moving the current executable aside and putting the new one in place")
-	if err := replaceExe(self, tmp); err != nil {
+	if err := install.Replace(self, tmp); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -222,6 +228,31 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	}
 	fmt.Fprintf(env.Stdout, "Updated. SHA256 %s\n", want[:12])
 	return nil
+}
+
+// lockUpdate takes the lock that lets only one update run for this user. It waits only briefly (a program that opened the
+// file without sharing): another update can take minutes.
+func lockUpdate() (func(), error) {
+	p, err := config.Path()
+	if err != nil {
+		return nil, err
+	}
+	release, err := fsx.Lock(filepath.Join(filepath.Dir(p), "update.lock"), 2*time.Second)
+	if errors.Is(err, fsx.ErrLocked) {
+		return nil, errors.New("another gitsi update is running: wait for it to end")
+	}
+	return release, err
+}
+
+// removeStaleDownloads removes the downloads an interrupted update left next to the executable. A recent one may belong to an
+// update running right now, so only those older than an hour go.
+func removeStaleDownloads(self string) {
+	left, _ := filepath.Glob(self + ".new*")
+	for _, p := range left {
+		if st, err := os.Stat(p); err == nil && time.Since(st.ModTime()) > time.Hour {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 // postCheckDelay is the wait, only with -v, before the second check of the installed executable. A variable: tests do not wait.
@@ -246,24 +277,5 @@ func verifyInstalled(self, want string) error {
 	if got != want {
 		return fmt.Errorf("after replacing, the installed executable does not match the published one (expected %s, found %s)", want[:12], got[:12])
 	}
-	return nil
-}
-
-// replaceExe swaps the executable in use: Windows does not allow overwriting it, but it does allow renaming it.
-func replaceExe(self, newFile string) error {
-	// a name of its own: an earlier copy may still be running (tray, tunnel), and then it can be neither removed nor replaced
-	older, _ := filepath.Glob(self + ".old*")
-	for _, o := range older {
-		_ = os.Remove(o)
-	}
-	old := fmt.Sprintf("%s.old-%d", self, time.Now().UnixNano())
-	if err := fsx.RenameRetry(self, old); err != nil {
-		return fmt.Errorf("could not move the current executable aside: %w", err)
-	}
-	if err := fsx.RenameRetry(newFile, self); err != nil {
-		_ = os.Rename(old, self) // undo
-		return fmt.Errorf("could not put the new executable in place (the previous one was restored): %w", err)
-	}
-	_ = os.Remove(old) // if still in use it is removed on the next update
 	return nil
 }

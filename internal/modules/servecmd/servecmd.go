@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -50,7 +53,7 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
-	cfg := hub.Config{Agent: "gitsi/" + version.Version, Info: hubInfo(env.Config)}
+	cfg := hub.Config{Agent: "gitsi/" + version.Version, Info: hubInfo(env.Config), Log: env.Stderr}
 	if len(m.factories) > 0 {
 		var mux hub.Mux
 		for _, f := range m.factories {
@@ -64,10 +67,13 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	return hub.Serve(ctx, proto.NewArmorReader(env.Stdin), proto.NewArmorWriter(env.Stdout), cfg)
 }
 
-// hubInfo is what this hub announces to the edge: its folder layout (decided here, not on the edge) and its version.
+// hubInfo is what this hub announces to the edge: its folder layout (decided here, not on the edge), its version, its system
+// and the version of the hub operations contract it serves.
 func hubInfo(cfg *config.Config) map[string]string {
 	home, _ := os.UserHomeDir()
 	info := layout.ForHub(cfg, home).Info()
 	info["version"] = version.String()
+	info["os"], info["arch"] = runtime.GOOS, runtime.GOARCH
+	info[hubop.InfoKey] = strconv.Itoa(hubop.Version)
 	return info
 }

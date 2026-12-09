@@ -56,12 +56,15 @@ consumes. A single Go binary. Before changing something, read what applies:
   category has its exit code); the rest `fmt.Errorf("...: %w", err)`. Never invent a cause.
 - **Output**: results to `env.Stdout`, diagnostics to `env.Stderr`; honor `env.Quiet` and `env.JSON` (`env.PrintJSON`); progress
   with `env.Progress()`. Text that comes from outside is cleaned of control characters before being shown.
-- **Remote PowerShell**: scripts are built in Go; every input that ends up in them is validated first (`safe.Name`, `safe.Path`,
-  `safe.Branch` or a dedicated validation) and goes between single quotes. When a script must fail on an error, it starts with
-  `$ErrorActionPreference = 'Stop'`. Long hub scripts live in `*_hub.go` files.
+- **Work on the hub**: the edge never sends a script; it asks the hub's gitsi for a hub operation (`module.HubOp`, `Env.CallHub`,
+  `docs/HUB-OPS.md`) declaring the feature it needs. The operation validates its own arguments (`hubop.Args`, then `safe.*`) and
+  takes every hub path from the hub's own layout. A script the hub runs with its own PowerShell is built in Go from validated
+  inputs between single quotes; when it must fail on an error, it starts with `$ErrorActionPreference = 'Stop'`. Long hub
+  scripts live in `*_hub.go` files.
 - **User files**: `fsx.WriteFileAtomic` (never `os.WriteFile` for the config, `~/.ssh/config`, `known_hosts`), a single place in
-  the code writes each file, temporaries are deleted. The config is saved (`Config.Save`) before any long wait, never after: a
-  process that saves late would overwrite what another changed in the meantime. Nothing piles up: whatever gitsi leaves has a
+  the code writes each file, temporaries are deleted. The config is changed only with `Config.Update`: under a lock between
+  processes it reads the file again, applies the change and saves, so a command never brings back an old value another process
+  changed meanwhile. The change itself never waits on the network or the user. Nothing piles up: whatever gitsi leaves has a
   retention (`cleanup`).
 - **Concurrency**: `context.Context` in everything that waits; deadlines on everything that goes over the network; no races
   (`scripts/race.ps1`).

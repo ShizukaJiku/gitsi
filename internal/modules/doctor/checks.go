@@ -133,6 +133,9 @@ type Options struct {
 	Serve  bool // test `gitsi serve --stdio` on the hub (a real protocol session)
 	// Layout discovers the hub's layout (env.HubLayout): the hub announces it.
 	Layout LayoutFunc
+	// SSHConfig adds the options OpenSSH applies to the hub (ssh -G): ~/.ssh/config may add a proxy, another identity or
+	// another user that gitsi does not choose.
+	SSHConfig bool
 }
 
 func add(rs *[]Result, l Level, name, format string, a ...any) {

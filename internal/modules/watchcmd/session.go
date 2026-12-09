@@ -68,15 +68,16 @@ var (
 
 // session is one run of watch: its output (a terminal or the log file), its clipboard sharing and its tray.
 type session struct {
-	env    *module.Env
-	tray   bool
-	clipOn bool
-	out    io.Writer
-	log    *rotatingLog
-	sharer *clip.Sharer
-	ui     ui
-	ctx    context.Context // the session's, for what the menu starts
-	cancel func()
+	refreshMu sync.Mutex // see refresh
+	env       *module.Env
+	tray      bool
+	clipOn    bool
+	out       io.Writer
+	log       *rotatingLog
+	sharer    *clip.Sharer
+	ui        ui
+	ctx       context.Context // the session's, for what the menu starts
+	cancel    func()
 
 	// What the tray menu shows, read in the background (menu*.go), and the tunnels it opened.
 	mailbox  cache[[]mailbox.Item]
@@ -264,6 +265,10 @@ func (s *session) icon() desktop.IconState {
 
 // refresh updates the tooltip, the icon and the menu after a change.
 func (s *session) refresh() {
+	// Compute and set under one lock: two refreshes at once (closing a tunnel refreshes, and so does its goroutine when the tunnel
+	// ends) could otherwise set the older menu last and leave a closed tunnel checked.
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
 	s.mu.Lock()
 	u, ctx := s.ui, s.ctx
 	s.mu.Unlock()
@@ -274,15 +279,10 @@ func (s *session) refresh() {
 	}
 }
 
-// saveAuto stores clip.auto in the configuration read again from disk: this process has been running for a while and its copy
-// may be older than what another command saved since.
+// saveAuto stores clip.auto in the configuration as it is on disk: this process has been running for a while and its copy may be
+// older than what another command saved since. The session's own copy is left alone (another goroutine reads it).
 var saveAuto = func(on bool) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	cfg.Clip.Auto = on
-	return cfg.Save()
+	return new(config.Config).Update(func(c *config.Config) error { c.Clip.Auto = on; return nil })
 }
 
 // background runs f on a goroutine that close waits for; once close has begun, f does not run.

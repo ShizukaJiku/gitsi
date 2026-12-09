@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/workdirs"
 )
 
@@ -55,6 +56,18 @@ func (f *fakeGitsi) run(_ context.Context, dir string, args ...string) (string, 
 	return f.out[call], "", nil
 }
 
+// mailbox stands for the in-process read of the mailbox (listMailbox), counted as the call it replaced.
+func (f *fakeGitsi) mailbox(context.Context, *config.Config, transport.Transport) ([]mailbox.Item, error) {
+	const call = "--json take -list"
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+	if msg, ok := f.fail[call]; ok {
+		return nil, errors.New(msg)
+	}
+	return f.list, nil
+}
+
 func (f *fakeGitsi) called(call string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -73,7 +86,7 @@ func (f *fakeGitsi) set(fn func()) { f.mu.Lock(); fn(); f.mu.Unlock() }
 func trayMenu(t *testing.T, env *module.Env, g *fakeGitsi) (*session, *fakeUI) {
 	t.Helper()
 	u, _ := fakeDesktop(t, nil)
-	runSelf = g.run
+	runSelf, listMailbox = g.run, g.mailbox
 	s, err := newSession(env, true)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +241,7 @@ func TestTrayMenuSaysWhyTheListIsMissing(t *testing.T) {
 	env, _ := clipHubEnv(t, true)
 	g := &fakeGitsi{fail: map[string]string{"--json take -list": "could not connect to the hub (192.0.2.10)"}}
 	_, u := trayMenu(t, env, g)
-	waitForEntry(t, u, "Could not read it: gitsi: could not connect to the hub")
+	waitForEntry(t, u, "Could not read it: could not connect to the hub")
 	if e := findEntry(u.lastMenu(), "Take the latest"); e == nil || e.Disabled {
 		t.Fatal("with the list unknown, taking the latest stays possible")
 	}
@@ -358,7 +371,7 @@ func trayMenuKeepingFakes(t *testing.T, env *module.Env, g *fakeGitsi) (*session
 		u.mu.Unlock()
 		return u, nil, nil
 	}
-	runSelf = g.run
+	runSelf, listMailbox = g.run, g.mailbox
 	s, err := newSession(env, true)
 	if err != nil {
 		t.Fatal(err)

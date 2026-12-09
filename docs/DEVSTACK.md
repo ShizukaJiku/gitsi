@@ -134,7 +134,8 @@ Use `stop --service` to remove specific roots, or omit `--service` to stop all o
 running and closes listeners for retired destinations. The running edge withdraws a destination after a minute without use, and ends once none is left. Named volumes persist.
 On failure during a switch, the hub restores the prior listeners, routes, and affected Compose services. `status` records the
 failed stage, component when available and recovery result. After an interruption, the next `up` or `stop` finishes recovery
-before it changes the selection.
+before it changes the selection. When the connection to the hub breaks during an edge `up`, the edge cannot know whether the
+change ran: it asks the hub for its state, shows it and exits with an error, without applying again.
 
 ### Dependencies that only the edge reaches
 
@@ -268,6 +269,15 @@ subtests. The test publishes into its temporary hub and compares the downloaded 
 $env:GITSI_E2E_UPGRADE_FROM = 'C:/test/gitsi-previous.exe'
 $env:GITSI_E2E_UPGRADE_TO = 'C:/test/gitsi-candidate.exe'
 pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestThroughRealOpenSSH$/^update'
+~~~
+
+Compatibility with the previous major version: with `GITSI_E2E_UPGRADE_FROM` set to a 1.x build (built from its tag), the
+same subtest checks that a 1.x edge updates from a 2.0 hub. `GITSI_E2E_OLD_HUB` set to a 1.x build puts it on the temporary hub
+and checks that a 2.0 edge refuses it, naming the hub's version:
+
+~~~powershell
+$env:GITSI_E2E_OLD_HUB = 'C:/test/gitsi-1.9.0.exe'
+pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestThroughRealOpenSSH$/^an_edge_on_2.0'
 ~~~
 
 ## Retention

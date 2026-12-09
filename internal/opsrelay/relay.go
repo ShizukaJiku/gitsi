@@ -1,0 +1,337 @@
+package opsrelay
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
+)
+
+// Dialer opens a session with the hub that has announced Cap (the caller checks it) and returns what closes it.
+type Dialer func(ctx context.Context) (io.ReadWriter, func(), error)
+
+// Relay is the edge's side, run by `watch`: it keeps one operations session with the hub and serves the CLI on 127.0.0.1.
+type Relay struct {
+	Dir  string // where the endpoint is published (DefaultDir)
+	Hub  string // HubID of the hub Dial reaches
+	Dial Dialer
+	Logf func(format string, a ...any) // nil: silent
+
+	mu   sync.Mutex
+	sess *session
+	key  string
+	conn chan struct{} // slots for clients at once
+}
+
+const maxClients = 16
+
+// Run serves until ctx ends. It returns an error only when it could not start listening.
+func (r *Relay) Run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	r.key = rand.Text() + rand.Text()
+	r.conn = make(chan struct{}, maxClients)
+	file := filepath.Join(r.Dir, endpointName)
+	data, _ := json.Marshal(endpoint{Hub: r.Hub, Port: ln.Addr().(*net.TCPAddr).Port, Key: r.key})
+	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
+		return err
+	}
+	if err := fsx.WriteFileAtomic(file, data, 0o600); err != nil {
+		return err
+	}
+	defer os.Remove(file)
+	stop := context.AfterFunc(ctx, func() { ln.Close() })
+	defer stop()
+	go r.maintain(ctx)
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return nil // closed with ctx
+		}
+		select {
+		case r.conn <- struct{}{}:
+			go func() { defer func() { <-r.conn }(); r.client(ctx, c) }()
+		default:
+			c.Close()
+		}
+	}
+}
+
+func (r *Relay) logf(format string, a ...any) {
+	if r.Logf != nil {
+		r.Logf(format, a...)
+	}
+}
+
+// maintain keeps a session while it can; between attempts a CLI finds the relay unavailable and goes through ssh on its own.
+func (r *Relay) maintain(ctx context.Context) {
+	wait := time.Second
+	for ctx.Err() == nil {
+		rw, closeFn, err := r.Dial(ctx)
+		if err != nil {
+			r.logf("operations session: %v", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = min(wait*2, 30*time.Second)
+			if errors.Is(err, ErrNoOps) {
+				wait = 10 * time.Minute // an older hub does not change while watch runs
+			}
+			continue
+		}
+		wait = time.Second
+		s := newSession(rw)
+		r.mu.Lock()
+		r.sess = s
+		r.mu.Unlock()
+		select {
+		case <-s.dead:
+		case <-ctx.Done():
+		}
+		r.mu.Lock()
+		r.sess = nil
+		r.mu.Unlock()
+		closeFn()
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (r *Relay) current() *session {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sess
+}
+
+// message is one line the relay sends a client. T: "go" (forwarded to the hub), "err" (D: stderr bytes), "done" (D: stdout),
+// "busy" or "unavailable" (nothing ran), "lost" (forwarded, the session ended), "denied".
+type message struct {
+	T string `json:"t"`
+	D []byte `json:"d,omitempty"`
+}
+
+func (r *Relay) client(ctx context.Context, c net.Conn) {
+	defer c.Close()
+	if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err != nil || !ap.Addr().IsLoopback() {
+		return
+	}
+	rd := bufio.NewReader(c)
+	enc := json.NewEncoder(c)
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	var hello struct {
+		Nonce string `json:"nonce"`
+	}
+	if readLine(rd, &hello, 256) != nil || len(hello.Nonce) < 16 || len(hello.Nonce) > 64 {
+		return
+	}
+	nonce := []byte(hello.Nonce)
+	if enc.Encode(struct {
+		Proof string `json:"proof"`
+	}{mac(r.key, nonce, []byte("relay"))}) != nil {
+		return
+	}
+	var req struct {
+		Body []byte `json:"body"`
+		MAC  string `json:"mac"`
+	}
+	if readLine(rd, &req, 2*hubop.MaxRequest) != nil || len(req.Body) > hubop.MaxRequest {
+		return
+	}
+	if !macOK(r.key, req.MAC, nonce, req.Body) {
+		_ = enc.Encode(message{T: "denied"})
+		return
+	}
+	s := r.current()
+	if s == nil {
+		_ = enc.Encode(message{T: "unavailable"})
+		return
+	}
+	id, call, err := s.start(req.Body)
+	if err != nil {
+		t := "unavailable"
+		if errors.Is(err, errBusy) {
+			t = "busy"
+		}
+		_ = enc.Encode(message{T: t})
+		return
+	}
+	defer s.finish(id, call)
+	_ = c.SetDeadline(time.Time{})
+	if enc.Encode(message{T: "go"}) != nil {
+		s.cancel(id)
+		return
+	}
+	timeout := time.NewTimer(opTimeout)
+	defer timeout.Stop()
+	gone := make(chan struct{}) // the CLI went away (its command was interrupted): the hub stops the operation
+	go func() { _, _ = io.Copy(io.Discard, rd); close(gone) }()
+	for {
+		select {
+		case o := <-call.out:
+			var m message
+			switch {
+			case o.Busy:
+				m = message{T: "busy"}
+			case o.Done:
+				m = message{T: "done", D: o.Out}
+			default:
+				m = message{T: "err", D: o.Err}
+			}
+			if enc.Encode(m) != nil || o.Done {
+				return
+			}
+		case <-s.dead:
+			for { // what arrived before the session ended still counts
+				select {
+				case o := <-call.out:
+					if o.Done {
+						_ = enc.Encode(message{T: "done", D: o.Out})
+						return
+					}
+				default:
+					_ = enc.Encode(message{T: "lost"})
+					return
+				}
+			}
+		case <-gone:
+			s.cancel(id)
+			return
+		case <-timeout.C: // the hub did not answer in time: the CLI reports it unanswered, as with a broken ssh
+			s.cancel(id)
+			_ = enc.Encode(message{T: "lost"})
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func readLine(r *bufio.Reader, v any, limit int) error {
+	var line []byte
+	for {
+		part, more, err := r.ReadLine()
+		if err != nil {
+			return err
+		}
+		if line = append(line, part...); len(line) > limit {
+			return errors.New("line too long")
+		}
+		if !more {
+			return json.Unmarshal(line, v)
+		}
+	}
+}
+
+var errBusy = errors.New("too many operations at once")
+
+// session is the edge's end of one operations session with the hub.
+type session struct {
+	rw   io.ReadWriter
+	wmu  sync.Mutex
+	mu   sync.Mutex
+	next uint32
+	live map[uint32]*call
+	dead chan struct{}
+	once sync.Once
+}
+
+type call struct {
+	out  chan outFrame
+	gone chan struct{}
+}
+
+func newSession(rw io.ReadWriter) *session {
+	s := &session{rw: rw, live: map[uint32]*call{}, dead: make(chan struct{})}
+	go s.read()
+	return s
+}
+
+func (s *session) fail() { s.once.Do(func() { close(s.dead) }) }
+
+func (s *session) write(k proto.Kind, v any) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	return proto.WriteJSON(s.rw, k, v)
+}
+
+func (s *session) start(body []byte) (uint32, *call, error) {
+	select {
+	case <-s.dead:
+		return 0, nil, errors.New("the session ended")
+	default:
+	}
+	s.mu.Lock()
+	if len(s.live) >= maxConcurrent {
+		s.mu.Unlock()
+		return 0, nil, errBusy
+	}
+	s.next++
+	id := s.next
+	c := &call{out: make(chan outFrame, 32), gone: make(chan struct{})}
+	s.live[id] = c
+	s.mu.Unlock()
+	if err := s.write(proto.KindOp, opFrame{S: id, Body: body}); err != nil {
+		s.fail()
+		s.finish(id, c)
+		return 0, nil, fmt.Errorf("the session ended: %w", err)
+	}
+	return id, c, nil
+}
+
+func (s *session) finish(id uint32, c *call) {
+	s.mu.Lock()
+	if s.live[id] == c {
+		delete(s.live, id)
+		close(c.gone)
+	}
+	s.mu.Unlock()
+}
+
+func (s *session) cancel(id uint32) { _ = s.write(proto.KindOpCancel, cancelFrame{S: id}) }
+
+func (s *session) read() {
+	defer s.fail()
+	for {
+		f, err := proto.ReadFrame(s.rw)
+		if err != nil || f.Kind == proto.KindError {
+			return
+		}
+		if f.Kind != proto.KindOpOut {
+			continue
+		}
+		var o outFrame
+		if json.Unmarshal(f.Payload, &o) != nil {
+			return
+		}
+		s.mu.Lock()
+		c := s.live[o.S]
+		s.mu.Unlock()
+		if c == nil {
+			continue // its client left
+		}
+		select {
+		case c.out <- o:
+		case <-c.gone:
+		}
+	}
+}

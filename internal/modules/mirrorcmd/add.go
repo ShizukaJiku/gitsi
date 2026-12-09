@@ -43,9 +43,6 @@ func add(ctx context.Context, env *module.Env, args []string) error {
 	if _, err := merge(env.Config.Mirror, want); err != nil {
 		return err
 	}
-	if err := safe.Name("user", env.Config.Hub.User); err != nil {
-		return err
-	}
 	if *list != "" {
 		fmt.Fprintln(env.Stdout, "These origin branches will be mirrored on the hub's bridge (refs/gitsi/mirror/...):")
 		for _, r := range want {
@@ -72,18 +69,25 @@ func add(ctx context.Context, env *module.Env, args []string) error {
 	for i, r := range want {
 		if err := prepare(ctx, env, lay.Repos, r); err != nil {
 			if i > 0 { // keep what is already prepared: running the same command again goes on from here
-				env.Config.Mirror, _ = merge(env.Config.Mirror, want[:i])
-				_ = env.Config.Save()
+				_ = register(env.Config, want[:i])
 			}
 			return fmt.Errorf("%s: %w (the %d before it were added; running the same command again goes on)", r.Name, err, i)
 		}
 	}
-	env.Config.Mirror, _ = merge(env.Config.Mirror, want)
-	if err := env.Config.Save(); err != nil {
+	if err := register(env.Config, want); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Added %d mirror(s). First cycle: gitsi mirror sync. To keep them up to date while watch runs: gitsi config set watch.mirror on\n", len(want))
 	return nil
+}
+
+// register adds the prepared repos to the configuration as it is on disk now: the preparation took network time, and another
+// command may have saved meanwhile.
+func register(cfg *config.Config, repos []config.MirrorRepo) error {
+	return cfg.Update(func(c *config.Config) (err error) {
+		c.Mirror, err = merge(c.Mirror, repos)
+		return err
+	})
 }
 
 // merge adds repos to the list: a repo already followed from the same origin gains the new branches; from another origin it is
@@ -118,18 +122,13 @@ func merge(m config.Mirror, add []config.MirrorRepo) (config.Mirror, error) {
 // the first fetch from the origin only brings what the bridge lacks. A tip the bridge already mirrors becomes the local record,
 // so the first push already has the right lease.
 func prepare(ctx context.Context, env *module.Env, reposDir string, r config.MirrorRepo) error {
-	bare := strings.TrimRight(reposDir, "/") + "/" + r.Name + ".git"
-	res, err := env.RunOnHub(ctx, bridge.EnsureBareScript(bare, r.Branches[0], env.Config.Hub.User))
-	if err != nil {
+	var made bridge.EnsureResult
+	if err := env.CallHub(ctx, bridge.EnsureOp, bridge.EnsureArgs{Name: r.Name, Branch: r.Branches[0]}, &made, nil); err != nil {
 		return err
 	}
 	what := "reused"
-	switch {
-	case strings.Contains(res.Stdout, "CREATED"):
+	if made.Created {
 		what = "created"
-	case strings.Contains(res.Stdout, "EXISTS"):
-	default:
-		return fmt.Errorf("could not prepare the repo on the hub (exit code %d): %s %s", res.ExitCode, strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr))
 	}
 	dir, err := localDir(r.Name)
 	if err != nil {

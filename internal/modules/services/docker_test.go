@@ -2,12 +2,19 @@ package services
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -29,17 +36,42 @@ func TestParseDockerPortsTakesPublishedTCPOnce(t *testing.T) {
 	}
 }
 
-// dockerTr answers docker ps like the hub and records the requested tunnels.
+// dockerTr is a hub that serves this module's operations in process, with ps as its `docker ps` output (code != 0: docker
+// failed), and records the operations asked for and the requested tunnels.
 type dockerTr struct {
 	fakeTr
-	ps     string
-	code   int
-	script string
+	ps   string
+	code int
+	ops  []string
+	raw  string // when set, the hub's whole answer, as it came
 }
 
-func (d *dockerTr) Run(_ context.Context, script string) (transport.Result, error) {
-	d.script = script
-	return transport.Result{Stdout: d.ps, ExitCode: d.code, Stderr: "docker: command not found"}, nil
+func (d *dockerTr) Call(ctx context.Context, _ string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if d.raw != "" {
+		_, err := io.WriteString(stdout, d.raw)
+		return 0, err
+	}
+	ops := module.IndexHubOps(dockerOps(func(context.Context) (string, error) {
+		if d.code != 0 {
+			return "", fmt.Errorf("exit status %d: docker: command not found", d.code)
+		}
+		return d.ps, nil
+	}))
+	hub := &module.Env{Config: &config.Config{Role: config.RoleHub}, Stdout: stdout, Stderr: stderr}
+	return 0, hubop.Serve(ctx, stdin, stdout, stderr, func(name string) (hubop.Handler, error) {
+		d.ops = append(d.ops, name)
+		op, ok := ops[name]
+		if !ok {
+			return nil, &hubop.Error{Code: hubop.CodeUnknownOp, Message: name}
+		}
+		return func(ctx context.Context, a json.RawMessage, emit func(hubop.Event)) (any, error) {
+			return op.Run(ctx, hub, a, emit)
+		}, nil
+	})
+}
+
+func (d *dockerTr) Run(context.Context, string) (transport.Result, error) {
+	return transport.Result{}, errors.New("2.0: the edge sends the hub no script for svc")
 }
 
 func TestUpDockerOpensATunnelPerPublishedPortAndSkipsBusyOnes(t *testing.T) {
@@ -59,7 +91,7 @@ func TestUpDockerOpensATunnelPerPublishedPortAndSkipsBusyOnes(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(tr.script, "docker ps") || len(tr.got) != 1 || tr.got[0].LocalPort != free || tr.got[0].RemotePort != free {
+	if strings.Join(tr.ops, ",") != "services.docker-ps" || len(tr.got) != 1 || tr.got[0].LocalPort != free || tr.got[0].RemotePort != free {
 		t.Fatalf("one tunnel per published port (same port on both sides): %+v", tr.got)
 	}
 	if !strings.Contains(out.String(), fmt.Sprintf("web skipped: local port %d is already in use", busyPort)) {
@@ -72,14 +104,47 @@ func TestUpDockerOpensATunnelPerPublishedPortAndSkipsBusyOnes(t *testing.T) {
 
 func TestUpDockerErrors(t *testing.T) {
 	e, _ := env(t, &dockerTr{code: 1})
+	e.Config.Policy.AllowServices = true
 	if err := upCmd(context.Background(), e, []string{"-docker"}); err == nil || !strings.Contains(err.Error(), "Docker running") {
 		t.Fatalf("without docker on the hub: %v", err)
 	}
 	e, _ = env(t, &dockerTr{ps: "cache|6379/tcp\n"})
+	e.Config.Policy.AllowServices = true
 	if err := upCmd(context.Background(), e, []string{"-docker"}); err == nil || !strings.Contains(err.Error(), "no hub container") {
 		t.Fatalf("nothing published: %v", err)
 	}
 	if err := upCmd(context.Background(), e, []string{"-docker", "postgres"}); err == nil || !strings.Contains(err.Error(), "does not combine") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// On a hub without docker on its PATH the operation fails with the same advice the edge gave before 2.0, and the policy it needs
+// is the one 'svc up' declares.
+func TestDockerPsOnAHubWithoutDocker(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	op := mod{}.HubOps()[0]
+	if op.Name != "services.docker-ps" || op.Feature != policy.Services {
+		t.Fatalf("%+v", op)
+	}
+	if _, err := op.Run(context.Background(), nil, nil, nil); err == nil || !strings.Contains(err.Error(), "is Docker running on the hub?") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// What the hub answers becomes tunnels only after the edge checks it: a bad name or port is dropped. Without the services
+// policy the edge does not ask.
+func TestDockerServicesChecksTheHubAnswer(t *testing.T) {
+	tr := &dockerTr{raw: `{"v":1,"ok":true,"result":[{"name":"db","remote_port":5432,"local_port":1},{"name":"a;b","remote_port":80},{"name":"x","remote_port":70000}]}`}
+	e, _ := env(t, tr)
+	e.Config.Policy.AllowServices = true
+	got, err := dockerServices(context.Background(), e)
+	if err != nil || len(got) != 1 || got[0] != (config.Service{Name: "db", RemotePort: 5432, LocalPort: 5432}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+
+	tr = &dockerTr{ps: "db|0.0.0.0:5432->5432/tcp\n"}
+	e, _ = env(t, tr)
+	if _, err := dockerServices(context.Background(), e); err == nil || len(tr.ops) != 0 {
+		t.Fatalf("without services the edge does not ask the hub: %v %v", err, tr.ops)
 	}
 }

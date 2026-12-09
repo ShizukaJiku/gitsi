@@ -14,15 +14,10 @@ func Jobs(ctx context.Context, env *module.Env) (string, error) {
 	if !env.Config.Policy.AllowExec {
 		return "(exec off: gitsi policy set exec on)", nil
 	}
-	dir, err := jobsDirOf(ctx, env)
+	jobs, err := hubJobs(ctx, env)
 	if err != nil {
 		return "", err
 	}
-	res, err := env.RunOnHub(ctx, listScript(dir))
-	if err != nil {
-		return "", err
-	}
-	jobs := parseJobs(res.Stdout)
 	running, done := 0, 0
 	for _, j := range jobs {
 		if j.State == "running" {
