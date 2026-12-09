@@ -17,35 +17,85 @@ type sshPhases struct {
 	next  io.Writer // where the other lines go
 
 	mu                             sync.Mutex
-	line                           []byte
+	line                           []byte // the start of a line that may still be ssh's own
+	passing                        bool   // the current line is not ssh's: the rest of it goes straight on
+	running                        bool   // ssh sent the remote command (a duration can be 0 on a coarse clock)
 	connected, authed, sent, first time.Duration
 }
 
 func newPhases(next io.Writer) *sshPhases { return &sshPhases{start: time.Now(), next: next} }
 
-// verboseOnly are the prefixes of the lines ssh writes only because of -v.
-var verboseOnly = []string{"debug1:", "OpenSSH_", "Authenticated to ", "Transferred: ", "Bytes per second: "}
+// verboseOnly are the prefixes of ssh's -v lines before the remote command starts: nothing else writes then.
+var verboseOnly = []string{"debug1: ", "OpenSSH_", "Authenticated to "}
 
+// afterCommand are the shapes of the -v lines ssh still writes once the remote command runs and shares the pipe with it: only
+// these go, so a remote program's own "debug1: ..." line is kept.
+// shortcut: a remote line that starts exactly like one of these is dropped too (with -v only); ssh -E with a log file would
+// separate them fully, if that ever matters.
+var afterCommand = []string{"debug1: client_", "debug1: channel ", "debug1: Exit status", "debug1: fd ", "debug1: pledge",
+	"debug1: Remote: ", "debug1: rekey", "debug1: SSH2_MSG_", "debug1: kex", "debug1: expecting ", "debug1: Server host key",
+	"debug1: compress ", "debug1: Killed by signal", "debug1: Received ", "debug1: Sending ", "debug1: Requesting ",
+	"debug1: Entering ", "debug1: hostkeys", "debug1: load_hostkeys", "debug1: update_known_hosts", "debug1: Host '",
+	"Transferred: ", "Bytes per second: "}
+
+// own are the prefixes of ssh's lines at this point of the run (the lock is held).
+func (p *sshPhases) own() []string {
+	if !p.running {
+		return verboseOnly
+	}
+	return afterCommand
+}
+
+// Write holds back only what may still be one of ssh's lines; anything else (a progress line ending in \r, a prompt) goes on
+// at once, as without -v.
 func (p *sshPhases) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n := len(b)
 	for len(b) > 0 {
+		if p.passing {
+			i := bytes.IndexByte(b, '\n')
+			if i < 0 {
+				_, _ = p.next.Write(b)
+				break
+			}
+			_, _ = p.next.Write(b[:i+1])
+			b, p.passing = b[i+1:], false
+			continue
+		}
 		line, rest, complete := bytes.Cut(b, []byte{'\n'})
 		p.line = append(p.line, line...)
-		if !complete {
-			break
+		if complete {
+			p.take(string(p.line) + "\n")
+			p.line, b = p.line[:0], rest
+			continue
 		}
-		p.take(string(p.line) + "\n")
-		p.line = p.line[:0]
-		b = rest
+		if !p.mayBeOwn(string(p.line)) {
+			_, _ = p.next.Write(p.line)
+			p.line, p.passing = p.line[:0], true
+		}
+		break
 	}
 	return n, nil
+}
+
+// mayBeOwn reports whether a line that starts like this may still be one of ssh's (the lock is held).
+func (p *sshPhases) mayBeOwn(start string) bool {
+	for _, v := range p.own() {
+		if strings.HasPrefix(v, start) || strings.HasPrefix(start, v) {
+			return true
+		}
+	}
+	return false
 }
 
 // take handles one whole line (the lock is held).
 func (p *sshPhases) take(line string) {
 	at := time.Since(p.start)
+	drop := false // decided before "Sending command" changes the set
+	for _, v := range p.own() {
+		drop = drop || strings.HasPrefix(line, v)
+	}
 	mark := func(d *time.Duration) {
 		if *d == 0 {
 			*d = at
@@ -58,13 +108,11 @@ func (p *sshPhases) take(line string) {
 		mark(&p.authed)
 	case strings.HasPrefix(t, "debug1: Sending command"), strings.HasPrefix(t, "debug1: Sending subsystem"):
 		mark(&p.sent)
+		p.running = true
 	}
-	for _, v := range verboseOnly {
-		if strings.HasPrefix(line, v) {
-			return
-		}
+	if !drop {
+		_, _ = io.WriteString(p.next, line)
 	}
-	_, _ = io.WriteString(p.next, line)
 }
 
 // flush passes on a last line without a newline. Call it once the process ended, before reading what next received.

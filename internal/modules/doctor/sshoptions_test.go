@@ -44,6 +44,11 @@ func TestEdgeShowsKeyFingerprintAndOpenSSHOptions(t *testing.T) {
 		if a[0] == "ssh-keygen" && a[len(a)-1] != c.Hub.KeyFile+".pub" {
 			t.Errorf("only the public key is read: %v", a)
 		}
+		// -G must describe the ssh gitsi runs: its key and options, not OpenSSH's defaults
+		if line := strings.Join(a, " "); a[0] == "ssh" && (!strings.Contains(line, "-i "+c.Hub.KeyFile) ||
+			!strings.Contains(line, "IdentitiesOnly=yes") || !strings.Contains(line, "-G -- user@192.0.2.10")) {
+			t.Errorf("ssh -G without gitsi's options: %v", a)
+		}
 	}
 	// without -v, OpenSSH's options are not asked for
 	asked = nil

@@ -45,6 +45,37 @@ func TestPhasesTimeMilestonesAndKeepOnlyRealStderr(t *testing.T) {
 	}
 }
 
+// Once the remote command runs, its stderr is its own: a progress line without a newline goes on at once (as without -v), and a
+// remote program's "debug1:" line is kept; only ssh's closing lines go.
+func TestPhasesLeaveTheRemoteStderrAlone(t *testing.T) {
+	var rest bytes.Buffer
+	p := newPhases(&rest)
+	p.Write([]byte("debug1: Connection established.\r\ndebug1: Sending command: git clone x\r\n"))
+	p.Write([]byte("Receiving objects:  50%\r"))
+	if rest.String() != "Receiving objects:  50%\r" {
+		t.Fatalf("progress held back: %q", rest.String())
+	}
+	p.Write([]byte("Receiving objects: 100%\r\ndebug1: my tool's own line\r\n"))
+	p.Write([]byte("debug1: client_input_channel_req: channel 0 rtype exit-status reply 0\r\ndebug1: Exit status 0\r\n"))
+	p.Write([]byte("Transferred: sent 1, received 2 bytes, in 0.1 seconds\r\n"))
+	p.flush()
+	if got := rest.String(); got != "Receiving objects:  50%\rReceiving objects: 100%\r\ndebug1: my tool's own line\r\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// What is kept of stderr to classify a failure is bounded, and it is the end.
+func TestLockedBufferKeepsTheTail(t *testing.T) {
+	var l lockedBuffer
+	for range 3 * stderrKept / 10 {
+		l.Write([]byte("0123456789"))
+	}
+	l.Write([]byte("Permission denied (publickey)."))
+	if s := l.String(); len(s) > 2*stderrKept || !strings.HasSuffix(s, "Permission denied (publickey).") {
+		t.Fatalf("len %d", len(s))
+	}
+}
+
 // Without -v gitsi adds nothing to ssh's arguments; with it, -v goes before the target, never after it.
 func TestRunArgsAddVerboseOnlyWhenTracing(t *testing.T) {
 	s := &SSHExec{Host: "192.0.2.10", User: "u"}

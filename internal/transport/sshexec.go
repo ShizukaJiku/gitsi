@@ -68,6 +68,11 @@ func (s *SSHExec) commonOptions(portFlag string, extra ...string) []string {
 
 func (s *SSHExec) target() string { return s.User + "@" + s.Host }
 
+// ConfigArgs are the arguments of `ssh -G` with the same options gitsi's runs use, so the options it prints are the real ones.
+func (s *SSHExec) ConfigArgs() []string {
+	return append(append(s.options(), "-G"), endOfOptions, s.target())
+}
+
 // endOfOptions goes right before the target: whatever comes after it is never read as an ssh/scp option, even if user or host
 // started with a dash (they are validated, this is the second barrier).
 const endOfOptions = "--"
@@ -95,10 +100,20 @@ type lockedBuffer struct {
 	b  bytes.Buffer
 }
 
+// stderrKept is how much of a run's stderr is kept to classify it: its end, where ssh explains a failure. A long session (watch
+// with -v, where the hub reports each frame) must not grow it without bound.
+const stderrKept = 64 << 10
+
 func (l *lockedBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.b.Write(p)
+	l.b.Write(p)
+	if l.b.Len() > 2*stderrKept {
+		tail := append([]byte(nil), l.b.Bytes()[l.b.Len()-stderrKept:]...)
+		l.b.Reset()
+		l.b.Write(tail)
+	}
+	return len(p), nil
 }
 
 func (l *lockedBuffer) String() string {

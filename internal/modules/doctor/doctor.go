@@ -188,11 +188,9 @@ var sshShown = []string{"hostname", "user", "port", "identityfile", "proxycomman
 
 // sshOptions shows what OpenSSH will really apply to the hub (ssh -G evaluates ~/.ssh/config without connecting).
 func sshOptions(ctx context.Context, d Deps, h config.Hub, rs *[]Result) {
-	args := []string{"-G"}
-	if h.Port != 0 {
-		args = append(args, "-p", strconv.Itoa(h.Port))
-	}
-	out, err := d.Output(ctx, "ssh", append(args, "--", h.User+"@"+h.Host)...)
+	// the same options gitsi's own runs pass (key, BatchMode, timeout...), or -G would describe an ssh gitsi never runs
+	ssh := transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: h.KeyFile}
+	out, err := d.Output(ctx, "ssh", ssh.ConfigArgs()...)
 	if err != nil {
 		add(rs, Warn, "SSH options", "ssh -G failed: %v", err)
 		return
@@ -201,7 +199,6 @@ func sshOptions(ctx context.Context, d Deps, h config.Hub, rs *[]Result) {
 	for _, line := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
 		k, _, _ := strings.Cut(line, " ")
 		if slices.Contains(sshShown, strings.ToLower(k)) { // Windows' OpenSSH prints "User" capitalized
-
 			kept = append(kept, line)
 		}
 	}
