@@ -47,6 +47,7 @@ type runtime struct {
 	edges        map[string]*edgeSession
 	unused       map[string]time.Time
 	connections  map[string]logEntry
+	flows        map[string]*stream // the stream of each tracked connection that crosses the SSH session
 	logs         []logEntry
 	connected    bool
 	edgeStatus   string
@@ -93,7 +94,7 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 		opts: o, ctx: ctx, stop: cancel, key: key, networks: networks,
 		path: filepath.Join(o.Directory, "state.json"), sockets: map[string]net.Listener{},
 		edges: map[string]*edgeSession{}, unused: map[string]time.Time{},
-		connections: map[string]logEntry{}, slots: make(chan struct{}, maxStreams), controlSlots: make(chan struct{}, 256),
+		connections: map[string]logEntry{}, flows: map[string]*stream{}, slots: make(chan struct{}, maxStreams), controlSlots: make(chan struct{}, 256),
 	}
 	r.state, err = loadState(r.path)
 	if err != nil {
@@ -290,6 +291,7 @@ func (r *runtime) forward(client net.Conn, name string, entry listener, revision
 		var s *stream
 		s, err = r.open(ctx, entry.Remote, entry.Consumer, event.ID, false)
 		if err == nil {
+			r.attach(event.ID, s)
 			err = relayTCP(r.ctx, client, s)
 		}
 	} else {
@@ -316,10 +318,39 @@ func (r *runtime) track(event logEntry) func(string) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		delete(r.connections, event.ID)
+		delete(r.flows, event.ID)
 		event.Event, event.Result, event.Duration = "closed", result, time.Since(event.At).Milliseconds()
 		event.At = time.Now().UTC()
 		r.log(event)
 	}
+}
+
+// attach links a tracked connection to its stream, so connection list can tell how its data flows.
+func (r *runtime) attach(id string, s *stream) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.connections[id]; ok {
+		r.flows[id] = s
+	}
+}
+
+// connectionView is an active connection and, when it crosses the SSH session, how its data flows.
+type connectionView struct {
+	logEntry
+	Flow *flowState `json:"flow,omitempty"`
+}
+
+func (r *runtime) connectionList() map[string]connectionView {
+	views := make(map[string]connectionView, len(r.connections))
+	for id, entry := range r.connections {
+		view := connectionView{logEntry: entry}
+		if s := r.flows[id]; s != nil {
+			f := s.flow()
+			view.Flow = &f
+		}
+		views[id] = view
+	}
+	return views
 }
 
 func (r *runtime) readLogs() {

@@ -41,7 +41,7 @@ func (r *runtime) perform(cmd Command) (any, error) {
 		if cmd.Action != "list" {
 			return nil, errors.New("use connection list")
 		}
-		return r.connections, nil
+		return r.connectionList(), nil
 	case "logs":
 		r.logs = nil
 		r.readLogs() // the build proxy records its connections in the same file from another process
