@@ -1,28 +1,30 @@
 name: Tag merges to main
 
+# push, not pull_request_target: GitHub blocks that event by default on public repositories.
 on:
-  pull_request_target:
+  push:
     branches: [main]
-    types: [closed]
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   tag:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
-      # Use GitHub's merge metadata only. Never check out or execute PR code in this job.
-      - name: Tag the merged commit
+      # Use GitHub's metadata only. Never check out or execute code in this job.
+      - name: Tag the merged pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          MERGE_SHA: ${{ github.sha }}
         shell: bash
         run: |
-          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          tag="merge-pr-$PR_NUMBER"
+          [[ "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$MERGE_SHA/pulls" --jq '[.[] | select(.merge_commit_sha == "'"$MERGE_SHA"'" and .base.ref == "main")][0].number // empty')"
+          if [[ -z "$pr" ]]; then echo "No merged pull request for $MERGE_SHA; nothing to tag."; exit 0; fi
+          [[ "$pr" =~ ^[1-9][0-9]*$ ]]
+          tag="merge-pr-$pr"
           api="repos/$GITHUB_REPOSITORY/git"
           if gh api --method POST "$api/refs" -f "ref=refs/tags/$tag" -f "sha=$MERGE_SHA" --silent; then
             echo "Created $tag at $MERGE_SHA"
