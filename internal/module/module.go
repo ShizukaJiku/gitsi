@@ -77,21 +77,13 @@ func (e *Env) Progress() *progress.Reporter {
 	return e.progress
 }
 
-// RunOnHub runs a command in the hub's remote shell. It is the common place that says "could not run ssh", and it avoids the
-// panic of a nil transport: on an edge without a hub it says how to set one up; on a hub (which connects to nobody) it says the
-// command belongs to the edge.
-func (e *Env) RunOnHub(ctx context.Context, command string) (transport.Result, error) {
-	if e.Transport == nil {
-		if e.Config != nil && e.Config.Role == config.RoleHub {
-			return transport.Result{}, errors.New("this command runs from the edge: this machine is the hub and connects to no other")
-		}
-		return transport.Result{}, fault.New(fault.NotConfigured, "this machine has no hub configured", "gitsi setup edge -host <hub-ip> -user <user>")
+// noHub explains a hub call without a transport instead of panicking: on an edge without a hub it says how to set one up; on a
+// hub (which connects to nobody) it says the command belongs to the edge.
+func (e *Env) noHub() error {
+	if e.Config != nil && e.Config.Role == config.RoleHub {
+		return errors.New("this command runs from the edge: this machine is the hub and connects to no other")
 	}
-	res, err := e.Transport.Run(ctx, command)
-	if err != nil {
-		return res, fmt.Errorf("could not run ssh: %w", err)
-	}
-	return res, nil
+	return fault.New(fault.NotConfigured, "this machine has no hub configured", "gitsi setup edge -host <hub-ip> -user <user>")
 }
 
 // RefreshHubLayout is HubLayout without the cache (for diagnostics): it asks the hub again and returns the version of its gitsi.
@@ -200,8 +192,7 @@ func (e *Env) CallHub(ctx context.Context, op string, args, result any, onEvent 
 		}
 	}
 	if e.Transport == nil {
-		_, err := e.RunOnHub(ctx, "") // the same explanation as any hub command without a hub
-		return err
+		return e.noHub()
 	}
 	c, ok := e.Transport.(transport.Caller)
 	if !ok {

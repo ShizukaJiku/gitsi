@@ -165,7 +165,7 @@ launched with `winps` (or with its environment, `winps.Env`).
 | Declarative preconditions | `Command.Feature` and `Command.NeedsHub`, enforced by `app.authorize`: a command cannot forget the policy |
 | One writer per user file | `config.Save`; `provision.writeSSHConfig` for `~/.ssh/config` |
 | Atomic writes | `fsx.WriteFileAtomic` for `config.json`, `~/.ssh/config`, `known_hosts`; `install` moves the binary in use aside |
-| Remote scripts with validated inputs | every path or name that ends up in PowerShell goes through `safe`; long scripts in `*_hub.go` |
+| Hub operations with validated inputs | the edge sends no scripts: hub operations validate their arguments and take paths from the hub's layout; anything that ends up in the hub's own PowerShell goes through `safe`; long scripts in `*_hub.go` |
 | Tests as a contract | no `-R`, administrators SID, policy, reused PID, PATH without expanding variables |
 
 Deliberate exception: the hub's `sshd_config` is written in place, not atomically, because renaming over it would change the Windows
