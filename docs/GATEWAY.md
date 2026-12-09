@@ -73,6 +73,11 @@ gitsi gateway switch svc edge
 gitsi gateway connection list
 ```
 
+`connection list` shows, for each active connection that crosses the SSH session, how its data flows (`flow`): bytes sent and
+received, the credit left to send, the bytes received and not yet read, when data last moved, and `stalled` when a transfer
+stopped: "the other side stopped reading" (no credit left to send) or "this side's consumer stopped reading" (the window is
+full). Run it on both machines to see which end stopped.
+
 When an external component owns the local/DEV switch, use `listener add ... -edge-only` (or `listener set ... -edge-only`
 to migrate a listener) and configure only the edge destination. The devstack uses Nginx `stream` for this switch.
 

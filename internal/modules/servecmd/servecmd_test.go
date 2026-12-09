@@ -84,3 +84,11 @@ func TestServeAnnouncesTheHubLayout(t *testing.T) {
 		}
 	}
 }
+
+// The greeting tells the edge what it needs before choosing what to run: the hub's system and the hub operations it serves.
+func TestHubInfoAnnouncesSystemAndHubOps(t *testing.T) {
+	info := hubInfo(config.Default())
+	if info["os"] != runtime.GOOS || info["arch"] != runtime.GOARCH || info["hub-ops"] != "1" || info["layout.repos"] == "" {
+		t.Fatalf("%v", info)
+	}
+}

@@ -248,12 +248,43 @@ func (e Engine) composeProject(group string) string {
 	return e.Manifest.Project + "-" + group
 }
 
+// graph loads the Compose models of the environment and builds the dependency graph from them.
 func (e Engine) graph(ctx context.Context) (graph, error) {
-	g := graph{requires: map[string][]string{}, compose: map[string]composeService{}, jobs: map[string]bool{}}
 	if _, err := e.environment(); err != nil {
-		return g, err
+		return graph{}, err
 	}
+	models, err := e.composeModels(ctx)
+	if err != nil {
+		return graph{}, err
+	}
+	return e.buildGraph(models)
+}
+
+// composeModels reads, once per group, the Compose model of every group a component lives in.
+func (e Engine) composeModels(ctx context.Context) (map[string]composeModel, error) {
 	models := map[string]composeModel{}
+	for _, name := range sortedKeys(e.Manifest.Components) {
+		c := e.Manifest.Components[name]
+		if _, ok := models[c.Group]; ok || c.Kind == "virtual" {
+			continue
+		}
+		args := append(e.composeArgs(c.Group, true), "config", "--no-interpolate", "--no-env-resolution", "--no-consistency", "--format", "json")
+		out, err := e.Run(ctx, e.Source, nil, nil, args...)
+		if err != nil {
+			return nil, fmt.Errorf("Compose group %s: %w", c.Group, err)
+		}
+		var model composeModel
+		if err := json.Unmarshal(out, &model); err != nil {
+			return nil, fmt.Errorf("Compose group %s: %w", c.Group, err)
+		}
+		models[c.Group] = model
+	}
+	return models, nil
+}
+
+// buildGraph joins the manifest with Compose models already loaded. It does no I/O, so tests drive it in memory.
+func (e Engine) buildGraph(models map[string]composeModel) (graph, error) {
+	g := graph{requires: map[string][]string{}, compose: map[string]composeService{}, jobs: map[string]bool{}}
 	names := map[string]string{}
 	for _, name := range sortedKeys(e.Manifest.Components) {
 		c := e.Manifest.Components[name]
@@ -262,18 +293,6 @@ func (e Engine) graph(ctx context.Context) (graph, error) {
 			continue
 		}
 		names[c.Group+"/"+c.Service] = name
-		if _, ok := models[c.Group]; !ok {
-			args := append(e.composeArgs(c.Group, true), "config", "--no-interpolate", "--no-env-resolution", "--no-consistency", "--format", "json")
-			out, err := e.Run(ctx, e.Source, nil, nil, args...)
-			if err != nil {
-				return g, fmt.Errorf("Compose group %s: %w", c.Group, err)
-			}
-			var model composeModel
-			if err := json.Unmarshal(out, &model); err != nil {
-				return g, fmt.Errorf("Compose group %s: %w", c.Group, err)
-			}
-			models[c.Group] = model
-		}
 		service, ok := models[c.Group].Services[c.Service]
 		if !ok {
 			return g, fmt.Errorf("%s: Compose service %s/%s is missing", name, c.Group, c.Service)
@@ -362,11 +381,14 @@ func (m Manifest) Roots(input []string) ([]string, error) {
 	return slices.Compact(roots), nil
 }
 
+func (e Engine) emptyPlan(roots []string) Plan {
+	return Plan{Project: e.Manifest.Project, Environment: e.Env, Requested: roots, Components: []Planned{}, Revisions: map[string]string{}}
+}
+
 // Resolve calculates the selection graph in prerequisite order.
 func (e Engine) Resolve(ctx context.Context, roots []string) (Plan, error) {
-	p := Plan{Project: e.Manifest.Project, Environment: e.Env, Requested: roots, Components: []Planned{}, Revisions: map[string]string{}}
-	env, err := e.environment()
-	if err != nil {
+	p := e.emptyPlan(roots)
+	if _, err := e.environment(); err != nil {
 		return p, err
 	}
 	if err := e.Manifest.checkComponents(roots); err != nil {
@@ -379,6 +401,13 @@ func (e Engine) Resolve(ctx context.Context, roots []string) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
+	return e.order(roots, g)
+}
+
+// order walks a built graph from the roots into a plan, prerequisites first. It does no I/O.
+func (e Engine) order(roots []string, g graph) (Plan, error) {
+	p := e.emptyPlan(roots)
+	env := e.Manifest.Environments[e.Env]
 	status, reasons := map[string]int{}, map[string][]string{}
 	var order, stack []string
 	var visit func(string, string) error
@@ -589,9 +618,13 @@ func Exec(ctx context.Context, dir string, env map[string]string, stdin io.Reade
 			return nil, err
 		}
 		defer log.Close()
+		var from int64 // the log is shared by the commands of a build: this one's cause starts where it began writing
+		if info, err := log.Stat(); err == nil {
+			from = info.Size()
+		}
 		cmd.Stdout, cmd.Stderr = log, log
 		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("%s: %w (%v): %s", filepath.Base(args[0]), errCommand, err, failureCause(logTail(logPath), env))
+			return nil, fmt.Errorf("%s: %w (%v): %s", filepath.Base(args[0]), errCommand, err, failureCause(logTail(logPath, from), env))
 		}
 		return nil, nil
 	}
@@ -628,11 +661,20 @@ func failureCause(stderr []byte, env map[string]string) string {
 	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
 }
 
-// logTail is the end of a build log, where the failure is.
-func logTail(path string) []byte {
-	raw, err := os.ReadFile(path)
+// logTail is the end of a build log from offset from on, where the failure is: what an earlier command wrote is not this one's
+// cause, and the file is not read whole.
+func logTail(path string, from int64) []byte {
+	f, err := os.Open(path)
 	if err != nil {
 		return nil
 	}
-	return raw[max(0, len(raw)-8<<10):]
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() <= from {
+		return nil
+	}
+	start := max(from, info.Size()-8<<10)
+	buf := make([]byte, info.Size()-start)
+	n, _ := f.ReadAt(buf, start)
+	return buf[:n]
 }

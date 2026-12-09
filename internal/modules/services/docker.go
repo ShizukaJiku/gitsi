@@ -2,33 +2,69 @@ package services
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
-// dockerPsScript runs on the hub: it only lists the running containers and their ports (it changes nothing). Format: name|ports.
-const dockerPsScript = `docker ps --format '{{.Names}}|{{.Ports}}'`
+// dockerPS lists, on the hub, the running containers and their ports (it changes nothing). Format: name|ports per line.
+type dockerPS func(ctx context.Context) (string, error)
+
+func execDockerPS(ctx context.Context) (string, error) {
+	out, err := procx.Background(exec.CommandContext(ctx, "docker", "ps", "--format", "{{.Names}}|{{.Ports}}")).Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
+	}
+	return string(out), err
+}
+
+// HubOps are the operations the hub serves for this module (docs/HUB-OPS.md).
+func (mod) HubOps() []module.HubOp { return dockerOps(execDockerPS) }
+
+func dockerOps(ps dockerPS) []module.HubOp {
+	return []module.HubOp{{Name: "services.docker-ps", Feature: policy.Services, Quick: true,
+		Run: func(ctx context.Context, _ *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
+			out, err := ps(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("the hub could not list its containers (is Docker running on the hub?): %w", err)
+			}
+			svcs := parseDockerPorts(out)
+			if svcs == nil {
+				svcs = []config.Service{}
+			}
+			return svcs, nil
+		}}}
+}
 
 // dockerServices asks the hub which TCP ports its containers publish and returns them as services with the same local port:
 // `svc up -docker` opens them without going through the catalog (they are not saved).
 func dockerServices(ctx context.Context, env *module.Env) ([]config.Service, error) {
-	res, err := env.RunOnHub(ctx, dockerPsScript)
-	if err != nil {
+	var got []config.Service
+	if err := env.CallHub(ctx, "services.docker-ps", nil, &got, nil); err != nil {
 		return nil, err
 	}
-	if res.ExitCode != 0 {
-		return nil, fmt.Errorf("the hub could not list its containers (is Docker running on the hub?): %s", strings.TrimSpace(res.Stderr+" "+res.Stdout))
+	var svcs []config.Service // the hub parsed them; the edge still checks what becomes a tunnel
+	for _, s := range got {
+		if safe.Name("container", s.Name) == nil && s.RemotePort > 0 && s.RemotePort <= 65535 {
+			svcs = append(svcs, config.Service{Name: s.Name, RemotePort: s.RemotePort, LocalPort: s.RemotePort})
+		}
 	}
-	return parseDockerPorts(res.Stdout), nil
+	return svcs, nil
 }
 
-// parseDockerPorts interprets dockerPsScript's output. From each container it takes the TCP ports published on the hub
+// parseDockerPorts interprets the hub's `docker ps` output. From each container it takes the TCP ports published on the hub
 // ("0.0.0.0:5432->5432/tcp", "[::]:5432->5432/tcp", "127.0.0.1:8080->80/tcp"); unpublished ones ("5432/tcp"), UDP and ranges
 // are skipped. A port that shows up for IPv4 and IPv6 counts once. A name that does not pass safe.Name is skipped.
 func parseDockerPorts(out string) []config.Service {

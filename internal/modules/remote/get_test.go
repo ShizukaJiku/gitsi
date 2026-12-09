@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -78,6 +79,49 @@ func TestRunRepoGetBringsTheResultEvenIfTheCommandFails(t *testing.T) {
 	}
 	if !strings.Contains(hub.getRan, "'"+work+"/TestResults'") || gotID != "0123456789abcdef" || !strings.HasSuffix(gotDir, filepath.Join("Downloads", "gitsi")) {
 		t.Fatalf("it leaves the clone's path in the outbox and brings it to Downloads: %q %q %q", hub.getRan, gotID, gotDir)
+	}
+}
+
+// The hub validates run.prepare and run.get itself (the edge may be anything): a bad request never runs a script, and the folder
+// always comes from the hub's layout or its own job record.
+func TestRunOpsValidateOnTheHub(t *testing.T) {
+	tr := &runTr{}
+	e := envWith(t, tr)
+	e.Config.Policy.AllowTake = true
+	call := func(op string, args any) error { return e.CallHub(context.Background(), op, args, nil, nil) }
+	for name, c := range map[string]struct {
+		op   string
+		args any
+	}{
+		"prepare name":  {"run.prepare", prepareArgs{Name: "x';calc"}},
+		"prepare path":  {"run.prepare", prepareArgs{Name: "../x"}},
+		"get no folder": {"run.get", getArgs{Path: "out"}},
+		"get both":      {"run.get", getArgs{Repo: "proy", Job: "aaaaaaa1", Path: "out"}},
+		"get repo":      {"run.get", getArgs{Repo: "x';calc", Path: "out"}},
+		"get job":       {"run.get", getArgs{Job: "../x", Path: "out"}},
+		"get outside":   {"run.get", getArgs{Repo: "proy", Path: "../../secret"}},
+		"get absolute":  {"run.get", getArgs{Repo: "proy", Path: "C:/Windows"}},
+		"get quote":     {"run.get", getArgs{Repo: "proy", Path: "a'; calc"}},
+	} {
+		var he *hubop.Error
+		if err := call(c.op, c.args); !errors.As(err, &he) || he.Code != hubop.CodeInvalid || len(tr.cmds) != 0 {
+			t.Errorf("%s: %v, scripts %d", name, err, len(tr.cmds))
+		}
+	}
+	// a job the hub does not have: it lists its jobs, and leaves nothing in the outbox
+	tr.out = jobsListing
+	if err := call("run.get", getArgs{Job: "ddddddd4", Path: "out"}); err == nil || !strings.Contains(err.Error(), "no job ddddddd4") || len(tr.cmds) != 1 {
+		t.Fatalf("%v %q", err, tr.cmds)
+	}
+	tr.cmds = nil
+	if err := call("run.get", getArgs{Job: "aaaaaaa1", Path: "TestResults"}); err == nil || !strings.Contains(tr.cmds[len(tr.cmds)-1], "'C:/Users/user/gitsi/work/proy/TestResults'") {
+		t.Fatalf("the job's folder comes from its record on the hub: %v %q", err, tr.cmds)
+	}
+	// without take on the edge, run.get never leaves it
+	e.Config.Policy.AllowTake = false
+	tr.cmds = nil
+	if err := call("run.get", getArgs{Repo: "proy", Path: "out"}); err == nil || !strings.Contains(err.Error(), "take") || len(tr.cmds) != 0 {
+		t.Fatalf("%v %d", err, len(tr.cmds))
 	}
 }
 

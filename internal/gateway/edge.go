@@ -284,7 +284,7 @@ func (r *runtime) openTarget(session context.Context, m *mux, s *stream, request
 		return
 	}
 	event := logEntry{ID: request.ID, Consumer: request.Consumer, Destination: dest.Address, Revision: request.Revision}
-	finish := r.track(event)
+	finish := r.history.track(event)
 	result := "failed"
 	defer func() { finish(result) }()
 	ctx, cancel := context.WithTimeout(session, 5*time.Second)
@@ -303,6 +303,7 @@ func (r *runtime) openTarget(session context.Context, m *mux, s *stream, request
 		_ = s.Close()
 		return
 	}
+	r.history.attach(event.ID, s)
 	if relayTCP(session, socket, s) == nil {
 		result = "closed"
 	}

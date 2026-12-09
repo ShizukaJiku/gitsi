@@ -148,11 +148,11 @@ func addCmd(_ context.Context, env *module.Env, args []string) error {
 			return fmt.Errorf("invalid port: %q", pos[1])
 		}
 	}
-	svc, err := Add(env.Config, pos[0], remote, local)
-	if err != nil {
+	var svc config.Service
+	if err := env.Config.Update(func(c *config.Config) (err error) {
+		svc, err = Add(c, pos[0], remote, local)
 		return err
-	}
-	if err := env.Config.Save(); err != nil {
+	}); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Added: %s  127.0.0.1:%d -> hub:%d\n", svc.Name, svc.LocalPort, svc.RemotePort)
@@ -163,10 +163,7 @@ func rmCmd(_ context.Context, env *module.Env, args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: gitsi svc rm <name>")
 	}
-	if err := Remove(env.Config, args[0]); err != nil {
-		return err
-	}
-	if err := env.Config.Save(); err != nil {
+	if err := env.Config.Update(func(c *config.Config) error { return Remove(c, args[0]) }); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Removed: %s\n", args[0])
@@ -341,23 +338,37 @@ func upCmd(ctx context.Context, env *module.Env, args []string) error {
 // addKnown adds to the catalog the services asked of 'svc up' that are missing but have a known port (postgres, redis...): that
 // way 'gitsi svc up postgres' works without a previous 'svc add'.
 func addKnown(env *module.Env, names []string) error {
-	changed := false
-	for _, n := range names {
-		if _, err := Select(env.Config, []string{n}); err == nil {
-			continue
+	missing := func(c *config.Config) []string {
+		var out []string
+		for _, n := range names {
+			if _, err := Select(c, []string{n}); err != nil {
+				if _, ok := Presets[strings.ToLower(n)]; ok { // neither present nor known: Select will say so
+					out = append(out, n)
+				}
+			}
 		}
-		if _, ok := Presets[strings.ToLower(n)]; !ok {
-			continue // neither present nor known: Select will say so
-		}
-		svc, err := Add(env.Config, n, 0, 0)
-		if err != nil {
-			return err
-		}
-		changed = true
-		fmt.Fprintf(env.Stdout, "Added to the catalog: %s  127.0.0.1:%d -> hub:%d\n", svc.Name, svc.LocalPort, svc.RemotePort)
+		return out
 	}
-	if changed {
-		return env.Config.Save()
+	if len(missing(env.Config)) == 0 {
+		return nil // nothing to add: no lock, no write
+	}
+	var added []config.Service
+	err := env.Config.Update(func(c *config.Config) error {
+		added = nil
+		for _, n := range missing(c) {
+			svc, err := Add(c, n, 0, 0)
+			if err != nil {
+				return err
+			}
+			added = append(added, svc)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, svc := range added {
+		fmt.Fprintf(env.Stdout, "Added to the catalog: %s  127.0.0.1:%d -> hub:%d\n", svc.Name, svc.LocalPort, svc.RemotePort)
 	}
 	return nil
 }

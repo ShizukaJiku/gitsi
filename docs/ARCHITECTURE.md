@@ -76,7 +76,7 @@ internal/
   mirror             the hub's record of each edge's origin mirrors: the report (KindMirror), its validation, the store, the Handler
   layout             the hub's layout (Home, Repos, Binary, Mailbox, Jobs): computed by the hub, sent in the greeting
   hubview            how the edge discovers it (greeting + 10 min cache per user@host:port)
-  bridge             how the edge reaches the hub's bare repos: their git URL and the script that creates one
+  bridge             how the edge reaches the hub's bare repos: their git URL and the hub operation that creates one
   -- features (one package per CLI group) --
   modules/
     provision        setup edge | hub | key, config      (OpenSSH, firewall, keys, ~/.ssh/config)
@@ -130,6 +130,12 @@ One way to do each thing: no aliases.
 - **Output modes** (`module.Env`: `Verbose`, `Quiet`, `JSON`): global flags only *before* the command. `-v` turns on
   `SSHExec.Trace` (one line per ssh/scp with the shortened command and its duration, to stderr); `-q` suppresses progress and
   side information; `--json` makes stdout JSON only.
+- **Diagnostics with `-v`, no log files**: each command is one operation with a random ID (`app.newOpID`, shown in the first
+  `[v]` line). It travels in the edge's greeting (`proto.Hello.Op`, `Verbose`; `proto.WithOp` carries it in the context). A hub
+  asked for it writes one `[hub] op <id>: ...` line per frame served (time, error) to its stderr, and the edge shows it. ssh
+  runs with its own `-v`, whose lines never reach classification or the user: `transport.sshPhases` turns them into milestones
+  (connected, authenticated, command, first output) on each `[ssh]` line. `scripts/measure-ssh.ps1` summarizes them on a real
+  edge.
 
 ### 3.3 The hub's layout: the hub decides it and announces it
 - `layout.ForHub(cfg, profile)` computes `Home` (config.home or `<profile>/.gitsi`), `Repos` (config.repos_dir or `<Home>/repos`)
@@ -145,7 +151,8 @@ One way to do each thing: no aliases.
 ### 3.4 Patterns
 
 Dependencies (checked with `go list`): no cycles. **No module depends on another module**; `app` is the only composition root
-(e.g. the mailbox and watch handlers reach `serve` as functions: `servecmd.New(drop.HubHandler, watchcmd.HubHandler)`). The leaves
+(e.g. the mailbox and watch handlers reach `serve` as functions: `servecmd.New(drop.HubHandler, watchcmd.HubHandler)`, and the
+hub operations each module declares with `HubOps()` reach `gitsi __hub` through `hubcmd.New`; docs/HUB-OPS.md). The leaves
 (`fault`, `fsx`, `safe`, `proto`, `progress`, `version`, `winps`) depend on nothing internal. Every local `powershell.exe` is
 launched with `winps` (or with its environment, `winps.Env`).
 
@@ -158,7 +165,7 @@ launched with `winps` (or with its environment, `winps.Env`).
 | Declarative preconditions | `Command.Feature` and `Command.NeedsHub`, enforced by `app.authorize`: a command cannot forget the policy |
 | One writer per user file | `config.Save`; `provision.writeSSHConfig` for `~/.ssh/config` |
 | Atomic writes | `fsx.WriteFileAtomic` for `config.json`, `~/.ssh/config`, `known_hosts`; `install` moves the binary in use aside |
-| Remote scripts with validated inputs | every path or name that ends up in PowerShell goes through `safe`; long scripts in `*_hub.go` |
+| Hub operations with validated inputs | the edge sends no scripts: hub operations validate their arguments and take paths from the hub's layout; anything that ends up in the hub's own PowerShell goes through `safe`; long scripts in `*_hub.go` |
 | Tests as a contract | no `-R`, administrators SID, policy, reused PID, PATH without expanding variables |
 
 Deliberate exception: the hub's `sshd_config` is written in place, not atomically, because renaming over it would change the Windows

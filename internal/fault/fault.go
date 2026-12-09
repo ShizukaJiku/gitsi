@@ -57,6 +57,16 @@ func (k Kind) ExitCode() int {
 	return 1
 }
 
+// KindOf is the category with this exit code (Other when none has it): a hub reports its failure's category by its code.
+func KindOf(code int) Kind {
+	for k := range names {
+		if k != Other && k.ExitCode() == code {
+			return k
+		}
+	}
+	return Other
+}
+
 // Error is a failure with a category, a message, a suggested action and the original cause.
 type Error struct {
 	Kind Kind

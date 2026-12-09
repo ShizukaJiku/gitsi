@@ -2,15 +2,19 @@ package repo
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -18,16 +22,41 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/workdirs"
 )
 
-// fakeHub is a Transport whose Run delegates to a test function. The "real" hub is a temporary folder: git reaches it because
-// insteadOf maps the hub's SSH alias to that path, so share and get run the real git.exe end to end.
+// fakeHub is a Transport that serves hub operations and refuses any PowerShell. The "real" hub is a temporary folder: git
+// reaches it because insteadOf maps the hub's SSH alias to that path, so share and get run the real git.exe end to end.
 type fakeHub struct {
-	run   func(cmd string) (transport.Result, error)
 	calls []string
+	repos string // the hub's bridge, for the hub operations
+	// call replaces the in-process hub of Call (a hub that fails or that does not keep to the contract)
+	call func(stdout, stderr io.Writer) (int, error)
+}
+
+// Call serves a hub operation (docs/HUB-OPS.md) in process with this module's own operations, as `gitsi __hub` on a hub whose
+// bridge is the rig's folder.
+func (f *fakeHub) Call(ctx context.Context, cmd string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	f.calls = append(f.calls, cmd)
+	if f.call != nil {
+		return f.call(stdout, stderr)
+	}
+	cfg := config.Default()
+	cfg.Role, cfg.ReposDir = config.RoleHub, f.repos
+	hub := &module.Env{Config: cfg, Stdout: stdout, Stderr: stderr}
+	err := hubop.Serve(ctx, stdin, stdout, stderr, func(name string) (hubop.Handler, error) {
+		for _, op := range (mod{}).HubOps() {
+			if op.Name == name {
+				return func(ctx context.Context, a json.RawMessage, emit func(hubop.Event)) (any, error) {
+					return op.Run(ctx, hub, a, emit)
+				}, nil
+			}
+		}
+		return nil, &hubop.Error{Code: hubop.CodeUnknownOp, Message: name}
+	})
+	return 0, err
 }
 
 func (f *fakeHub) Run(_ context.Context, cmd string) (transport.Result, error) {
 	f.calls = append(f.calls, cmd)
-	return f.run(cmd)
+	return transport.Result{}, errors.New("the edge sends no PowerShell for repos: " + cmd)
 }
 func (*fakeHub) Stream(context.Context, string) (transport.Stream, error) {
 	return nil, errors.New("not used")
@@ -35,8 +64,6 @@ func (*fakeHub) Stream(context.Context, string) (transport.Stream, error) {
 func (*fakeHub) Forward(context.Context, []transport.Forward) (transport.Tunnel, error) {
 	return nil, errors.New("not used")
 }
-
-var initRe = regexp.MustCompile(`git init --bare -b '([^']+)' '([^']+)'`)
 
 type hubRig struct {
 	t     *testing.T
@@ -63,29 +90,19 @@ func newHubRig(t *testing.T) *hubRig {
 	t.Setenv("GIT_CONFIG_GLOBAL", cfgFile)
 
 	r := &hubRig{t: t, repos: repos, out: &strings.Builder{}}
-	r.hub = &fakeHub{run: func(cmd string) (transport.Result, error) {
-		if strings.HasPrefix(cmd, "if (-not (Test-Path") { // bridge.EnsureBareScript: creates the bare repo (or says it already exists)
-			m := initRe.FindStringSubmatch(cmd)
-			if m == nil {
-				t.Fatalf("unrecognized command: %s", cmd)
-			}
-			branch, bare := m[1], m[2]
-			if _, err := os.Stat(filepath.Join(bare, "HEAD")); err == nil {
-				return transport.Result{Stdout: "EXISTS"}, nil
-			}
-			gitCmd(t, tmp, "init", "-q", "--bare", "-b", branch, bare)
-			return transport.Result{Stdout: "CREATED"}, nil
-		}
-		return transport.Result{}, errors.New("unexpected command: " + cmd)
-	}}
+	r.hub = &fakeHub{}
 	cfg := config.Default()
 	cfg.Role = config.RoleEdge
 	cfg.Hub.User = "user"
 	r.env = &module.Env{
 		Stdout: r.out, Stderr: r.out, Config: cfg, Transport: r.hub,
-		Stdin:    strings.NewReader(""),
-		LayoutFn: func(context.Context) (layout.Layout, error) { return layout.Layout{Repos: repos}, nil },
+		Stdin:  strings.NewReader(""),
+		HubOps: module.IndexHubOps(mod{}.HubOps()),
+		LayoutFn: func(context.Context) (layout.Layout, error) {
+			return layout.Layout{Repos: repos, Binary: "C:/hub/.gitsi/gitsi.exe"}, nil
+		},
 	}
+	r.hub.repos = repos
 	return r
 }
 
@@ -132,9 +149,9 @@ func TestShareThenGetRoundTrip(t *testing.T) {
 		t.Fatalf("share must not set an upstream: %s", up)
 	}
 
-	// sharing again reuses the repo
+	// sharing again reuses the repo and says what the hub holds
 	r.out.Reset()
-	if err := share(context.Background(), r.env, []string{"-yes"}); err != nil || !strings.Contains(r.out.String(), "already existed") {
+	if err := share(context.Background(), r.env, []string{"-yes"}); err != nil || !strings.Contains(r.out.String(), "already existed on the hub (branches: trunk)") {
 		t.Fatalf("%v\n%s", err, r.out)
 	}
 
@@ -208,17 +225,84 @@ func TestShareNoPushAndHubFailure(t *testing.T) {
 		t.Fatal("-no-push must push nothing")
 	}
 
-	// the hub answers something that is neither CREATED nor EXISTS
-	r.hub.run = func(string) (transport.Result, error) {
-		return transport.Result{ExitCode: 1, Stderr: "access denied"}, nil
+	// the hub could not create the repo: its error reaches the user and nothing changes here
+	r.hub.call = func(stdout, _ io.Writer) (int, error) {
+		io.WriteString(stdout, `{"v":1,"ok":false,"error":{"code":"failed","message":"access denied"}}`)
+		return 0, nil
 	}
-	if err := share(context.Background(), r.env, []string{"-yes", "-name", "other"}); err == nil || !strings.Contains(err.Error(), "access denied") {
+	if err := share(context.Background(), r.env, []string{"-yes", "-name", "other", "-remote", "other"}); err == nil || !strings.Contains(err.Error(), "access denied") {
 		t.Fatalf("the hub's error must reach the user: %v", err)
 	}
 	// ssh could not run
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{}, errors.New("no network") }
-	if err := share(context.Background(), r.env, []string{"-yes", "-name", "other"}); err == nil || !strings.Contains(err.Error(), "ssh") {
+	r.hub.call = func(io.Writer, io.Writer) (int, error) { return 0, errors.New("no network") }
+	if err := share(context.Background(), r.env, []string{"-yes", "-name", "other", "-remote", "other"}); err == nil || !strings.Contains(err.Error(), "no network") {
 		t.Fatalf("%v", err)
+	}
+	if _, err := gitxOut(src, "config", "--get", "remote.other.url"); err == nil {
+		t.Fatal("a share the hub refused adds no remote")
+	}
+}
+
+// A push that fails after the hub created the repo leaves effects on both machines: the error says which, and the same share
+// run again finds the repo (it reports its branches) and finishes.
+func TestSharePartialFailureSaysWhatWasLeftAndRetryGoesOn(t *testing.T) {
+	r := newHubRig(t)
+	src := project(t, "main")
+	t.Chdir(src)
+	// the push goes to a pushurl that does not exist; the hub's repo is created anyway
+	gitCmd(t, src, "remote", "add", "hub", "gitsi-hub:"+r.repos+"/demo.git")
+	gitCmd(t, src, "config", "remote.hub.pushurl", filepath.Join(t.TempDir(), "missing.git"))
+	err := share(context.Background(), r.env, []string{"-yes"})
+	bare := r.repos + "/demo.git"
+	for _, want := range []string{"could not push to the hub", "on the hub, the repo " + bare + " was created", "here, the remote 'hub' points to it", "running the same share again goes on"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in %v", want, err)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(bare, "HEAD")); statErr != nil {
+		t.Fatal("the hub's repo stays: the retry reuses it")
+	}
+
+	gitCmd(t, src, "config", "--unset", "remote.hub.pushurl")
+	r.out.Reset()
+	if err := share(context.Background(), r.env, []string{"-yes"}); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	if !strings.Contains(r.out.String(), "already existed on the hub, without branches") {
+		t.Fatalf("the retry reports the repo the failed share left: %s", r.out)
+	}
+	if got := gitCmd(t, bare, "log", "--oneline", "main"); !strings.Contains(got, "init") {
+		t.Fatalf("the retry pushes: %s", got)
+	}
+}
+
+// The hub validates repo.ensure-bare itself: a bad name or branch creates nothing, and a repeated request creates nothing twice.
+func TestEnsureBareOpValidatesAndIsIdempotent(t *testing.T) {
+	r := newHubRig(t)
+	ensure := func(a bridge.EnsureArgs) (bridge.EnsureResult, error) {
+		var res bridge.EnsureResult
+		return res, r.env.CallHub(context.Background(), bridge.EnsureOp, a, &res, nil)
+	}
+	for _, bad := range []bridge.EnsureArgs{{Name: "x';calc", Branch: "main"}, {Name: "..", Branch: "main"}, {Name: "", Branch: "main"}, {Name: "ok", Branch: "a..b"}, {Name: "ok", Branch: ""}} {
+		var he *hubop.Error
+		if _, err := ensure(bad); !errors.As(err, &he) || he.Code != hubop.CodeInvalid {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	if entries, _ := os.ReadDir(r.repos); len(entries) != 0 {
+		t.Fatalf("an invalid request creates nothing: %v", entries)
+	}
+	if res, err := ensure(bridge.EnsureArgs{Name: "app", Branch: "trunk"}); err != nil || !res.Created {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if head := gitCmd(t, r.repos+"/app.git", "symbolic-ref", "HEAD"); head != "refs/heads/trunk" {
+		t.Fatalf("HEAD on the requested branch: %s", head)
+	}
+	if res, err := ensure(bridge.EnsureArgs{Name: "app", Branch: "other"}); err != nil || res.Created || len(res.Branches) != 0 {
+		t.Fatalf("a repeated request creates nothing: %+v %v", res, err)
+	}
+	if head := gitCmd(t, r.repos+"/app.git", "symbolic-ref", "HEAD"); head != "refs/heads/trunk" {
+		t.Fatalf("a repeated request leaves the repo as it was: %s", head)
 	}
 }
 
@@ -250,21 +334,40 @@ func TestGetValidatesInput(t *testing.T) {
 
 func TestListOutputAndErrors(t *testing.T) {
 	r := newHubRig(t)
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{Stdout: "uno\r\ndos\r\n"}, nil }
-	if err := list(context.Background(), r.env, nil); err != nil || !strings.Contains(r.out.String(), "uno") || !strings.Contains(r.out.String(), "dos") {
-		t.Fatalf("%v\n%s", err, r.out)
-	}
-	r.out.Reset()
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{}, nil }
 	if err := list(context.Background(), r.env, nil); err != nil || !strings.Contains(r.out.String(), "No repos") {
 		t.Fatalf("%v\n%s", err, r.out)
 	}
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{ExitCode: 2, Stderr: "boom"}, nil }
-	if err := list(context.Background(), r.env, nil); err == nil || !strings.Contains(err.Error(), "boom") {
+	for _, d := range []string{"uno.git", "dos.git", "not-a-repo"} {
+		if err := os.MkdirAll(filepath.Join(r.repos, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.out.Reset()
+	if err := list(context.Background(), r.env, nil); err != nil || r.out.String() != "dos\nuno\n" {
+		t.Fatalf("%v\n%q", err, r.out)
+	}
+	if last := r.hub.calls[len(r.hub.calls)-1]; last != "& 'C:/hub/.gitsi/gitsi.exe' __hub" {
+		t.Fatalf("the edge asks the hub's gitsi, never PowerShell: %s", last)
+	}
+	// a hub without __hub (1.x) is told apart from a failure: the advice is to publish the same gitsi
+	r.hub.call = func(_, stderr io.Writer) (int, error) {
+		io.WriteString(stderr, "unknown command: __hub\n")
+		return 2, nil
+	}
+	if err := list(context.Background(), r.env, nil); err == nil || !strings.Contains(fault.Format(mustFault(t, err)), "update -publish") {
 		t.Fatalf("%v", err)
 	}
-	r.hub.run = func(string) (transport.Result, error) { return transport.Result{}, errors.New("no network") }
-	if err := list(context.Background(), r.env, nil); err == nil {
-		t.Fatal("an ssh failure must be returned")
+	r.hub.call = func(io.Writer, io.Writer) (int, error) { return 0, errors.New("no network") }
+	if err := list(context.Background(), r.env, nil); err == nil || err.Error() != "no network" {
+		t.Fatalf("an ssh failure must be returned: %v", err)
 	}
+}
+
+func mustFault(t *testing.T, err error) *fault.Error {
+	t.Helper()
+	fe, ok := fault.As(err)
+	if !ok {
+		t.Fatalf("not a fault: %v", err)
+	}
+	return fe
 }

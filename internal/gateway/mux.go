@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
@@ -140,6 +141,33 @@ type stream struct {
 	eof     bool // the other side finished writing
 	gone    bool // the other side discarded the stream, or the session ended
 	closed  bool // this side discarded it
+
+	sent, received int64     // data bytes, for connection list
+	lastData       time.Time // when data last moved either way
+	waiting        bool      // a Write waits for credit
+}
+
+// flowState explains a stalled transfer: how much moved, when data last moved, and which side stopped reading.
+type flowState struct {
+	Sent     int64     `json:"sent_bytes"`
+	Received int64     `json:"received_bytes"`
+	Credit   int       `json:"credit_bytes"`   // what this side may still send before the other side grants more
+	Buffered int       `json:"buffered_bytes"` // received and not yet read by this side's consumer
+	LastData time.Time `json:"last_data,omitzero"`
+	Stalled  string    `json:"stalled,omitempty"`
+}
+
+func (s *stream) flow() flowState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := flowState{Sent: s.sent, Received: s.received, Credit: s.credit, Buffered: len(s.buffer), LastData: s.lastData}
+	switch {
+	case s.waiting && s.credit == 0:
+		f.Stalled = "the other side stopped reading: no credit left to send"
+	case len(s.buffer) >= window:
+		f.Stalled = "this side's consumer stopped reading: the window is full"
+	}
+	return f
 }
 
 func (s *stream) Read(p []byte) (int, error) {
@@ -175,8 +203,10 @@ func (s *stream) Write(p []byte) (int, error) {
 	for len(p) > 0 {
 		s.mu.Lock()
 		for s.credit == 0 && !s.gone && !s.closed {
+			s.waiting = true
 			s.changed.Wait()
 		}
+		s.waiting = false
 		if s.gone || s.closed {
 			s.mu.Unlock()
 			return total, errStreamClosed
@@ -187,6 +217,10 @@ func (s *stream) Write(p []byte) (int, error) {
 		if err := s.mux.frame(proto.KindGatewayData, s.id, p[:n]); err != nil {
 			return total, err
 		}
+		s.mu.Lock()
+		s.sent += int64(n)
+		s.lastData = time.Now()
+		s.mu.Unlock()
 		total, p = total+n, p[n:]
 	}
 	return total, nil
@@ -217,6 +251,9 @@ func (s *stream) receive(data []byte) error {
 	}
 	if len(data) == 0 {
 		s.eof = true
+	} else {
+		s.received += int64(len(data))
+		s.lastData = time.Now()
 	}
 	s.buffer = append(s.buffer, data...)
 	s.changed.Broadcast()

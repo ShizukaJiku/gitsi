@@ -11,7 +11,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
-	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 func TestRolesHas(t *testing.T) {
@@ -138,43 +137,12 @@ func TestExitErrorMessage(t *testing.T) {
 	}
 }
 
-type runFake struct {
-	res transport.Result
-	err error
-}
-
-func (r runFake) Run(context.Context, string) (transport.Result, error)  { return r.res, r.err }
-func (runFake) Stream(context.Context, string) (transport.Stream, error) { return nil, nil }
-func (runFake) Forward(context.Context, []transport.Forward) (transport.Tunnel, error) {
-	return nil, nil
-}
-
-func TestRunOnHub(t *testing.T) {
-	ctx := context.Background()
-	e := envFor(config.RoleEdge)
-
-	// without a transport there is no panic: there is an error that says how to set up
-	if _, err := e.RunOnHub(ctx, "x"); err == nil || !strings.Contains(err.Error(), "hub") {
-		t.Fatalf("%v", err)
-	} else if fe, ok := fault.As(err); !ok || fe.Kind != fault.NotConfigured {
-		t.Fatalf("it must be a NotConfigured fault: %v", err)
+// Without a transport a hub call does not panic: on an edge it says how to set one up, on a hub that the command is the edge's.
+func TestNoHubExplainsWhatToDo(t *testing.T) {
+	if fe, ok := fault.As(envFor(config.RoleEdge).noHub()); !ok || fe.Kind != fault.NotConfigured || !strings.Contains(fe.Hint, "setup edge") {
+		t.Fatalf("%v", fe)
 	}
-
-	e.Transport = runFake{res: transport.Result{Stdout: "hello", ExitCode: 3}}
-	if res, err := e.RunOnHub(ctx, "x"); err != nil || res.Stdout != "hello" || res.ExitCode != 3 {
-		t.Fatalf("the result passes through as is: %+v %v", res, err)
-	}
-
-	cause := errors.New("ssh.exe not found")
-	e.Transport = runFake{err: cause}
-	if _, err := e.RunOnHub(ctx, "x"); !errors.Is(err, cause) || !strings.Contains(err.Error(), "could not run ssh") {
-		t.Fatalf("it must wrap the cause without losing it: %v", err)
-	}
-}
-
-func TestRunOnHubInAHubSaysItIsAnEdgeCommand(t *testing.T) {
-	e := envFor(config.RoleHub)
-	_, err := e.RunOnHub(context.Background(), "x")
+	err := envFor(config.RoleHub).noHub()
 	if err == nil || strings.Contains(err.Error(), "setup edge") || !strings.Contains(err.Error(), "edge") {
 		t.Fatalf("on a hub 'setup edge' must not be suggested: %v", err)
 	}

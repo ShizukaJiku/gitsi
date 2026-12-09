@@ -272,8 +272,8 @@ gitsi status                # at a glance: the hub and its version, the mailbox,
                             # (on the hub: also what waits in the outbox for the edge, and since when)
 gitsi check                 # everything that changes nothing: tools, network, login, hub, -L tunnel, protocol and version
 gitsi check --active        # also tests sending and running, only when those features are enabled
-gitsi update -publish       # HUB: publishes its binary
-gitsi update                # EDGE: downloads it and verifies its SHA256 (gitsi update -check only compares)
+gitsi update -publish       # HUB: publishes its binary (add other systems' gitsi as files: update -publish <file>...)
+gitsi update                # EDGE: downloads the one for its system and verifies its SHA256 (gitsi update -check only compares)
 gitsi policy                # which optional features are enabled; gitsi policy set <feature> on|off
 ```
 
@@ -320,14 +320,17 @@ gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects th
 gitsi config path                  # where the file is
 ```
 Edge keys: `hub.host`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. **Hub-only** keys: `home`,
-`repos_dir` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`.
+`repos_dir` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
+by hand: `setup edge` learns it from the hub's greeting.
 
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):
 ```powershell
-gitsi -v repo list        # verbose: shows each real ssh command and how long it takes (to stderr)
+gitsi -v repo list        # verbose: each real ssh command, how long it takes and where (connection, login, output)
 gitsi -q send report.pdf  # quiet: no progress or side information; results and errors stay
 gitsi --json check        # pure JSON on stdout (also: svc ls, job ls, take -list, repo list, edges)
+gitsi -v config show      # also each setting's effective value and where it comes from, and the GITSI_ variables set
+gitsi -v check            # also the options OpenSSH really applies to the hub (ssh -G)
 ```
 Also `GITSI_VERBOSE=1` and `GITSI_QUIET=1`. `-v` and `-q` do not combine. `gitsi version` shows each binary's version, commit and
 build date.
@@ -369,7 +372,9 @@ also tests `send -clip` (it overwrites your session's clipboard). Contribution r
 ## Documentation
 - [`docs/PHILOSOPHY.md`](docs/PHILOSOPHY.md) - the project's principles
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) - layers, mailbox, protocol, CLI map
+- [`docs/HUB-OPS.md`](docs/HUB-OPS.md) - the `gitsi __hub` contract: how the edge asks the hub for an operation
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) - current design decisions, by topic
+- [`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md) - what the CI proves and what to check by hand before a release
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)

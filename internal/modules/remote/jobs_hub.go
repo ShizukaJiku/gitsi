@@ -175,10 +175,11 @@ func startOf(j Job) time.Time {
 
 // logChunk is the result of a logs query.
 type logChunk struct {
-	State, Exit string
-	Offset      int64
-	Data        []byte
-	NoJob       bool
+	State  string `json:"state"`
+	Exit   string `json:"exit"`
+	Offset int64  `json:"offset"`
+	Data   []byte `json:"data,omitempty"`
+	NoJob  bool   `json:"no_job,omitempty"`
 }
 
 func parseLogs(out string) (logChunk, error) {

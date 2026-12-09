@@ -1,0 +1,35 @@
+# Checking a release
+
+What the CI proves, and what only a person on real machines can prove. Run the manual part before every tag.
+
+## What the CI proves (every pull request, and again on the tagged commit)
+
+| Job | Proves |
+|---|---|
+| Windows | gofmt, no third-party dependencies, `go vet`, the tests and the build |
+| Linux | the tests with the race detector, in random order (`-shuffle=on`) |
+| macOS | `go vet` and the tests |
+| Cross-compile | every target builds: windows, linux and darwin, amd64 and arm64 |
+| End-to-end (Windows) | the real binary against a real `sshd` started for the run: every command family, `watch` and the session it shares, and compatibility with the previous release (an edge of that release updates from this hub; this edge stops clearly against that hub) |
+| Fuzz | the parsers that read foreign bytes (frames, the base64 channel, the `__hub` envelope) survive 20 s of random input |
+| govulncheck | no known vulnerability in the standard library in use |
+| Coverage | informative only |
+
+## What the CI cannot prove: do it by hand
+
+On the real hub and the real edge, with the release candidate on both (`gitsi update -publish` on the hub, `gitsi update` on the edge):
+
+- [ ] `gitsi -v check` on the edge: reaches the hub, versions equal, no warning.
+- [ ] `scripts/measure-ssh.ps1` on the edge: note the median and the 95th percentile of each phase; compare with the last release.
+- [ ] A command through the VPN or the network the company uses (the runner has none): `status`, `repo list`, `send`/`take` of a file of a few MB.
+- [ ] `watch` in the tray: the icon, the menu, a notice and the shared clipboard with a real desktop session.
+- [ ] `scripts/e2e-ssh.ps1` on a machine with Docker in Linux-containers mode: the CI's Docker cannot run Linux images, so the devstack mirror
+  test (it builds a Linux image through a real sshd) only runs there.
+- [ ] `devstack up` of a real project, if the release touches devstack, the gateway or the build proxy.
+- [ ] A hub or an edge that is one release behind: the message says which gitsi each machine runs and what to do.
+- [ ] After the tag: the release page has the checksums and `gitsi update` on an edge installs the published file.
+
+## Other systems (from 3.0)
+
+Linux and macOS need the same two halves: the CI proves them on a runner of that system, and a person proves each pair of
+systems that the runners cannot join (a Windows edge with a Linux hub, and so on). Record here what was tried and on which machines.

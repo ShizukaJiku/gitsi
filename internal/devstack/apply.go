@@ -878,9 +878,15 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 	if s.Pending != nil {
 		if port := s.Pending.Services[item.Name].DebugPort; port != 0 {
 			address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+			// Ask Compose for this service's own mapping: the address is announced only if its container publishes it.
 			out, err := compose("port", c.Service, strconv.Itoa(jdwpPort))
-			if err != nil || !slices.Contains(strings.Fields(string(out)), address) {
-				return componentFailure(item.Name, fmt.Errorf("Docker did not publish the JVM debugger on %s", address))
+			if published := strings.Fields(string(out)); err != nil || !slices.Contains(published, address) {
+				seen := "nothing"
+				if len(published) > 0 {
+					seen = fmt.Sprintf("%q", strings.Join(published, " "))
+				}
+				return componentFailure(item.Name, fmt.Errorf("the JVM debugger was not announced on %s: Compose service %s publishes its port %d on %s; check that service's ports in its Compose files",
+					address, c.Service, jdwpPort, seen))
 			}
 		}
 	}
