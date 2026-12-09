@@ -113,7 +113,8 @@ func newHubRig(t *testing.T) *hubRig {
 	cfg.Hub.User = "user"
 	r.env = &module.Env{
 		Stdout: r.out, Stderr: r.out, Config: cfg, Transport: r.hub,
-		Stdin: strings.NewReader(""),
+		Stdin:  strings.NewReader(""),
+		HubOps: module.IndexHubOps(mod{}.HubOps()),
 		LayoutFn: func(context.Context) (layout.Layout, error) {
 			return layout.Layout{Repos: repos, Binary: "C:/hub/.gitsi/gitsi.exe"}, nil
 		},

@@ -62,6 +62,8 @@ type Env struct {
 	LayoutFn func(ctx context.Context) (layout.Layout, error)
 	// RefreshLayoutFn ignores the cache and asks the hub again; it also returns the version of the hub's gitsi. Diagnostics use it.
 	RefreshLayoutFn func(ctx context.Context) (layout.Layout, string, error)
+	// HubOps are the hub operations the modules declare (set by app); CallHub checks each one's policy feature with them.
+	HubOps map[string]HubOp
 
 	progress *progress.Reporter
 }
@@ -165,7 +167,19 @@ type Module interface {
 // it. Run validates its own arguments (hubop.Args, safe.*) and takes every hub path from env.HubLayout, never from args.
 type HubOp struct {
 	Name string // "<area>.<verb>"
-	Run  func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
+	// Feature is the edge's policy feature the operation needs ("" when none). CallHub checks it on the edge before calling,
+	// whatever the command declares: the policy is the edge's opt-in (docs/HUB-OPS.md, trust boundary).
+	Feature policy.Feature
+	Run     func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
+}
+
+// IndexHubOps indexes operations by name (Env.HubOps).
+func IndexHubOps(ops []HubOp) map[string]HubOp {
+	m := make(map[string]HubOp, len(ops))
+	for _, op := range ops {
+		m[op.Name] = op
+	}
+	return m
 }
 
 // HubOpsProvider is optional: a Module whose operations the hub serves.
@@ -176,6 +190,15 @@ type HubOpsProvider interface {
 // CallHub asks the hub, from the edge, for one operation (docs/HUB-OPS.md) and decodes its result into result. onEvent
 // receives its progress (nil: ignored); the hub's diagnostics show with -v.
 func (e *Env) CallHub(ctx context.Context, op string, args, result any, onEvent func(hubop.Event)) error {
+	decl, ok := e.HubOps[op]
+	if !ok {
+		return fmt.Errorf("internal error: the hub operation %s is not declared by any module", op)
+	}
+	if decl.Feature != "" {
+		if err := policy.Check(e.Config.Policy, decl.Feature); err != nil {
+			return err
+		}
+	}
 	if e.Transport == nil {
 		_, err := e.RunOnHub(ctx, "") // the same explanation as any hub command without a hub
 		return err

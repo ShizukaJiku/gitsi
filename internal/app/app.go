@@ -53,13 +53,18 @@ func Modules() []module.Module {
 		),
 	}
 	// the hub operations each module declares are served by __hub (docs/HUB-OPS.md); no module imports another
+	return append(mods, hubcmd.New(hubOps(mods)))
+}
+
+// hubOps are the hub operations the modules declare.
+func hubOps(mods []module.Module) []module.HubOp {
 	var ops []module.HubOp
 	for _, m := range mods {
 		if p, ok := m.(module.HubOpsProvider); ok {
 			ops = append(ops, p.HubOps()...)
 		}
 	}
-	return append(mods, hubcmd.New(ops))
+	return ops
 }
 
 // Run runs gitsi and returns the process exit code.
@@ -69,7 +74,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
-	reg, err := newRegistry(Modules())
+	mods := Modules()
+	reg, err := newRegistry(mods)
 	if err != nil {
 		fmt.Fprintln(stderr, "internal error:", err)
 		return 1
@@ -161,7 +167,8 @@ func newOpID() string {
 // newEnv builds a command's environment: on an edge with a configured hub, the ssh transport and the hub's layout (the hub
 // decides it: the edge asks for it and caches it).
 func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode outputMode) *module.Env {
-	env := &module.Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Config: cfg, Verbose: mode.verbose, Quiet: mode.quiet, JSON: mode.json}
+	env := &module.Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Config: cfg, Verbose: mode.verbose, Quiet: mode.quiet, JSON: mode.json,
+		HubOps: module.IndexHubOps(hubOps(Modules()))}
 	// a hand-edited config.json with an invalid value gets no transport: authorize explains it (and 'gitsi config set' fixes it)
 	if cfg.Role == config.RoleEdge && cfg.Hub.Host != "" && cfg.Hub.Validate() == nil {
 		ssh := &transport.SSHExec{Host: cfg.Hub.Host, User: cfg.Hub.User, Port: cfg.Hub.Port, KeyFile: cfg.Hub.KeyFile}

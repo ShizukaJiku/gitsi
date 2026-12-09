@@ -68,9 +68,11 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 
 ## Trust boundary
 `__hub` runs on the hub with the hub user's rights, with input from an edge. Its rules:
-- It only runs on a machine whose role is hub.
-- The edge's own policy is checked on the edge, before the call, as for any command. (What the hub itself allows per
-  operation is H2 of the 2.0 plan, reviewed for security before it lands.)
+- It only runs on a machine whose role is hub; elsewhere it answers `forbidden`.
+- The policy is the edge's opt-in, as for every command: each operation declares the feature it needs (`module.HubOp.Feature`)
+  and `Env.CallHub` checks it against the edge's policy before ssh runs, whatever the calling command declares. An operation no
+  module declares never leaves the edge. The hub does not check a policy of its own: it cannot verify the edge's, and the
+  edge's user already logs in to the hub as the same user.
 - Each operation validates its arguments (`safe.*` for names and paths) before touching anything. A path always comes from the
   hub's own layout, never from the request.
 - The request is read with a size limit and parsed into a fixed type. Unknown fields are ignored, never executed.
@@ -83,9 +85,9 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 - A 2.0 hub announces `hub-ops: 1` in its greeting (H7); an edge that does not see it says the hub must be updated.
 
 ## Operations
-| Operation | Args | Result |
-|---|---|---|
-| `repo.list` | none | names of the bridge's repos (`[]string`) |
+| Operation | Args | Result | Feature |
+|---|---|---|---|
+| `repo.list` | none | names of the bridge's repos (`[]string`) | none |
 
 ## Code
 - `internal/hubop`: the envelope, `Serve` (hub) and `Call` (edge). It knows no operation.
