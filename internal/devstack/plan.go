@@ -248,12 +248,43 @@ func (e Engine) composeProject(group string) string {
 	return e.Manifest.Project + "-" + group
 }
 
+// graph loads the Compose models of the environment and builds the dependency graph from them.
 func (e Engine) graph(ctx context.Context) (graph, error) {
-	g := graph{requires: map[string][]string{}, compose: map[string]composeService{}, jobs: map[string]bool{}}
 	if _, err := e.environment(); err != nil {
-		return g, err
+		return graph{}, err
 	}
+	models, err := e.composeModels(ctx)
+	if err != nil {
+		return graph{}, err
+	}
+	return e.buildGraph(models)
+}
+
+// composeModels reads, once per group, the Compose model of every group a component lives in.
+func (e Engine) composeModels(ctx context.Context) (map[string]composeModel, error) {
 	models := map[string]composeModel{}
+	for _, name := range sortedKeys(e.Manifest.Components) {
+		c := e.Manifest.Components[name]
+		if _, ok := models[c.Group]; ok || c.Kind == "virtual" {
+			continue
+		}
+		args := append(e.composeArgs(c.Group, true), "config", "--no-interpolate", "--no-env-resolution", "--no-consistency", "--format", "json")
+		out, err := e.Run(ctx, e.Source, nil, nil, args...)
+		if err != nil {
+			return nil, fmt.Errorf("Compose group %s: %w", c.Group, err)
+		}
+		var model composeModel
+		if err := json.Unmarshal(out, &model); err != nil {
+			return nil, fmt.Errorf("Compose group %s: %w", c.Group, err)
+		}
+		models[c.Group] = model
+	}
+	return models, nil
+}
+
+// buildGraph joins the manifest with Compose models already loaded. It does no I/O, so tests drive it in memory.
+func (e Engine) buildGraph(models map[string]composeModel) (graph, error) {
+	g := graph{requires: map[string][]string{}, compose: map[string]composeService{}, jobs: map[string]bool{}}
 	names := map[string]string{}
 	for _, name := range sortedKeys(e.Manifest.Components) {
 		c := e.Manifest.Components[name]
@@ -262,18 +293,6 @@ func (e Engine) graph(ctx context.Context) (graph, error) {
 			continue
 		}
 		names[c.Group+"/"+c.Service] = name
-		if _, ok := models[c.Group]; !ok {
-			args := append(e.composeArgs(c.Group, true), "config", "--no-interpolate", "--no-env-resolution", "--no-consistency", "--format", "json")
-			out, err := e.Run(ctx, e.Source, nil, nil, args...)
-			if err != nil {
-				return g, fmt.Errorf("Compose group %s: %w", c.Group, err)
-			}
-			var model composeModel
-			if err := json.Unmarshal(out, &model); err != nil {
-				return g, fmt.Errorf("Compose group %s: %w", c.Group, err)
-			}
-			models[c.Group] = model
-		}
 		service, ok := models[c.Group].Services[c.Service]
 		if !ok {
 			return g, fmt.Errorf("%s: Compose service %s/%s is missing", name, c.Group, c.Service)
@@ -362,11 +381,14 @@ func (m Manifest) Roots(input []string) ([]string, error) {
 	return slices.Compact(roots), nil
 }
 
+func (e Engine) emptyPlan(roots []string) Plan {
+	return Plan{Project: e.Manifest.Project, Environment: e.Env, Requested: roots, Components: []Planned{}, Revisions: map[string]string{}}
+}
+
 // Resolve calculates the selection graph in prerequisite order.
 func (e Engine) Resolve(ctx context.Context, roots []string) (Plan, error) {
-	p := Plan{Project: e.Manifest.Project, Environment: e.Env, Requested: roots, Components: []Planned{}, Revisions: map[string]string{}}
-	env, err := e.environment()
-	if err != nil {
+	p := e.emptyPlan(roots)
+	if _, err := e.environment(); err != nil {
 		return p, err
 	}
 	if err := e.Manifest.checkComponents(roots); err != nil {
@@ -379,6 +401,13 @@ func (e Engine) Resolve(ctx context.Context, roots []string) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
+	return e.order(roots, g)
+}
+
+// order walks a built graph from the roots into a plan, prerequisites first. It does no I/O.
+func (e Engine) order(roots []string, g graph) (Plan, error) {
+	p := e.emptyPlan(roots)
+	env := e.Manifest.Environments[e.Env]
 	status, reasons := map[string]int{}, map[string][]string{}
 	var order, stack []string
 	var visit func(string, string) error
