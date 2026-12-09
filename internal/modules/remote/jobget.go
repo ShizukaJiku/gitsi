@@ -28,11 +28,7 @@ func (m mod) jobGet(ctx context.Context, env *module.Env, args []string) error {
 	if err := policy.Check(env.Config.Policy, policy.Take); err != nil {
 		return err // brings content to this machine: it requires take, checked before asking the hub anything
 	}
-	dir, err := jobsDirOf(ctx, env)
-	if err != nil {
-		return err
-	}
-	j, err := findJob(ctx, env, dir, args[0])
+	j, err := findJob(ctx, env, args[0])
 	if err != nil {
 		return err
 	}
@@ -49,18 +45,17 @@ func (m mod) jobGet(ctx context.Context, env *module.Env, args []string) error {
 }
 
 // findJob looks a job up by `job ls` number or by id, with its state and folder.
-func findJob(ctx context.Context, env *module.Env, dir, arg string) (Job, error) {
+func findJob(ctx context.Context, env *module.Env, arg string) (Job, error) {
 	n, isIndex := module.Index(arg)
 	if !isIndex {
 		if err := checkID(arg); err != nil {
 			return Job{}, err
 		}
 	}
-	res, err := env.RunOnHub(ctx, listScript(dir))
+	jobs, err := hubJobs(ctx, env)
 	if err != nil {
 		return Job{}, err
 	}
-	jobs := parseJobs(res.Stdout)
 	if isIndex {
 		if n > len(jobs) {
 			return Job{}, fmt.Errorf("there is no job number %d: there are %d (see gitsi job ls)", n, len(jobs))

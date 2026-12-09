@@ -106,15 +106,11 @@ func snapshot(ctx context.Context, root string) (string, error) {
 
 // runningIn returns the id of a job still running in the hub folder dir ("" when there is none).
 func runningIn(ctx context.Context, env *module.Env, dir string) (string, error) {
-	jobs, err := jobsDirOf(ctx, env)
+	jobs, err := hubJobs(ctx, env)
 	if err != nil {
 		return "", err
 	}
-	res, err := env.RunOnHub(ctx, listScript(jobs))
-	if err != nil {
-		return "", err
-	}
-	for _, j := range parseJobs(res.Stdout) {
+	for _, j := range jobs {
 		if j.State == "running" && strings.EqualFold(j.Cwd, dir) {
 			return j.ID, nil
 		}

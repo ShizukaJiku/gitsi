@@ -3,13 +3,17 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -38,7 +42,60 @@ func env(t *testing.T, tr transport.Transport) (*module.Env, *bytes.Buffer) {
 	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	var out bytes.Buffer
-	return &module.Env{Stdout: &out, Stderr: &out, Config: config.Default(), Transport: tr}, &out
+	return &module.Env{Stdout: &out, Stderr: &out, Config: config.Default(), Transport: overHub(tr),
+		HubOps: module.IndexHubOps(jobOps(nil))}, &out
+}
+
+// overHub lets a fake transport answer hub operations: they are served in process, and the hub's scripts run through the
+// fake's Run, as the hub's own PowerShell would run them. A fake with Exec keeps it.
+func overHub(tr transport.Transport) transport.Transport {
+	if tr == nil {
+		return nil
+	}
+	h := hubOver{tr}
+	if _, ok := tr.(transport.Executor); ok {
+		return hubOverEx{h}
+	}
+	return h
+}
+
+type hubOver struct{ transport.Transport }
+
+type hubOverEx struct{ hubOver }
+
+func (h hubOverEx) Exec(ctx context.Context, c string, stdout, stderr io.Writer) (int, error) {
+	return h.Transport.(transport.Executor).Exec(ctx, c, stdout, stderr)
+}
+
+// hubEnvFor is the hub side of an edge test environment: same home, role hub.
+func hubEnvFor(*module.Env) *module.Env {
+	cfg := config.Default()
+	cfg.Role = config.RoleHub
+	return &module.Env{Config: cfg, Stdout: io.Discard, Stderr: io.Discard}
+}
+
+func (h hubOver) Call(ctx context.Context, _ string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	ops := module.IndexHubOps(jobOps(func(ctx context.Context, script string) (string, error) {
+		r, err := h.Run(ctx, script)
+		if err == nil && r.ExitCode != 0 {
+			err = fmt.Errorf("exit code %d: %s", r.ExitCode, r.Stderr)
+		}
+		return r.Stdout, err
+	}))
+	hub := hubEnvFor(nil)
+	if dir, err := hubJobsDir(ctx, hub); err == nil { // a hub in use has its jobs folder
+		_ = os.MkdirAll(filepath.FromSlash(dir), 0o755)
+	}
+	err := hubop.Serve(ctx, stdin, stdout, stderr, func(name string) (hubop.Handler, error) {
+		op, ok := ops[name]
+		if !ok {
+			return nil, &hubop.Error{Code: hubop.CodeUnknownOp, Message: name}
+		}
+		return func(ctx context.Context, a json.RawMessage, emit func(hubop.Event)) (any, error) {
+			return op.Run(ctx, hub, a, emit)
+		}, nil
+	})
+	return 0, err
 }
 
 func TestRunWrapsCommandAndStreamsOutput(t *testing.T) {

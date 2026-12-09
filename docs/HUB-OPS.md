@@ -88,6 +88,13 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 | Operation | Args | Result | Feature |
 |---|---|---|---|
 | `repo.list` | none | names of the bridge's repos (`[]string`) | none |
+| `jobs.list` | none | the hub's jobs: `id`, `state` (running, exited, lost), `exit`, `started`, `exe`, `cwd` | exec |
+| `jobs.logs` | `id`, `offset` (negative: from the end) | `state`, `exit`, `offset` after the read, `data` (at most 1 MiB, base64), `no_job` | exec |
+| `jobs.stop` | `id` | `outcome`: stopped, not-running, no-job | exec |
+| `jobs.start` | `id` (8 hex, chosen by the edge), `cwd`, `command` (at most 6000 characters) | `id`, `existing` when a job with that id was already started: a repeated request never starts a second one | exec |
+
+The jobs operations run the hub's own job scripts with the hub's PowerShell (`internal/modules/remote/jobs_hub.go`); the job
+itself is started through WMI so it outlives the SSH session.
 
 ## Code
 - `internal/hubop`: the envelope, `Serve` (hub) and `Call` (edge). It knows no operation.
