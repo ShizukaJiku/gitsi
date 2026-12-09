@@ -34,7 +34,7 @@ func execDockerPS(ctx context.Context) (string, error) {
 func (mod) HubOps() []module.HubOp { return dockerOps(execDockerPS) }
 
 func dockerOps(ps dockerPS) []module.HubOp {
-	return []module.HubOp{{Name: "services.docker-ps", Feature: policy.Services,
+	return []module.HubOp{{Name: "services.docker-ps", Feature: policy.Services, Quick: true,
 		Run: func(ctx context.Context, _ *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
 			out, err := ps(ctx)
 			if err != nil {

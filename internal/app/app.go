@@ -34,6 +34,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/statuscmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/update"
 	"github.com/ShizukaJiku/gitsi/internal/modules/watchcmd"
+	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -43,7 +44,7 @@ import (
 // Modules returns the registered modules. To add a feature, add it here.
 func Modules() []module.Module {
 	mods := []module.Module{
-		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler), gatewaycmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
+		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler), gatewaycmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
 			statuscmd.Probe{Label: "outbox", Roles: module.Hub, Run: drop.Waiting},
@@ -176,6 +177,10 @@ func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode 
 			ssh.Trace = func(line string) { fmt.Fprintln(stderr, "[ssh] "+line) }
 		}
 		env.Transport = ssh
+		if dir, err := opsrelay.DefaultDir(); err == nil { // a running watch's session carries the quick operations (S1)
+			hub := opsrelay.HubID(cfg.Hub)
+			env.Relay = func(c transport.Caller) transport.Caller { return &opsrelay.Via{Inner: c, Dir: dir, Hub: hub} }
+		}
 		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf}
 		env.LayoutFn = res.Layout
 		env.RefreshLayoutFn = res.Refresh

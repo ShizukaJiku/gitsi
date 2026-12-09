@@ -4,13 +4,13 @@ package hubcmd
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
-	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 )
 
 type mod struct{ ops map[string]module.HubOp }
@@ -43,18 +43,11 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	if len(args) > 0 {
 		return errors.New("usage: gitsi __hub (the request comes on stdin; docs/HUB-OPS.md)")
 	}
-	return hubop.Serve(ctx, env.Stdin, env.Stdout, env.Stderr, func(name string) (hubop.Handler, error) {
-		if env.Config.Role != config.RoleHub {
-			return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is not a hub (its role is " + string(env.Config.Role) + ")",
-				Hint: "check the hub's address on the edge (gitsi config show), or set this machine up with: gitsi setup hub"}
-		}
-		op, ok := m.ops[name]
-		if !ok {
-			return nil, &hubop.Error{Code: hubop.CodeUnknownOp, Message: "this hub has no operation " + name,
-				Hint: "publish the same gitsi on both machines: on the hub, gitsi update -publish"}
-		}
-		return func(ctx context.Context, args json.RawMessage, emit func(hubop.Event)) (any, error) {
-			return op.Run(ctx, env, args, emit)
-		}, nil
-	})
+	return hubop.Serve(ctx, env.Stdin, env.Stdout, env.Stderr, module.HubLookup(env, m.ops))
+}
+
+// HubHandler is the factory `gitsi serve` registers: the same operations over a session, for the edge's quick calls
+// (internal/opsrelay). It announces the capability; the lookup is the one `__hub` uses.
+func HubHandler(env *module.Env) (hub.Router, []string) {
+	return opsrelay.Router{Lookup: module.HubLookup(env, env.HubOps)}, []string{opsrelay.Cap}
 }
