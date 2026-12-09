@@ -115,7 +115,7 @@ func (r *runtime) devstackListeners(cmd Command) (any, error) {
 	if err := r.commit(published, true); err != nil {
 		return nil, err
 	}
-	r.log(logEntry{Event: "devstack-listeners-" + cmd.Action, Revision: published.Current, At: time.Now().UTC()})
+	r.history.record(logEntry{Event: "devstack-listeners-" + cmd.Action, Revision: published.Current, At: time.Now().UTC()})
 	return map[string]uint64{"revision": published.Current}, nil
 }
 

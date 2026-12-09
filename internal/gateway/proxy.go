@@ -57,17 +57,6 @@ func IsProxyRequest(frame proto.Frame) bool {
 	return frame.Kind == proto.KindGateway && json.Unmarshal(frame.Payload, &first) == nil && first.Type == "proxy"
 }
 
-// logConnection records a proxied connection in the file the gateway's own connections go to.
-func logConnection(directory string, event logEntry) func(string) {
-	event.At, event.Event = time.Now().UTC(), "opened"
-	appendLog(directory, event)
-	return func(result string) {
-		event.Event, event.Result, event.Duration = "closed", result, time.Since(event.At).Milliseconds()
-		event.At = time.Now().UTC()
-		appendLog(directory, event)
-	}
-}
-
 // OfferBuildHosts asks the hub for a proxy over this session and dials, from this machine, the connections it sends for the
 // offered hosts. It returns the proxy URL, valid on the hub until stop is called or the policy is disabled.
 func OfferBuildHosts(ctx context.Context, wire io.ReadWriter, closeWire func(), directory string, hosts []string, allowed func() bool) (string, func(), error) {
