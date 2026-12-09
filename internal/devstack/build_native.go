@@ -165,7 +165,7 @@ func mavenCommand(recipe MavenImage, env map[string]string, goals ...string) []s
 	return args
 }
 
-var jarVersion = regexp.MustCompile("-(\\d[\\w.\\-]*)\\.jar$")
+var jarVersion = regexp.MustCompile(`-(\d[\w.\-]*)\.jar$`)
 
 func latestJar(dir string) (string, error) {
 	entries, err := os.ReadDir(dir)

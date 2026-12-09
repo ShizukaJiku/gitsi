@@ -1,9 +1,21 @@
 package desktop
 
 import (
+	"strings"
 	"syscall"
 	"unsafe"
 )
+
+//lint:file-ignore U1000 the Win32 structs keep every field so they have the layout the system expects
+
+// utf16z converts to the NUL-terminated UTF-16 Windows wants; text after an embedded NUL is dropped, as the system would read it.
+func utf16z(s string) []uint16 {
+	if i := strings.IndexByte(s, 0); i >= 0 {
+		s = s[:i]
+	}
+	u, _ := syscall.UTF16FromString(s)
+	return u
+}
 
 // The tray menu is a native popup menu (TrackPopupMenu: keyboard, submenus, closing on a click elsewhere, Windows 11's rounded
 // border and shadow), but its entries are drawn by gitsi (owner-draw): a native entry is one line of one color, while the menu
@@ -167,7 +179,7 @@ func newMenuBuild(st IconState, light bool) *menuBuild {
 	ncm := nonClientMetrics{}
 	ncm.size = uint32(unsafe.Sizeof(ncm))
 	lf := logFont{height: -12, weight: 400}
-	copy(lf.faceName[:], syscall.StringToUTF16("Segoe UI"))
+	copy(lf.faceName[:], utf16z("Segoe UI"))
 	if r, _, _ := procSystemParametersInfoW.Call(spiGetNCM, uintptr(ncm.size), uintptr(unsafe.Pointer(&ncm)), 0); r != 0 {
 		lf = ncm.menuFont
 	}
@@ -306,7 +318,7 @@ func textWidth(hdc, font uintptr, s string) int32 {
 	if s == "" {
 		return 0
 	}
-	u := syscall.StringToUTF16(s)
+	u := utf16z(s)
 	old, _, _ := procSelectObject.Call(hdc, font)
 	var sz winSize
 	procGetTextExtentPoint32W.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&sz)))
@@ -426,7 +438,7 @@ func (b *menuBuild) draw(d *drawItem) {
 }
 
 func (b *menuBuild) text(hdc, font uintptr, color uint32, s string, r winRect, align uintptr) {
-	u := syscall.StringToUTF16(s)
+	u := utf16z(s)
 	old, _, _ := procSelectObject.Call(hdc, font)
 	procSetTextColor.Call(hdc, uintptr(color))
 	procDrawTextW.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&r)),

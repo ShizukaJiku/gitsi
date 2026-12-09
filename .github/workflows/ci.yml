@@ -145,3 +145,17 @@ jobs:
           go-version-file: go.mod
       # go run keeps the tool out of go.mod; the standard library has advisories too
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  staticcheck:
+    name: Static analysis (staticcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # installed outside go.mod; the three systems have their own files (build tags)
+      - run: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+      - run: staticcheck ./...
+      - run: GOOS=windows staticcheck ./...
+      - run: GOOS=darwin staticcheck ./...
