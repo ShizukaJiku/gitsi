@@ -39,7 +39,7 @@ func verify(ctx context.Context, env *module.Env, args []string) error {
 		return l, err
 	} // a diagnosis does not use the cache
 	err := runVerify(ctx, &buf, env.Config, env.Transport, systemDeps(),
-		VerifyOptions{Active: *active, Tunnel: true, Mode: Mode{Quiet: env.Quiet, JSON: env.JSON}, Layout: fresh})
+		VerifyOptions{Active: *active, Tunnel: true, Mode: Mode{Quiet: env.Quiet, JSON: env.JSON}, Layout: fresh, SSHConfig: env.Verbose})
 
 	path := *out
 	if path == "" {
@@ -71,6 +71,8 @@ type VerifyOptions struct {
 	Tunnel bool       // test a -L tunnel
 	Mode   Mode       // output: normal, -q or --json
 	Layout LayoutFunc // discovers the hub's layout (the hub announces it)
+	// SSHConfig adds the options OpenSSH really applies (gitsi -v check).
+	SSHConfig bool
 }
 
 // runVerify writes the report to w and returns an error when any check failed.
@@ -81,7 +83,7 @@ func runVerify(ctx context.Context, w io.Writer, cfg *config.Config, tr transpor
 		fmt.Fprintln(w)
 	}
 
-	rs := EdgeChecks(ctx, cfg, tr, d, Options{Tunnel: vo.Tunnel, Serve: true, Layout: vo.Layout})
+	rs := EdgeChecks(ctx, cfg, tr, d, Options{Tunnel: vo.Tunnel, Serve: true, Layout: vo.Layout, SSHConfig: vo.SSHConfig})
 	if cfg.Hub.Host != "" && tr != nil {
 		rs = append(rs, updateCheck(ctx, cfg, tr, vo))
 	}

@@ -329,6 +329,7 @@ gitsi -v repo list        # verbose: shows each real ssh command and how long it
 gitsi -q send report.pdf  # quiet: no progress or side information; results and errors stay
 gitsi --json check        # pure JSON on stdout (also: svc ls, job ls, take -list, repo list, edges)
 gitsi -v config show      # also each setting's effective value and where it comes from, and the GITSI_ variables set
+gitsi -v check            # also the options OpenSSH really applies to the hub (ssh -G)
 ```
 Also `GITSI_VERBOSE=1` and `GITSI_QUIET=1`. `-v` and `-q` do not combine. `gitsi version` shows each binary's version, commit and
 build date.
