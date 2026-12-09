@@ -6,14 +6,11 @@ package update
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"runtime"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -45,7 +42,7 @@ func (mod) Commands() []module.Command {
 
 func run(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("update", env.Stderr)
-	publish := fs.Bool("publish", false, "(hub) publish this binary for the edges to download")
+	publish := fs.Bool("publish", false, "(hub) publish this binary, and the other systems' gitsi given as files, for the edges")
 	check := fs.Bool("check", false, "(edge) only check whether a different version exists")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -58,10 +55,13 @@ func run(ctx context.Context, env *module.Env, args []string) error {
 		if !*publish {
 			return errors.New("on the hub use 'gitsi update -publish'")
 		}
-		return publishSelf(ctx, env, self)
+		return publishSelf(ctx, env, self, fs.Args())
 	}
 	if *publish {
 		return errors.New("-publish only applies on the hub")
+	}
+	if fs.NArg() > 0 {
+		return errors.New("usage: gitsi update [-check]")
 	}
 	f, ok := env.Transport.(transport.Fetcher)
 	if !ok {
@@ -70,7 +70,7 @@ func run(ctx context.Context, env *module.Env, args []string) error {
 	return apply(ctx, env, f, self, *check)
 }
 
-func publishSelf(ctx context.Context, env *module.Env, self string) error {
+func publishSelf(ctx context.Context, env *module.Env, self string, extra []string) error {
 	lay, err := env.HubLayout(ctx) // on the hub it is computed from its own configuration
 	if err != nil {
 		return err
@@ -82,29 +82,19 @@ func publishSelf(ctx context.Context, env *module.Env, self string) error {
 	}
 	fmt.Fprintln(env.Stdout, "Published: "+dst)
 	fmt.Fprintln(env.Stdout, "SHA256:    "+sum)
+	// dst is where 1.x edges look (frozen); 2.0 edges ask for their system's copy (update.binary)
+	lines, err := publishPlatforms(lay.Home, self, extra)
+	for _, l := range lines {
+		fmt.Fprintln(env.Stdout, l)
+	}
+	if err != nil {
+		return err
+	}
 	// and the official docker client, when this hub has it, for 'gitsi docker' on the edges
 	if _, err := dockercli.Publish(lay.Home, env.Stdout); err != nil {
 		return err
 	}
 	return nil
-}
-
-// remoteHashCmd asks for the published binary's SHA256 and size (PowerShell on the hub): "HASH|BYTES". The size makes it
-// possible to show the download's progress.
-func remoteHashCmd(remote string) string {
-	return "$f = Get-Item -LiteralPath '" + remote + "'; (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName).Hash + '|' + $f.Length"
-}
-
-// parseHashAndSize interprets remoteHashCmd's answer ("HASH|BYTES"). When it does not have that form, with a SHA256 in
-// hexadecimal, it returns an empty hash.
-func parseHashAndSize(out string) (hash string, size int64) {
-	hash, rest, ok := strings.Cut(strings.TrimSpace(out), "|")
-	n, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
-	hash = strings.ToLower(strings.TrimSpace(hash))
-	if sum, herr := hex.DecodeString(hash); !ok || err != nil || n <= 0 || herr != nil || len(sum) != sha256.Size {
-		return "", 0
-	}
-	return hash, n
 }
 
 // watchSize reports to cb the size a file reaches while it downloads (scp does not report its progress without a console). The
@@ -139,24 +129,20 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	trace := func(format string, a ...any) {
 		env.Debugf("update +%dms: "+format, append([]any{time.Since(t0).Milliseconds()}, a...)...)
 	}
-	lay, err := env.HubLayout(ctx) // the hub says where its published binary is
-	if err != nil {
-		return err
-	}
-	remote := lay.Binary
-	if err := safe.Path("binary path", remote); err != nil {
-		return err
-	}
+	// the hub says where its gitsi for this system is, and its hash
 	endAsk := env.Progress().Phase("Asking the hub")
-	res, err := env.RunOnHub(ctx, remoteHashCmd(remote))
+	var bin binaryResult
+	err := env.CallHub(ctx, binaryOp, binaryArgs{OS: runtime.GOOS, Arch: runtime.GOARCH}, &bin, nil)
 	endAsk()
 	if err != nil {
 		return err
 	}
-	want, size := parseHashAndSize(res.Stdout)
-	if res.ExitCode != 0 || want == "" {
-		return fmt.Errorf("the hub has no binary published at %s (run 'gitsi update -publish' on the hub): %s",
-			remote, strings.TrimSpace(res.Stderr))
+	remote, want, size := bin.Path, validSum(bin.SHA256), bin.Size
+	if err := safe.Path("binary path", remote); err != nil {
+		return err
+	}
+	if want == "" || size <= 0 {
+		return fmt.Errorf("the hub announced an invalid hash or size for %s; nothing was replaced", remote)
 	}
 	trace("the hub publishes %s: sha256 %s, %d bytes", remote, want[:12], size)
 	cur, err := install.FileSHA256(self)

@@ -170,6 +170,9 @@ moment.
 edge downloads it with `gitsi update`, verifies the SHA256 and puts it in place, moving the current one aside (it may be in use).
 Publishing does not fail with the hub's binary in use either. The build keeps the symbol table and uses `-trimpath`: a stripped
 binary is harder to inspect, and some endpoint protection products quarantine stripped Go executables.
+Since 2.0 the hub keeps one gitsi per system and processor in `<home>/bin/<os>-<arch>/` (its own, plus any given as files to
+`update -publish`, placed by their header) and an edge asks for its own with `update.binary`; `<home>/gitsi.exe` stays where
+1.x edges look for it, so they can still update from a 2.0 hub.
 
 **D19 - Retention: nothing piles up.** Mailbox items and finished jobs on the hub, after 14 days; partial downloads and `take -clip`
 copies on the receiving machine, after 7; the hub's clipboard slot, after 10 minutes; an edge's mirror report on the hub, after 14 days

@@ -145,7 +145,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	list = append(list, hub...)
 
 	if hubHome != "" && hubHome != own { // a folder the user chose: only what gitsi creates there
-		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
+		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "docker-ssh", dockercli.Dir, ".cleanup", "bin", layout.BinaryName} {
 			remove(filepath.Join(hubHome, n))
 		}
 		old, _ := filepath.Glob(filepath.Join(hubHome, layout.BinaryName+".old-*"))

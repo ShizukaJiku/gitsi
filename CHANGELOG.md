@@ -29,6 +29,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   Moved so far: `repo list`, `share` and `mirror add` (the bridge repo), `run -repo`, `run -get` and `job get`, the jobs (`job start`, `ls`, `logs`, `stop`, `get`, the jobs line of `status`), the Docker
   client's hashes (`docker`, `devstack`), `svc up -docker`'s container list (the hub runs `docker ps` itself) and every
   devstack call (`plan`, `up`, `status`, `stop`, registered projects); the hidden `__devstack_hub` command is gone.
+- `update -publish` also keeps the hub's gitsi in `<home>/bin/<os>-<arch>/`, plus any other system's gitsi given as a file
+  (`update -publish <file>...`, placed by its header); `update` on an edge downloads the one for its system. `<home>/gitsi.exe`
+  stays, so 1.x edges still update from a 2.0 hub.
 - `job start` repeated after its answer was lost finds the job it already started instead of starting a second one.
 - `share` repeated after a cut reuses the hub's repo and says which branches it already holds; when `share` fails after the
   hub created the repo, the error says what was left on each machine and that the same `share` goes on from there.

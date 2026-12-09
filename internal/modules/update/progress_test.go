@@ -10,35 +10,19 @@ import (
 	"time"
 )
 
-func TestParseHashAndSize(t *testing.T) {
+// What the hub announces as the binary's hash is accepted only as SHA256 in hexadecimal (G01).
+func TestValidSum(t *testing.T) {
 	h := strings.Repeat("AB", 32)
-	for _, tc := range []struct {
-		in       string
-		wantHash string
-		wantSize int64
-	}{
-		{h + "|4812345\r\n", strings.ToLower(h), 4812345},
-		{h + "\r\n", "", 0},                           // no size: not the expected answer
-		{h + "|\r\n", "", 0},                          // empty size
-		{h + "|abc", "", 0},                           // unreadable size
-		{h + "|-5", "", 0},                            // absurd size
-		{"  " + h + " | 77 ", strings.ToLower(h), 77}, // spaces
-		{"", "", 0},
-		{strings.Repeat("zz", 32) + "|5", "", 0}, // 64 characters but not hexadecimal (G01)
-		{strings.Repeat("ab", 31) + "|5", "", 0}, // hexadecimal but too short
-		{"Get-FileHash : error...|5", "", 0},     // PowerShell's error text in its place
+	for in, want := range map[string]string{
+		h:                         strings.ToLower(h),
+		" " + h + " ":             strings.ToLower(h),
+		"":                        "",
+		strings.Repeat("zz", 32):  "", // 64 characters but not hexadecimal
+		strings.Repeat("ab", 31):  "", // hexadecimal but too short
+		"Get-FileHash : error...": "",
 	} {
-		if hash, size := parseHashAndSize(tc.in); hash != tc.wantHash || size != tc.wantSize {
-			t.Errorf("%q -> (%q, %d), want (%q, %d)", tc.in, hash, size, tc.wantHash, tc.wantSize)
-		}
-	}
-}
-
-func TestRemoteHashCmdAsksForHashAndSize(t *testing.T) {
-	c := remoteHashCmd("C:/Users/x/gitsi/gitsi.exe")
-	for _, want := range []string{"C:/Users/x/gitsi/gitsi.exe", "Get-FileHash", "SHA256", ".Length"} {
-		if !strings.Contains(c, want) {
-			t.Errorf("missing %q in %s", want, c)
+		if got := validSum(in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
 		}
 	}
 }

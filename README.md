@@ -272,8 +272,8 @@ gitsi status                # at a glance: the hub and its version, the mailbox,
                             # (on the hub: also what waits in the outbox for the edge, and since when)
 gitsi check                 # everything that changes nothing: tools, network, login, hub, -L tunnel, protocol and version
 gitsi check --active        # also tests sending and running, only when those features are enabled
-gitsi update -publish       # HUB: publishes its binary
-gitsi update                # EDGE: downloads it and verifies its SHA256 (gitsi update -check only compares)
+gitsi update -publish       # HUB: publishes its binary (add other systems' gitsi as files: update -publish <file>...)
+gitsi update                # EDGE: downloads the one for its system and verifies its SHA256 (gitsi update -check only compares)
 gitsi policy                # which optional features are enabled; gitsi policy set <feature> on|off
 ```
 

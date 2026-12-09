@@ -97,6 +97,7 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 | `repo.ensure-bare` | `name`, `branch` (HEAD of a new repo) | `created`; `branches` of a repo that already existed. A repeated request creates nothing | none |
 | `run.prepare` | `name` (the bridge repo) | `work`: the repo's working clone, made equal to the snapshot the edge pushed to `refs/gitsi/run` | exec |
 | `run.get` | `repo` (run -repo's working clone) or `job` (the folder that job ran in), and `path` relative to it | `id` of the outbox item, or `no_path` | take |
+| `update.binary` | `os`, `arch` (Go's names) | `path` on the hub, `sha256`, `size` of the gitsi published for that platform (an arm64 Windows or macOS edge also gets amd64) | none |
 | `docker.client-hashes` | none | the published Docker client's pieces by relative path (`docker.exe`, `cli-plugins/docker-compose.exe`, `cli-plugins/docker-buildx.exe`): `found`, `sha256` (lowercase hex), `size`; from the hub's own `<home>/docker-cli` | exec |
 | `services.docker-ps` | none | the TCP ports the hub's running containers publish: `name`, `remote_port`, `local_port` (the edge checks each and uses `remote_port` on both sides) | services |
 | `devstack.registered` | `project` | the registered revision: `Digest`, `Archive` | exec |
