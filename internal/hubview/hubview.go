@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -44,6 +46,14 @@ type cacheFile struct {
 	Fetched    time.Time     `json:"fetched"`
 	Layout     layout.Layout `json:"layout"`
 	HubVersion string        `json:"hub_version,omitempty"`
+	HubOps     string        `json:"hub_ops,omitempty"` // empty in a cache written before 2.0: it is asked again
+}
+
+func orUnknown(v string) string {
+	if v == "" {
+		return "of an unknown version"
+	}
+	return v
 }
 
 func (r *Resolver) now() time.Time {
@@ -120,7 +130,13 @@ func (r *Resolver) Refresh(ctx context.Context) (layout.Layout, string, error) {
 		// a current hub validates its own layout too (doctor): the usual cause is a path with characters PowerShell commands cannot carry
 		return layout.Layout{}, "", fault.New(fault.Other, err.Error(), layout.FixHint+"; or update gitsi on the hub: gitsi update -publish")
 	}
-	r.writeCache(cacheFile{Key: r.key(), Fetched: r.now(), Layout: l, HubVersion: hubVersion})
+	ops := conn.Hello.Info[hubop.InfoKey]
+	if ops == "" {
+		return layout.Layout{}, "", fault.New(fault.HubBinary,
+			fmt.Sprintf("the hub runs gitsi %s, which this gitsi cannot work with: it needs gitsi 2.0 or newer on the hub", orUnknown(hubVersion)),
+			"publish the same gitsi on both machines: install it on the hub, then there: gitsi update -publish")
+	}
+	r.writeCache(cacheFile{Key: r.key(), Fetched: r.now(), Layout: l, HubVersion: hubVersion, HubOps: ops})
 	return l, hubVersion, nil
 }
 
@@ -134,7 +150,7 @@ func (r *Resolver) readCache() (cacheFile, bool) {
 		return cacheFile{}, false
 	}
 	var c cacheFile
-	if json.Unmarshal(b, &c) != nil || c.Key != r.key() {
+	if json.Unmarshal(b, &c) != nil || c.Key != r.key() || c.HubOps == "" {
 		return cacheFile{}, false
 	}
 	// the cache lives on disk: it is validated just like what arrives from the hub

@@ -13,6 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -62,7 +63,36 @@ func newFixture(t *testing.T, info map[string]string, mutate func(*config.Config
 }
 
 func announced() map[string]string {
-	return layout.ForHub(&config.Config{ReposDir: "D:/my/repos"}, "C:/Users/hub").Info()
+	info := layout.ForHub(&config.Config{ReposDir: "D:/my/repos"}, "C:/Users/hub").Info()
+	info[hubop.InfoKey] = "1"
+	return info
+}
+
+// A 1.x hub announces its layout but serves no hub operations: the edge says so before any command reaches it.
+func TestHubWithoutHubOpsIsRefusedClearly(t *testing.T) {
+	info := announced()
+	delete(info, hubop.InfoKey)
+	info["version"] = "1.9.0 (commit abc)"
+	f := newFixture(t, info, nil)
+	_, err := f.r.Layout(context.Background())
+	fe, ok := fault.As(err)
+	if !ok || fe.Kind != fault.HubBinary || !strings.Contains(fe.Msg, "1.9.0") || !strings.Contains(fe.Msg, "2.0") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := os.Stat(f.r.CachePath); err == nil {
+		t.Fatal("it must not be cached")
+	}
+}
+
+// A cache written by a 1.x edge (without hub_ops) is not trusted: the hub is asked again, so a 1.x hub is detected.
+func TestCacheWithoutHubOpsIsAskedAgain(t *testing.T) {
+	f := newFixture(t, announced(), nil)
+	f.r.Layout(context.Background())
+	b, _ := os.ReadFile(f.r.CachePath)
+	os.WriteFile(f.r.CachePath, []byte(strings.Replace(string(b), `"hub_ops": "1"`, `"x": "1"`, 1)), 0o600)
+	if _, err := f.r.Layout(context.Background()); err != nil || f.dials != 2 {
+		t.Fatalf("%v dials=%d", err, f.dials)
+	}
 }
 
 func TestLayoutIsDiscoveredFromTheHubNotFromTheEdgeConfig(t *testing.T) {

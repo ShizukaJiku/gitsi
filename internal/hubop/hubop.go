@@ -23,6 +23,9 @@ import (
 // Version is the envelope's version (the request's "v").
 const Version = 1
 
+// InfoKey is the greeting key where a hub announces the Version it serves; a hub without it predates __hub (gitsi 1.x).
+const InfoKey = "hub-ops"
+
 // MaxRequest bounds what the hub reads from stdin.
 const MaxRequest = 1 << 20
 

@@ -82,7 +82,9 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 - An operation's `args` and `result` may gain fields: the other side ignores what it does not know.
 - Removing or changing the meaning of a field gets a new operation name; the old one stays while edges of the previous
   version exist.
-- A 2.0 hub announces `hub-ops: 1` in its greeting (H7); an edge that does not see it says the hub must be updated.
+- A 2.0 hub announces in its greeting `hub-ops: 1` (this envelope's version), `os` and `arch` (Go's names: `windows`,
+  `amd64`). An edge that does not see `hub-ops` stops before running anything and says the hub runs a gitsi older than 2.0.
+  The edge's layout cache keeps `hub_ops`; a cache without it is asked again.
 
 ## Operations
 | Operation | Args | Result | Feature |
