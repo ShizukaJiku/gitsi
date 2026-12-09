@@ -1,8 +1,6 @@
 name: Tag merges to main
 
 on:
-  push:
-    branches: [fix/merge-tag]
   pull_request_target:
     branches: [main]
     types: [closed]
