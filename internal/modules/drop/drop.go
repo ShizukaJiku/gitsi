@@ -10,15 +10,13 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
-	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -73,10 +71,7 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 }
 
 // store is THIS machine's mailbox (the hub's): it lives where the hub decides (layout.ForHub), never where an edge asks.
-func store(cfg *config.Config) *mailbox.Store {
-	home, _ := os.UserHomeDir()
-	return &mailbox.Store{Root: filepath.FromSlash(layout.ForHub(cfg, home).Mailbox)}
-}
+func store(cfg *config.Config) *mailbox.Store { return mailview.Store(cfg) }
 
 // transfer returns a transfer's progress callback (nil when small or with -q). after is what follows the transfer ("verifying
 // on the hub"). The presentation (percentage, speed, remaining time, console) lives in internal/progress.

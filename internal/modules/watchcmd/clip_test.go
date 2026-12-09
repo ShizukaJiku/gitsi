@@ -17,7 +17,9 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/workdirs"
 )
 
@@ -153,9 +155,10 @@ func (b *fakeBoard) seq() uint32  { b.mu.Lock(); defer b.mu.Unlock(); return b.n
 func fakeDesktop(t *testing.T, hotkeyErr error) (*fakeUI, *fakeBoard) {
 	u, b := &fakeUI{done: make(chan struct{})}, &fakeBoard{}
 	oldStart, oldR, oldW, oldSeq, oldPriv, oldLock, oldPoll, oldText := startUI, readClip, writeClip, clipSeq, clipPriv, lock, slotPoll, readText
-	oldRun, oldTunnel, oldDirs, oldInspect := runSelf, startTunnel, listWorkdirs, inspectRepo
+	oldRun, oldTunnel, oldDirs, oldInspect, oldMail := runSelf, startTunnel, listWorkdirs, inspectRepo, listMailbox
 	oldFolder, oldFile, oldTerm := openFolder, openFile, openTerminal
-	runSelf = func(context.Context, string, ...string) (string, string, error) { return "[]", "", nil } // never the test binary itself
+	runSelf = func(context.Context, string, ...string) (string, string, error) { return "[]", "", nil }                  // never the test binary itself
+	listMailbox = func(context.Context, *config.Config, transport.Transport) ([]mailbox.Item, error) { return nil, nil } // nor a real hub
 	startTunnel = func(string) (func(), <-chan string, error) { return nil, nil, errors.New("no tunnels in this test") }
 	listWorkdirs = func() ([]workdirs.Dir, error) { return nil, nil }
 	openFolder = func(string) error { return nil }
@@ -173,7 +176,7 @@ func fakeDesktop(t *testing.T, hotkeyErr error) (*fakeUI, *fakeBoard) {
 	slotPoll = 10 * time.Millisecond
 	t.Cleanup(func() {
 		startUI, readClip, writeClip, clipSeq, clipPriv, lock, slotPoll, readText = oldStart, oldR, oldW, oldSeq, oldPriv, oldLock, oldPoll, oldText
-		runSelf, startTunnel, listWorkdirs, inspectRepo = oldRun, oldTunnel, oldDirs, oldInspect
+		runSelf, startTunnel, listWorkdirs, inspectRepo, listMailbox = oldRun, oldTunnel, oldDirs, oldInspect, oldMail
 		openFolder, openFile, openTerminal = oldFolder, oldFile, oldTerm
 	})
 	return u, b

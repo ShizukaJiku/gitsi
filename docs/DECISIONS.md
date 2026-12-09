@@ -146,9 +146,11 @@ Full design in `CLIP.md`.
 **D27 - The tray menu runs gitsi itself.** For whoever prefers not to type commands, `watch -tray` offers the daily part of gitsi
 in its menu: mailbox, repos' working folders, services, jobs, edges, settings and features. Each entry runs the same binary as a
 child (`gitsi take -clip <id>`, `gitsi repo sync` in the folder) without interactive input, instead of calling the modules: the
-same policies, audit and messages, and `watchcmd` depends on no other module. Lists come from caches read in the background
-(`--json`), so the menu opens at once. Turning a policy on from the menu explains it, asks with No as the default and goes through
-`gitsi policy set`. Tunnels opened from the menu live in a job object and close with it. To list working folders, `repo share`,
+same policies, audit and messages, and `watchcmd` depends on no other module. The one exception is the mailbox list, which the
+menu reads in its own process through `internal/mailview` (a leaf package `take` shares, with the same take-policy gate), typed
+and without a child: it is the only list worth sharing code for, and a leaf package keeps the rule that no module imports
+another. Lists come from caches read in the background (`--json` for the rest), so the menu opens at once. Turning a policy on
+from the menu explains it, asks with No as the default and goes through `gitsi policy set`. Tunnels opened from the menu live in a job object and close with it. To list working folders, `repo share`,
 `repo get` and `repo sync` record them in `~/.gitsi/workdirs.json` (at most 50, missing ones forgotten). The menu is native (Win32
 through `syscall`, submenus, glyphs, dark mode); the icon, the glyphs and the executable's icon are drawn in code. Details in
 `TRAY.md`.
