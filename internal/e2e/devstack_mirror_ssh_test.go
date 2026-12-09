@@ -36,8 +36,12 @@ func TestDevstackMirrorThroughRealOpenSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	docker, err := exec.LookPath("docker")
-	if err != nil || procx.Background(exec.Command(docker, "--context", "default", "info", "--format", "{{.ServerVersion}}")).Run() != nil {
+	if err != nil {
 		t.Skip("requires Docker")
+	}
+	// the build pulls a Linux image: Docker in Windows-containers mode (a CI runner's) cannot
+	if out, err := procx.Background(exec.Command(docker, "--context", "default", "info", "--format", "{{.OSType}}")).Output(); err != nil || strings.TrimSpace(string(out)) != "linux" {
+		t.Skip("requires Docker with Linux containers")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
