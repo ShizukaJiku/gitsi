@@ -31,10 +31,6 @@ func (mod) Name() string { return "devstack" }
 
 func (m mod) Commands() []module.Command {
 	result := []module.Command{{
-		Name: "__devstack_hub", Summary: "Apply a devstack request received through SSH", Hidden: true,
-		Roles: module.Hub, Run: hubCommand,
-		Flags: []string{"-request"},
-	}, {
 		Name: "__devstack_gateway", Summary: "Access the hub container's private devstack control", Hidden: true,
 		Roles: module.Hub, Run: gatewayControl,
 	}}

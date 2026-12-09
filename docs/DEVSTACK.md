@@ -134,7 +134,8 @@ Use `stop --service` to remove specific roots, or omit `--service` to stop all o
 running and closes listeners for retired destinations. The running edge withdraws a destination after a minute without use, and ends once none is left. Named volumes persist.
 On failure during a switch, the hub restores the prior listeners, routes, and affected Compose services. `status` records the
 failed stage, component when available and recovery result. After an interruption, the next `up` or `stop` finishes recovery
-before it changes the selection.
+before it changes the selection. When the connection to the hub breaks during an edge `up`, the edge cannot know whether the
+change ran: it asks the hub for its state, shows it and exits with an error, without applying again.
 
 ### Dependencies that only the edge reaches
 
