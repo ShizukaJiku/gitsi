@@ -371,6 +371,7 @@ also tests `send -clip` (it overwrites your session's clipboard). Contribution r
 ## Documentation
 - [`docs/PHILOSOPHY.md`](docs/PHILOSOPHY.md) - the project's principles
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) - layers, mailbox, protocol, CLI map
+- [`docs/HUB-OPS.md`](docs/HUB-OPS.md) - the `gitsi __hub` contract: how the edge asks the hub for an operation
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) - current design decisions, by topic
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)

@@ -56,6 +56,12 @@ type Executor interface {
 	Exec(ctx context.Context, command string, stdout, stderr io.Writer) (int, error)
 }
 
+// Caller is optional: a Transport that runs a command with an input and its output live (gitsi __hub, docs/HUB-OPS.md).
+type Caller interface {
+	// Call returns the remote command's exit code; err only when ssh could not run.
+	Call(ctx context.Context, command string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
+}
+
 // StreamDiagnostics is optional: a Stream that can explain why it does not answer (stderr of the process or of ssh).
 type StreamDiagnostics interface {
 	Stderr() string
