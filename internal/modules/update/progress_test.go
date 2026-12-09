@@ -3,7 +3,6 @@ package update
 import (
 	"context"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -118,5 +117,3 @@ func TestApplyWithQuietOrUnknownSizeShowsNoPercentage(t *testing.T) {
 	}
 
 }
-
-func itoa64(n int64) string { return strconv.FormatInt(n, 10) }

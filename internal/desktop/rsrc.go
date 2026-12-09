@@ -1,5 +1,7 @@
 package desktop
 
+//lint:file-ignore U1000 the BMP header structs keep every field so they have the layout the file format expects
+
 import (
 	"bytes"
 	"encoding/binary"
