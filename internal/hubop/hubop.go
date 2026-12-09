@@ -210,6 +210,9 @@ func Call(ctx context.Context, c transport.Caller, binary, op, id string, args, 
 	}
 	var resp Response
 	if json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &resp) != nil || resp.V == 0 {
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("the %s operation was stopped before the hub answered: %w", op, cerr)
+		}
 		return notAnswered(op, code, lines.tail())
 	}
 	if !resp.OK {
@@ -231,10 +234,19 @@ func Call(ctx context.Context, c transport.Caller, binary, op, id string, args, 
 	return nil
 }
 
-// notAnswered explains a hub that did not keep to the contract: an older gitsi without __hub, or none at all.
+// notAnswered explains a call without an answer: the connection ended (ssh's own exit code 255), or the hub did not keep to the
+// contract (an older gitsi without __hub, or none at all).
 func notAnswered(op string, code int, tail string) error {
 	if fe := fault.Classify(tail, fault.Where{}); fe != nil && fe.Kind == fault.HubBinary {
 		return fe
+	}
+	if code == 255 { // ssh's, not the hub's: the hub's gitsi may have answered nothing because the connection broke
+		e := fault.New(fault.Unreachable, fmt.Sprintf("the connection to the hub ended before it answered the %s operation", op),
+			"check the network to the hub (gitsi check), then run the command again")
+		if tail != "" {
+			e.Err = errors.New(tail)
+		}
+		return e
 	}
 	e := fault.New(fault.HubBinary, fmt.Sprintf("the hub did not answer the %s operation (exit code %d): its gitsi is older than this edge's or could not start", op, code),
 		"publish the same gitsi on both machines: on the hub, gitsi update -publish")

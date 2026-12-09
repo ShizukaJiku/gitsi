@@ -25,10 +25,16 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   sending PowerShell. An edge on 2.0 needs a hub on 2.0: against an older hub it stops before running anything, names the
   hub's version and says to publish the same gitsi on both machines. The hub's greeting now also announces its system and
   processor; `setup edge` saves the system (`hub.os`) and the edge starts its commands in that system's shell (PowerShell on
-  Windows, sh elsewhere). Configurations from 1.x have no `hub.os` and keep working as Windows. Moved so far: `repo list` and the jobs (`job start`, `ls`, `logs`, `stop`, `get`, and the jobs line of `status`).
+  Windows, sh elsewhere). Configurations from 1.x have no `hub.os` and keep working as Windows.
+  Moved so far: `repo list`, the jobs (`job start`, `ls`, `logs`, `stop`, `get`, the jobs line of `status`), the Docker
+  client's hashes (`docker`, `devstack`), `svc up -docker`'s container list (the hub runs `docker ps` itself) and every
+  devstack call (`plan`, `up`, `status`, `stop`, registered projects); the hidden `__devstack_hub` command is gone.
 - `job start` repeated after its answer was lost finds the job it already started instead of starting a second one.
+- `devstack up` whose connection to the hub breaks asks the hub for its state and shows it, instead of reporting an outcome
+  it cannot know; it never applies again on its own.
 
 ### Fixed
+- The hub refuses devstack requests when it is not a hub (the old `__devstack_hub` did not check its role).
 - Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
   saves a setting) no longer lose one of the changes.
 - A second `gitsi update` while another one runs stops at once and says so: the two could delete each other's download or

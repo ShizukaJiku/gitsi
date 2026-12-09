@@ -94,6 +94,19 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 | `jobs.logs` | `id`, `offset` (negative: from the end) | `state`, `exit`, `offset` after the read, `data` (at most 1 MiB, base64), `no_job` | exec |
 | `jobs.stop` | `id` | `outcome`: stopped, not-running, no-job | exec |
 | `jobs.start` | `id` (8 hex, chosen by the edge), `cwd`, `command` (at most 6000 characters) | `id`, `existing` when a job with that id was already started: a repeated request never starts a second one | exec |
+| `docker.client-hashes` | none | the published Docker client's pieces by relative path (`docker.exe`, `cli-plugins/docker-compose.exe`, `cli-plugins/docker-buildx.exe`): `found`, `sha256` (lowercase hex), `size`; from the hub's own `<home>/docker-cli` | exec |
+| `services.docker-ps` | none | the TCP ports the hub's running containers publish: `name`, `remote_port`, `local_port` (the edge checks each and uses `remote_port` on both sides) | services |
+| `devstack.registered` | `project` | the registered revision: `Digest`, `Archive` | exec |
+| `devstack.status` | `project`, `environment`, `observe` | the project's `State` (applied plan, stage, failure, in_progress, destinations) | exec |
+| `devstack.plan` | `project`, `environment`, `roots`, `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` | exec |
+| `devstack.check` | as plan | none: an error when a prerequisite is missing | exec |
+| `devstack.recover` | `project`, `environment` | the `State` after finishing an interrupted change | exec |
+| `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback) | the applied `State`; progress as `progress` events | exec |
+| `devstack.stop` | `project`, `environment`, `roots` | the `State` after stopping | exec |
+| `devstack.gateway` | `project`, `environment`, `command` (a gateway command) | the gateway's JSON answer | exec |
+
+The devstack operations run the hub's devstack engine with the request validated (project and environment names, bundle
+ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
 
 The jobs operations run the hub's own job scripts with the hub's PowerShell (`internal/modules/remote/jobs_hub.go`); the job
 itself is started through WMI so it outlives the SSH session.

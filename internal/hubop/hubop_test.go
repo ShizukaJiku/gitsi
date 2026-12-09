@@ -124,6 +124,24 @@ func TestCallExplainsAHubWithoutTheContract(t *testing.T) {
 	}
 }
 
+// A connection that broke mid-call is not an outdated hub: ssh's 255 says the network, and a cancelled call says it stopped.
+func TestCallWithoutAnswerTellsTheConnectionFromAnOldHub(t *testing.T) {
+	h := &inProcess{stderr: "client_loop: send disconnect: Connection reset\n", raw: &struct {
+		code   int
+		stdout string
+	}{255, ""}}
+	err := Call(context.Background(), h, bin, "devstack.up", "", nil, nil, nil, nil)
+	if fe, ok := fault.As(err); !ok || fe.Kind == fault.HubBinary || !strings.Contains(err.Error(), "connection") {
+		t.Fatalf("%#v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.raw.code = 1
+	if err := Call(ctx, h, bin, "devstack.up", "", nil, nil, nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("%v", err)
+	}
+}
+
 // What the hub refuses before running anything: another envelope version, invalid JSON, too large a request.
 func TestServeRefusesBadRequests(t *testing.T) {
 	never := func(string) (Handler, error) { t.Fatal("no operation may run"); return nil, nil }

@@ -13,12 +13,18 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // clientHub answers docker.client-hashes like a hub that publishes no docker client, and records what it was asked.
-type clientHub struct {
-	replies
-	ops []string
+type clientHub struct{ ops []string }
+
+func (*clientHub) Run(context.Context, string) (transport.Result, error) {
+	return transport.Result{}, nil
+}
+func (*clientHub) Stream(context.Context, string) (transport.Stream, error) { return nil, nil }
+func (*clientHub) Forward(context.Context, []transport.Forward) (transport.Tunnel, error) {
+	return nil, nil
 }
 
 func (h *clientHub) Call(_ context.Context, _ string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
