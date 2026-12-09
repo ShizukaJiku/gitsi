@@ -132,6 +132,18 @@ func TestCallExplainsAHubWithoutTheContract(t *testing.T) {
 	}
 }
 
+func TestCallRefusesAnotherEnvelopeVersion(t *testing.T) {
+	h := &inProcess{raw: &struct {
+		code   int
+		stdout string
+	}{0, `{"v":2,"ok":true,"result":["app"]}` + "\n"}}
+	var names []string
+	fe, ok := fault.As(Call(context.Background(), h, bin, "repo.list", "", nil, &names, nil, nil))
+	if !ok || fe.Kind != fault.HubBinary || !strings.Contains(fe.Hint, "update -publish") || names != nil {
+		t.Fatalf("%#v %v", fe, names)
+	}
+}
+
 // A connection that broke mid-call is not an outdated hub: ssh's 255 says the network, and a cancelled call says it stopped.
 func TestCallWithoutAnswerTellsTheConnectionFromAnOldHub(t *testing.T) {
 	h := &inProcess{stderr: "client_loop: send disconnect: Connection reset\n", raw: &struct {

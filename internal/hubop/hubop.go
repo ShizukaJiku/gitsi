@@ -215,6 +215,10 @@ func Call(ctx context.Context, c transport.Caller, binary, op, id string, args, 
 		}
 		return unanswered{notAnswered(op, code, lines.tail())}
 	}
+	if resp.V != Version {
+		return &fault.Error{Kind: fault.HubBinary, Err: fmt.Errorf("the hub answered %s with envelope version %d, this gitsi speaks %d", op, resp.V, Version),
+			Hint: "publish the same gitsi on both machines (on the hub: gitsi update -publish; on the edge: gitsi update)"}
+	}
 	if !resp.OK {
 		return answeredError(resp.Error)
 	}
