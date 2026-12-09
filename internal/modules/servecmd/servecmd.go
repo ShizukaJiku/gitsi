@@ -50,7 +50,7 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
-	cfg := hub.Config{Agent: "gitsi/" + version.Version, Info: hubInfo(env.Config)}
+	cfg := hub.Config{Agent: "gitsi/" + version.Version, Info: hubInfo(env.Config), Log: env.Stderr}
 	if len(m.factories) > 0 {
 		var mux hub.Mux
 		for _, f := range m.factories {

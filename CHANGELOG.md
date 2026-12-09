@@ -10,6 +10,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   the `GITSI_` variables set (the value only of those that cannot be private).
 - With `-v`, each ssh run also tells where its time went: connected, authenticated, command sent and first output, in ms
   since ssh started; a session with the hub reports it when it closes.
+- With `-v`, each command has an operation ID that the edge sends to the hub; the hub reports each request it served under
+  that ID (time and error), and the edge shows it. No log files.
 - `scripts/measure-ssh.ps1` measures on a real edge where short commands spend their time (median and 95th percentile of each
   milestone), with read-only commands only.
 - `gitsi check` shows the public fingerprint of the key this edge presents, to compare with the hub's authorized_keys; with

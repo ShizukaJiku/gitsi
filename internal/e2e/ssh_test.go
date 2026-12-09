@@ -267,6 +267,12 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		if code != 0 || !strings.Contains(errb, "closed; connected ") || strings.Contains(errb, "debug1:") {
 			t.Fatalf("the serve session must report its milestones when it closes: %d\n%s", code, errb)
 		}
+		// the hub reports each frame under the edge's operation (D1)
+		_, after, _ := strings.Cut(errb, ", op ")
+		op, _, _ := strings.Cut(after, "\n")
+		if len(op) != 8 || !strings.Contains(errb, "[hub] op "+op+": frame ") {
+			t.Fatalf("the hub's lines must carry the edge's op %q:\n%s", op, errb)
+		}
 		t.Log("\n" + errb)
 	})
 

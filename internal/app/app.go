@@ -4,6 +4,8 @@ package app
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +34,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/update"
 	"github.com/ShizukaJiku/gitsi/internal/modules/watchcmd"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 )
@@ -122,7 +125,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 
 	env := newEnv(cfg, stdin, stdout, stderr, mode)
-	env.Debugf("gitsi %s, role %s, command %q", version.Version, cfg.Role, res.display)
+	op := newOpID()
+	ctx = proto.WithOp(ctx, op, env.Verbose) // the hub sessions this command opens carry it (docs/ARCHITECTURE.md, 3.2)
+	env.Debugf("gitsi %s, role %s, command %q, op %s", version.Version, cfg.Role, res.display, op)
 	if err := authorize(cmd, env); err != nil {
 		if !offerToEnable(cmd, env, err, mode.json) {
 			return exitCode(res.display, err, stderr)
@@ -135,6 +140,13 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return exitCode(res.display, err, stderr)
 	}
 	return 0
+}
+
+// newOpID names one command's operation: short enough to read in a trace, random so two edges do not repeat it by chance.
+func newOpID() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 // newEnv builds a command's environment: on an edge with a configured hub, the ssh transport and the hub's layout (the hub

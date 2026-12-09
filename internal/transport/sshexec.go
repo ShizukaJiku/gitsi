@@ -125,6 +125,17 @@ func (s *SSHExec) phases(next io.Writer) *sshPhases {
 	return newPhases(next)
 }
 
+// relay passes each line the remote end writes to stderr on to the trace: a hub asked for it (proto.Hello.Verbose) reports
+// there what it did with each frame. Only for sessions (Stream): a command's stderr already reaches the user.
+func (s *SSHExec) relay() io.Writer {
+	return writerFunc(func(b []byte) (int, error) {
+		if s.Trace != nil {
+			s.Trace(strings.TrimRight(string(b), "\r\n"))
+		}
+		return len(b), nil
+	})
+}
+
 // withPhases adds the milestones to a trace outcome.
 func withPhases(outcome string, p *sshPhases) string {
 	if p == nil {
@@ -239,7 +250,7 @@ func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 	}
 	errb := &lockedBuffer{}
 	cmd.Stderr = errb
-	ph := s.phases(errb)
+	ph := s.phases(io.MultiWriter(errb, s.relay()))
 	if ph != nil {
 		cmd.Stderr = ph
 	}
