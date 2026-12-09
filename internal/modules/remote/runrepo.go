@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,7 +12,10 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -41,16 +45,15 @@ func prepareRepo(ctx context.Context, env *module.Env) (work, name string, err e
 	if !strings.HasPrefix(url, prefix) {
 		return "", "", fmt.Errorf("the '%s' remote (%s) does not point to gitsi's bridge (%s...)", rn, url, prefix)
 	}
-	bridge := strings.TrimPrefix(url, prefix)
-	name = strings.TrimSuffix(path.Base(bridge), ".git")
+	name = strings.TrimSuffix(path.Base(strings.TrimPrefix(url, prefix)), ".git")
+	if err := safe.Name("repo name", name); err != nil {
+		return "", "", err
+	}
 	lay, err := env.HubLayout(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	work = path.Join(lay.Home, "work", name)
-	if err := errors.Join(safe.Name("repo name", name), safe.Path("bridge", bridge), safe.Path("working clone", work)); err != nil {
-		return "", "", err
-	}
+	work = workDir(lay, name)
 	// preparing the clone makes it equal to the edge's folder: if a job is still running there, its files would change under it
 	if id, err := runningIn(ctx, env, work); err != nil {
 		return "", "", err
@@ -64,15 +67,15 @@ func prepareRepo(ctx context.Context, env *module.Env) (work, name string, err e
 	if _, err := g.Out(ctx, "push", "--quiet", "--force", rn, sha+":"+runRef); err != nil {
 		return "", "", fmt.Errorf("could not send the folder to the hub: %w", err)
 	}
-	res, err := env.RunOnHub(ctx, prepareScript(bridge, work))
-	if err != nil {
+	var ready prepareResult
+	if err := env.CallHub(ctx, "run.prepare", prepareArgs{Name: name}, &ready, nil); err != nil {
 		return "", "", err
 	}
-	if !strings.Contains(res.Stdout, "READY") {
-		return "", "", fmt.Errorf("the hub could not prepare the working clone %s: %s", work, strings.TrimSpace(res.Stdout+" "+res.Stderr))
-	}
-	return work, name, nil
+	return ready.Work, name, nil
 }
+
+// workDir is a repo's working clone on the hub: both sides derive it from the hub's layout.
+func workDir(lay layout.Layout, name string) string { return path.Join(lay.Home, "work", name) }
 
 // snapshot returns a commit with the folder's current state (what `git add -A` + commit would do) without touching the user's
 // index: it uses a temporary index removed at the end. The author is fixed so it does not depend on git's configuration.
@@ -118,19 +121,20 @@ func runningIn(ctx context.Context, env *module.Env, dir string) (string, error)
 	return "", nil
 }
 
-// repoCwd serves the -repo option of run and job start: it prepares the working clone and returns its folder as cwd.
-func repoCwd(ctx context.Context, env *module.Env, cwd string) (string, error) {
+// repoCwd serves the -repo option of run and job start: it prepares the working clone and returns its folder as cwd, and the
+// repo's name.
+func repoCwd(ctx context.Context, env *module.Env, cwd string) (string, string, error) {
 	if cwd != "" {
-		return "", errors.New("-repo already chooses the folder on the hub (the repo's working clone): it does not combine with -cwd")
+		return "", "", errors.New("-repo already chooses the folder on the hub (the repo's working clone): it does not combine with -cwd")
 	}
 	work, name, err := prepareRepo(ctx, env)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !env.Quiet {
 		fmt.Fprintf(env.Stderr, "%s: folder sent; on the hub: %s\n", name, work)
 	}
-	return work, nil
+	return work, name, nil
 }
 
 // checkGetPath validates the -get path: relative to the working clone and never leaving it.
@@ -144,32 +148,146 @@ func checkGetPath(rel string) error {
 
 var getIDRe = regexp.MustCompile(`id ([0-9a-f]{16})`)
 
-// getResult leaves <work>/<rel> in the hub's outbox (with its own gitsi) and brings it to Downloads\gitsi with take. work is the
-// folder where the command ran: run -repo's working clone or a job's folder (job get).
-func getResult(ctx context.Context, env *module.Env, work, rel string, take Taker) error {
-	lay, err := env.HubLayout(ctx)
-	if err != nil {
+// getResult asks the hub to leave a path of the folder where a command ran in its outbox, and brings it to Downloads\gitsi with
+// take. a names the folder (run -repo's working clone or a job's) and the path; work is that folder, for the messages.
+func getResult(ctx context.Context, env *module.Env, a getArgs, work string, take Taker) error {
+	var left leftItem
+	if err := env.CallHub(ctx, "run.get", a, &left, nil); err != nil {
 		return err
 	}
-	target := path.Join(work, path.Clean(strings.ReplaceAll(rel, "\\", "/")))
-	if err := errors.Join(safe.Path("path to bring", target), safe.Path("hub's gitsi", lay.Binary)); err != nil {
-		return err
+	if left.NoPath {
+		return fmt.Errorf("there is no %s in the hub's working folder (%s)", a.Path, work)
 	}
-	res, err := env.RunOnHub(ctx, getScript(lay.Binary, target))
-	if err != nil {
-		return err
-	}
-	if strings.Contains(res.Stdout, "NOPATH") {
-		return fmt.Errorf("there is no %s in the hub's working folder (%s)", rel, work)
-	}
-	m := getIDRe.FindStringSubmatch(res.Stdout)
-	if m == nil {
-		return fmt.Errorf("the hub could not leave it in its outbox: %s", strings.TrimSpace(res.Stdout+" "+res.Stderr))
-	}
-	dest, err := take(ctx, env, m[1], cleanup.ReceiveDir())
+	dest, err := take(ctx, env, left.ID, cleanup.ReceiveDir())
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Received: %s\n", dest)
 	return nil
+}
+
+// The hub operations of run -repo and its -get (docs/HUB-OPS.md). The hub derives every folder from its own layout or its own
+// job records, and runs the scripts of runrepo_hub.go with its own PowerShell.
+
+type (
+	prepareArgs struct {
+		Name string `json:"name"` // the bridge repo: <repos>/<name>.git, cloned to <home>/work/<name>
+	}
+	prepareResult struct {
+		Work string `json:"work"`
+	}
+	// getArgs names the folder with Repo (run -repo's working clone) or Job (the folder the job ran in), never with a path.
+	getArgs struct {
+		Repo string `json:"repo,omitempty"`
+		Job  string `json:"job,omitempty"`
+		Path string `json:"path"` // relative to that folder
+	}
+	leftItem struct {
+		ID     string `json:"id,omitempty"` // the outbox item
+		NoPath bool   `json:"no_path,omitempty"`
+	}
+)
+
+func runOps(ps psRunner) []module.HubOp {
+	return []module.HubOp{
+		{Name: "run.prepare", Feature: policy.Exec, Run: func(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			var a prepareArgs
+			if err := hubop.Args(raw, &a); err != nil {
+				return nil, err
+			}
+			if err := invalid(safe.Name("repo name", a.Name)); err != nil {
+				return nil, err
+			}
+			lay, err := env.HubLayout(ctx)
+			if err != nil {
+				return nil, err
+			}
+			bridge, work := path.Join(lay.Repos, a.Name+".git"), workDir(lay, a.Name)
+			if err := errors.Join(safe.Path("bridge", bridge), safe.Path("working clone", work)); err != nil {
+				return nil, err
+			}
+			out, err := ps(ctx, prepareScript(bridge, work))
+			if err != nil || !strings.Contains(out, "READY") {
+				return nil, fmt.Errorf("could not prepare the working clone %s: %s", work, strings.TrimSpace(out+" "+errText(err)))
+			}
+			return prepareResult{Work: work}, nil
+		}},
+		// take, not exec: what it leaves in the outbox is on its way to the edge
+		{Name: "run.get", Feature: policy.Take, Run: func(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			var a getArgs
+			if err := hubop.Args(raw, &a); err != nil {
+				return nil, err
+			}
+			if err := invalid(checkGetArgs(a)); err != nil {
+				return nil, err
+			}
+			lay, err := env.HubLayout(ctx)
+			if err != nil {
+				return nil, err
+			}
+			dir := workDir(lay, a.Repo)
+			if a.Job != "" {
+				if dir, err = jobDir(ctx, env, ps, a.Job); err != nil {
+					return nil, err
+				}
+			}
+			if err := errors.Join(safe.Path("folder", dir), safe.Path("hub's gitsi", lay.Binary)); err != nil {
+				return nil, err
+			}
+			target := path.Join(dir, path.Clean(strings.ReplaceAll(a.Path, "\\", "/")))
+			if err := invalid(safe.Path("path to bring", target)); err != nil {
+				return nil, err
+			}
+			out, err := ps(ctx, getScript(lay.Binary, target))
+			if strings.Contains(out, "NOPATH") {
+				return leftItem{NoPath: true}, nil
+			}
+			m := getIDRe.FindStringSubmatch(out)
+			if m == nil {
+				return nil, fmt.Errorf("could not leave it in the outbox: %s", strings.TrimSpace(out+" "+errText(err)))
+			}
+			return leftItem{ID: m[1]}, nil
+		}},
+	}
+}
+
+// checkGetArgs validates a run.get request: one folder, named by a repo or a job, and a path that stays inside it.
+func checkGetArgs(a getArgs) error {
+	switch {
+	case (a.Repo == "") == (a.Job == ""):
+		return errors.New("run.get needs either repo or job")
+	case a.Repo != "":
+		if err := safe.Name("repo name", a.Repo); err != nil {
+			return err
+		}
+	default:
+		if err := checkID(a.Job); err != nil {
+			return err
+		}
+	}
+	return checkGetPath(a.Path)
+}
+
+// jobDir is the folder a job of this hub ran in, from the job's own record.
+func jobDir(ctx context.Context, env *module.Env, ps psRunner, id string) (string, error) {
+	jobs, err := listJobs(ctx, env, ps)
+	if err != nil {
+		return "", err
+	}
+	for _, j := range jobs {
+		if j.ID == id {
+			if j.Cwd == "" {
+				return "", fmt.Errorf("job %s ran without its own folder", id)
+			}
+			return j.Cwd, nil
+		}
+	}
+	return "", fmt.Errorf("there is no job %s on the hub", id)
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

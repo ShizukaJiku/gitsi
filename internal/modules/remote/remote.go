@@ -85,12 +85,13 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 			return err // brings content to this machine: it requires take, checked before running anything
 		}
 	}
+	name := ""
 	if *repo {
-		work, err := repoCwd(ctx, env, *cwd)
+		work, n, err := repoCwd(ctx, env, *cwd)
 		if err != nil {
 			return err
 		}
-		*cwd = work
+		*cwd, name = work, n
 	}
 	if *cwd != "" {
 		if err := safe.Path("cwd", *cwd); err != nil {
@@ -110,7 +111,7 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 	}
 	if *get != "" {
 		// also when the command failed: a report of failed tests is exactly what one wants to see
-		if err := getResult(ctx, env, *cwd, *get, take); err != nil {
+		if err := getResult(ctx, env, getArgs{Repo: name, Path: *get}, *cwd, take); err != nil {
 			fmt.Fprintf(env.Stderr, "could not bring %s: %v\n", *get, err)
 			if code == 0 {
 				return err
@@ -136,7 +137,7 @@ func startCmd(ctx context.Context, env *module.Env, args []string) error {
 		return errors.New("usage: gitsi job start [-cwd <path-on-the-hub> | -repo] <command...>")
 	}
 	if *repo {
-		work, err := repoCwd(ctx, env, *cwd)
+		work, _, err := repoCwd(ctx, env, *cwd)
 		if err != nil {
 			return err
 		}

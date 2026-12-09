@@ -43,9 +43,6 @@ func add(ctx context.Context, env *module.Env, args []string) error {
 	if _, err := merge(env.Config.Mirror, want); err != nil {
 		return err
 	}
-	if err := safe.Name("user", env.Config.Hub.User); err != nil {
-		return err
-	}
 	if *list != "" {
 		fmt.Fprintln(env.Stdout, "These origin branches will be mirrored on the hub's bridge (refs/gitsi/mirror/...):")
 		for _, r := range want {
@@ -125,18 +122,13 @@ func merge(m config.Mirror, add []config.MirrorRepo) (config.Mirror, error) {
 // the first fetch from the origin only brings what the bridge lacks. A tip the bridge already mirrors becomes the local record,
 // so the first push already has the right lease.
 func prepare(ctx context.Context, env *module.Env, reposDir string, r config.MirrorRepo) error {
-	bare := strings.TrimRight(reposDir, "/") + "/" + r.Name + ".git"
-	res, err := env.RunOnHub(ctx, bridge.EnsureBareScript(bare, r.Branches[0], env.Config.Hub.User))
-	if err != nil {
+	var made bridge.EnsureResult
+	if err := env.CallHub(ctx, bridge.EnsureOp, bridge.EnsureArgs{Name: r.Name, Branch: r.Branches[0]}, &made, nil); err != nil {
 		return err
 	}
 	what := "reused"
-	switch {
-	case strings.Contains(res.Stdout, "CREATED"):
+	if made.Created {
 		what = "created"
-	case strings.Contains(res.Stdout, "EXISTS"):
-	default:
-		return fmt.Errorf("could not prepare the repo on the hub (exit code %d): %s %s", res.ExitCode, strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr))
 	}
 	dir, err := localDir(r.Name)
 	if err != nil {

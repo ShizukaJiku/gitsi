@@ -37,9 +37,6 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	if _, err := merge(current.Mirror, want); err != nil { // refuse a conflicting selection before any network work
 		return nil, err
 	}
-	if err := safe.Name("user", cfg.Hub.User); err != nil {
-		return nil, err
-	}
 	lay, err := env.HubLayout(ctx)
 	if err != nil {
 		return nil, err

@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -38,21 +40,35 @@ func run(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// fakeHub runs the bridge's PowerShell (only the bare repo script) against a local folder.
-type fakeHub struct{ t *testing.T }
+// fakeHub serves the one hub operation mirror uses, repo.ensure-bare, against a local folder: on a real hub the repo module
+// serves it, and mirror cannot import that module. The edge sends no PowerShell.
+type fakeHub struct {
+	t     *testing.T
+	repos string
+}
 
-var initRe = regexp.MustCompile(`git init --bare -b '([^']+)' '([^']+)'`)
+func (f fakeHub) Call(ctx context.Context, _ string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	return 0, hubop.Serve(ctx, stdin, stdout, stderr, func(op string) (hubop.Handler, error) {
+		if op != bridge.EnsureOp {
+			return nil, &hubop.Error{Code: hubop.CodeUnknownOp, Message: op}
+		}
+		return func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			var a bridge.EnsureArgs
+			if err := hubop.Args(raw, &a); err != nil {
+				return nil, err
+			}
+			bare := filepath.Join(f.repos, a.Name+".git")
+			if _, err := os.Stat(filepath.Join(bare, "HEAD")); err == nil {
+				return bridge.EnsureResult{}, nil
+			}
+			run(f.t, "", "init", "-q", "--bare", "-b", a.Branch, bare)
+			return bridge.EnsureResult{Created: true}, nil
+		}, nil
+	})
+}
 
-func (f fakeHub) Run(_ context.Context, cmd string) (transport.Result, error) {
-	m := initRe.FindStringSubmatch(cmd)
-	if m == nil {
-		return transport.Result{}, errors.New("unexpected command: " + cmd)
-	}
-	if _, err := os.Stat(filepath.Join(m[2], "HEAD")); err == nil {
-		return transport.Result{Stdout: "EXISTS"}, nil
-	}
-	run(f.t, "", "init", "-q", "--bare", "-b", m[1], m[2])
-	return transport.Result{Stdout: "CREATED"}, nil
+func (fakeHub) Run(_ context.Context, cmd string) (transport.Result, error) {
+	return transport.Result{}, errors.New("unexpected command: " + cmd)
 }
 func (fakeHub) Stream(context.Context, string) (transport.Stream, error) {
 	return nil, errors.New("not used")
@@ -116,12 +132,13 @@ func newRig(t *testing.T) *rig {
 	cfg.Hub.Host, cfg.Hub.User = "192.0.2.1", "user"
 	persist(t, cfg)
 	r.env = &module.Env{
-		Stdin: strings.NewReader(""), Stdout: r.out, Stderr: r.out, Config: cfg, Transport: fakeHub{t},
+		Stdin: strings.NewReader(""), Stdout: r.out, Stderr: r.out, Config: cfg, Transport: fakeHub{t, repos},
+		HubOps: module.IndexHubOps([]module.HubOp{{Name: bridge.EnsureOp}}),
 		LayoutFn: func(context.Context) (layout.Layout, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.layouts++
-			return layout.Layout{Repos: repos}, nil
+			return layout.Layout{Repos: repos, Binary: "C:/hub/.gitsi/gitsi.exe"}, nil
 		},
 	}
 	return r

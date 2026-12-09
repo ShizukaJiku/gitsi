@@ -7,7 +7,6 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
-	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
 // jobGet is `job get <n|id> <path>`: it brings to Downloads\gitsi a path from the folder where a job ran (the -cwd one or the
@@ -38,10 +37,7 @@ func (m mod) jobGet(ctx context.Context, env *module.Env, args []string) error {
 	case j.Cwd == "":
 		return fmt.Errorf("job %s ran without its own folder: job get works for jobs started with -cwd or -repo", j.ID)
 	}
-	if err := safe.Path("job folder", j.Cwd); err != nil {
-		return err // it comes from the hub: validated like any path that ends up in a script
-	}
-	return getResult(ctx, env, j.Cwd, args[1], m.take)
+	return getResult(ctx, env, getArgs{Job: j.ID, Path: args[1]}, j.Cwd, m.take)
 }
 
 // findJob looks a job up by `job ls` number or by id, with its state and folder.

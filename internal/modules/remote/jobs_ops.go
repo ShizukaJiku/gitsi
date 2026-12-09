@@ -57,27 +57,34 @@ type (
 )
 
 // HubOps are the operations the hub serves for this module.
-func (mod) HubOps() []module.HubOp { return jobOps(localPS) }
+func (mod) HubOps() []module.HubOp { return hubOps(localPS) }
+
+func hubOps(ps psRunner) []module.HubOp { return append(jobOps(ps), runOps(ps)...) }
+
+// listJobs lists this hub's jobs with its own scripts.
+func listJobs(ctx context.Context, env *module.Env, ps psRunner) ([]Job, error) {
+	dir, err := hubJobsDir(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.FromSlash(dir)); os.IsNotExist(err) {
+		return []Job{}, nil // the first job start creates the folder
+	}
+	out, err := ps(ctx, listScript(dir))
+	jobs := parseJobs(out)
+	if err != nil && jobs == nil {
+		return nil, err // a job folder it could not read is skipped, as before; a hub that could not list is an error
+	}
+	if jobs == nil {
+		jobs = []Job{}
+	}
+	return jobs, nil
+}
 
 func jobOps(ps psRunner) []module.HubOp {
 	return []module.HubOp{
 		{Name: "jobs.list", Feature: policy.Exec, Run: func(ctx context.Context, env *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
-			dir, err := hubJobsDir(ctx, env)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := os.Stat(filepath.FromSlash(dir)); os.IsNotExist(err) {
-				return []Job{}, nil // the first job start creates the folder
-			}
-			out, err := ps(ctx, listScript(dir))
-			jobs := parseJobs(out)
-			if err != nil && jobs == nil {
-				return nil, err // a job folder it could not read is skipped, as before; a hub that could not list is an error
-			}
-			if jobs == nil {
-				jobs = []Job{}
-			}
-			return jobs, nil
+			return listJobs(ctx, env, ps)
 		}},
 		{Name: "jobs.logs", Feature: policy.Exec, Run: func(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
 			var a logsArgs

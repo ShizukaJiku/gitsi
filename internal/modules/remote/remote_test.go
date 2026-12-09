@@ -43,7 +43,7 @@ func env(t *testing.T, tr transport.Transport) (*module.Env, *bytes.Buffer) {
 	t.Setenv("HOME", t.TempDir())
 	var out bytes.Buffer
 	return &module.Env{Stdout: &out, Stderr: &out, Config: config.Default(), Transport: overHub(tr),
-		HubOps: module.IndexHubOps(jobOps(nil))}, &out
+		HubOps: module.IndexHubOps(hubOps(nil))}, &out
 }
 
 // overHub lets a fake transport answer hub operations: they are served in process, and the hub's scripts run through the
@@ -75,7 +75,7 @@ func hubEnvFor(*module.Env) *module.Env {
 }
 
 func (h hubOver) Call(ctx context.Context, _ string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	ops := module.IndexHubOps(jobOps(func(ctx context.Context, script string) (string, error) {
+	ops := module.IndexHubOps(hubOps(func(ctx context.Context, script string) (string, error) {
 		r, err := h.Run(ctx, script)
 		if err == nil && r.ExitCode != 0 {
 			err = fmt.Errorf("exit code %d: %s", r.ExitCode, r.Stderr)

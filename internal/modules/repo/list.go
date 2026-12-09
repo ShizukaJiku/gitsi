@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -16,7 +17,7 @@ import (
 
 // HubOps are the operations the hub serves for this module (docs/HUB-OPS.md).
 func (mod) HubOps() []module.HubOp {
-	return []module.HubOp{{Name: "repo.list", Run: hubList}}
+	return []module.HubOp{{Name: "repo.list", Run: hubList}, {Name: bridge.EnsureOp, Run: hubEnsureBare}}
 }
 
 // hubList is repo.list on the hub: its own bridge's repos. It takes no arguments.
