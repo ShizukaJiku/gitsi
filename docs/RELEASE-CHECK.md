@@ -23,6 +23,8 @@ On the real hub and the real edge, with the release candidate on both (`gitsi up
 - [ ] `scripts/measure-ssh.ps1` on the edge: note the median and the 95th percentile of each phase; compare with the last release.
 - [ ] A command through the VPN or the network the company uses (the runner has none): `status`, `repo list`, `send`/`take` of a file of a few MB.
 - [ ] `watch` in the tray: the icon, the menu, a notice and the shared clipboard with a real desktop session.
+- [ ] `scripts/e2e-ssh.ps1` on a machine with Docker in Linux-containers mode: the CI's Docker cannot run Linux images, so the devstack mirror
+  test (it builds a Linux image through a real sshd) only runs there.
 - [ ] `devstack up` of a real project, if the release touches devstack, the gateway or the build proxy.
 - [ ] A hub or an edge that is one release behind: the message says which gitsi each machine runs and what to do.
 - [ ] After the tag: the release page has the checksums and `gitsi update` on an edge installs the published file.
