@@ -43,11 +43,15 @@ Download `gitsi-<version>-windows-amd64.zip` (or `arm64`) from the [releases](ht
 check it against `SHA256SUMS.txt`, and put `gitsi.exe` in a folder on your PATH:
 
 ```powershell
-Get-FileHash .\gitsi-1.2.0-windows-amd64.zip -Algorithm SHA256     # compare with SHA256SUMS.txt
-Expand-Archive .\gitsi-1.2.0-windows-amd64.zip $env:LOCALAPPDATA\gitsi\bin
+Get-FileHash .\gitsi-<version>-windows-amd64.zip -Algorithm SHA256     # compare with SHA256SUMS.txt
+Expand-Archive .\gitsi-<version>-windows-amd64.zip $env:LOCALAPPDATA\gitsi\bin
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:LOCALAPPDATA\gitsi\bin", "User")
 gitsi version
 ```
+
+Both machines must run the same gitsi version: from 2.0 the edge asks the hub's own gitsi for its operations, so an edge on 2.0
+refuses a hub on 1.x (it says so and what to do). To upgrade a pair, install 2.0 on the hub, run `gitsi update -publish` there and
+then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
 
 Only the hub needs a download: once paired, the edge gets the exact same binary from the hub with `gitsi update` (copy it by any
 means for the very first run). To build from source, see [Development](#development).
@@ -106,6 +110,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
+| `devstack` | a versioned Compose selection on the hub | `inspect` `plan` `up` `status` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` (see [the guide](#guide-compose-devstack-devstack)) |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and
@@ -364,10 +369,13 @@ Go (version in `go.mod`), standard library only.
 .\scripts\build.ps1 [-Publish] [-Dist] [-Fast] [-SkipTests] [-Version X]   # vet + tests + build with version/commit/date
 .\scripts\e2e-ssh.ps1 [-RealClipboard]       # tests against a disposable REAL sshd: starts, tests and cleans up on its own
 .\scripts\race.ps1 [-Count N] [-Run regex]   # race detector (-race) in a Linux Docker container, read-only code
+.\scripts\measure-ssh.ps1                   # on a real edge: where short commands spend their time (read-only commands)
 ```
 `build.ps1 -Publish` makes the new binary available to edges (`gitsi update`); `-Dist` builds the release archives and checksums
 in `dist\`. `e2e-ssh.ps1` does not touch the system's sshd service, the firewall or `authorized_keys`; with `-RealClipboard` it
-also tests `send -clip` (it overwrites your session's clipboard). Contribution rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+also tests `send -clip` (it overwrites your session's clipboard). The CI runs vet and tests on Windows, Linux (with the race detector) and macOS, the cross-compilation of every target, the
+end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it cannot prove is in
+[`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md). Contribution rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Documentation
 - [`docs/PHILOSOPHY.md`](docs/PHILOSOPHY.md) - the project's principles
