@@ -253,6 +253,23 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		}
 	})
 
+	// With -v each ssh run reports where its time went (connection, authentication, command, output) and ssh's own -v chatter
+	// never reaches the command's output or errors.
+	t.Run("-v times each ssh run's milestones", func(t *testing.T) {
+		code, out, errb := run("", "-v", "run", "Write-Output", "timed")
+		if code != 0 || strings.TrimSpace(out) != "timed" {
+			t.Fatalf("%d %q %q", code, out, errb)
+		}
+		if !strings.Contains(errb, "connected ") || !strings.Contains(errb, "authenticated ") || strings.Contains(errb, "debug1:") {
+			t.Fatalf("milestones missing or chatter leaked:\n%s", errb)
+		}
+		code, _, errb = run("", "-v", "status")
+		if code != 0 || !strings.Contains(errb, "closed; connected ") || strings.Contains(errb, "debug1:") {
+			t.Fatalf("the serve session must report its milestones when it closes: %d\n%s", code, errb)
+		}
+		t.Log("\n" + errb)
+	})
+
 	// Each run() call opens a new SSH session and closes it at the end: the job staying alive between calls proves it does NOT
 	// hang from the session (it is launched through WMI, outside sshd's process tree).
 	t.Run("background jobs outlive the session", func(t *testing.T) {

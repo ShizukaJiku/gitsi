@@ -199,7 +199,7 @@ func writeEffective(env *module.Env) {
 	}
 }
 
-const configUsage ="usage: gitsi config [show] | get <key> | set <key> <value> | path"
+const configUsage = "usage: gitsi config [show] | get <key> | set <key> <value> | path"
 
 func configCmd(_ context.Context, env *module.Env, args []string) error {
 	if len(args) == 0 || args[0] == "show" {

@@ -325,7 +325,7 @@ Edge keys: `hub.host`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `rem
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):
 ```powershell
-gitsi -v repo list        # verbose: shows each real ssh command and how long it takes (to stderr)
+gitsi -v repo list        # verbose: each real ssh command, how long it takes and where (connection, login, output)
 gitsi -q send report.pdf  # quiet: no progress or side information; results and errors stay
 gitsi --json check        # pure JSON on stdout (also: svc ls, job ls, take -list, repo list, edges)
 gitsi -v config show      # also each setting's effective value and where it comes from, and the GITSI_ variables set

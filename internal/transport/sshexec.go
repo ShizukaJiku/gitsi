@@ -107,9 +107,34 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// runArgs builds the arguments for a remote command.
+// runArgs builds the arguments for a remote command. With a Trace, ssh runs with -v so sshPhases can time its milestones.
 func (s *SSHExec) runArgs(command string) []string {
-	return append(s.options(), endOfOptions, s.target(), command)
+	a := s.options()
+	if s.Trace != nil {
+		a = append(a, "-v")
+	}
+	return append(a, endOfOptions, s.target(), command)
+}
+
+// phases returns the milestone timer for a run when tracing (nil otherwise): it receives ssh's stderr and passes on to next
+// all but -v's own lines.
+func (s *SSHExec) phases(next io.Writer) *sshPhases {
+	if s.Trace == nil {
+		return nil
+	}
+	return newPhases(next)
+}
+
+// withPhases adds the milestones to a trace outcome.
+func withPhases(outcome string, p *sshPhases) string {
+	if p == nil {
+		return outcome
+	}
+	p.flush()
+	if m := p.String(); m != "" {
+		return outcome + "; " + m
+	}
+	return outcome
 }
 
 // forwardArgs builds the arguments for local tunnels. Only -L, always on 127.0.0.1.
@@ -137,9 +162,14 @@ func (s *SSHExec) Run(ctx context.Context, command string) (Result, error) {
 	cmd := exec.CommandContext(ctx, s.binary(), s.runArgs(command)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
+	ph := s.phases(&errb)
+	if ph != nil {
+		cmd.Stdout, cmd.Stderr = ph.output(&out), ph
+	}
 	err := procx.Background(cmd).Run()
+	outcome := withPhases("", ph) // flushes the last line into errb before it is read
 	res := Result{Stdout: out.String(), Stderr: errb.String()}
-	defer func() { s.trace("ssh", command, start, fmt.Sprintf("exit %d", res.ExitCode)) }()
+	defer func() { s.trace("ssh", command, start, fmt.Sprintf("exit %d", res.ExitCode)+outcome) }()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		res.ExitCode = ee.ExitCode()
@@ -160,6 +190,10 @@ type sshStream struct {
 	stderr *lockedBuffer
 	s      *SSHExec
 	once   sync.Once // Close is called from several goroutines (cancellation, reader error, defer) and exec.Cmd.Wait is not concurrent-safe
+
+	ph      *sshPhases // with gitsi -v: when the hub's first byte arrived, reported on Close
+	command string
+	start   time.Time
 }
 
 // Stderr returns what the remote process (or ssh) wrote to stderr: the cause of a greeting that never arrives.
@@ -168,7 +202,13 @@ func (st *sshStream) Stderr() string { return st.stderr.String() }
 // Fault classifies the accumulated stderr (nil when unrecognized).
 func (st *sshStream) Fault() *fault.Error { return st.s.classify(st.stderr.String()) }
 
-func (st *sshStream) Read(p []byte) (int, error)  { return st.out.Read(p) }
+func (st *sshStream) Read(p []byte) (int, error) {
+	n, err := st.out.Read(p)
+	if st.ph != nil && n > 0 {
+		_, _ = st.ph.output(io.Discard).Write(p[:n]) // only times the first byte
+	}
+	return n, err
+}
 func (st *sshStream) Write(p []byte) (int, error) { return st.in.Write(p) }
 func (st *sshStream) Close() error {
 	st.once.Do(func() {
@@ -178,6 +218,9 @@ func (st *sshStream) Close() error {
 			_ = st.cmd.Process.Kill()
 		}
 		_ = st.cmd.Wait()
+		if st.ph != nil {
+			st.s.trace("ssh (channel)", st.command, st.start, withPhases("closed", st.ph))
+		}
 	})
 	return nil
 }
@@ -196,10 +239,15 @@ func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 	}
 	errb := &lockedBuffer{}
 	cmd.Stderr = errb
+	ph := s.phases(errb)
+	if ph != nil {
+		cmd.Stderr = ph
+	}
+	start := time.Now()
 	if err := procx.Background(cmd).Start(); err != nil {
 		return nil, err
 	}
-	return &sshStream{cmd: cmd, in: in, out: out, stderr: errb, s: s}, nil
+	return &sshStream{cmd: cmd, in: in, out: out, stderr: errb, s: s, ph: ph, command: command, start: start}, nil
 }
 
 type sshTunnel struct {
@@ -305,11 +353,16 @@ var _ Executor = (*SSHExec)(nil)
 // Exec implements Executor.
 func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Writer) (code int, err error) {
 	start := time.Now()
-	defer func() { s.trace("ssh (live)", command, start, fmt.Sprintf("exit %d", code)) }()
 	cmd := exec.CommandContext(ctx, s.binary(), s.runArgs(command)...)
 	errb := &lockedBuffer{}
 	cmd.Stdout, cmd.Stderr = stdout, io.MultiWriter(stderr, errb) // live for the user and a copy to classify
+	ph := s.phases(cmd.Stderr)
+	if ph != nil {
+		cmd.Stdout, cmd.Stderr = ph.output(stdout), ph
+	}
 	err = procx.Background(cmd).Run()
+	outcome := withPhases("", ph)
+	defer func() { s.trace("ssh (live)", command, start, fmt.Sprintf("exit %d", code)+outcome) }()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		if ee.ExitCode() == 255 { // ssh itself failed (network, key, host key), not the remote command
