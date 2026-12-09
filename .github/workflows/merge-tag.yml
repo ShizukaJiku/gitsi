@@ -1,0 +1,35 @@
+name: Tag merges to main
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  tag:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Use GitHub's merge metadata only. Never check out or execute PR code in this job.
+      - name: Tag the merged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        shell: bash
+        run: |
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$MERGE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tag="merge-pr-$PR_NUMBER"
+          api="repos/$GITHUB_REPOSITORY/git"
+          if gh api --method POST "$api/refs" -f "ref=refs/tags/$tag" -f "sha=$MERGE_SHA" --silent; then
+            echo "Created $tag at $MERGE_SHA"
+          elif [[ "$(gh api "$api/ref/tags/$tag" --jq .object.sha)" == "$MERGE_SHA" ]]; then
+            echo "$tag already points to $MERGE_SHA"
+          else
+            echo "::error::Could not create $tag at $MERGE_SHA"
+            exit 1
+          fi

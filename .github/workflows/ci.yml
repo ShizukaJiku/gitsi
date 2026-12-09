@@ -45,7 +45,18 @@ jobs:
         with:
           go-version-file: go.mod
       - name: go test -race, shuffled so no test depends on the order of the others
-        run: go test -race -shuffle=on -count=1 ./...
+        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+      - name: Report coverage
+        run: |
+          go tool cover -func=coverage.out > coverage-summary.txt
+          tail -n 1 coverage-summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-coverage
+          path: |
+            coverage.out
+            coverage-summary.txt
+          if-no-files-found: error
 
   macos:
     name: macOS (vet, test)
@@ -124,20 +135,6 @@ jobs:
       - run: go test ./internal/proto -run '^$' -fuzz '^FuzzArmor$' -fuzztime=20s
       - run: go test ./internal/hubop -run '^$' -fuzz '^FuzzServe$' -fuzztime=20s
 
-  coverage:
-    name: Coverage (informative)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Total coverage
-        run: |
-          go test -count=1 -coverprofile=cover.out ./... > /dev/null
-          echo "Statement coverage: $(go tool cover -func=cover.out | tail -1 | awk '{print $3}')" >> "$GITHUB_STEP_SUMMARY"
-
   vulncheck:
     name: Known vulnerabilities (govulncheck)
     runs-on: ubuntu-latest
@@ -147,4 +144,4 @@ jobs:
         with:
           go-version-file: go.mod
       # go run keeps the tool out of go.mod; the standard library has advisories too
-      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
