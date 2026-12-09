@@ -91,6 +91,9 @@ jobs:
           $sshd = Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe'
           if (-not (Test-Path $sshd)) { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null }
           if (-not (Test-Path $sshd)) { throw "the runner has no OpenSSH server and it could not be added" }
+          # what `gitsi setup hub` does: the hub's commands run in Windows PowerShell, not in the cmd.exe an sshd starts with
+          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
       - name: Build this commit and the previous release (for the compatibility tests)
         shell: pwsh
         run: |
