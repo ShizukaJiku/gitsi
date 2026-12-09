@@ -62,6 +62,27 @@ type Caller interface {
 	Call(ctx context.Context, command string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 }
 
+// OSOf is the hub's system as the transport knows it (config hub.os, which setup edge learns from the hub's greeting): "" when it
+// is not known, as in every configuration made before 2.0, whose hubs all run Windows.
+func OSOf(t any) string {
+	if o, ok := t.(interface{ RemoteOS() string }); ok {
+		return o.RemoteOS()
+	}
+	return ""
+}
+
+// IsWindows says whether hubOS (from OSOf) is Windows: unknown counts as Windows.
+func IsWindows(hubOS string) bool { return hubOS == "" || hubOS == "windows" }
+
+// Invoke is the hub shell's command line that runs program with args: PowerShell on Windows (where the call operator & is
+// needed), sh elsewhere. program must pass safe.Path (it has no quote), so single quotes hold it in both shells.
+func Invoke(hubOS, program, args string) string {
+	if IsWindows(hubOS) {
+		return "& '" + program + "' " + args
+	}
+	return "'" + program + "' " + args
+}
+
 // StreamDiagnostics is optional: a Stream that can explain why it does not answer (stderr of the process or of ssh).
 type StreamDiagnostics interface {
 	Stderr() string

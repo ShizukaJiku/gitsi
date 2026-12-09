@@ -142,3 +142,18 @@ func TestServeRefusesBadRequests(t *testing.T) {
 		}
 	}
 }
+
+type linuxHub struct{ *inProcess }
+
+func (linuxHub) RemoteOS() string { return "linux" }
+
+// The command that runs __hub is the hub shell's: PowerShell's call operator on Windows, plain sh elsewhere.
+func TestCallInvokesTheHubsShell(t *testing.T) {
+	h := &inProcess{ops: map[string]Handler{"x.y": func(context.Context, json.RawMessage, func(Event)) (any, error) { return nil, nil }}}
+	if err := Call(context.Background(), h, bin, "x.y", "", nil, nil, nil, nil); err != nil || h.command != "& '"+bin+"' __hub" {
+		t.Fatalf("%v %q", err, h.command)
+	}
+	if err := Call(context.Background(), linuxHub{h}, "/home/u/.gitsi/gitsi", "x.y", "", nil, nil, nil, nil); err != nil || h.command != "'/home/u/.gitsi/gitsi' __hub" {
+		t.Fatalf("%v %q", err, h.command)
+	}
+}

@@ -320,7 +320,8 @@ gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects th
 gitsi config path                  # where the file is
 ```
 Edge keys: `hub.host`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. **Hub-only** keys: `home`,
-`repos_dir` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`.
+`repos_dir` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
+by hand: `setup edge` learns it from the hub's greeting.
 
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):

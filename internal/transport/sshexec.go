@@ -28,9 +28,14 @@ type SSHExec struct {
 	SCPBinary string
 	// Trace, when not nil, receives one line per ssh/scp run (command and duration). gitsi -v turns it on.
 	Trace func(line string)
+	// OS is the hub's system (config hub.os; "" = not known, tried as Windows first).
+	OS string
 }
 
 var _ Transport = (*SSHExec)(nil)
+
+// RemoteOS is the hub's system (see OSOf).
+func (s *SSHExec) RemoteOS() string { return s.OS }
 
 func (s *SSHExec) binary() string {
 	if s.Binary != "" {

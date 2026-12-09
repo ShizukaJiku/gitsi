@@ -171,7 +171,7 @@ func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode 
 		HubOps: module.IndexHubOps(hubOps(Modules()))}
 	// a hand-edited config.json with an invalid value gets no transport: authorize explains it (and 'gitsi config set' fixes it)
 	if cfg.Role == config.RoleEdge && cfg.Hub.Host != "" && cfg.Hub.Validate() == nil {
-		ssh := &transport.SSHExec{Host: cfg.Hub.Host, User: cfg.Hub.User, Port: cfg.Hub.Port, KeyFile: cfg.Hub.KeyFile}
+		ssh := &transport.SSHExec{Host: cfg.Hub.Host, User: cfg.Hub.User, Port: cfg.Hub.Port, KeyFile: cfg.Hub.KeyFile, OS: cfg.Hub.OS}
 		if env.Verbose {
 			ssh.Trace = func(line string) { fmt.Fprintln(stderr, "[ssh] "+line) }
 		}

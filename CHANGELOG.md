@@ -24,7 +24,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The edge asks the hub's own gitsi for its operations (`gitsi __hub`, JSON in and out; `docs/HUB-OPS.md`) instead of
   sending PowerShell. An edge on 2.0 needs a hub on 2.0: against an older hub it stops before running anything, names the
   hub's version and says to publish the same gitsi on both machines. The hub's greeting now also announces its system and
-  processor. Moved so far: `repo list` and the jobs (`job start`, `ls`, `logs`, `stop`, `get`, and the jobs line of `status`).
+  processor; `setup edge` saves the system (`hub.os`) and the edge starts its commands in that system's shell (PowerShell on
+  Windows, sh elsewhere). Configurations from 1.x have no `hub.os` and keep working as Windows. Moved so far: `repo list` and the jobs (`job start`, `ls`, `logs`, `stop`, `get`, and the jobs line of `status`).
 - `job start` repeated after its answer was lost finds the job it already started instead of starting a second one.
 
 ### Fixed

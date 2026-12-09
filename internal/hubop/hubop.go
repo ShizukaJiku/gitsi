@@ -203,7 +203,7 @@ func Call(ctx context.Context, c transport.Caller, binary, op, id string, args, 
 	var stdout bytes.Buffer
 	lines := &stderrLines{onEvent: onEvent, diag: diag}
 	// the path is validated and quoted, and nothing from the request reaches the command line
-	code, err := c.Call(ctx, "& '"+binary+"' __hub", bytes.NewReader(body), &stdout, lines)
+	code, err := c.Call(ctx, transport.Invoke(transport.OSOf(c), binary, "__hub"), bytes.NewReader(body), &stdout, lines)
 	lines.flush()
 	if err != nil {
 		return err

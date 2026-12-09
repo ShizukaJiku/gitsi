@@ -108,9 +108,16 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		fmt.Fprintln(env.Stdout, "Connection to the hub: OK")
 		// The folder layout is decided by the hub: it is asked and cached (no foreign paths in this configuration).
 		res := &hubview.Resolver{Transport: t, Config: cfg}
-		if lay, hubVer, lerr := res.Refresh(ctx); lerr == nil {
+		if lay, a, lerr := res.Announce(ctx); lerr == nil {
+			hubVer := a.Version
 			fmt.Fprintf(env.Stdout, "Hub layout (decided by the hub%s):\n", map[bool]string{true: "; its gitsi is " + hubVer, false: ""}[hubVer != ""])
 			printLayout(env.Stdout, lay)
+			if a.OS != "" {
+				// how later commands start in the hub's shell (PowerShell or sh); a failure only means it is learned again next setup
+				if err := cfg.Update(func(c *config.Config) error { c.Hub.OS = a.OS; return nil }); err != nil {
+					fmt.Fprintf(env.Stderr, "could not save the hub's system (%s): %v\n", a.OS, err)
+				}
+			}
 		} else {
 			fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", describe(lerr))
 		}

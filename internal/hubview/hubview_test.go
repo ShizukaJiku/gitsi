@@ -198,3 +198,15 @@ func TestConnectionErrorsPropagateAndInvalidateWorks(t *testing.T) {
 }
 
 func isKind(err error, k fault.Kind) bool { fe, ok := fault.As(err); return ok && fe.Kind == k }
+
+// The hub's system reaches setup edge; a value that is not a system name is dropped, never used.
+func TestAnnounceCarriesTheHubsSystem(t *testing.T) {
+	for in, want := range map[string]string{"linux": "linux", "windows": "windows", "x'; calc": "", "": ""} {
+		info := announced()
+		info["os"] = in
+		_, a, err := newFixture(t, info, nil).r.Announce(context.Background())
+		if err != nil || a.OS != want {
+			t.Errorf("%q: %+v %v", in, a, err)
+		}
+	}
+}

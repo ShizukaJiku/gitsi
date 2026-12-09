@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -48,6 +49,9 @@ type cacheFile struct {
 	HubVersion string        `json:"hub_version,omitempty"`
 	HubOps     string        `json:"hub_ops,omitempty"` // empty in a cache written before 2.0: it is asked again
 }
+
+// osName is a system name as Go spells it (GOOS).
+var osName = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 
 func orUnknown(v string) string {
 	if v == "" {
@@ -109,13 +113,25 @@ func (r *Resolver) Layout(ctx context.Context) (layout.Layout, error) {
 // Refresh ignores the cache: it greets the hub, reads what it announces and updates the cache. It also returns the version of the
 // hub's gitsi.
 func (r *Resolver) Refresh(ctx context.Context) (layout.Layout, string, error) {
+	l, a, err := r.Announce(ctx)
+	return l, a.Version, err
+}
+
+// Announced is what a hub says about itself in its greeting, besides its layout.
+type Announced struct {
+	Version string // its gitsi's version
+	OS      string // its system, as Go names it ("windows", "linux"); validated: it chooses commands, never goes into one
+}
+
+// Announce is Refresh with everything the hub announced.
+func (r *Resolver) Announce(ctx context.Context) (layout.Layout, Announced, error) {
 	dial := r.Dial
 	if dial == nil {
 		dial = hubclient.Dial
 	}
 	conn, err := dial(ctx, r.Transport)
 	if err != nil {
-		return layout.Layout{}, "", err
+		return layout.Layout{}, Announced{}, err
 	}
 	defer conn.Close()
 	r.debugf("hub layout requested in the greeting (method %s)", conn.Method)
@@ -123,21 +139,25 @@ func (r *Resolver) Refresh(ctx context.Context) (layout.Layout, string, error) {
 	hubVersion := conn.Hello.Info["version"]
 	l, err := layout.FromInfo(conn.Hello.Info)
 	if errors.Is(err, layout.ErrNotAnnounced) {
-		return layout.Layout{}, "", fault.New(fault.HubBinary, "the hub's gitsi does not announce its folder layout (it is outdated)",
+		return layout.Layout{}, Announced{}, fault.New(fault.HubBinary, "the hub's gitsi does not announce its folder layout (it is outdated)",
 			"on the hub: gitsi update -publish (with the current gitsi)")
 	}
 	if err != nil {
 		// a current hub validates its own layout too (doctor): the usual cause is a path with characters PowerShell commands cannot carry
-		return layout.Layout{}, "", fault.New(fault.Other, err.Error(), layout.FixHint+"; or update gitsi on the hub: gitsi update -publish")
+		return layout.Layout{}, Announced{}, fault.New(fault.Other, err.Error(), layout.FixHint+"; or update gitsi on the hub: gitsi update -publish")
 	}
 	ops := conn.Hello.Info[hubop.InfoKey]
 	if ops == "" {
-		return layout.Layout{}, "", fault.New(fault.HubBinary,
+		return layout.Layout{}, Announced{}, fault.New(fault.HubBinary,
 			fmt.Sprintf("the hub runs gitsi %s, which this gitsi cannot work with: it needs gitsi 2.0 or newer on the hub", orUnknown(hubVersion)),
 			"publish the same gitsi on both machines: install it on the hub, then there: gitsi update -publish")
 	}
+	a := Announced{Version: hubVersion}
+	if o := conn.Hello.Info["os"]; osName.MatchString(o) {
+		a.OS = o
+	}
 	r.writeCache(cacheFile{Key: r.key(), Fetched: r.now(), Layout: l, HubVersion: hubVersion, HubOps: ops})
-	return l, hubVersion, nil
+	return l, a, nil
 }
 
 func (r *Resolver) readCache() (cacheFile, bool) {

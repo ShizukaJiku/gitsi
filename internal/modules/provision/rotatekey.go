@@ -271,7 +271,7 @@ func setupKeyCmd(ctx context.Context, env *module.Env, args []string) error {
 	d := KeyDeps{
 		Current: env.Transport,
 		Dial: func(k string) transport.Transport {
-			return &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: k}
+			return &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: k, OS: h.OS}
 		},
 		Keygen: sshKeygen,
 		Out:    env.Stdout,
