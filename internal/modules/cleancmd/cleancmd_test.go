@@ -62,8 +62,8 @@ func TestCleanOnHubDryRunThenForReal(t *testing.T) {
 
 // The hub also has 'take -clip' (from the inbox): its old copies are cleaned up just like on the edge.
 func TestCleanOnHubAlsoRemovesClipCopies(t *testing.T) {
-	e, out, home := env(t, config.RoleHub)
-	clip := filepath.Join(home, "AppData", "Local", "gitsi", "clipboard", "3333333333333333")
+	e, out, _ := env(t, config.RoleHub)
+	clip := filepath.Join(cacheDir(t), "gitsi", "clipboard", "3333333333333333")
 	os.MkdirAll(clip, 0o700)
 	old(t, clip, 10)
 	if err := run(context.Background(), e, nil); err != nil {
@@ -81,7 +81,7 @@ func TestCleanOnEdgeRemovesStalePartsAndClipCopies(t *testing.T) {
 	part := filepath.Join(recv, ".gitsi-1111111111111111.part")
 	os.WriteFile(part, []byte("x"), 0o644)
 	old(t, part, 10)
-	clip := filepath.Join(home, "AppData", "Local", "gitsi", "clipboard", "2222222222222222")
+	clip := filepath.Join(cacheDir(t), "gitsi", "clipboard", "2222222222222222")
 	os.MkdirAll(clip, 0o700)
 	old(t, clip, 10)
 	e.JSON = true
@@ -97,4 +97,14 @@ func TestCleanOnEdgeRemovesStalePartsAndClipCopies(t *testing.T) {
 	if err := run(context.Background(), e, []string{"extra"}); err == nil {
 		t.Fatal("no arguments allowed")
 	}
+}
+
+// cacheDir is os.UserCacheDir under the test's profile: on macOS it is ~/Library/Caches, which no variable redirects.
+func cacheDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
