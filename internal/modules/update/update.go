@@ -18,6 +18,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -171,6 +172,12 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		fmt.Fprintf(env.Stdout, "The hub has a different version (%s). Run 'gitsi update'.\n", want[:12])
 		return nil
 	}
+	// one update at a time: two would cross their renames (one moving the executable aside while the other has just done so)
+	release, err := lockUpdate()
+	if err != nil {
+		return err
+	}
+	defer release()
 	removeStaleDownloads(self)
 	// a name of its own: another update running at the same time must not delete or overwrite this download
 	tf, err := os.CreateTemp(filepath.Dir(self), filepath.Base(self)+".new-*")
@@ -235,6 +242,19 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	}
 	fmt.Fprintf(env.Stdout, "Updated. SHA256 %s\n", want[:12])
 	return nil
+}
+
+// lockUpdate takes the lock that lets only one update run for this user. It does not wait: a download can take minutes.
+func lockUpdate() (func(), error) {
+	p, err := config.Path()
+	if err != nil {
+		return nil, err
+	}
+	release, err := fsx.Lock(filepath.Join(filepath.Dir(p), "update.lock"), 0)
+	if errors.Is(err, fsx.ErrLocked) {
+		return nil, errors.New("another gitsi update is running: wait for it to end")
+	}
+	return release, err
 }
 
 // removeStaleDownloads removes the downloads an interrupted update left next to the executable. A recent one may belong to an

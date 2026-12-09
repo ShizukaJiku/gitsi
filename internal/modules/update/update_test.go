@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -200,52 +199,37 @@ func TestApplyFetchFailureLeavesNothingBehind(t *testing.T) {
 	}
 }
 
-// meetingFetch holds each download until both updates are downloading, and records where each one writes.
-type meetingFetch struct {
+// heldFetch signals when the download starts and finishes it only when released.
+type heldFetch struct {
 	*fakeT
-	mu    sync.Mutex
-	paths []string
-	both  sync.WaitGroup
+	started, release chan struct{}
 }
 
-func (f *meetingFetch) Fetch(_ context.Context, _, local string) error {
-	f.mu.Lock()
-	f.paths = append(f.paths, local)
-	f.mu.Unlock()
-	f.both.Done()
-	met := make(chan struct{})
-	go func() { f.both.Wait(); close(met) }()
-	select {
-	case <-met:
-	case <-time.After(2 * time.Second):
-	}
+func (f heldFetch) Fetch(_ context.Context, _, local string) error {
+	close(f.started)
+	<-f.release
 	return os.WriteFile(local, []byte(f.content), 0o755)
 }
 
-// Two updates at once (two consoles, or the tray and a console) must not share a temporary file: one would delete or overwrite
-// the other's download in the middle.
-func TestTwoUpdatesAtOnceDoNotShareTheDownload(t *testing.T) {
+// Two updates at once (two consoles, or the tray and a console) would cross their renames: one moving the executable aside
+// right after the other did. The second one stops at once and says why; the first one finishes.
+func TestASecondUpdateWhileOneRunsStopsAndSaysWhy(t *testing.T) {
 	env, _, self, ft := setup(t, "stale", "fresh")
-	f := &meetingFetch{fakeT: ft}
-	f.both.Add(2)
-	errs := make(chan error, 2)
-	for range 2 {
-		go func() {
-			e := *env
-			e.Stdout, e.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
-			errs <- apply(context.Background(), &e, f, self, false)
-		}()
+	f := heldFetch{ft, make(chan struct{}), make(chan struct{})}
+	first := make(chan error, 1)
+	go func() { first <- apply(context.Background(), env, f, self, false) }()
+	<-f.started
+	e := *env
+	e.Stdout, e.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+	if err := apply(context.Background(), &e, ft, self, false); err == nil || !strings.Contains(err.Error(), "another gitsi update") {
+		t.Fatalf("the second update must stop and say why: %v", err)
 	}
-	for range 2 {
-		if err := <-errs; err != nil {
-			t.Error(err)
-		}
+	close(f.release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
 	}
-	if len(f.paths) != 2 || f.paths[0] == f.paths[1] {
-		t.Fatalf("each update needs its own temporary file: %v", f.paths)
-	}
-	if b, _ := os.ReadFile(self); string(b) != ft.content {
-		t.Fatalf("the installed executable is not the published one: %q", b)
+	if b, _ := os.ReadFile(self); string(b) != "fresh" {
+		t.Fatalf("the first update must finish: %q", b)
 	}
 	if left, _ := filepath.Glob(self + ".new*"); len(left) != 0 {
 		t.Fatalf("temporary files remained: %v", left)

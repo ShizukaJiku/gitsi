@@ -8,7 +8,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
   saves a setting) no longer lose one of the changes.
-- Two `gitsi update` at the same time no longer share the download file: one could delete or overwrite the other's.
+- A second `gitsi update` while another one runs stops at once and says so: the two could delete each other's download or
+  cross their renames and leave no executable in place.
 - When `gitsi update` cannot put the new executable in place nor bring the previous one back, it no longer says the previous
   one was restored: it says where it is and how to use it again.
 - `gitsi update` refuses a download this machine cannot run (another system or processor) and keeps the current executable;
