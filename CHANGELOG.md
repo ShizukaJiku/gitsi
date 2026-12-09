@@ -48,6 +48,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - When the hub could not create the bridge repo, `share` and `mirror add` now say so instead of reporting it created.
+- A failed `devstack` build command no longer shows what an earlier command of the same build wrote to the shared log: its
+  cause is read from where that command began writing.
 - The hub refuses devstack requests when it is not a hub (the old `__devstack_hub` did not check its role).
 - Two gitsi commands that change the configuration at the same time (for example `svc add` while `mirror sync` or the tray
   saves a setting) no longer lose one of the changes.
