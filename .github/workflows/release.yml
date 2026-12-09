@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch: # started by Version and tag, with the tag as ref
 
 permissions:
   contents: write
