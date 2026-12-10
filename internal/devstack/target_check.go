@@ -199,7 +199,7 @@ func protocolReason(err error) string {
 
 func closedByPeer(err error) bool {
 	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "eof") || strings.Contains(text, "reset") || strings.Contains(text, "forcibly") || strings.Contains(text, "closed")
+	return strings.Contains(text, "eof") || strings.Contains(text, "reset") || strings.Contains(text, "forcibly") || strings.Contains(text, "closed") || strings.Contains(text, "aborted") || strings.Contains(text, "broken pipe")
 }
 
 var errUnexpected = errors.New("unexpected protocol response")

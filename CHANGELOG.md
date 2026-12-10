@@ -27,6 +27,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - A mirror command that finds the mirror lock taken waits up to 30 s for it, and when it gives up names the holder
   ("gitsi watch (pid N)") instead of failing at once.
+- A destination check that fails says what kind of failure it was (connection refused or timed out, the name does not
+  resolve, the certificate does not match the TLS name, the server closed the connection or answered HTTP 502...), never the
+  address or anything the peer sent.
 - On an edge, `gitsi devstack config set` and `config import` (with `--project`) also store the hub's keys, sending them to the
   hub over the edge's session (new hub operation `devstack.setvalues`, `exec`, audited by key name): the whole configuration
   is done from one machine. The hub still refuses keys only the edge reads.
