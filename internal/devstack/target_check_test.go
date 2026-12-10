@@ -3,6 +3,7 @@ package devstack
 import (
 	"bytes"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,5 +89,44 @@ func TestTCPTargetCheckNeedsNoResponse(t *testing.T) {
 	}
 	if err := (TargetCheck{Kind: "tcp"}).validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A failed check says what kind of failure it was, without the address or anything the peer sent.
+func TestTargetCheckFailuresSayWhy(t *testing.T) {
+	status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer status.Close()
+	target := Target{Protocol: "fixture HTTP", AddressVar: "ADDR", Check: &TargetCheck{Kind: "http"}}
+	e := Engine{EdgeValues: map[string]string{"ADDR": status.Listener.Addr().String()}}
+	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "HTTP status 502") {
+		t.Fatalf("a 502 must be named: %v", err)
+	}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := closed.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	defer closed.Close()
+	e.EdgeValues["ADDR"] = closed.Addr().String()
+	err = e.CheckTarget(t.Context(), target)
+	if err == nil || !strings.Contains(err.Error(), "closed the connection") {
+		t.Fatalf("a closed connection must be named: %v", err)
+	}
+	if strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("the address must not appear: %v", err)
+	}
+	addr := closed.Addr().String()
+	closed.Close()
+	e.EdgeValues["ADDR"] = addr
+	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("a refused connection must be named without the address: %v", err)
 	}
 }

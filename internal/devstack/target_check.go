@@ -128,7 +128,7 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", o.address)
 	if err != nil {
-		return fmt.Errorf("edge cannot connect to the configured %s destination", t.Protocol)
+		return fmt.Errorf("edge cannot connect to the configured %s destination (%s)", t.Protocol, dialReason(err))
 	}
 	defer conn.Close()
 	if t.Check != nil {
@@ -140,20 +140,73 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 		if requiresTLS(o.kind) {
 			tlsConn := tls.Client(conn, &tls.Config{ServerName: o.tlsName, MinVersion: tls.VersionTLS12})
 			if err := tlsConn.HandshakeContext(ctx); err != nil {
-				return fmt.Errorf("%s TLS verification failed", t.Protocol)
+				return fmt.Errorf("%s TLS verification failed (%s)", t.Protocol, tlsReason(err))
 			}
 			stream = tlsConn
 		}
 		if err := checkProtocol(stream, o); err != nil {
-			return fmt.Errorf("%s protocol check failed", t.Protocol)
+			return fmt.Errorf("%s protocol check failed (%s)", t.Protocol, protocolReason(err))
 		}
 	}
 	return nil
 }
 
+// The reasons below say what kind of failure it was, never the address, the host name or anything the peer sent.
+func dialReason(err error) string {
+	text := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(text, "refused"):
+		return "connection refused: nothing listens there"
+	case strings.Contains(text, "timeout") || strings.Contains(text, "timed out") || errors.Is(err, context.DeadlineExceeded):
+		return "timed out: is the VPN up and the address right?"
+	case strings.Contains(text, "no such host") || strings.Contains(text, "lookup"):
+		return "the host name does not resolve"
+	}
+	return "the address is not reachable from this machine"
+}
+
+func tlsReason(err error) string {
+	text := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(text, "certificate") && (strings.Contains(text, "name") || strings.Contains(text, "valid for")):
+		return "the certificate is not valid for the TLS name: check the tls_name variable"
+	case strings.Contains(text, "unknown authority") || strings.Contains(text, "untrusted"):
+		return "the certificate authority is not trusted by this machine"
+	case strings.Contains(text, "expired"):
+		return "the certificate is expired"
+	case strings.Contains(text, "first record") || strings.Contains(text, "protocol version") || strings.Contains(text, "eof"):
+		return "the server does not speak TLS here"
+	}
+	return "the TLS handshake failed"
+}
+
+type statusError int
+
+func (s statusError) Error() string { return fmt.Sprintf("HTTP status %d", int(s)) }
+
+func protocolReason(err error) string {
+	var status statusError
+	switch {
+	case errors.As(err, &status):
+		return status.Error() + ": the service answered with an error: is it up, and is the path variable right?"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || closedByPeer(err):
+		return "the server closed the connection without answering: it may expect TLS (use kind https) or a different protocol"
+	case errors.Is(err, errUnexpected):
+		return "the server answered something this check does not recognise"
+	}
+	return "no valid answer: the server may expect TLS (kind https) or another protocol"
+}
+
+func closedByPeer(err error) bool {
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "eof") || strings.Contains(text, "reset") || strings.Contains(text, "forcibly") || strings.Contains(text, "closed")
+}
+
+var errUnexpected = errors.New("unexpected protocol response")
+
 func checkProtocol(conn io.ReadWriter, o checkOptions) error {
 	reader := bufio.NewReader(io.LimitReader(conn, 16<<10))
-	invalid := errors.New("unexpected protocol response")
+	invalid := errUnexpected
 	switch o.kind {
 	case "http", "https":
 		req, err := http.NewRequest(http.MethodHead, o.kind+"://"+o.address+o.path, nil)
@@ -175,6 +228,7 @@ func checkProtocol(conn io.ReadWriter, o checkOptions) error {
 		if res.StatusCode >= 200 && res.StatusCode <= 499 {
 			return nil
 		}
+		return statusError(res.StatusCode)
 	case "postgres":
 		if _, err := conn.Write([]byte{0, 0, 0, 8, 4, 210, 22, 47}); err != nil {
 			return err
