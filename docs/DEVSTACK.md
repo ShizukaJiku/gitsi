@@ -42,6 +42,15 @@ destination without consumers, and a hub folder that changed after it was regist
 On an edge, `up` runs the same value checks and, for a registered project, the hub's checks, and prints this report instead of
 stopping at the first error. `--json` prints `findings` and `blocking`.
 
+### Routes
+
+After `up`, `gitsi devstack routes [--project name] --env <env>` shows, for the applied selection, whether the edge's listener
+of each remote destination is available and what each name a consumer uses to reach the gateway (the routing `address`, the
+proxy alias and a route's TLS name) resolves to from inside that consumer's running container (`getent hosts`; "cannot tell"
+when the consumer is not running or its image has no `getent`). A consumer that resolves the gateway's alias but not its
+`address` is the cause of a connection that times out with no other message. It reads only; it does not open a connection
+through the gateway. `--json` prints `rows` and `listeners`.
+
 ### Splitting the manifest
 
 Put extra YAML files with an `x-devstack:` mapping (and nothing else is required) under `devstack.d/`, next to `devstack.yml`, for

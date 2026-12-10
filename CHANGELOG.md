@@ -22,6 +22,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   a stale registration, each with the command that fixes it. On an edge, `up` prints the same report when the values it needs
   are missing instead of stopping at the first error (new hub operation `devstack.doctor`; an older hub only skips its part).
 
+- `gitsi devstack routes` shows, live after `up`, what each consumer of a remote destination resolves for the gateway's names and
+  whether the edge listener is available (new hub operation `devstack.routes`).
+
 ### Changed
 - `gitsi devstack config import` stores a key only on the machine that reads it and refuses a file with a key that belongs to
   the other one, naming where to import it. `config list` shows the side of every key and, on an edge, the hub's keys too

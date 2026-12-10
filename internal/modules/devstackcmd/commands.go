@@ -52,6 +52,7 @@ func (m mod) Commands() []module.Command {
 	}{
 		{"inspect", "Show direct and inverse component dependencies", false, true},
 		{"plan", "Resolve the changes for a selection without applying them", true, true},
+		{"routes", "Show what each consumer of a remote destination resolves, live, after up", false, true},
 		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
@@ -247,6 +248,12 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		e.Bridge = filepath.FromSlash(lay.Repos)
 	}
 	switch verb {
+	case "routes":
+		reply, err := liveRoutes(ctx, e)
+		if err != nil {
+			return err
+		}
+		return printRoutes(env, reply, jsonOutput)
 	case "doctor":
 		return doctor(env, e, e.DiagnoseHub(ctx, roots), *project, jsonOutput)
 	case "watch":

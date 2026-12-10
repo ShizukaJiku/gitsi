@@ -45,7 +45,7 @@ var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
 var mailboxID = regexp.MustCompile("^[a-f0-9]{16}$")
 
 // hubVerbs are the devstack operations the hub serves, as devstack.<verb>.
-var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config", "doctor"}
+var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config", "doctor", "routes"}
 
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
@@ -173,6 +173,14 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			return err
 		}
 		return printState(env, state, jsonOutput)
+	}
+	if verb == "routes" {
+		req.Verb = "routes"
+		var reply routesReply
+		if err := remote(bound, env, req, &reply); err != nil {
+			return err
+		}
+		return printRoutes(env, reply, jsonOutput)
 	}
 	if verb == "doctor" {
 		p, err := e.Resolve(bound, roots)
@@ -369,7 +377,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		return nil, err
 	}
 	e.Bridge = filepath.FromSlash(lay.Repos)
-	if r.Verb == "stop" || r.Verb == "recover" {
+	if r.Verb == "stop" || r.Verb == "recover" || r.Verb == "routes" {
 		state, err := e.Status()
 		if err != nil {
 			return nil, err
@@ -379,6 +387,9 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 			e.Source = state.PendingSource
 		}
 		if e.Source == "" {
+			if r.Verb == "routes" {
+				return nil, errors.New("nothing is applied for this project: run devstack up first")
+			}
 			return state, nil
 		}
 	} else if r.Verb == "config" || r.Verb == "doctor" {
@@ -442,6 +453,8 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		return struct {
 			Keys map[string]bool `json:"keys"`
 		}{e.HubKeys(p)}, nil
+	case "routes":
+		return liveRoutes(ctx, e)
 	case "doctor":
 		findings := e.DiagnoseHub(ctx, r.Roots)
 		if devstack.SourceState(work) == "stale" {
