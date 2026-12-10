@@ -236,6 +236,23 @@ anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps 
 `gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
 from standard input into the current machine's private configuration.
 
+### Guide: debug a hub service from a second edge
+
+Setup: the hub runs the stack (Docker, every microservice); one edge is your development PC; another edge, the laptop with
+the VPN, keeps a proxy open for builds that need the company's network. Each edge is paired with the hub as usual
+(`gitsi setup edge`), all three run the same gitsi, and `exec` and `send` are on in the development PC's policy.
+
+1. On the VPN edge, keep the proxy open in its own terminal: `gitsi devstack proxy` (policy `gateway`; Ctrl+C closes it). On the
+   hub, `gitsi devstack proxies` lists it.
+2. Bring the stack up once from any edge: `gitsi devstack up`.
+3. On the development PC, in the service's repository: `gitsi devstack debug` (add `--project` and `--service` when several
+   services use that repository, `--via <edge>` when several edges keep a proxy open).
+4. It prints the local port of the debugger and, with an `.idea` folder, writes the IntelliJ Remote JVM Debug configuration.
+   Attach the IDE to `127.0.0.1:<port>`. Ctrl+C closes only the tunnel; `gitsi devstack undo` restores the previous deployment
+   and `gitsi devstack follow` returns the service to the mirror.
+
+See [DEVSTACK.md](docs/DEVSTACK.md) for what travels and what the hub keeps.
+
 ## Guide: hub notices (`watch`)
 The edge keeps a terminal listening and the hub tells it what happens. The edge opens the session and only notices travel, never
 commands ([`docs/WATCH.md`](docs/WATCH.md)).

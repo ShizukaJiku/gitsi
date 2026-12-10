@@ -26,6 +26,13 @@ Design principle: **the edge only makes outbound connections**. Nothing is expos
   **notices** (new version, item available, job finished). It never receives commands through it. With the `clip` policy on, the
   same session also carries **clipboard items** both ways (text, image or files the user copied and chose to share: the hotkey, or
   every copy with `clip.auto`).
+- `gitsi devstack debug` from an edge (needs `exec` and, to send uncommitted changes, `send`): the edge runs `git` on its own
+  repository with a private index (the repository's index is untouched), sends the resulting patch through the mailbox (at most
+  32 MiB) and asks the hub's gitsi to build and deploy it. The hub applies it in an isolated clone under the project's workspace
+  and never sends a script. Afterwards the edge opens a `-L` tunnel from `127.0.0.1` to the debugger's loopback port on the hub, in
+  the foreground, until Ctrl+C. `gitsi devstack proxy` (optional, `gateway` policy) keeps an outbound session open over which the hub
+  reaches only the exact destinations the edge approved; the hub records that proxy's address in a 0600 file while the session
+  lives. Uses are in `audit.log`.
 - `gitsi mirror` (optional, set up by the user on the edge): `git.exe` fetches the branches the user chose from their origin
   (https or ssh only, never interactive) and pushes them to hidden refs of the hub's bridge repo, by hand (`mirror sync`) or every
   10 minutes while `watch` runs with `watch.mirror on`. The hub never supplies the URLs.
@@ -42,6 +49,7 @@ Design principle: **the edge only makes outbound connections**. Nothing is expos
 | `docker.exe` (the official, signed Docker client) | drive the hub's Docker over SSH | `gitsi docker` and when the user runs `docker` |
 | `gitsi.exe` itself | `watch`'s reactions (update, pull an item, leave a report) | only when the user enabled them |
 | `git.exe fetch`, `git.exe push` | `gitsi mirror`: fetch the followed branches from their origin, push those that moved to the bridge | when the user runs `gitsi mirror`, or in `watch` with `watch.mirror on` |
+| `git.exe` (`read-tree`, `add -A`, `diff`, `merge-base`) | `devstack debug` from an edge: compute the changes to send, over a temporary index | only when the user runs it |
 | `git.exe fetch` | the `watch.auto_fetch` reaction: update the remote branches of the repo where watch runs when it changes on the hub | only when the user enabled it |
 | `gitsi.exe watch -tray` | the same binary, detached (no console) so it stays in the tray | only when the user runs `gitsi watch -tray` |
 | `notepad.exe` | open watch's log from the tray menu | only when the user picks it |
