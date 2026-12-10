@@ -227,8 +227,9 @@ stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.
 
 `gitsi devstack register` registers a public manifest snapshot on the hub so the paired edge can use `--project <name>`.
 `gitsi devstack checkout` creates an editable clone from a mirrored branch on the hub.
-`gitsi devstack projects` lists registered and applied projects. From a service repository, `gitsi devstack debug` builds and
-attaches a JVM debug port to that service, `gitsi devstack undo` restores its previous deployment, and
+`gitsi devstack projects` lists registered and applied projects. From a service repository, on the hub or on any paired edge,
+`gitsi devstack debug` builds your uncommitted source on the hub and attaches a JVM debug port to that service (from an edge it
+sends the changes as a patch; the `send` and `exec` features must be on), `gitsi devstack undo` restores its previous deployment, and
 `gitsi devstack follow` returns it to the mirror. `gitsi devstack test` runs the working copy's Maven tests without deploying
 anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps a build proxy open for the hub's builds, and
 `gitsi devstack proxies` lists the open ones. Use `gitsi devstack watch` to follow mirror changes on the hub.

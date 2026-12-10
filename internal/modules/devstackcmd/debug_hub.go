@@ -18,9 +18,10 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
 
-// debugArgs is the request of devstack.prepare-debug: an edge asks the hub to build the edge's uncommitted source and replace
-// the service that repository belongs to. Nothing in it is a path or a command: the hub takes every path from its own layout.
+// debugArgs is the request of devstack.develop: an edge asks the hub to build its uncommitted source and replace the service that
+// repository belongs to (debug), or to restore the previous deployment (undo) or the mirror's (follow). Nothing in it is a path or a command: the hub takes every path from its own layout.
 type debugArgs struct {
+	Action  string   `json:"action,omitempty"` // debug (default), undo or follow
 	Project string   `json:"project,omitempty"`
 	Service string   `json:"service,omitempty"`
 	Repos   []string `json:"repos"`           // the names the edge's repository goes by (folder, remotes, gitsi.devstackRepo)
@@ -33,7 +34,7 @@ type debugArgs struct {
 	Resolve bool     `json:"resolve,omitempty"` // only choose the service and report what the mirror has
 }
 
-// debugResult answers devstack.prepare-debug. With Candidates the edge must choose one and ask again.
+// debugResult answers devstack.develop. With Candidates the edge must choose one and ask again.
 type debugResult struct {
 	Candidates  []debugCandidate `json:"candidates,omitempty"`
 	Project     string           `json:"project,omitempty"`
@@ -60,14 +61,17 @@ var (
 )
 
 func (a debugArgs) validate() error {
-	bad := a.Project != "" && !projectName.MatchString(a.Project) || a.Service != "" && !projectName.MatchString(a.Service) ||
-		len(a.Repos) == 0 || len(a.Repos) > 16 || !edgeIdent.MatchString(a.Edge) ||
+	if a.Action == "" {
+		a.Action = "debug"
+	}
+	bad := a.Action != "debug" && a.Action != "undo" && a.Action != "follow" || a.Project != "" && !projectName.MatchString(a.Project) || a.Service != "" && !projectName.MatchString(a.Service) ||
+		len(a.Repos) == 0 && (a.Project == "" || a.Service == "") || len(a.Repos) > 16 || !edgeIdent.MatchString(a.Edge) ||
 		a.Base != "" && !baseCommit.MatchString(a.Base) || a.Patch != "" && !mailboxID.MatchString(a.Patch) ||
 		a.Port != 0 && (a.Port < 1024 || a.Port > 65535) || a.Via != "" && !edgeIdent.MatchString(a.Via)
 	for _, r := range a.Repos {
 		bad = bad || !repoName.MatchString(r)
 	}
-	if !a.Resolve && a.Base == "" {
+	if !a.Resolve && a.Action == "debug" && a.Base == "" {
 		bad = true
 	}
 	if bad {
@@ -76,8 +80,8 @@ func (a debugArgs) validate() error {
 	return nil
 }
 
-// prepareDebug chooses the service, rebuilds the edge's tree on the hub and deploys it with the JVM debugger.
-func prepareDebug(ctx context.Context, env *module.Env, raw json.RawMessage, emit func(hubop.Event)) (any, error) {
+// develop chooses the service and, for debug, rebuilds the edge's tree on the hub and deploys it with the JVM debugger.
+func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit func(hubop.Event)) (any, error) {
 	var a debugArgs
 	if err := hubop.Args(raw, &a); err != nil {
 		return nil, err
@@ -93,7 +97,7 @@ func prepareDebug(ctx context.Context, env *module.Env, raw json.RawMessage, emi
 	for _, r := range a.Repos {
 		names[strings.ToLower(r)] = true
 	}
-	matches := matchServices(projects, a.Project, a.Service, names, true)
+	matches := matchServices(projects, a.Project, a.Service, names, len(names) > 0)
 	switch len(matches) {
 	case 0:
 		return nil, fmt.Errorf("no applied service is built from %s: list them with gitsi devstack projects and pick one with gitsi devstack debug --project P --service S", strings.Join(a.Repos, ", "))
@@ -121,27 +125,34 @@ func prepareDebug(ctx context.Context, env *module.Env, raw json.RawMessage, emi
 	if a.Resolve {
 		return result, nil
 	}
+	if a.Action == "" {
+		a.Action = "debug"
+	}
 	var patch []byte
-	if a.Patch != "" {
+	if a.Patch != "" && a.Action == "debug" {
 		if patch, err = readPatch(&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}, a.Patch); err != nil {
 			return nil, err
 		}
 	}
-	if !a.NoProxy {
+	if !a.NoProxy && a.Action != "undo" {
 		if e.Proxy, err = hubProxy(a.Via); err != nil {
 			return nil, err
 		}
 	}
-	emit(hubop.Event{Type: "progress", Message: "Preparing the edge's source on the hub"})
-	dir, err := e.PatchedTree(ctx, a.Edge, chosen.item.Repo, a.Base, patch)
-	if err != nil {
-		return nil, err
+	dir := ""
+	if a.Action == "debug" {
+		emit(hubop.Event{Type: "progress", Message: "Preparing the edge's source on the hub"})
+		if dir, err = e.PatchedTree(ctx, a.Edge, chosen.item.Repo, a.Base, patch); err != nil {
+			return nil, err
+		}
+		_ = policy.Audit(env.Config.Policy, "devstack.debug", fmt.Sprintf("%s %s/%s base %.12s patch %d bytes", a.Edge, result.Project, result.Service, a.Base, len(patch)))
+	} else {
+		_ = policy.Audit(env.Config.Policy, "devstack."+a.Action, fmt.Sprintf("%s %s/%s", a.Edge, result.Project, result.Service))
 	}
-	_ = policy.Audit(env.Config.Policy, "devstack.debug", fmt.Sprintf("%s %s/%s base %.12s patch %d bytes", a.Edge, result.Project, result.Service, a.Base, len(patch)))
-	devstack.Holder = "edge " + a.Edge + ": debug"
+	devstack.Holder = "edge " + a.Edge + ": " + a.Action
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	s, err := e.Develop(bound, devstack.Development{Action: "debug", Service: chosen.item.Name, Repository: chosen.item.Repo, Worktree: dir, Port: a.Port})
+	s, err := e.Develop(bound, devstack.Development{Action: a.Action, Service: chosen.item.Name, Repository: chosen.item.Repo, Worktree: dir, Port: a.Port})
 	if err != nil {
 		return nil, err
 	}

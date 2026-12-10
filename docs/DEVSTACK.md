@@ -182,6 +182,21 @@ While that session lives, the hub records the proxy in a private file next to it
 none means a build without proxy, and several make the command stop and list them; `--via <edge>` picks one and `--no-proxy`
 skips it. The file goes away when the session closes, and records whose port no longer answers are deleted.
 
+### Debug from an edge
+
+`gitsi devstack debug`, `undo` and `follow` also run on an edge, from the service's repository (or with `--project` and
+`--service`). The hub does the work; the edge sends no script:
+
+1. The edge sends the names its repository goes by (folder, remotes, `gitsi.devstackRepo`) and the hub picks the service; with
+   several candidates the edge asks you, or tells you to pass `--project` and `--service`.
+2. For `debug`, the edge takes the commit where its history meets the hub's mirror of the branch and a `git diff --binary` of
+   everything else (commits after it, staged and unstaged changes, new files that are not ignored; the index of your repository is
+   not touched). It goes to the hub's mailbox (at most 32 MiB, feature `send`).
+3. The hub recreates that commit from its mirror in `patches/<edge>/<repo>`, applies the patch, builds it and replaces the
+   service, with `--via`/`--no-proxy` as above. If the commit is not in the mirror it says to rebase onto `origin/<branch>`.
+
+If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
+
 ### One operation per project
 
 A project's workspace takes one operation at a time (`up`, `debug`, `undo`, `stop`, `follow`...). A second one stops at once with

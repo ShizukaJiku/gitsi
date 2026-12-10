@@ -13,7 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
-func TestPrepareDebugValidatesBeforeTouchingAnything(t *testing.T) {
+func TestDevelopOpValidatesBeforeTouchingAnything(t *testing.T) {
 	t.Setenv("GITSI_DEVSTACK_HOME", t.TempDir())
 	base := debugArgs{Repos: []string{"orders"}, Edge: "me@pc", Base: strings.Repeat("a", 40)}
 	for name, mutate := range map[string]func(*debugArgs){
@@ -31,12 +31,12 @@ func TestPrepareDebugValidatesBeforeTouchingAnything(t *testing.T) {
 		mutate(&a)
 		raw, _ := json.Marshal(a)
 		var he *hubop.Error
-		if _, err := prepareDebug(t.Context(), &module.Env{Stdout: io.Discard, Stderr: io.Discard}, raw, func(hubop.Event) {}); !errors.As(err, &he) || he.Code != hubop.CodeInvalid {
+		if _, err := developOp(t.Context(), &module.Env{Stdout: io.Discard, Stderr: io.Discard}, raw, func(hubop.Event) {}); !errors.As(err, &he) || he.Code != hubop.CodeInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	raw, _ := json.Marshal(base)
-	if _, err := prepareDebug(context.Background(), &module.Env{Stdout: io.Discard, Stderr: io.Discard}, raw, func(hubop.Event) {}); err == nil || !strings.Contains(err.Error(), "no applied service") {
+	if _, err := developOp(context.Background(), &module.Env{Stdout: io.Discard, Stderr: io.Discard}, raw, func(hubop.Event) {}); err == nil || !strings.Contains(err.Error(), "no applied service") {
 		t.Fatalf("no match: %v", err)
 	}
 }

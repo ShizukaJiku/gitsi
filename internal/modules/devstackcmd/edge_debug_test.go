@@ -1,0 +1,174 @@
+package devstackcmd
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+)
+
+// edgeRepo makes a repository with two commits and returns its directory, the first commit and the git helper.
+func edgeRepo(t *testing.T) (dir, first string, git func(args ...string) string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("requires Git")
+	}
+	dir = filepath.Join(t.TempDir(), "orders")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git = func(args ...string) string {
+		t.Helper()
+		out, err := devstack.Exec(t.Context(), dir, nil, nil, append([]string{"git", "-c", "user.name=F", "-c", "user.email=f@example.invalid"}, args...)...)
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "--quiet", "-b", "development")
+	write(".gitignore", "build/\n")
+	write("a.txt", "one\n")
+	write("gone.txt", "bye\n")
+	git("add", ".")
+	git("commit", "-qm", "first")
+	first = git("rev-parse", "HEAD")
+	write("b.txt", "two\n")
+	git("add", ".")
+	git("commit", "-qm", "second")
+	return dir, first, git
+}
+
+func TestWorkingPatchCoversEveryChangeAndLeavesTheIndexAlone(t *testing.T) {
+	dir, first, git := edgeRepo(t)
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.txt", "one\nedited\n") // unstaged
+	write("staged.txt", "staged\n") // staged
+	git("add", "staged.txt")
+	write("fresh.txt", "untracked\n") // untracked
+	if err := os.Mkdir(filepath.Join(dir, "build"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write("build/out.class", "ignored")
+	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	before := git("status", "--porcelain")
+
+	patch, files, err := workingPatch(t.Context(), dir, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(patch)
+	for _, want := range []string{"b/a.txt", "b/staged.txt", "b/fresh.txt", "b/b.txt", "a/gone.txt"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("patch misses %s", want)
+		}
+	}
+	if strings.Contains(text, "out.class") || files != 5 {
+		t.Errorf("ignored files must stay out; files = %d", files)
+	}
+	if after := git("status", "--porcelain"); after != before {
+		t.Fatalf("the repository's index changed:\n%s\n--\n%s", before, after)
+	}
+	if clean, _, err := workingPatch(t.Context(), t.TempDir(), first); err == nil && len(clean) != 0 {
+		t.Fatal("a folder that is not a repository must not give a patch")
+	}
+}
+
+func TestPatchBaseIsWhereTheHistoriesMeet(t *testing.T) {
+	dir, first, git := edgeRepo(t)
+	head := git("rev-parse", "HEAD")
+	if got, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: first}); err != nil || got != first {
+		t.Fatalf("mirror behind: %q %v", got, err)
+	}
+	if got, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: head}); err != nil || got != head {
+		t.Fatalf("same commit: %q %v", got, err)
+	}
+	if _, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: strings.Repeat("b", 40)}); err == nil || !strings.Contains(err.Error(), "fetch origin") {
+		t.Fatalf("a mirror commit this repository lacks: %v", err)
+	}
+}
+
+func TestEdgeDebugAsksTheHubAndSendsTheBase(t *testing.T) {
+	dir, first, git := edgeRepo(t)
+	head := git("rev-parse", "HEAD")
+	mirror := first
+	t.Chdir(dir)
+	var calls []debugArgs
+	hub := &hubFake{ops: map[string]hubop.Handler{"devstack.develop": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+		var a debugArgs
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return nil, err
+		}
+		calls = append(calls, a)
+		if a.Project == "" {
+			return debugResult{Candidates: []debugCandidate{{"shop", "orders-api", "local"}, {"demo", "orders-api", "local"}}}, nil
+		}
+		if a.Resolve {
+			return debugResult{Project: a.Project, Service: a.Service, Environment: "local", Branch: "development", Mirror: mirror}, nil
+		}
+		return debugResult{Project: a.Project, Service: a.Service, Environment: "local", Port: 5005, Commit: a.Base}, nil
+	}}}
+	env, stdout, _ := edgeEnv(hub)
+	env.Quiet = true
+
+	err := edgeDevelop(t.Context(), env, "debug", developOptions{})
+	if err == nil || !strings.Contains(err.Error(), "shop/orders-api") || !strings.Contains(err.Error(), "--project") {
+		t.Fatalf("several matches without a terminal must list them: %v", err)
+	}
+	if !strings.Contains(strings.Join(calls[0].Repos, " "), "orders") || calls[0].Edge == "" {
+		t.Fatalf("the edge must send the repository names and its identity: %+v", calls[0])
+	}
+
+	// the mirror lacks the commit "second": the patch must travel, and sending is opt-in
+	calls = nil
+	if err := edgeDevelop(t.Context(), env, "debug", developOptions{project: "shop", service: "orders-api"}); err == nil || !strings.Contains(err.Error(), `"send"`) {
+		t.Fatalf("a patch needs the send feature: %v", err)
+	}
+
+	// the mirror is at HEAD and nothing is uncommitted: no patch, the hub builds the base
+	mirror, calls = head, nil
+	if err := edgeDevelop(t.Context(), env, "debug", developOptions{project: "shop", service: "orders-api"}); err != nil {
+		t.Fatal(err)
+	}
+	last := calls[len(calls)-1]
+	if last.Resolve || last.Base != head || last.Patch != "" || last.Action != "debug" {
+		t.Fatalf("last call: %+v", last)
+	}
+	if !strings.Contains(stdout.String(), "JVM debugger at 127.0.0.1:5005") {
+		t.Fatalf("output: %q", stdout.String())
+	}
+}
+
+func TestEdgeUndoNeedsNoRepository(t *testing.T) {
+	t.Chdir(t.TempDir()) // not a git repository
+	var seen debugArgs
+	hub := &hubFake{ops: map[string]hubop.Handler{"devstack.develop": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+		seen = debugArgs{} // a reply omits empty fields: do not inherit the earlier call
+		err := json.Unmarshal(raw, &seen)
+		return debugResult{Project: seen.Project, Service: seen.Service, Environment: "local", Commit: "abc"}, err
+	}}}
+	env, _, _ := edgeEnv(hub)
+	env.Quiet = true
+	if err := edgeDevelop(t.Context(), env, "undo", developOptions{project: "shop", service: "orders-api"}); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Action != "undo" || seen.Project != "shop" || len(seen.Repos) != 0 || seen.Resolve {
+		t.Fatalf("request: %+v", seen)
+	}
+}
