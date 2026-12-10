@@ -20,6 +20,7 @@ func (e Engine) prune(ctx context.Context, s State) {
 		return
 	}
 	e.pruneCheckouts(s)
+	e.prunePatches()
 	e.pruneSnapshots(ctx)
 }
 

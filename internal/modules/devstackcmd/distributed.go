@@ -306,7 +306,7 @@ func (mod) HubOps() []module.HubOp {
 				return hubRun(ctx, env, verb, raw, emit)
 			}})
 	}
-	return ops
+	return append(ops, module.HubOp{Name: "devstack.prepare-debug", Feature: policy.Exec, Run: prepareDebug})
 }
 
 func invalidRequest(message string) error {

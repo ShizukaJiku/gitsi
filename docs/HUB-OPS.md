@@ -117,6 +117,7 @@ versions, errors and events are exactly the ones above; only the carrier changes
 | `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback) | the applied `State`; progress as `progress` events | exec |
 | `devstack.stop` | `project`, `environment`, `roots` | the `State` after stopping | exec |
 | `devstack.gateway` | `project`, `environment`, `command` (a gateway command) | the gateway's JSON answer | exec |
+| `devstack.prepare-debug` | `repos` (names the edge's repository goes by), `edge`, `project`?, `service`?, `base` (a mirrored commit), `patch` (mailbox item, `git diff --binary`, at most 32 MiB), `port`, `via`, `no_proxy`, `resolve` | `candidates` when several services match; else the chosen `project`/`service`, the mirror's `mirror` commit (`resolve`) or the deployed `port`, `commit` and `dirty`; progress as `progress` events | exec |
 
 The devstack operations run the hub's devstack engine with the request validated (project and environment names, bundle
 ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.

@@ -1,0 +1,177 @@
+package devstackcmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
+)
+
+// debugArgs is the request of devstack.prepare-debug: an edge asks the hub to build the edge's uncommitted source and replace
+// the service that repository belongs to. Nothing in it is a path or a command: the hub takes every path from its own layout.
+type debugArgs struct {
+	Project string   `json:"project,omitempty"`
+	Service string   `json:"service,omitempty"`
+	Repos   []string `json:"repos"`           // the names the edge's repository goes by (folder, remotes, gitsi.devstackRepo)
+	Edge    string   `json:"edge"`            // the edge's identity, user@machine
+	Base    string   `json:"base,omitempty"`  // commit of the mirrored branch the patch is relative to
+	Patch   string   `json:"patch,omitempty"` // mailbox item with the patch (git diff --binary); empty = committed source only
+	Port    int      `json:"port,omitempty"`  // debugger port on the hub (0 = automatic)
+	Via     string   `json:"via,omitempty"`   // edge whose build proxy to use
+	NoProxy bool     `json:"no_proxy,omitempty"`
+	Resolve bool     `json:"resolve,omitempty"` // only choose the service and report what the mirror has
+}
+
+// debugResult answers devstack.prepare-debug. With Candidates the edge must choose one and ask again.
+type debugResult struct {
+	Candidates  []debugCandidate `json:"candidates,omitempty"`
+	Project     string           `json:"project,omitempty"`
+	Environment string           `json:"environment,omitempty"`
+	Service     string           `json:"service,omitempty"`
+	Repo        string           `json:"repo,omitempty"`
+	Branch      string           `json:"branch,omitempty"`
+	Mirror      string           `json:"mirror,omitempty"` // the mirror's commit for the branch (Resolve)
+	Port        int              `json:"port,omitempty"`
+	Commit      string           `json:"commit,omitempty"`
+	Dirty       bool             `json:"dirty,omitempty"`
+}
+
+type debugCandidate struct {
+	Project     string `json:"project"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+}
+
+var (
+	repoName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	edgeIdent  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
+	baseCommit = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+)
+
+func (a debugArgs) validate() error {
+	bad := a.Project != "" && !projectName.MatchString(a.Project) || a.Service != "" && !projectName.MatchString(a.Service) ||
+		len(a.Repos) == 0 || len(a.Repos) > 16 || !edgeIdent.MatchString(a.Edge) ||
+		a.Base != "" && !baseCommit.MatchString(a.Base) || a.Patch != "" && !mailboxID.MatchString(a.Patch) ||
+		a.Port != 0 && (a.Port < 1024 || a.Port > 65535) || a.Via != "" && !edgeIdent.MatchString(a.Via)
+	for _, r := range a.Repos {
+		bad = bad || !repoName.MatchString(r)
+	}
+	if !a.Resolve && a.Base == "" {
+		bad = true
+	}
+	if bad {
+		return invalidRequest("invalid devstack debug request")
+	}
+	return nil
+}
+
+// prepareDebug chooses the service, rebuilds the edge's tree on the hub and deploys it with the JVM debugger.
+func prepareDebug(ctx context.Context, env *module.Env, raw json.RawMessage, emit func(hubop.Event)) (any, error) {
+	var a debugArgs
+	if err := hubop.Args(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := a.validate(); err != nil {
+		return nil, err
+	}
+	projects, err := loadedProjects(env)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, r := range a.Repos {
+		names[strings.ToLower(r)] = true
+	}
+	matches := matchServices(projects, a.Project, a.Service, names, true)
+	switch len(matches) {
+	case 0:
+		return nil, fmt.Errorf("no applied service is built from %s: list them with gitsi devstack projects and pick one with gitsi devstack debug --project P --service S", strings.Join(a.Repos, ", "))
+	case 1:
+	default:
+		var result debugResult
+		for _, m := range matches {
+			result.Candidates = append(result.Candidates, debugCandidate{m.project.Name, m.item.Name, m.project.Environment})
+		}
+		return result, nil
+	}
+	chosen := matches[0]
+	lay, err := env.HubLayout(ctx)
+	if err != nil {
+		return nil, err
+	}
+	e := devstack.Engine{Work: chosen.project.work, Run: devstack.Exec, DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos),
+		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
+	branch, mirror, err := e.MirrorHead(ctx, chosen.item.Repo)
+	if err != nil {
+		return nil, err
+	}
+	result := debugResult{Project: chosen.project.Name, Environment: chosen.project.Environment, Service: chosen.item.Name,
+		Repo: chosen.item.Repo, Branch: branch, Mirror: mirror}
+	if a.Resolve {
+		return result, nil
+	}
+	var patch []byte
+	if a.Patch != "" {
+		if patch, err = readPatch(&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}, a.Patch); err != nil {
+			return nil, err
+		}
+	}
+	if !a.NoProxy {
+		if e.Proxy, err = hubProxy(a.Via); err != nil {
+			return nil, err
+		}
+	}
+	emit(hubop.Event{Type: "progress", Message: "Preparing the edge's source on the hub"})
+	dir, err := e.PatchedTree(ctx, a.Edge, chosen.item.Repo, a.Base, patch)
+	if err != nil {
+		return nil, err
+	}
+	_ = policy.Audit(env.Config.Policy, "devstack.debug", fmt.Sprintf("%s %s/%s base %.12s patch %d bytes", a.Edge, result.Project, result.Service, a.Base, len(patch)))
+	devstack.Holder = "edge " + a.Edge + ": debug"
+	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+	s, err := e.Develop(bound, devstack.Development{Action: "debug", Service: chosen.item.Name, Repository: chosen.item.Repo, Worktree: dir, Port: a.Port})
+	if err != nil {
+		return nil, err
+	}
+	version := s.Applied.ServiceSource(chosen.item)
+	result.Port, result.Commit = version.DebugPort, version.Commit
+	result.Dirty = version.Worktree != nil && version.Worktree.Dirty
+	return result, nil
+}
+
+// readPatch reads and verifies the patch the edge left in the mailbox.
+func readPatch(store *mailbox.Store, id string) ([]byte, error) {
+	f, it, err := store.Open(mailbox.Inbox, id)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if it.Kind != mailbox.File || it.Name != patchName || it.Enc != "" {
+		return nil, errors.New("mailbox item is not a devstack patch")
+	}
+	if it.Size > devstack.MaxPatch {
+		return nil, fmt.Errorf("the patch is %d MiB; the limit is %d MiB: commit or exclude generated files", it.Size>>20, devstack.MaxPatch>>20)
+	}
+	if err := mailbox.Verify(it, f); err != nil {
+		return nil, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.LimitReader(f, devstack.MaxPatch+1))
+}
+
+// patchName is the mailbox name of an edge's patch.
+const patchName = "devstack-patch.diff"

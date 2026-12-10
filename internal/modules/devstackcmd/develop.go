@@ -156,6 +156,25 @@ type serviceMatch struct {
 	item    devstack.Planned
 }
 
+// matchServices lists the applied services (of project and named service when given) built from one of the repository names.
+func matchServices(projects []appliedProject, project, service string, repos map[string]bool, fromRepo bool) []serviceMatch {
+	var matches []serviceMatch
+	for _, p := range projects {
+		if p.plan == nil || project != "" && project != p.Name {
+			continue
+		}
+		for _, item := range p.plan.Components {
+			if item.Kind != "service" || item.Repo == "" || service != "" && service != item.Name {
+				continue
+			}
+			if !fromRepo || repos[strings.ToLower(item.Repo)] {
+				matches = append(matches, serviceMatch{p, item})
+			}
+		}
+	}
+	return matches
+}
+
 func develop(ctx context.Context, env *module.Env, action string, args []string) error {
 	fs := module.NewFlagSet("devstack "+action, env.Stderr)
 	project := fs.String("project", "", "select an applied devstack")
@@ -193,20 +212,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	if err != nil {
 		return err
 	}
-	var matches []serviceMatch
-	for _, p := range projects {
-		if p.plan == nil || *project != "" && *project != p.Name {
-			continue
-		}
-		for _, item := range p.plan.Components {
-			if item.Kind != "service" || item.Repo == "" || *service != "" && *service != item.Name {
-				continue
-			}
-			if !fromRepo || repos[strings.ToLower(item.Repo)] {
-				matches = append(matches, serviceMatch{p, item})
-			}
-		}
-	}
+	matches := matchServices(projects, *project, *service, repos, fromRepo)
 	chosen, err := chooseService(env, matches)
 	if err != nil {
 		return err
