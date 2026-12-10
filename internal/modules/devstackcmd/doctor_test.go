@@ -96,7 +96,7 @@ func TestFixValuesAsksForEachKeyOnceAndStoresThemWhereTheyBelong(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	env := &module.Env{Stdin: strings.NewReader("pw-secret\n\n"), Stdout: &out, Stderr: &errOut}
-	n, err := fixValues(t.Context(), env, e, false, "", findings)
+	n, err := fixValues(t.Context(), env, e, false, "", "", findings)
 	if err != nil || n != 1 {
 		t.Fatalf("stored %d, %v", n, err)
 	}
@@ -108,5 +108,27 @@ func TestFixValuesAsksForEachKeyOnceAndStoresThemWhereTheyBelong(t *testing.T) {
 	if strings.Count(asked, "PW (") != 1 || !strings.Contains(asked, "PW (a, b, hidden; empty to skip)") ||
 		!strings.Contains(asked, "SOAP_ADDR is read by the edge") || strings.Contains(asked, "pw-secret") {
 		t.Fatalf("prompts = %q", asked)
+	}
+}
+
+func TestFixValuesTakesOnlyTheNeededKeysFromAFile(t *testing.T) {
+	work := t.TempDir()
+	e := devstack.Engine{Work: work, Env: "dev", Manifest: devstack.Manifest{Project: "p", Mode: "hub", Environments: map[string]devstack.Environment{"dev": {
+		Private:  "private/p.json",
+		Required: map[string][]string{"app": {"PW", "TOKEN"}},
+	}}}}
+	file := filepath.Join(t.TempDir(), "v.env")
+	os.WriteFile(file, []byte("PW=from-file\nUNRELATED=x\n"), 0o600)
+	findings := []devstack.Finding{
+		devstack.BlockingFinding("hub", errors.New("a: required variable PW is missing")),
+		devstack.BlockingFinding("hub", errors.New("a: required variable TOKEN is missing")),
+	}
+	env := &module.Env{Stdin: strings.NewReader("tok\n"), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if n, err := fixValues(t.Context(), env, e, false, "", file, findings); err != nil || n != 2 {
+		t.Fatalf("stored %d, %v", n, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(work, "private", "p.json"))
+	if !strings.Contains(string(raw), "from-file") || !strings.Contains(string(raw), `"TOKEN": "tok"`) || strings.Contains(string(raw), "UNRELATED") {
+		t.Fatalf("private values = %s", raw)
 	}
 }

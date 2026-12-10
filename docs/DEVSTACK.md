@@ -68,7 +68,10 @@ stopping at the first error, now including whether each destination is reachable
 `doctor --fix` and `up --fix` turn the report into questions: for each value that is missing or invalid they ask for it (the
 edge's addresses, TLS names and paths are typed in the open; the hub's values are typed hidden), store it where it belongs
 (the hub's through the edge's session, the hub asked first), and check again; `up --fix` goes on when the answers were
-enough. An empty answer skips that key. What is not a value (an unreachable destination, a check that fails) is only reported.
+enough. `--values-file <file>` (a `.env` or JSON file; implies `--fix`) supplies the values first, taking only the keys that are
+missing and ignoring the rest; what it lacks is asked. On a terminal, `up` offers the same without any flag ("Fix the values
+now?", then "File with them, or Enter to type them one by one"), so the first `up` of a project can be the only setup step.
+An empty answer skips that key. What is not a value (an unreachable destination, a check that fails) is only reported.
 
 ### Stop
 

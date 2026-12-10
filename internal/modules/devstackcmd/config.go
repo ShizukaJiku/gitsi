@@ -179,7 +179,7 @@ func importConfig(ctx context.Context, env *module.Env, e devstack.Engine, edge 
 	if len(input) > limit {
 		return errors.New("private JSON input exceeds 1 MiB")
 	}
-	values, err := devstack.ParseValues(input)
+	values, err := devstack.ParseValuesInput(input)
 	if err != nil {
 		return err
 	}

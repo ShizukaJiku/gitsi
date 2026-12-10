@@ -70,7 +70,7 @@ func (m mod) Commands() []module.Command {
 			flags = append(flags, "-worktree")
 		}
 		if def.name == "doctor" || def.name == "up" {
-			flags = append(flags, "-fix")
+			flags = append(flags, "-fix", "-values-file")
 		}
 		roles := module.Both
 		if def.name == "watch" {
@@ -145,9 +145,11 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	if verb == "plan" || verb == "up" {
 		fs.Var(worktrees, "worktree", "build a selected repository from repository=path on this machine (repeatable)")
 	}
-	fix := false
+	var fix fixMode
 	if verb == "doctor" || verb == "up" {
-		fs.BoolVar(&fix, "fix", false, "ask for each missing or invalid value and store it where it belongs, then check again")
+		fs.BoolVar(&fix.on, "fix", false, "fix each missing or invalid value (from -values-file, then by asking) and check again")
+		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
+		fix.ask = verb == "up"
 	}
 	jsonOutput := env.JSON
 	if serviceFlag {
@@ -263,8 +265,8 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return printRoutes(env, reply, jsonOutput)
 	case "doctor":
 		findings := e.DiagnoseHub(ctx, roots)
-		if fix && devstack.Blocks(findings) {
-			n, err := fixValues(ctx, env, e, false, *project, findings)
+		if (fix.on || fix.file != "") && devstack.Blocks(findings) {
+			n, err := fixValues(ctx, env, e, false, *project, fix.file, findings)
 			if err != nil {
 				return err
 			}

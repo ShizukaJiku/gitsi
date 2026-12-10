@@ -11,6 +11,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   recreates the selection once.
 
 ### Added
+- `up` on a terminal offers to fix what blocks it right there: a `.env`/JSON file with the values, or one by one. `--values-file`
+  does it without questions; values are stored once and the next `up` needs nothing.
 - `gitsi devstack doctor --fix` and `up --fix` ask for each missing or invalid value, store it where it belongs and check again.
   `up` on an edge now also checks that every destination is reachable before it starts anything, and reports all problems at once.
 - `gitsi devstack config set KEY` reads a value from a hidden prompt and stores it on the right machine.
