@@ -76,3 +76,17 @@ func TestTLSCheckRequiresNameForIPAndTrustsSystemRoots(t *testing.T) {
 		t.Fatalf("untrusted TLS error: %v", err)
 	}
 }
+
+func TestTCPTargetCheckNeedsNoResponse(t *testing.T) {
+	var sent bytes.Buffer
+	stream := struct {
+		io.Reader
+		io.Writer
+	}{strings.NewReader(""), &sent}
+	if err := checkProtocol(&stream, checkOptions{kind: "tcp"}); err != nil || sent.Len() != 0 {
+		t.Fatalf("tcp check returned %v, sent %q", err, sent.String())
+	}
+	if err := (TargetCheck{Kind: "tcp"}).validate(); err != nil {
+		t.Fatal(err)
+	}
+}

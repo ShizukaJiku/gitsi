@@ -24,7 +24,7 @@ type TargetCheck struct {
 
 func (c TargetCheck) validate() error {
 	switch c.Kind {
-	case "http", "https", "postgres", "oracle", "redis-tls", "sftp", "mail":
+	case "http", "https", "postgres", "oracle", "redis-tls", "sftp", "mail", "tcp":
 	default:
 		return errors.New("unknown protocol check")
 	}
@@ -191,6 +191,8 @@ func checkProtocol(conn io.ReadWriter, o checkOptions) error {
 		if strings.TrimSpace(line) == "+PONG" || strings.HasPrefix(line, "-NOAUTH ") {
 			return nil
 		}
+	case "tcp":
+		return nil // the connection opening is the whole check (a protocol that speaks only after a valid client, such as IBM MQ)
 	case "sftp":
 		line, _ := reader.ReadString('\n')
 		if strings.HasPrefix(line, "SSH-2.0-") {

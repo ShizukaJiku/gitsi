@@ -6,6 +6,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ## [2.1.2] - unreleased
 
 ### Added
+- A devstack target can use `check.kind: tcp`: the connection opening is the whole check, for protocols that stay silent
+  until a valid client speaks (IBM MQ).
 - `gitsi devstack up` on a selection that is already applied and unchanged (same manifest, Compose files, commits, values and
   Gitsi build) no longer validates, builds or recreates anything: it starts what is not running (for example after the hub
   restarts), points the listeners at the edge and answers. The hub keeps a fingerprint of what it deployed; a debug deployment,
