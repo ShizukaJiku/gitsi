@@ -58,3 +58,37 @@ func TestApplyResumesAnUnchangedSelection(t *testing.T) {
 		t.Fatal("the new deployment kept no fingerprint")
 	}
 }
+
+// The environment's override and values files are part of what was deployed: editing one must not resume the old containers.
+func TestFingerprintFollowsOverrideAndValuesContents(t *testing.T) {
+	e := fixture(t)
+	e.Manifest.Environments["local"] = Environment{
+		Values:    []string{"env.values"},
+		Overrides: map[string][]string{"sample": {"override.yaml"}},
+	}
+	e.Manifest.Compose["sample"] = Group{Files: []string{"compose.yaml"}, Values: []string{"group.values"}}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(e.Source, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"compose.yaml", "override.yaml", "env.values", "group.values"} {
+		write(f, "one")
+	}
+	plan, err := e.Resolve(t.Context(), []string{"api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := e.selectionFingerprint(plan)
+	if base == "" || base != e.selectionFingerprint(plan) {
+		t.Fatal("the fingerprint must exist and be stable")
+	}
+	for _, f := range []string{"override.yaml", "env.values", "group.values"} {
+		write(f, "two")
+		if e.selectionFingerprint(plan) == base {
+			t.Errorf("editing %s did not change the fingerprint", f)
+		}
+		write(f, "one")
+	}
+}

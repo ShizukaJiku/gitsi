@@ -13,8 +13,10 @@ import (
 // cannot read makes it empty, and an empty one never matches.
 func (e Engine) selectionFingerprint(p Plan) string {
 	var files []string
-	for _, group := range e.Manifest.Compose {
-		files = append(files, group.Files...)
+	env := e.Manifest.Environments[e.Env]
+	files = append(files, env.Values...) // contents count, not only names: an edited override or values file is a change
+	for name, group := range e.Manifest.Compose {
+		files = append(files, slices.Concat(group.Files, group.Values, env.Overrides[name])...)
 	}
 	slices.Sort(files)
 	composeHash, err := hashInputs(e.Source, slices.Compact(files))

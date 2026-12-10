@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - unreleased
+
+### Fixed
+- `gitsi devstack up` resumed the old containers after an edit to an environment override file or a values file, because only
+  the Compose files themselves were part of the deployment fingerprint. Their contents now are; the first `up` after updating
+  recreates the selection once.
+
 ## [2.2.0] - unreleased
 
 ### Added
