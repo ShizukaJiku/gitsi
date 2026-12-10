@@ -13,6 +13,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - `gitsi devstack config set KEY` reads a value from a hidden prompt and stores it on the right machine.
 
+- `gitsi devstack register` says "Unchanged" when the revision is already the registered one. `plan`, `up` and the other commands
+  that use `--project` warn, without registering anything, when the hub folder the revision came from has changed since
+  (`devstack.registered` answers `Source`; an older hub just does not).
+
 ### Changed
 - `gitsi devstack config import` stores a key only on the machine that reads it and refuses a file with a key that belongs to
   the other one, naming where to import it. `config list` shows the side of every key and, on an edge, the hub's keys too

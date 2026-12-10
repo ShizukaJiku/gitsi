@@ -336,6 +336,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		if err != nil {
 			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
 		}
+		info.Source = devstack.SourceState(work)
 		return info, nil
 	}
 	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.Exec, DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,

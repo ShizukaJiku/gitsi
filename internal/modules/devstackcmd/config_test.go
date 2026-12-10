@@ -94,3 +94,13 @@ func TestConfigSetReadsTheValueFromInputAndNeverPrintsIt(t *testing.T) {
 		t.Fatal("an empty value must be refused")
 	}
 }
+
+func TestWarnStaleOnlyWhenTheSourceChanged(t *testing.T) {
+	for state, want := range map[string]bool{"stale": true, "current": false, "unknown": false, "": false} {
+		var errOut bytes.Buffer
+		warnStale(&module.Env{Stderr: &errOut}, state, "shop")
+		if got := strings.Contains(errOut.String(), "devstack register"); got != want {
+			t.Errorf("%q warned=%v", state, got)
+		}
+	}
+}

@@ -88,3 +88,50 @@ func TestBundleIncludesFragmentsAndTheirChangeChangesTheArchive(t *testing.T) {
 		t.Fatal("a changed fragment must change the archive")
 	}
 }
+
+func TestSourceStateFollowsTheRegisteredFolder(t *testing.T) {
+	name := fragmentDir(t, "devstack.d/a.yml")
+	dir := filepath.Dir(name)
+	asset := filepath.Join(dir, "asset.txt")
+	if err := os.WriteFile(asset, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	if s := SourceState(work); s != "unknown" {
+		t.Fatalf("nothing registered = %q", s)
+	}
+	m := Manifest{Files: []string{"asset.txt"}}
+	info, err := RegisterProject(work, name, m)
+	if err != nil || info.Unchanged {
+		t.Fatalf("first registration = %+v, %v", info, err)
+	}
+	if again, err := RegisterProject(work, name, m); err != nil || !again.Unchanged || again.Digest != info.Digest {
+		t.Fatalf("an identical registration must say unchanged: %+v, %v", again, err)
+	}
+	check := func(want string) {
+		t.Helper()
+		if got := SourceState(work); got != want {
+			t.Fatalf("state = %q, want %q", got, want)
+		}
+	}
+	check("current")
+	if err := os.WriteFile(asset, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("stale")
+	if err := os.WriteFile(asset, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("current")
+	if err := os.WriteFile(filepath.Join(dir, "devstack.d", "b.yml"), []byte("x-devstack: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("stale") // a new fragment is not in the registered archive
+	os.Remove(filepath.Join(dir, "devstack.d", "b.yml"))
+	os.Remove(asset)
+	check("stale") // a registered file vanished
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	check("unknown") // the folder moved: it cannot be compared
+}
