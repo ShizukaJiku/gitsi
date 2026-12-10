@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"io"
 	"net"
 	"net/http"
@@ -115,6 +116,15 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	o, err := e.targetOptions(t)
 	if err != nil {
 		return err
+	}
+	if t.Serve != "" { // the edge answers this one itself: what has to work is its azd sign-in
+		if host, _, _ := net.SplitHostPort(o.address); host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			return fmt.Errorf("edge variable %s must be a loopback address: the edge serves this destination", t.AddressVar)
+		}
+		if _, _, err := gateway.AzdToken(ctx, ""); err != nil {
+			return err
+		}
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

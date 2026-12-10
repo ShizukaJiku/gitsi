@@ -110,11 +110,15 @@ func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) ma
 
 func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, r request) (session edgeGateway, err error) {
 	var targets []destination
+	var serve string
 	for _, entry := range p.Components {
 		if entry.Kind != "remote" {
 			continue
 		}
 		t := e.Manifest.Environments[e.Env].Targets[entry.Name]
+		if t.Serve != "" {
+			serve = e.EdgeValue(t.AddressVar)
+		}
 		if err := e.CheckTarget(setup, t); err != nil {
 			return session, fmt.Errorf("%s: %w", entry.Name, err)
 		}
@@ -157,6 +161,9 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 	opts.Directory = filepath.Join(opts.Directory, "devstack", e.Manifest.Project)
 	port := 20000 + (int(hash[0])*256+int(hash[1]))%20000
 	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
+	if serve != "" {
+		opts.TokenListen, opts.Tokens = serve, gateway.AzdToken
+	}
 	opts.Allowed = func() bool {
 		current, err := config.Load()
 		return err == nil && current.Role == config.RoleEdge && current.Policy.AllowGateway

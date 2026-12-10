@@ -28,7 +28,11 @@ type TokenSource func(ctx context.Context, scope string) (token string, expires 
 func AzdToken(ctx context.Context, scope string) (string, time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "azd", "auth", "token", "--scope", scope, "--output", "json").Output()
+	args := []string{"auth", "token", "--output", "json"}
+	if scope != "" {
+		args = append(args, "--scope", scope)
+	}
+	out, err := exec.CommandContext(ctx, "azd", args...).Output()
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("azd auth token failed (run `azd auth login`): %w", err)
 	}

@@ -107,6 +107,9 @@ type Target struct {
 	Protocol   string       `json:"protocol"`
 	Consumers  []string     `json:"consumers"`
 	Check      *TargetCheck `json:"check,omitempty"`
+	// Serve makes the edge answer this target itself, on its loopback address, instead of dialing one: "azure-token" serves
+	// access tokens from the edge's `azd auth token`.
+	Serve string `json:"serve,omitempty"`
 }
 
 // Step is a project command with an optional successful existence check.
@@ -367,6 +370,9 @@ func (m Manifest) validate() error {
 			}
 			if err := m.checkComponents(target.Consumers); err != nil {
 				return err
+			}
+			if target.Serve != "" && target.Serve != "azure-token" {
+				return fmt.Errorf("%s/%s: unknown serve %q (azure-token)", name, component, target.Serve)
 			}
 			if target.Check != nil {
 				if err := target.Check.validate(); err != nil {

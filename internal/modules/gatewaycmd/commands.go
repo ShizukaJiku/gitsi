@@ -29,7 +29,7 @@ type definition struct {
 }
 
 var commands = []definition{
-	{"up", "Start the gateway or connect the edge in the foreground", "up [-listen address] [-id edge] [-token-file path] [-azure-tokens address]", module.Both, []string{"-listen", "-id", "-token-file", "-azure-tokens"}},
+	{"up", "Start the gateway or connect the edge in the foreground", "up [-listen address] [-id edge] [-token-file path]", module.Both, []string{"-listen", "-id", "-token-file"}},
 	{"down", "Stop the local gateway process", "down", module.Both, nil},
 	{"status", "Show the local gateway role and runtime status", "status", module.Both, nil},
 	{"listener", "List or stage the hub TCP listeners", "listener list|show|add|set|remove [name]", module.Hub, []string{"-port", "-network", "-consumer", "-edge-only"}},
@@ -60,15 +60,13 @@ func (mod) Commands() []module.Command {
 func run(ctx context.Context, env *module.Env, def definition, args []string) error {
 	fs := module.NewFlagSet("gateway "+def.usage, env.Stderr)
 	cmd := gateway.Command{Verb: def.name}
-	var opts struct{ listen, id, token, publicKey, azure string }
+	var opts struct{ listen, id, token, publicKey string }
 	for _, flag := range def.flags {
 		switch flag {
 		case "-listen":
 			fs.StringVar(&opts.listen, "listen", "", "control bind address (hub; default loopback)")
 		case "-id":
 			fs.StringVar(&opts.id, "id", "", "trusted edge identity")
-		case "-azure-tokens":
-			fs.StringVar(&opts.azure, "azure-tokens", "", "edge: loopback host:port that serves Azure access tokens from `azd auth token` to the devstack")
 		case "-public-key-file":
 			fs.StringVar(&opts.publicKey, "public-key-file", "", "public key already paired with the Gitsi hub")
 		case "-token-file":
@@ -109,12 +107,6 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 	if def.name == "up" {
 		local.Edge = env.Config.Role == config.RoleEdge
 		local.Listen, local.ID = opts.listen, opts.id
-		if opts.azure != "" {
-			if !local.Edge {
-				return usage(env, "-azure-tokens is an edge startup option")
-			}
-			local.TokenListen, local.Tokens = opts.azure, gateway.AzdToken
-		}
 		if !local.Edge && (opts.id != "" || opts.token != "") {
 			return usage(env, "-id and -token-file are edge startup options")
 		}

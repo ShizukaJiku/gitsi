@@ -50,18 +50,14 @@ A target with the consumer `build` is offered to devstack builds instead of to a
 ## Azure access tokens for a service
 
 A service that signs in to Azure with a token (for example a PostgreSQL passwordless connection) cannot be given a password that
-expires in an hour. On an edge signed in with the Azure Developer CLI, start the gateway with an endpoint for tokens:
-
-```powershell
-gitsi gateway up -id edge-dev -azure-tokens 127.0.0.1:18091
-```
-
-The edge serves, on that loopback address, the managed-identity protocol the Azure SDK speaks when `IDENTITY_ENDPOINT` and
+expires in an hour. A devstack target with `serve: azure-token` makes the edge, signed in with the Azure Developer CLI, serve
+tokens on the loopback address of its `address_var` while the `up` session lives (nothing to start by hand; the target's check is
+that `azd auth token` works). The edge serves, on that address, the managed-identity protocol the Azure SDK speaks when `IDENTITY_ENDPOINT` and
 `IDENTITY_HEADER` are set: it answers `GET ?resource=<https URL>` by running `azd auth token --scope <resource>/.default` and
 returns the token with its expiry. Nothing is stored, and the SDK asks again when its token is about to expire. Offer that
 address as a gateway target like any other (a devstack manifest does it with a destination); the service reaches it through the
 hub's listener, so the token travels only inside the edge's SSH session. The only command it can run is `azd auth token`, for an
-`https` resource name; it is an option of this process and is off unless you pass it.
+`https` resource name, and it only runs when the manifest declares the target and the edge has the `gateway` feature on.
 
 ## Configure and switch
 
