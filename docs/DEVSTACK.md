@@ -42,6 +42,11 @@ destination without consumers, and a hub folder that changed after it was regist
 On an edge, `up` runs the same value checks and, for a registered project, the hub's checks, and prints this report instead of
 stopping at the first error. `--json` prints `findings` and `blocking`.
 
+### Stop
+
+`stop --service X` removes X as a root and stops only what nothing else needs; it then lists what keeps running and why. `stop`
+without `--service` stops the whole selection of the environment.
+
 ### Routes
 
 After `up`, `gitsi devstack routes [--project name] --env <env>` shows, for the applied selection, whether the edge's listener

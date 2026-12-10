@@ -172,7 +172,11 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if err := remote(bound, env, req, &state); err != nil {
 			return err
 		}
-		return printState(env, state, jsonOutput)
+		if err := printState(env, state, jsonOutput); err != nil {
+			return err
+		}
+		printStillRunning(env, state, req.Project, e.Env, jsonOutput)
+		return nil
 	}
 	if verb == "routes" {
 		req.Verb = "routes"

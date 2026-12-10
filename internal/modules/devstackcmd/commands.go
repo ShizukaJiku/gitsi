@@ -318,7 +318,11 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 			return err
 		}
 		stop()
-		return printState(env, s, jsonOutput)
+		if err := printState(env, s, jsonOutput); err != nil || verb != "stop" {
+			return err
+		}
+		printStillRunning(env, s, *project, e.Env, jsonOutput)
+		return nil
 	}
 	return errors.New("unknown devstack command")
 }
@@ -361,6 +365,28 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 		fmt.Fprintln(env.Stderr, problem)
 	}
 	return nil
+}
+
+// printStillRunning says, after a stop, what keeps running and why, and how to stop it all.
+func printStillRunning(env *module.Env, s devstack.State, project, profile string, jsonOutput bool) {
+	if jsonOutput || s.Applied == nil {
+		return
+	}
+	left := false
+	for _, item := range s.Applied.Components {
+		if item.Kind == "remote" || item.Kind == "virtual" {
+			continue
+		}
+		left = true
+		fmt.Fprintf(env.Stdout, "Still running: %s (%s)\n", item.Name, strings.Join(item.Reasons, ", "))
+	}
+	if left {
+		cmd := "gitsi devstack stop"
+		if project != "" {
+			cmd += " --project " + project
+		}
+		fmt.Fprintf(env.Stdout, "To stop everything in this environment, run `%s --env %s` without --service.\n", cmd, profile)
+	}
 }
 
 func printState(env *module.Env, s devstack.State, jsonOutput bool) error {

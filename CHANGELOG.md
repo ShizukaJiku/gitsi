@@ -25,7 +25,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi devstack routes` shows, live after `up`, what each consumer of a remote destination resolves for the gateway's names and
   whether the edge listener is available (new hub operation `devstack.routes`).
 
+- `gitsi devstack stop` ends by listing what keeps running and why, and how to stop everything.
+
 ### Changed
+- A mirror command that finds the mirror lock taken waits up to 30 s for it, and when it gives up names the holder
+  ("gitsi watch (pid N)") instead of failing at once.
 - `gitsi devstack config import` stores a key only on the machine that reads it and refuses a file with a key that belongs to
   the other one, naming where to import it. `config list` shows the side of every key and, on an edge, the hub's keys too
   (new hub operation `devstack.config`, states only). An edge 2.3 against an older hub still lists its own keys.

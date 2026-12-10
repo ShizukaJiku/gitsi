@@ -21,6 +21,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
@@ -564,5 +565,33 @@ func TestRmDecidesFromTheConfigurationOnDisk(t *testing.T) {
 	_, statErr := os.Stat(dir)
 	if len(onDisk.Mirror.Repos) != 0 || !os.IsNotExist(statErr) {
 		t.Fatalf("configuration and local copy disagree: %+v, local copy: %v", onDisk.Mirror.Repos, statErr)
+	}
+}
+
+func TestAcquireWaitsForTheHolderAndNamesItWhenItGivesUp(t *testing.T) {
+	holder := filepath.Join(t.TempDir(), ".lock-holder")
+	busy := 3
+	release, err := acquire(func() (func(), error) {
+		if busy--; busy > 0 {
+			return nil, desktop.ErrRunning
+		}
+		return func() {}, nil
+	}, holder, time.Second, time.Millisecond)
+	if err != nil {
+		t.Fatalf("a lock that frees up within the wait must be taken: %v", err)
+	}
+	if raw, _ := os.ReadFile(holder); !strings.Contains(string(raw), "pid") {
+		t.Fatalf("holder file = %q", raw)
+	}
+	release()
+	if _, err := os.Stat(holder); err == nil {
+		t.Fatal("releasing must remove the holder file")
+	}
+	if err := os.WriteFile(holder, []byte("gitsi watch (pid 42)"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = acquire(func() (func(), error) { return nil, desktop.ErrRunning }, holder, 5*time.Millisecond, time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "gitsi watch (pid 42)") {
+		t.Fatalf("the error must name the holder: %v", err)
 	}
 }
