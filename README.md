@@ -389,6 +389,7 @@ Go (version in `go.mod`), standard library only.
 .\scripts\e2e-ssh.ps1 [-RealClipboard]       # tests against a disposable REAL sshd: starts, tests and cleans up on its own
 .\scripts\race.ps1 [-Count N] [-Run regex]   # race detector (-race) in a Linux Docker container, read-only code
 .\scripts\measure-ssh.ps1                   # on a real edge: where short commands spend their time (read-only commands)
+.\scripts\measure-send.ps1 -HubHost u@hub  # on a real edge: send vs scp for a big file and for many small files
 ```
 `build.ps1 -Publish` makes the new binary available to edges (`gitsi update`); `-Dist` builds the release archives and checksums
 in `dist\`. `e2e-ssh.ps1` does not touch the system's sshd service, the firewall or `authorized_keys`; with `-RealClipboard` it

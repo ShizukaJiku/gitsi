@@ -66,7 +66,14 @@ func NewItem(kind Kind, name string, src io.ReaderAt, size int64) (Item, error) 
 	if _, err := io.Copy(h, io.NewSectionReader(src, 0, size)); err != nil {
 		return Item{}, err
 	}
-	sha := hex.EncodeToString(h.Sum(nil))
+	return ItemFromSum(kind, name, hex.EncodeToString(h.Sum(nil)), size)
+}
+
+// ItemFromSum is NewItem for a content whose SHA256 is already known (computed while it was written).
+func ItemFromSum(kind Kind, name, sha string, size int64) (Item, error) {
+	if err := safe.FileName(name); err != nil {
+		return Item{}, err
+	}
 	return Item{ID: NewID(kind, name, sha), Kind: kind, Name: name, Size: size, SHA256: sha}, nil
 }
 

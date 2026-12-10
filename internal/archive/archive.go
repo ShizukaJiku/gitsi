@@ -147,6 +147,34 @@ func PackPaths(paths []string, w io.Writer, opt Options) (st Stats, err error) {
 	return st, nil
 }
 
+// compressedExt are the extensions of content that is already compressed: gzip would spend CPU on it for nothing.
+var compressedExt = map[string]bool{".jar": true, ".war": true, ".zip": true, ".gz": true, ".tgz": true, ".7z": true, ".rar": true,
+	".bz2": true, ".xz": true, ".zst": true, ".pack": true, ".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
+	".mp3": true, ".mp4": true, ".mkv": true, ".mov": true, ".avi": true, ".pdf": true, ".docx": true, ".xlsx": true, ".pptx": true}
+
+// MostlyCompressed reports whether more than half the bytes under root (looking at the first 5000 files, by name only) are of
+// types that are already compressed. A folder that cannot be read counts as not compressed.
+func MostlyCompressed(root string) bool {
+	var packed, total int64
+	n := 0
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if n++; n > 5000 {
+			return filepath.SkipAll
+		}
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			total += info.Size()
+			if compressedExt[strings.ToLower(filepath.Ext(p))] {
+				packed += info.Size()
+			}
+		}
+		return nil
+	})
+	return total > 0 && packed*2 > total
+}
+
 // ErrTooLarge is returned by TreeSize when the content exceeds the limit.
 var ErrTooLarge = errors.New("the content exceeds the size limit")
 

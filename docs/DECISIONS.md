@@ -46,7 +46,7 @@ disabled, 16 integrity, 17 timeout).
 
 ## Mailbox
 
-**D9 - Verified, resumable items.** An item is a file, a folder (gzip-compressed tar) or a text, with end-to-end SHA256; transfers
+**D9 - Verified, resumable items.** An item is a file, a folder (tar, gzip-compressed unless it is mostly files that are already compressed) or a text, with end-to-end SHA256; transfers
 resume. The hub has two mailboxes, one per direction: the *inbox* receives what the edge sends and the *outbox* keeps what the hub
 leaves for the edge. `-exclude` skips entries by name when packing folders.
 

@@ -2,6 +2,8 @@ package drop
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +33,8 @@ type source struct {
 	// Uncompressed is the packed folder's uncompressed content. Size (what travels) may be much smaller, but the receiver limits
 	// what it EXTRACTS: without this figure, a 6 GiB folder that compresses to 1.5 GiB would upload and then fail on receipt.
 	Uncompressed int64
+	// SHA256 is the content's hash when it was computed while the content was written (a packed folder); "" otherwise.
+	SHA256 string
 	// Excluded is how many entries -exclude left out when packing a folder (0 without a filter).
 	Excluded int
 }
@@ -67,7 +71,11 @@ func fromPath(p string, opt archive.Options) (*source, error) {
 			return nil, err
 		}
 		cleanup := func() { tmp.Close(); os.Remove(tmp.Name()) }
-		stats, err := archive.PackWith(abs, tmp, opt)
+		// A folder that is mostly compressed files (jars, zips, images) gains nothing from gzip and pays its CPU twice.
+		opt.Gzip = opt.Gzip && !archive.MostlyCompressed(abs)
+		// The hash is taken as the tar is written: the sender does not read the whole archive again to hash it.
+		h := sha256.New()
+		stats, err := archive.PackWith(abs, io.MultiWriter(tmp, h), opt)
 		if err != nil {
 			cleanup()
 			return nil, fmt.Errorf("could not pack %s: %w", p, err)
@@ -77,7 +85,8 @@ func fromPath(p string, opt archive.Options) (*source, error) {
 			cleanup()
 			return nil, err
 		}
-		s := &source{Kind: mailbox.Dir, Name: name, R: tmp, Size: ts.Size(), cleanup: cleanup, Excluded: stats.Excluded, Uncompressed: stats.Bytes}
+		s := &source{Kind: mailbox.Dir, Name: name, R: tmp, Size: ts.Size(), cleanup: cleanup, Excluded: stats.Excluded, Uncompressed: stats.Bytes,
+			SHA256: hex.EncodeToString(h.Sum(nil))}
 		if opt.Gzip {
 			s.Enc = mailbox.EncGzip
 		}

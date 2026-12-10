@@ -5,6 +5,13 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.1.1] - unreleased
 
+### Changed
+- `send` of a folder hashes the archive while it writes it (one pass fewer over the data) and skips gzip when most of the folder
+  is already compressed (jars, zips, images, video).
+
+### Added
+- `scripts/measure-send.ps1` (on an edge) times `send` against scp for a big file and for a folder of many small files.
+
 ### Fixed
 - A build through the build proxy keeps the Maven installation's own `conf/settings.xml` (mirrors, profiles): the proxy is added
   to it instead of replacing it.
