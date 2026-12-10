@@ -3,13 +3,12 @@
 package devstack
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 )
 
-func lock(work string) (func(), error) {
+func lockOS(work string) (func(), error) {
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
 	}
@@ -19,7 +18,7 @@ func lock(work string) (func(), error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("another process holds the devstack workspace: %w", err)
+		return nil, errBusy
 	}
 	return func() { f.Close() }, nil
 }

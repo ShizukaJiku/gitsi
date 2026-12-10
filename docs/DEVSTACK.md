@@ -175,6 +175,11 @@ How each build receives it:
 Base image pulls are done by the Docker engine and do not use it. Builds started on the hub (`debug`, `follow`, `watch`) and
 `devstack test` have no proxy.
 
+### One operation per project
+
+A project's workspace takes one operation at a time (`up`, `debug`, `undo`, `stop`, `follow`...). A second one stops at once with
+"another operation is deploying <project> (<who>, since <time>)"; run it again when the first one finishes.
+
 ### Build edits from the hub
 
 After the first edge `up`, `gitsi devstack checkout --project my-shop --service orders-api` creates an editable copy from
