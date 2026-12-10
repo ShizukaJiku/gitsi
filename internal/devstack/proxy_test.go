@@ -20,6 +20,9 @@ func TestBuildsReceiveTheProxy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "target", "app-1.0.jar"), []byte("jar"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	old := mavenGlobalSettings
+	t.Cleanup(func() { mavenGlobalSettings = old })
+	mavenGlobalSettings = func() string { return "" }
 	var settings, image string
 	e := Engine{Work: work, Source: work, Proxy: "http://gitsi:SECRET@127.0.0.1:4000"}
 	e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
@@ -52,5 +55,26 @@ func TestBuildsReceiveTheProxy(t *testing.T) {
 	}
 	if got := (Engine{}).proxyBuildArgs(); got != nil {
 		t.Fatalf("without a proxy nothing changes: %v", got)
+	}
+}
+
+// The installation's own settings (mirrors) survive: the proxy goes inside the real <proxies>, never into the commented
+// example of the stock file, and a file that is missing or broken gives just the proxy.
+func TestAddMavenProxiesKeepsTheInstallationSettings(t *testing.T) {
+	const p = "<proxy>P</proxy>"
+	stock := "<settings><!-- <proxies><proxy>example</proxy></proxies> --><mirrors><mirror>M</mirror></mirrors></settings>\n"
+	got := addMavenProxies(stock, p)
+	if !strings.Contains(got, "<mirror>M</mirror>") || !strings.Contains(got, "</mirrors><proxies>"+p+"</proxies></settings>") ||
+		!strings.Contains(got, "<!-- <proxies><proxy>example</proxy></proxies> -->") {
+		t.Fatalf("stock file: %s", got)
+	}
+	got = addMavenProxies("<settings><proxies><proxy>own</proxy></proxies></settings>", p)
+	if got != "<settings><proxies><proxy>own</proxy>"+p+"</proxies></settings>" {
+		t.Fatalf("existing proxies: %s", got)
+	}
+	for _, bad := range []string{"", "<settings><mirrors>"} {
+		if got := addMavenProxies(bad, p); got != "<settings><proxies>"+p+"</proxies></settings>\n" {
+			t.Fatalf("%q: %s", bad, got)
+		}
 	}
 }

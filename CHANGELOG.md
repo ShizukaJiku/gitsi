@@ -3,6 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - unreleased
+
+### Fixed
+- A build through the build proxy keeps the Maven installation's own `conf/settings.xml` (mirrors, profiles): the proxy is added
+  to it instead of replacing it.
+
 ## [2.1.0] - unreleased
 
 ### Added
