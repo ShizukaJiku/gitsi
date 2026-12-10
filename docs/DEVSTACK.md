@@ -40,7 +40,7 @@ edge: gitsi devstack config import --file values.json      # a key that belongs 
 hub : gitsi devstack config set EBANK_DEV_REDIS_PASSWORD   # hidden prompt: no file, no chat
 edge: gitsi devstack doctor --project P --env dev --service S
 edge: gitsi devstack up     --project P --env dev --service S
-edge: gitsi devstack routes --project P --env dev --service S
+edge: gitsi devstack routes --project P --env dev
 edge: gitsi devstack stop   --project P --env dev --service S
 ~~~
 
