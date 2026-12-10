@@ -30,8 +30,8 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || pos[0] != "list" && pos[0] != "template" && pos[0] != "import" {
-		return errors.New("usage: gitsi devstack config list|template|import [--project name | --manifest path] [--env profile]")
+	if len(pos) == 0 || len(pos) != 1+btoi(pos[0] == "set") || !slices.Contains([]string{"list", "template", "import", "set"}, pos[0]) {
+		return errors.New("usage: gitsi devstack config list|template|import|set KEY [--project name | --manifest path] [--env profile]")
 	}
 	if *inputFile != "" && pos[0] != "import" || *outputFile != "" && pos[0] != "template" {
 		return errors.New("use --file with config import and --out with config template")
@@ -68,6 +68,9 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	e := devstack.Engine{Manifest: manifest, Env: *profile, Work: work, Source: filepath.Dir(file), Run: run, DockerContext: dockerContext}
 	if pos[0] == "import" {
 		return importConfig(env, e, edge, *inputFile)
+	}
+	if pos[0] == "set" {
+		return setConfig(env, e, edge, pos[1])
 	}
 	roots, err := manifest.Roots(services)
 	if err != nil {
@@ -126,6 +129,37 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 			fmt.Fprintln(env.Stdout)
 		}
 	}
+	return nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// setConfig stores one value read from the terminal without echo (or one line of a pipe): the value is never an argument, so it
+// stays out of the shell history, the process list and the chat.
+func setConfig(env *module.Env, e devstack.Engine, edge bool, key string) error {
+	value, err := readSecret(env.Stdin, env.Stderr, "Value for "+key+" (hidden): ")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(value) == "" {
+		return errors.New("the value is empty")
+	}
+	values := map[string]string{key: value}
+	if err := checkScope(e.Manifest, e.Env, edge, values); err != nil {
+		return err
+	}
+	if err := e.UpdateValues(edge, values); err != nil {
+		return err
+	}
+	if env.JSON {
+		return env.PrintJSON(map[string]any{"project": e.Manifest.Project, "environment": e.Env, "key": key})
+	}
+	fmt.Fprintf(env.Stdout, "Stored %s for %s (%s).\n", key, e.Manifest.Project, e.Env)
 	return nil
 }
 

@@ -101,6 +101,10 @@ The template includes only missing keys for this machine. Each placeholder is `n
 template means the selected settings are present. `template` writes JSON to standard output by default, and `--out` creates a
 new file. `import` accepts `--file` or standard input and merges the supplied keys into the saved settings.
 
+`gitsi devstack config set KEY` stores one value typed at a hidden prompt (from a pipe it reads one line): the value is never an
+argument, so it stays out of shell history, the process list and any chat; `config list` and its JSON show only `configured` or
+`missing`.
+
 Each variable belongs to the machine that reads it, and the manifest says which: the edge reads target addresses and the
 `check` variables (`tls_name_var`, `path_var`, `transport_var`); the hub reads everything Compose interpolates and the route
 `tls_name_var`; a name used by both is needed on both. `import` stores a key only on its own machine and refuses the whole

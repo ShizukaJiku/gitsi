@@ -1,6 +1,7 @@
 package devstackcmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -64,5 +65,32 @@ func TestImportRefusesKeysOfTheOtherSideAndWritesNothing(t *testing.T) {
 	m.Mode = "local"
 	if err := checkScope(m, "dev", false, map[string]string{"MQ_ADDR": "h:1"}); err != nil {
 		t.Fatalf("local mode has one store: %v", err)
+	}
+}
+
+func TestConfigSetReadsTheValueFromInputAndNeverPrintsIt(t *testing.T) {
+	work := t.TempDir()
+	e := devstack.Engine{Work: work, Env: "dev", Manifest: devstack.Manifest{Project: "p", Mode: "hub", Environments: map[string]devstack.Environment{"dev": {
+		Targets: map[string]devstack.Target{"mq": {AddressVar: "MQ_ADDR"}},
+	}}}}
+	var out, errOut bytes.Buffer
+	env := &module.Env{Stdin: strings.NewReader("s3cret!\r\n"), Stdout: &out, Stderr: &errOut}
+	if err := setConfig(env, e, true, "MQ_ADDR"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(work, "edge-dev.json"))
+	if err != nil || !strings.Contains(string(raw), `"MQ_ADDR": "s3cret!"`) {
+		t.Fatalf("stored %q, %v", raw, err)
+	}
+	if strings.Contains(out.String()+errOut.String(), "s3cret") {
+		t.Fatalf("the value reached the output: %q %q", out.String(), errOut.String())
+	}
+	env = &module.Env{Stdin: strings.NewReader("x\n"), Stdout: &out, Stderr: &errOut}
+	e.Manifest.Environments["dev"] = devstack.Environment{Targets: e.Manifest.Environments["dev"].Targets, Required: map[string][]string{"app": {"PW"}}}
+	if err := setConfig(env, e, true, "PW"); err == nil || !strings.Contains(err.Error(), "belong(s) to the hub") {
+		t.Fatalf("a hub key on the edge must be refused: %v", err)
+	}
+	if err := setConfig(&module.Env{Stdin: strings.NewReader("\n"), Stdout: &out, Stderr: &errOut}, e, true, "MQ_ADDR"); err == nil {
+		t.Fatal("an empty value must be refused")
 	}
 }
