@@ -53,7 +53,7 @@ func TestReadPassesFragmentsToComposeInOrder(t *testing.T) {
 	if _, err := Read(t.Context(), run, name); err != nil {
 		t.Fatal(err)
 	}
-	want := "-f devstack.yml -f devstack.d/a.yml -f devstack.d/b.yml --no-path-resolution"
+	want := "-f devstack.yml -f devstack.d/a.yml -f devstack.d/b.yml config --no-interpolate --no-env-resolution --no-path-resolution --format json"
 	if !strings.Contains(strings.Join(args, " "), want) {
 		t.Fatalf("args = %v", args)
 	}

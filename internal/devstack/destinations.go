@@ -7,6 +7,7 @@ import (
 // Destination declares a remote dependency once: its virtual component, its gateway route and its per-environment target.
 type Destination struct {
 	Requires   []string          `json:"requires"`
+	Labels     []string          `json:"labels"`
 	Local      string            `json:"local"`
 	Listen     int               `json:"listen"`
 	TLSNameVar string            `json:"tls_name_var"`
@@ -26,7 +27,7 @@ func (m *Manifest) expandDestinations() error {
 		if m.Components == nil {
 			m.Components = map[string]Component{}
 		}
-		m.Components[name] = Component{Kind: "virtual", Requires: d.Requires}
+		m.Components[name] = Component{Kind: "virtual", Requires: d.Requires, Labels: d.Labels}
 		if d.Listen != 0 || d.Local != "" || d.TLSNameVar != "" {
 			if m.Routing == nil {
 				return fmt.Errorf("destination %s has a route but the manifest has no routing", name)

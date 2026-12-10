@@ -162,9 +162,12 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 			for _, f := range fragments {
 				args = append(args, "-f", f)
 			}
+		}
+		args = append(args, "config", "--no-interpolate", "--no-env-resolution")
+		if len(fragments) > 0 {
 			args = append(args, "--no-path-resolution")
 		}
-		out, err := run(ctx, filepath.Dir(filename), nil, stdin, append(args, "config", "--no-interpolate", "--no-env-resolution", "--format", "json")...)
+		out, err := run(ctx, filepath.Dir(filename), nil, stdin, append(args, "--format", "json")...)
 		if err != nil {
 			return m, fmt.Errorf("parse %s with Docker Compose: %w", filepath.Base(filename), err)
 		}

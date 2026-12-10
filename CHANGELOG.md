@@ -3,6 +3,19 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - unreleased
+
+### Added
+- A devstack manifest can be split: every `devstack.d/**/*.yml` next to `devstack.yml` is merged after it by Docker Compose
+  (maps merge, lists append in path order, a later fragment wins a scalar). The registered archive and its digest include
+  the fragments.
+- `x-devstack.destinations` declares a remote dependency once (virtual component, gateway route and per-environment target)
+  and is expanded when the manifest is read. Declaring the same name by hand as well is an error.
+
+### Upgrade
+- An edge older than 2.2.0 cannot read a registered project that uses fragments: run `gitsi update` on it. A manifest without
+  `devstack.d/` and `destinations` behaves exactly as before.
+
 ## [2.1.2] - unreleased
 
 ### Added

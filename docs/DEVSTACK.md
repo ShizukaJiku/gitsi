@@ -26,8 +26,16 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `repositories`, `build` | Repositories name an `origin` and `branch`. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile, `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
 | `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
 | `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, `protocol` and optional `consumers`. Set `check.kind` to `http`, `https`, `postgres`, `oracle`, `redis-tls`, `sftp`, `mail` or `tcp` (the connection opening is the check; for protocols that stay silent until a valid client speaks, such as IBM MQ). The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. The check is built in: a manifest cannot supply a command for the edge to run. |
+| `destinations` | A remote dependency declared once: `requires`, `labels`, the gateway route (`local`, `listen`, `tls_name_var`) and `envs.<env>` with the target fields. It is expanded into a virtual component, a `routing.routes` entry and `environments.<env>.targets`; declaring the same name in those places as well is an error. |
 | `selections`, `conflicts` | Named lists of roots, and component sets that cannot be active together. Omitting `--service` selects `default` for plan and up. |
 | `setup`, `routing` | Idempotent setup steps can prepare a Docker bridge with `setup[].network`. `routing.gateway_compose` can start a project gateway on its private network, and `routing.connect_network` attaches the Nginx proxy when a selection includes remote targets. A route may specify a different `remote` component or share a TLS port with other routes via a machine-private `tls_name_var`. |
+
+### Splitting the manifest
+
+Put extra YAML files with an `x-devstack:` mapping (and nothing else is required) under `devstack.d/`, next to `devstack.yml`, for
+example `devstack.d/destinations.yml` or one file per product. Docker Compose merges them after the manifest in path order: maps
+merge, lists append, and for a scalar the later file wins. `register` bundles them and the digest changes when one changes; an
+edge needs Gitsi 2.2.0 or later to read a registered project that has fragments.
 
 A build command runs on the Compose machine. It receives `GITSI_DEVSTACK_SOURCE`, `GITSI_DEVSTACK_WORKSPACE`,
 `GITSI_DEVSTACK_REPO`, `GITSI_DEVSTACK_COMPONENT`, `GITSI_DEVSTACK_IMAGE`, `GITSI_DEVSTACK_BRANCH` and
