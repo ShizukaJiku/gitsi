@@ -275,7 +275,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	}
 	req.Verb = "up"
 	var stopProxy func()
-	req.Proxy, stopProxy, err = buildProxy(bound, env)
+	req.Proxy, stopProxy, err = buildProxy(bound, env, false, nil)
 	if err != nil {
 		return err
 	}
@@ -306,7 +306,7 @@ func (mod) HubOps() []module.HubOp {
 				return hubRun(ctx, env, verb, raw, emit)
 			}})
 	}
-	return ops
+	return append(ops, module.HubOp{Name: "devstack.develop", Feature: policy.Exec, Run: developOp})
 }
 
 func invalidRequest(message string) error {

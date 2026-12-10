@@ -35,6 +35,11 @@ func (m mod) Commands() []module.Command {
 		Roles: module.Hub, Run: gatewayControl,
 	}}
 	result = append(result, developmentCommands()...)
+	result = append(result,
+		module.Command{Group: "devstack", Name: "proxy", Summary: "Keep this edge's build proxy open for the hub's builds", Roles: module.Edge,
+			Feature: policy.Gateway, NeedsHub: true, Run: proxy},
+		module.Command{Group: "devstack", Name: "proxies", Summary: "List the edges that keep a build proxy open", Roles: module.Hub,
+			Run: proxies})
 	result = append(result, module.Command{Group: "devstack", Name: "register", Summary: "Register a public project snapshot on the hub",
 		Roles: module.Hub, Flags: []string{"-manifest"}, Run: registerProject})
 	result = append(result, module.Command{Group: "devstack", Name: "checkout", Summary: "Create an editable Git checkout from the hub mirror",

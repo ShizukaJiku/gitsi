@@ -87,3 +87,27 @@ func TestAutoTakeBringsNewItemsWithoutReportUnlessAsked(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestNoticesAreShownOnlyWhenNotifyIsOn(t *testing.T) {
+	done := watch.Event{Type: watch.EvDevstack, Name: "shop/orders-api"}
+	failed := watch.Event{Type: watch.EvDevstackFailed, Name: "shop/orders-api", Detail: "build failed"}
+	r, _ := newReactor(config.Watch{}, &fakeSelf{})
+	var shown []string
+	r.notify = func(title, msg string) { shown = append(shown, title+": "+msg) }
+	on := false
+	r.liveNotify = func() bool { return on }
+	r.react(context.Background(), done)
+	if len(shown) != 0 {
+		t.Fatalf("off by default: %v", shown)
+	}
+	on = true
+	r.react(context.Background(), done)
+	r.react(context.Background(), failed)
+	r.react(context.Background(), watch.Event{Type: watch.EvProxyLost})
+	if len(shown) != 3 || !strings.Contains(shown[0], "shop/orders-api is deployed") || !strings.Contains(shown[1], "build failed") || !strings.Contains(shown[2], "build proxy") {
+		t.Fatalf("notifications: %v", shown)
+	}
+	if got := (&reactor{cfg: config.Watch{Notify: true}}).names(); len(got) != 1 || got[0] != "notify" {
+		t.Fatalf("names: %v", got)
+	}
+}

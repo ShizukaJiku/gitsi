@@ -111,7 +111,7 @@ func TestRemoteReplyDoesNotInheritTheEarlierOne(t *testing.T) {
 // Every verb the edge asks for is a hub operation that needs exec, as every devstack command reaching the hub always did.
 func TestDevstackHubOpsNeedExec(t *testing.T) {
 	ops := mod{}.HubOps()
-	if len(ops) != len(hubVerbs) {
+	if len(ops) != len(hubVerbs)+1 { // the verbs plus prepare-debug
 		t.Fatalf("%d ops for %d verbs", len(ops), len(hubVerbs))
 	}
 	for _, op := range ops {

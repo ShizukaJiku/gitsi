@@ -3,6 +3,22 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - unreleased
+
+### Added
+- `gitsi devstack debug` runs from any paired edge, in the service's repository: the hub builds the edge's uncommitted source
+  (sent as a patch relative to a commit the hub's mirror has) and replaces the service, and the edge opens a tunnel to its JVM
+  debugger on `127.0.0.1` and writes the IntelliJ configuration. `undo` and `follow` also run from an edge. The hub operation is
+  `devstack.develop`; an edge and a hub of this version must run the same build.
+- `gitsi devstack proxy` (edge) keeps a build proxy open for the hub's builds, `gitsi devstack proxies` (hub) lists the open ones,
+  and `debug`/`follow` take `--via <edge>` or `--no-proxy`.
+- `watch.notify` (off by default): `watch -tray` shows tray notifications when a devstack debug finishes or fails and when a
+  build proxy ends.
+- A second operation on the same project stops at once with "another operation is deploying <project> (<who>, since <time>)".
+
+### Changed
+- `Engine.Apply` is split into validate, prepare and rollout stages (no change in behaviour).
+
 ## [2.0.0] - unreleased
 
 ### Added

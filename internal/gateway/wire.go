@@ -59,6 +59,7 @@ type message struct {
 	Bytes      int      `json:"bytes,omitempty"`
 	References []string `json:"references,omitempty"`
 	Hosts      []string `json:"hosts,omitempty"`
+	Edge       string   `json:"edge,omitempty"` // the edge offering a build proxy, as user@machine
 
 	Type    string           `json:"type"`
 	ID      string           `json:"id,omitempty"`

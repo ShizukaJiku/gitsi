@@ -14,9 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
@@ -30,12 +32,19 @@ func developmentCommands() []module.Command {
 	} {
 		flags := []string{"-project", "-service"}
 		if def.name == "debug" {
-			flags = append(flags, "-port", "-idea")
+			flags = append(flags, "-port", "-idea", "-no-tunnel")
+		}
+		if def.name == "debug" || def.name == "follow" {
+			flags = append(flags, "-via", "-no-proxy")
 		}
 		if def.name == "test" {
 			flags = append(flags, "-test")
 		}
-		commands = append(commands, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, Roles: module.Hub, Flags: flags,
+		roles, feature := module.Both, policy.Exec
+		if def.name == "test" {
+			roles, feature = module.Hub, ""
+		}
+		commands = append(commands, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, Roles: roles, Feature: feature, NeedsHub: true, Flags: flags,
 			Run: func(ctx context.Context, env *module.Env, args []string) error {
 				return develop(ctx, env, def.name, args)
 			}})
@@ -125,7 +134,7 @@ func repoContext(ctx context.Context) (string, map[string]bool, error) {
 	}
 	root, err := devstack.Exec(ctx, cwd, nil, nil, "git", "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", nil, errors.New("run from the service repository on the hub")
+		return "", nil, errors.New("run from the service repository")
 	}
 	dir := filepath.Clean(strings.TrimSpace(string(root)))
 	names := map[string]bool{strings.ToLower(filepath.Base(dir)): true}
@@ -153,19 +162,43 @@ type serviceMatch struct {
 	item    devstack.Planned
 }
 
+// matchServices lists the applied services (of project and named service when given) built from one of the repository names.
+func matchServices(projects []appliedProject, project, service string, repos map[string]bool, fromRepo bool) []serviceMatch {
+	var matches []serviceMatch
+	for _, p := range projects {
+		if p.plan == nil || project != "" && project != p.Name {
+			continue
+		}
+		for _, item := range p.plan.Components {
+			if item.Kind != "service" || item.Repo == "" || service != "" && service != item.Name {
+				continue
+			}
+			if !fromRepo || repos[strings.ToLower(item.Repo)] {
+				matches = append(matches, serviceMatch{p, item})
+			}
+		}
+	}
+	return matches
+}
+
 func develop(ctx context.Context, env *module.Env, action string, args []string) error {
 	fs := module.NewFlagSet("devstack "+action, env.Stderr)
 	project := fs.String("project", "", "select an applied devstack")
 	service := fs.String("service", "", "select a component in the devstack")
 	var port int
-	var idea bool
-	var filter string
+	var idea, noProxy, noTunnel bool
+	var filter, via string
+	if action == "debug" || action == "follow" {
+		fs.StringVar(&via, "via", "", "edge whose build proxy the hub's build uses (default: the only one open)")
+		fs.BoolVar(&noProxy, "no-proxy", false, "build without a proxy from an edge")
+	}
 	if action == "test" {
 		fs.StringVar(&filter, "test", "", "run only these tests (Surefire pattern, e.g. FooTest#bar)")
 	}
 	if action == "debug" {
 		fs.IntVar(&port, "port", 0, "debugger loopback port (default automatic)")
 		fs.BoolVar(&idea, "idea", true, "write an IntelliJ configuration (automatic if .idea exists)")
+		fs.BoolVar(&noTunnel, "no-tunnel", false, "from an edge, do not open the tunnel to the debugger")
 	}
 	pos, err := module.ParseInterleaved(fs, args)
 	if err != nil {
@@ -173,6 +206,13 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	}
 	if len(pos) != 0 || *project != "" && !projectName.MatchString(*project) {
 		return fmt.Errorf("usage: gitsi devstack %s [--project name] [--service component]", action)
+	}
+	if env.Config.Role != config.RoleHub {
+		if action == "test" {
+			return errors.New("gitsi devstack test runs on the hub")
+		}
+		return edgeDevelop(ctx, env, action, developOptions{project: *project, service: *service, port: port, via: via, noProxy: noProxy,
+			noTunnel: noTunnel, idea: idea, explicitIdea: explicitIdea(fs)})
 	}
 	fromRepo := action == "debug" || action == "test" || *project == "" || *service == ""
 	dir, repos := "", map[string]bool{}
@@ -186,20 +226,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	if err != nil {
 		return err
 	}
-	var matches []serviceMatch
-	for _, p := range projects {
-		if p.plan == nil || *project != "" && *project != p.Name {
-			continue
-		}
-		for _, item := range p.plan.Components {
-			if item.Kind != "service" || item.Repo == "" || *service != "" && *service != item.Name {
-				continue
-			}
-			if !fromRepo || repos[strings.ToLower(item.Repo)] {
-				matches = append(matches, serviceMatch{p, item})
-			}
-		}
-	}
+	matches := matchServices(projects, *project, *service, repos, fromRepo)
 	chosen, err := chooseService(env, matches)
 	if err != nil {
 		return err
@@ -209,6 +236,11 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 		return err
 	}
 	e := devstack.Engine{Work: chosen.project.work, Run: devstack.Exec, DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos)}
+	if (action == "debug" || action == "follow") && !noProxy {
+		if e.Proxy, err = hubProxy(via); err != nil {
+			return err
+		}
+	}
 	if action == "test" {
 		return runTests(ctx, env, e, chosen.item.Name, dir, filter)
 	}
@@ -226,16 +258,8 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	}
 	version := s.Applied.ServiceSource(chosen.item)
 	var runConfig string
-	if idea && version.DebugPort != 0 {
-		var explicit bool
-		fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "idea" })
-		info, statErr := os.Stat(filepath.Join(dir, ".idea"))
-		if explicit || statErr == nil && info.IsDir() {
-			runConfig, err = writeIdeaAttach(dir, chosen.project.Name, chosen.item.Name, version.DebugPort)
-			if err != nil {
-				fmt.Fprintln(env.Stderr, err)
-			}
-		}
+	if version.DebugPort != 0 {
+		runConfig = ideaConfig(env, dir, chosen.project.Name, chosen.item.Name, version.DebugPort, idea, explicitIdea(fs))
 	}
 	if env.JSON {
 		return env.PrintJSON(struct {
@@ -282,27 +306,59 @@ func chooseService(env *module.Env, matches []serviceMatch) (serviceMatch, error
 	if len(matches) == 0 {
 		return serviceMatch{}, errors.New("no applied service matched this repository; see gitsi devstack projects")
 	}
+	labels := make([]string, len(matches))
+	for i, match := range matches {
+		labels[i] = fmt.Sprintf("%s/%s (%s)", match.project.Name, match.item.Name, match.project.Environment)
+	}
+	i, err := chooseOne(env, labels)
+	if err != nil {
+		return serviceMatch{}, err
+	}
+	return matches[i], nil
+}
+
+// chooseOne asks the user to pick one of the labels (a terminal is needed); without one it lists them and asks for the options.
+func chooseOne(env *module.Env, labels []string) (int, error) {
 	in, interactive := env.Stdin.(*os.File)
 	if !interactive || !progress.IsTerminal(in) || env.JSON {
-		var names []string
-		for _, match := range matches {
-			names = append(names, fmt.Sprintf("%s/%s (%s)", match.project.Name, match.item.Name, match.project.Environment))
-		}
-		return serviceMatch{}, fmt.Errorf("select --project and --service: %s", strings.Join(names, ", "))
+		return 0, fmt.Errorf("select --project and --service: %s", strings.Join(labels, ", "))
 	}
-	for i, match := range matches {
-		fmt.Fprintf(env.Stderr, "%d  %s/%s (%s)\n", i+1, match.project.Name, match.item.Name, match.project.Environment)
+	for i, label := range labels {
+		fmt.Fprintf(env.Stderr, "%d  %s\n", i+1, label)
 	}
 	fmt.Fprint(env.Stderr, "Select a service: ")
 	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil {
-		return serviceMatch{}, err
+		return 0, err
 	}
 	index, err := strconv.Atoi(strings.TrimSpace(line))
-	if err != nil || index < 1 || index > len(matches) {
-		return serviceMatch{}, errors.New("invalid service selection")
+	if err != nil || index < 1 || index > len(labels) {
+		return 0, errors.New("invalid service selection")
 	}
-	return matches[index-1], nil
+	return index - 1, nil
+}
+
+func explicitIdea(fs *flag.FlagSet) bool {
+	var explicit bool
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "idea" })
+	return explicit
+}
+
+// ideaConfig writes the IntelliJ Remote JVM Debug configuration into dir when asked (--idea) or when dir is an IntelliJ project,
+// and returns its path ("" when none was written; a failure is shown, not fatal).
+func ideaConfig(env *module.Env, dir, project, service string, port int, idea, explicit bool) string {
+	if !idea || dir == "" {
+		return ""
+	}
+	info, statErr := os.Stat(filepath.Join(dir, ".idea"))
+	if !explicit && (statErr != nil || !info.IsDir()) {
+		return ""
+	}
+	file, err := writeIdeaAttach(dir, project, service, port)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, err)
+	}
+	return file
 }
 
 const ideaMarker = "<!-- Generated by Gitsi devstack -->\n"

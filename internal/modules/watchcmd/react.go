@@ -71,6 +71,9 @@ type reactor struct {
 	liveUpdate func() bool
 	// liveMirror does the same for watch.mirror.
 	liveMirror func() bool
+	// liveNotify reads watch.notify as it is now; notify shows a notification in the tray (nil outside the tray).
+	liveNotify func() bool
+	notify     func(title, message string)
 	lastMirror string // the last mirror line printed, so a failure that lasts is said once
 }
 
@@ -91,6 +94,9 @@ func (r *reactor) names() []string {
 	}
 	if r.cfg.Mirror {
 		n = append(n, "mirror")
+	}
+	if r.cfg.Notify {
+		n = append(n, "notify")
 	}
 	return n
 }
@@ -170,6 +176,18 @@ func (r *reactor) printf(format string, a ...any) {
 // react implements watch.Client.React. It returns true when watch must restart (a new version was installed).
 func (r *reactor) react(ctx context.Context, e watch.Event) bool {
 	switch e.Type {
+	case watch.EvDevstack, watch.EvDevstackFailed, watch.EvProxyLost:
+		if r.notify != nil && r.liveNotify != nil && r.liveNotify() {
+			title, text := "gitsi: devstack", watch.Printable(e.Name, 120)+" is deployed"
+			switch e.Type {
+			case watch.EvDevstackFailed:
+				text = watch.Printable(e.Name, 120) + " failed: " + watch.Printable(e.Detail, 160)
+			case watch.EvProxyLost:
+				title, text = "gitsi: build proxy", "The hub no longer has this edge's build proxy"
+			}
+			r.notify(title, text)
+		}
+		return false
 	case watch.EvUpdate:
 		auto := r.cfg.AutoUpdate
 		if r.liveUpdate != nil {

@@ -614,25 +614,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		return s, err
 	}
 	s.Pending, s.PendingSource, s.Restoration = &p, e.Source, ""
-	if err := e.stateStage(&s, "validate", func() error {
-		if err := e.retainDevelopment(&p, s.Applied, old); err != nil {
-			return err
-		}
-		if err := e.LoadPrivate(); err != nil {
-			return err
-		}
-		if len(roots) == 0 {
-			return nil
-		}
-		if err := e.checkSelectionOwnership(ctx, p, old, before); err != nil {
-			return err
-		}
-		if err := e.ResolveVersions(ctx, &p); err != nil {
-			return err
-		}
-		p.worktreeRefs = e.worktreeMirrorRefs(ctx, p.Worktrees)
-		return e.preflight(ctx, p)
-	}); err != nil {
+	if err := e.stateStage(&s, "validate", func() error { return e.validate(ctx, &p, roots, old, before) }); err != nil {
 		return s, err
 	}
 	defer e.rollbackOnError(ctx, &s, &err)
@@ -643,143 +625,10 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err := e.stateStage(&s, "build", func() error { return e.build(ctx, p, &s) }); err != nil {
 		return s, err
 	}
-	if err := e.stateStage(&s, "prepare", func() error {
-		if len(roots) == 0 {
-			return nil
-		}
-		if err := e.validateHeldImages(ctx, p, s.change); err != nil {
-			return err
-		}
-		for _, step := range e.Manifest.Setup {
-			if err := e.runStep(ctx, step); err != nil {
-				return err
-			}
-		}
-		effective, err := e.saveEffective(ctx, &p, s.effective, old)
-		if err != nil {
-			return err
-		}
-		s.change.Effective = effective
-		if err := e.save(&s); err != nil {
-			return err
-		}
-		if e.Manifest.Routing != nil {
-			if _, err := os.Stat(e.routesFile()); os.IsNotExist(err) {
-				if err := e.captureRoutes(&s); err != nil {
-					return err
-				}
-			}
-		}
-		return e.initRoutes()
-	}); err != nil {
+	if err := e.stateStage(&s, "prepare", func() error { return e.prepare(ctx, &p, roots, old, &s) }); err != nil {
 		return s, err
 	}
-	early := p.early()
-	runtimeSnapshot := func(item Planned) string {
-		if p.Services[item.Name].Hold {
-			return s.change.Effective
-		}
-		return ""
-	}
-	preserve := map[string]bool{}
-	if s.Applied != nil {
-		for _, item := range s.Applied.Components {
-			if item.Compose != "" && item.Kind != "job" {
-				preserve[old.identity(item)] = true
-			}
-		}
-	}
-	if err := e.stateStage(&s, "infrastructure and jobs", func() error {
-		for _, item := range p.Components {
-			if item.Compose != "" && early[item.Name] {
-				if err := e.touch(&s, item); err != nil {
-					return err
-				}
-				if err := e.start(ctx, item, &s, preserve[e.identity(item)], runtimeSnapshot(item)); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		return s, err
-	}
-	if err := e.stateStage(&s, "listeners", func() error {
-		changes, err := e.prepareListeners(ctx, old, s.Applied, &p, false)
-		if err != nil {
-			return err
-		}
-		s.change.Listeners = changes
-		if err := e.save(&s); err != nil {
-			return err
-		}
-		return e.changeListeners(ctx, old, changes, "activate")
-	}); err != nil {
-		return s, err
-	}
-	if err := e.stateStage(&s, "update infrastructure", func() error {
-		for _, item := range p.Components {
-			if item.Compose != "" && item.Kind != "job" && early[item.Name] && preserve[e.identity(item)] {
-				if err := e.start(ctx, item, &s, false, runtimeSnapshot(item)); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		return s, err
-	}
-	if err := e.stateStage(&s, "routes", func() error { return e.switchRoutes(ctx, p, &s, "") }); err != nil {
-		return s, err
-	}
-	if err := e.stateStage(&s, "services", func() error {
-		for _, item := range p.Components {
-			if item.Kind == "service" && !early[item.Name] {
-				if err := e.touch(&s, item); err != nil {
-					return err
-				}
-				if err := e.start(ctx, item, &s, false, runtimeSnapshot(item)); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}); err != nil {
-		return s, err
-	}
-	if err := e.stateStage(&s, "gateway healthchecks", func() error { return e.verifyListeners(ctx, p) }); err != nil {
-		return s, err
-	}
-	if err := e.stateStage(&s, "stop retired services", func() error {
-		if previousPending != nil {
-			legacy, err := e.forPlan(ctx, previousPending, previousSource)
-			if err != nil {
-				return err
-			}
-			if err := legacy.stopServices(ctx, *previousPending, e, &p, &s, nil, ""); err != nil {
-				return err
-			}
-		}
-		if s.Applied != nil {
-			return old.stopServices(ctx, *s.Applied, e, &p, &s, nil, s.effective)
-		}
-		return nil
-	}); err != nil {
-		return s, err
-	}
-	if err := e.stateStage(&s, "retire listeners", func() error {
-		return e.changeListeners(ctx, old, s.change.Listeners, "retire")
-	}); err != nil {
-		return s, err
-	}
-	err = e.commitSelection(ctx, &s, &p, s.change.Effective)
-	return s, err
-}
-
-func (e Engine) rollbackOnError(ctx context.Context, s *State, err *error) {
-	if *err != nil {
-		*err = errors.Join(*err, e.recover(ctx, s))
-	}
+	return s, e.rollout(ctx, &p, old, previousPending, previousSource, &s)
 }
 
 func (s State) legacyPending() (*Plan, string) {

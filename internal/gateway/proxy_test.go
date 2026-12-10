@@ -52,7 +52,7 @@ func TestBuildProxyRoutesOfferedHostsThroughTheEdge(t *testing.T) {
 		}
 		served <- ServeBuildProxy(context.Background(), first, hubSide, hubSide, hubDir)
 	}()
-	address, stop, err := OfferBuildHosts(context.Background(), edge, func() { edge.Close(); hubSide.Close() }, edgeDir, hosts, func() bool { return true })
+	address, stop, err := OfferBuildHosts(context.Background(), edge, func() { edge.Close(); hubSide.Close() }, edgeDir, "me@pc", hosts, func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +76,16 @@ func TestBuildProxyRoutesOfferedHostsThroughTheEdge(t *testing.T) {
 			t.Fatalf("%s: %q %v", target, got, err)
 		}
 	}
+	live, err := ListProxies(hubDir)
+	if err != nil || len(live) != 1 || live[0].Edge != "me@pc" || live[0].URL != address {
+		t.Fatalf("the session should be registered: %v %v", live, err)
+	}
+	if got, err := ResolveProxy(hubDir, ""); err != nil || got != address {
+		t.Fatalf("the only live proxy is the default: %q %v", got, err)
+	}
+	if _, err := ResolveProxy(hubDir, "other@pc"); err == nil || !strings.Contains(err.Error(), "other@pc") {
+		t.Fatalf("--via an edge without a proxy must fail: %v", err)
+	}
 	anonymous := *proxy
 	anonymous.User = url.UserPassword("gitsi", "guess")
 	if got, err := get(&anonymous, direct.URL); err != nil || !strings.HasPrefix(got, "407 ") {
@@ -94,6 +104,9 @@ func TestBuildProxyRoutesOfferedHostsThroughTheEdge(t *testing.T) {
 	<-served
 	if got, err := get(proxy, direct.URL); err == nil {
 		t.Fatalf("the proxy must end with the session: %q", got)
+	}
+	if live, _ := ListProxies(hubDir); len(live) != 0 {
+		t.Fatalf("the registry must be emptied when the session closes: %v", live)
 	}
 	for dir, want := range map[string]string{edgeDir: `"destination":"` + host, hubDir: `"profile":"edge"`} {
 		raw, err := os.ReadFile(filepath.Join(dir, "connections.log"))

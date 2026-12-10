@@ -172,8 +172,42 @@ How each build receives it:
 - **`build.command`:** as `HTTP_PROXY`/`HTTPS_PROXY` in its environment. A command that builds an image passes them on,
   replacing `127.0.0.1` with `host.docker.internal`.
 
-Base image pulls are done by the Docker engine and do not use it. Builds started on the hub (`debug`, `follow`, `watch`) and
-`devstack test` have no proxy.
+Base image pulls are done by the Docker engine and do not use it. `devstack watch` and `devstack test` have no proxy.
+
+#### A proxy that outlives one `up`
+
+An edge with the VPN can keep its proxy open on its own: `gitsi devstack proxy` (foreground, Ctrl+C closes it; policy `gateway`).
+While that session lives, the hub records the proxy in a private file next to its gateway data, and `gitsi devstack debug` and
+`follow` run on the hub use it. `gitsi devstack proxies` (hub) lists the open ones. Without `--via`, the only open proxy is used,
+none means a build without proxy, and several make the command stop and list them; `--via <edge>` picks one and `--no-proxy`
+skips it. The file goes away when the session closes, and records whose port no longer answers are deleted.
+
+### Debug from an edge
+
+`gitsi devstack debug`, `undo` and `follow` also run on an edge, from the service's repository (or with `--project` and
+`--service`). The hub does the work; the edge sends no script:
+
+1. The edge sends the names its repository goes by (folder, remotes, `gitsi.devstackRepo`) and the hub picks the service; with
+   several candidates the edge asks you, or tells you to pass `--project` and `--service`.
+2. For `debug`, the edge takes the commit where its history meets the hub's mirror of the branch and a `git diff --binary` of
+   everything else (commits after it, staged and unstaged changes, new files that are not ignored; the index of your repository is
+   not touched). It goes to the hub's mailbox (at most 32 MiB, feature `send`).
+3. The hub recreates that commit from its mirror in `patches/<edge>/<repo>`, applies the patch, builds it and replaces the
+   service, with `--via`/`--no-proxy` as above. If the commit is not in the mirror it says to rebase onto `origin/<branch>`.
+
+4. The edge opens a tunnel from `127.0.0.1:<port>` on its own machine to the debugger's loopback port on the hub (the same port
+   when it is free here, else the next one the system gives; it is printed). The IntelliJ Remote JVM Debug configuration is written
+   in the repository with that local port when it has an `.idea` folder (or with `--idea`). The tunnel stays in the terminal: if
+   it drops it is reopened after growing waits and the message says so, so the IDE only has to reconnect. Ctrl+C closes the
+   tunnel and nothing else: the service stays deployed until `undo` or `follow`. `--no-tunnel` skips it; `--json` prints the
+   result and does not hold a tunnel.
+
+If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
+
+### One operation per project
+
+A project's workspace takes one operation at a time (`up`, `debug`, `undo`, `stop`, `follow`...). A second one stops at once with
+"another operation is deploying <project> (<who>, since <time>)"; run it again when the first one finishes.
 
 ### Build edits from the hub
 
@@ -284,4 +318,5 @@ pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestThroughRealOpenSSH$/^an_e
 
 After each change the hub keeps the build checkouts of the applied and previous commits, and the project snapshots that
 are current, previous, or still referenced by a container or the applied state. Older ones are removed. The edge keeps the
-two newest registered revisions it downloaded.
+two newest registered revisions it downloaded. The hub also removes, after a week, the trees it prepared from an edge's
+uncommitted changes (`patches/<edge>/<repo>` in the project's workspace); a deployed build never depends on them.

@@ -16,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -110,6 +111,8 @@ func settings() []setting {
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Report, v) }, false, false},
 		{"watch.auto_fetch", "(edge) watch fetches (git fetch) its folder's repo when it changes on the hub: on | off", func(c *config.Config) string { return onOff(c.Watch.AutoFetch) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.AutoFetch, v) }, false, false},
+		{"watch.notify", "(edge) watch -tray shows a notification when a devstack debug finishes or fails, or a build proxy ends: on | off", func(c *config.Config) string { return onOff(c.Watch.Notify) },
+			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Notify, v) }, false, false},
 		{"watch.mirror", "(edge) watch keeps the origin branches mirrored on the bridge up to date: on | off", func(c *config.Config) string { return onOff(c.Watch.Mirror) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Mirror, v) }, false, false},
 		{"clip.hotkey", "hotkey that sends what is copied to the other machine (e.g. ctrl+shift+alt+c)", func(c *config.Config) string { return c.Clip.HotkeyOrDefault() },
@@ -266,6 +269,12 @@ func setSetting(env *module.Env, key, value string) error {
 		lay := layout.ForHub(env.Config, home)
 		fmt.Fprintln(env.Stdout, "This hub's new layout: repos "+lay.Repos+" | mailbox "+lay.Mailbox+" | gitsi "+lay.Binary)
 		fmt.Fprintln(env.Stdout, "The edges discover it on their own (up to 10 min because of their cache). Move your existing folders to the new paths and run 'gitsi update -publish'.")
+	}
+	if key == "watch.notify" {
+		if env.Config.Watch.Notify {
+			fmt.Fprintln(env.Stdout, "With watch -tray, devstack and build proxy notices from the hub now also show as tray notifications. It runs nothing and moves no content.")
+		}
+		_ = policy.Audit(env.Config.Policy, "config.watch.notify", onOff(env.Config.Watch.Notify))
 	}
 	if key == "hub.key_file" {
 		if _, err := os.Stat(value); err != nil {

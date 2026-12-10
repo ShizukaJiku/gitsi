@@ -227,12 +227,31 @@ stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.
 
 `gitsi devstack register` registers a public manifest snapshot on the hub so the paired edge can use `--project <name>`.
 `gitsi devstack checkout` creates an editable clone from a mirrored branch on the hub.
-`gitsi devstack projects` lists registered and applied projects. From a service repository, `gitsi devstack debug` builds and
-attaches a JVM debug port to that service, `gitsi devstack undo` restores its previous deployment, and
+`gitsi devstack projects` lists registered and applied projects. From a service repository, on the hub or on any paired edge,
+`gitsi devstack debug` builds your uncommitted source on the hub and attaches a JVM debug port to that service (from an edge it
+sends the changes as a patch; the `send` and `exec` features must be on), `gitsi devstack undo` restores its previous deployment, and
 `gitsi devstack follow` returns it to the mirror. `gitsi devstack test` runs the working copy's Maven tests without deploying
-anything (`--test` narrows them). Use `gitsi devstack watch` to follow mirror changes on the hub.
+anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps a build proxy open for the hub's builds, and
+`gitsi devstack proxies` lists the open ones. Use `gitsi devstack watch` to follow mirror changes on the hub.
 `gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
 from standard input into the current machine's private configuration.
+
+### Guide: debug a hub service from a second edge
+
+Setup: the hub runs the stack (Docker, every microservice); one edge is your development PC; another edge, the laptop with
+the VPN, keeps a proxy open for builds that need the company's network. Each edge is paired with the hub as usual
+(`gitsi setup edge`), all three run the same gitsi, and `exec` and `send` are on in the development PC's policy.
+
+1. On the VPN edge, keep the proxy open in its own terminal: `gitsi devstack proxy` (policy `gateway`; Ctrl+C closes it). On the
+   hub, `gitsi devstack proxies` lists it.
+2. Bring the stack up once from any edge: `gitsi devstack up`.
+3. On the development PC, in the service's repository: `gitsi devstack debug` (add `--project` and `--service` when several
+   services use that repository, `--via <edge>` when several edges keep a proxy open).
+4. It prints the local port of the debugger and, with an `.idea` folder, writes the IntelliJ Remote JVM Debug configuration.
+   Attach the IDE to `127.0.0.1:<port>`. Ctrl+C closes only the tunnel; `gitsi devstack undo` restores the previous deployment
+   and `gitsi devstack follow` returns the service to the mirror.
+
+See [DEVSTACK.md](docs/DEVSTACK.md) for what travels and what the hub keeps.
 
 ## Guide: hub notices (`watch`)
 The edge keeps a terminal listening and the hub tells it what happens. The edge opens the session and only notices travel, never

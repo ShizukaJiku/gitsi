@@ -4,20 +4,44 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"regexp"
+	"sync"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 // proxyURL is the only form the hub accepts: it ends up in build tool settings.
 var proxyURL = regexp.MustCompile(`^http://gitsi:[A-Z2-7]+@127\.0\.0\.1:[0-9]{1,5}$`)
 
-// buildProxy offers the edge's build destinations to the hub for one up. Without any, it returns an empty URL.
-func buildProxy(ctx context.Context, env *module.Env) (string, func(), error) {
+func localEdge() string {
+	edge, user := watch.LocalIdentity()
+	return user + "@" + edge
+}
+
+// hubProxy is the proxy a hub-side build uses: the one of edge via, else the only one open, else none. It is validated like a
+// proxy that comes in a request, because it ends up in build tool settings.
+func hubProxy(via string) (string, error) {
+	opts, err := gateway.LocalOptions()
+	if err != nil {
+		return "", err
+	}
+	url, err := gateway.ResolveProxy(opts.Directory, via)
+	if err == nil && url != "" && !proxyURL.MatchString(url) {
+		err = errors.New("the registered build proxy is malformed")
+	}
+	return url, err
+}
+
+// buildProxy offers the edge's build destinations to the hub for one up. When shared, the hub also lists it for other sessions
+// (devstack proxy); an up's own proxy stays private to its builds. Without any, it returns an empty URL.
+func buildProxy(ctx context.Context, env *module.Env, shared bool, closed func()) (string, func(), error) {
 	none := func() {}
 	opts, err := gateway.LocalOptions()
 	if err != nil {
@@ -46,7 +70,16 @@ func buildProxy(ctx context.Context, env *module.Env) (string, func(), error) {
 		current, err := config.Load()
 		return err == nil && current.Policy.AllowGateway
 	}
-	url, stop, err := gateway.OfferBuildHosts(ctx, conn.RW, func() { conn.Close() }, opts.Directory, hosts, allowed)
+	edge := ""
+	if shared {
+		edge = localEdge()
+	}
+	url, stop, err := gateway.OfferBuildHosts(ctx, conn.RW, func() {
+		conn.Close()
+		if closed != nil {
+			closed()
+		}
+	}, opts.Directory, edge, hosts, allowed)
 	if err != nil {
 		return "", none, err
 	}
@@ -55,4 +88,79 @@ func buildProxy(ctx context.Context, env *module.Env) (string, func(), error) {
 		fmt.Fprintf(env.Stderr, "Builds on the hub reach %d destinations through this machine while up runs.\n", len(hosts))
 	}
 	return url, stop, nil
+}
+
+// proxies lists the build proxies edges keep open on the hub.
+func proxies(_ context.Context, env *module.Env, args []string) error {
+	fs := module.NewFlagSet("devstack proxies", env.Stderr)
+	if pos, err := module.ParseInterleaved(fs, args); err != nil || len(pos) != 0 {
+		if err == nil {
+			err = errors.New("usage: gitsi devstack proxies")
+		}
+		return err
+	}
+	opts, err := gateway.LocalOptions()
+	if err != nil {
+		return err
+	}
+	live, err := gateway.ListProxies(opts.Directory)
+	if err != nil {
+		return err
+	}
+	if env.JSON {
+		for i := range live {
+			live[i].URL = "" // the URL carries the proxy's password
+		}
+		return env.PrintJSON(live)
+	}
+	if len(live) == 0 {
+		fmt.Fprintln(env.Stdout, "No edge keeps a build proxy open. On the VPN edge: gitsi devstack proxy")
+	}
+	for _, info := range live {
+		fmt.Fprintf(env.Stdout, "%s  since %s  %d destinations\n", info.Edge, info.Since.Format("15:04:05"), len(info.Hosts))
+	}
+	return nil
+}
+
+// proxy keeps this edge's build proxy open for hub-side builds (devstack debug, follow) until Ctrl+C.
+func proxy(ctx context.Context, env *module.Env, args []string) error {
+	fs := module.NewFlagSet("devstack proxy", env.Stderr)
+	if pos, err := module.ParseInterleaved(fs, args); err != nil || len(pos) != 0 {
+		if err == nil {
+			err = errors.New("usage: gitsi devstack proxy")
+		}
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+	defer cancel()
+	opts, err := gateway.LocalOptions()
+	if err != nil {
+		return err
+	}
+	hosts, err := gateway.BuildHosts(opts.Directory)
+	if err != nil {
+		return fmt.Errorf("read the edge's gateway targets: %w", err)
+	}
+	if len(hosts) == 0 {
+		return errors.New("this edge offers no build destinations: apply a gateway configuration with build targets first")
+	}
+	lost := make(chan struct{})
+	url, stop, err := buildProxy(ctx, env, true, sync.OnceFunc(func() { close(lost) }))
+	if err != nil {
+		return err
+	}
+	defer stop()
+	if url == "" {
+		return errors.New("the build proxy was not opened: the gateway policy is off")
+	}
+	fmt.Fprintf(env.Stdout, "Build proxy open as %s for %d destinations. Ctrl+C closes it.\n", localEdge(), len(hosts))
+	for _, h := range hosts {
+		fmt.Fprintln(env.Stdout, "  "+h)
+	}
+	select {
+	case <-ctx.Done():
+	case <-lost:
+		return errors.New("the hub session ended: run gitsi devstack proxy again")
+	}
+	return nil
 }

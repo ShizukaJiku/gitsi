@@ -117,6 +117,7 @@ type Watch struct {
 	AutoTake   string `json:"auto_take,omitempty"`   // folder to receive whatever arrives in the outbox ("" = no)
 	Report     bool   `json:"report,omitempty"`      // leave each reaction's result in the hub's inbox
 	AutoFetch  bool   `json:"auto_fetch,omitempty"`  // git fetch the repo of watch's folder when it changes on the bridge
+	Notify     bool   `json:"notify,omitempty"`      // show devstack and proxy notices as tray notifications (watch -tray)
 	Mirror     bool   `json:"mirror,omitempty"`      // keep the origin mirrors (Config.Mirror) up to date while watch runs
 }
 
