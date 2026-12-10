@@ -90,6 +90,11 @@ it.
 (`gitsi watch`, with the same options) and exits; the user sees a "restarted with 1.0.1" line. When the new binary does not start,
 it says so and stays stopped (it does not loop).
 
+**Restart after any update:** the same restart happens when the update was not watch's own: every 30 s `watch` compares its
+executable on disk with the one it started from (size and time first, the SHA-256 only when they differ) and, when the content
+changed, restarts the same way. So a manual `gitsi update` on an edge, or `gitsi update -publish` on the hub, leaves `watch`
+(terminal or tray) running the new version with no step of yours; it needs no `watch.auto_update`, because nothing is downloaded.
+
 ## 6. What the hub sees
 
 Each edge's session keeps `<hub home>/watch/<user@machine>.json`: connected since, last heartbeat, the edge's gitsi version and

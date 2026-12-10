@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +111,41 @@ func TestNoticesAreShownOnlyWhenNotifyIsOn(t *testing.T) {
 	}
 	if got := (&reactor{cfg: config.Watch{Notify: true}}).names(); len(got) != 1 || got[0] != "notify" {
 		t.Fatalf("names: %v", got)
+	}
+}
+
+func TestWatchBinaryNoticesAReplacedExecutable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gitsi.exe")
+	if err := os.WriteFile(path, []byte("old binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan struct{}, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go watchBinary(ctx, path, 5*time.Millisecond, func() { changed <- struct{}{} })
+	time.Sleep(40 * time.Millisecond)
+	select {
+	case <-changed:
+		t.Fatal("an untouched executable is not a change")
+	default:
+	}
+	// same size and a newer time but the same bytes: not a change either
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(40 * time.Millisecond)
+	select {
+	case <-changed:
+		t.Fatal("the same content is not a change")
+	default:
+	}
+	if err := os.WriteFile(path, []byte("new binary!"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a replaced executable must be noticed")
 	}
 }
