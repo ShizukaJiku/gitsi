@@ -644,7 +644,10 @@ func Exec(ctx context.Context, dir string, env map[string]string, stdin io.Reade
 }
 
 // failureCause keeps the last lines of a tool's error output, safe to show on either machine.
-func failureCause(stderr []byte, env map[string]string) string {
+func failureCause(stderr []byte, env map[string]string) string { return failureTail(stderr, env, 8) }
+
+// failureTail is failureCause with the number of lines to keep.
+func failureTail(stderr []byte, env map[string]string, keep int) string {
 	text := string(stderr)
 	for key, value := range env {
 		if len(value) >= 4 && !strings.HasPrefix(key, "GITSI_") {
@@ -658,7 +661,7 @@ func failureCause(stderr []byte, env map[string]string) string {
 		return r
 	}, text)
 	lines := strings.Split(strings.TrimSpace(text), "\n")
-	text = strings.Join(lines[max(0, len(lines)-8):], "\n")
+	text = strings.Join(lines[max(0, len(lines)-keep):], "\n")
 	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
 }
 

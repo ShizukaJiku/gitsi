@@ -3,6 +3,21 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.2] - unreleased
+
+### Added
+- `gitsi devstack up` on a selection that is already applied and unchanged (same manifest, Compose files, commits, values and
+  Gitsi build) no longer validates, builds or recreates anything: it starts what is not running (for example after the hub
+  restarts), points the listeners at the edge and answers. The hub keeps a fingerprint of what it deployed; a debug deployment,
+  `stop` or any difference falls back to the full rollout.
+
+### Fixed
+- A devstack service that does not start or become healthy now reports why: the end of its container log (private values hidden)
+  follows the error, and is kept in the project's state, read before the rollback replaces the container. Before, only
+  "container is unhealthy" survived and the cause had to be caught by hand.
+- `gitsi devstack debug`, `undo` and `follow` from an edge use the SSH-session Docker configuration like `up` does, so a build on
+  a Windows hub no longer fails with "A specified logon session does not exist" when Docker asks its credential store.
+
 ## [2.1.1] - unreleased
 
 ### Changed
@@ -11,16 +26,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - `scripts/measure-send.ps1` (on an edge) times `send` against scp for a big file and for a folder of many small files.
-- `gitsi devstack up` on a selection that is already applied and unchanged (same manifest, Compose files, commits, values and
-  Gitsi build) no longer validates, builds or recreates anything: it starts what is not running (for example after the hub
-  restarts), points the listeners at the edge and answers. The hub keeps a fingerprint of what it deployed; a debug deployment,
-  `stop` or any difference falls back to the full rollout.
 
 ### Fixed
 - A build through the build proxy keeps the Maven installation's own `conf/settings.xml` (mirrors, profiles): the proxy is added
   to it instead of replacing it.
-- `gitsi devstack debug`, `undo` and `follow` from an edge use the SSH-session Docker configuration like `up` does, so a build on
-  a Windows hub no longer fails with "A specified logon session does not exist" when Docker asks its credential store.
 
 ## [2.1.0] - unreleased
 

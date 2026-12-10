@@ -730,7 +730,7 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 	}
 	e.report("Starting " + item.Name + " and checking health")
 	if _, err := compose(append(args, c.Service)...); err != nil {
-		return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w", err))
+		return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, c.Service)))
 	}
 	if s.Pending != nil {
 		if port := s.Pending.Services[item.Name].DebugPort; port != 0 {
@@ -748,6 +748,21 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 		}
 	}
 	return nil
+}
+
+// serviceLogs is the end of a service's container log, with the private values hidden, ready to follow an error message. It is
+// read when the service fails, before the rollback replaces the container and the log is gone: it says why a service did not
+// become healthy ("cannot load certificate ..."), which Compose's own message does not. Empty when there is nothing to read.
+func (e Engine) serviceLogs(compose func(...string) ([]byte, error), service string) string {
+	out, err := compose("logs", "--no-color", "--no-log-prefix", "--tail", "40", service)
+	if err != nil {
+		return ""
+	}
+	text := failureTail(out, e.runtimeEnv(), 15)
+	if text == "" {
+		return ""
+	}
+	return "\n--- last log lines of " + service + " ---\n" + text
 }
 
 func (e Engine) stopServices(ctx context.Context, prior Plan, next Engine, keep *Plan, s *State, touched map[string]bool, effective string) error {
