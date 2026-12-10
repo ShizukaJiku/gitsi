@@ -10,6 +10,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   the Compose files themselves were part of the deployment fingerprint. Their contents now are; the first `up` after updating
   recreates the selection once.
 
+### Changed
+- `gitsi devstack config import` stores a key only on the machine that reads it and refuses a file with a key that belongs to
+  the other one, naming where to import it. `config list` shows the side of every key and, on an edge, the hub's keys too
+  (new hub operation `devstack.config`, states only). An edge 2.3 against an older hub still lists its own keys.
+
 ## [2.2.0] - unreleased
 
 ### Added

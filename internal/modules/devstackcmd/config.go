@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,7 +56,7 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	if revision != "" && (manifest.Project != *project || manifest.Mode != "hub") {
 		return errors.New("registered manifest does not match the selected hub project")
 	}
-	cfg, ok := manifest.Environments[*profile]
+	_, ok := manifest.Environments[*profile]
 	if !ok {
 		return fmt.Errorf("unknown environment %q", *profile)
 	}
@@ -77,28 +78,26 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	values := map[string]bool{}
+	other := map[string]bool{} // the other machine's keys, read from the hub: states only, never values
 	if edge {
 		if err := e.LoadEdgeValues(); err != nil {
 			return err
 		}
-		for _, item := range plan.Components {
-			if target, ok := cfg.Targets[item.Name]; ok {
-				for _, key := range e.TargetKeys(target) {
-					values[key] = strings.TrimSpace(e.EdgeValue(key)) != ""
-				}
+		values = e.EdgeKeys(plan)
+		if *project != "" && pos[0] == "list" {
+			var reply struct {
+				Keys map[string]bool `json:"keys"`
 			}
+			if err := remote(ctx, env, request{Verb: "config", Project: *project, Environment: *profile, Roots: roots}, &reply); err != nil {
+				fmt.Fprintf(env.Stderr, "The hub's values could not be read (%v); only this machine's are listed.\n", err)
+			}
+			other = reply.Keys
 		}
 	} else {
 		if err := e.LoadPrivate(); err != nil {
 			return err
 		}
-		for _, item := range plan.Components {
-			for _, source := range item.Values {
-				if key, required := strings.CutPrefix(source, "required:"); required {
-					values[key] = strings.TrimSpace(e.Private[key]) != "" || strings.TrimSpace(os.Getenv(key)) != ""
-				}
-			}
-		}
+		values = e.HubKeys(plan)
 	}
 	if pos[0] == "template" {
 		return writeConfigTemplate(env, *outputFile, values)
@@ -106,17 +105,26 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	if env.JSON {
 		return env.PrintJSON(values)
 	}
-	var keys []string
-	for key := range values {
-		keys = append(keys, key)
+	own, far := "hub", "edge"
+	if edge {
+		own, far = far, own
 	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		label := "missing"
-		if values[key] {
-			label = "configured"
+	scope := manifest.KeyScope(*profile)
+	for _, row := range []struct {
+		side   string
+		values map[string]bool
+	}{{own, values}, {far, other}} {
+		for _, key := range slices.Sorted(maps.Keys(row.values)) {
+			label := "missing"
+			if row.values[key] {
+				label = "configured"
+			}
+			fmt.Fprintf(env.Stdout, "%s  %s  %s", key, label, row.side)
+			if scope[key] == devstack.ScopeBoth {
+				fmt.Fprint(env.Stdout, " (also needed on the "+map[string]string{"hub": "edge", "edge": "hub"}[row.side]+")")
+			}
+			fmt.Fprintln(env.Stdout)
 		}
-		fmt.Fprintf(env.Stdout, "%s  %s\n", key, label)
 	}
 	return nil
 }
@@ -146,6 +154,9 @@ func importConfig(env *module.Env, e devstack.Engine, edge bool, filename string
 	if len(values) == 0 {
 		return errors.New("provide a JSON object of private values with --file or on standard input")
 	}
+	if err := checkScope(e.Manifest, e.Env, edge, values); err != nil {
+		return err
+	}
 	if err := e.UpdateValues(edge, values); err != nil {
 		return err
 	}
@@ -157,6 +168,29 @@ func importConfig(env *module.Env, e devstack.Engine, edge bool, filename string
 		}{e.Manifest.Project, e.Env, len(values)})
 	}
 	fmt.Fprintf(env.Stdout, "Imported %d private value(s) for %s (%s).\n", len(values), e.Manifest.Project, e.Env)
+	return nil
+}
+
+// checkScope refuses, before anything is written, a key that only the other machine reads: a half import never happens and a
+// value never sits where nothing uses it. A key both sides read is stored here and the other side must get it too.
+func checkScope(m devstack.Manifest, profile string, edge bool, values map[string]string) error {
+	if m.Mode != "hub" {
+		return nil
+	}
+	far, farName := devstack.ScopeEdge, "edge"
+	if edge {
+		far, farName = devstack.ScopeHub, "hub"
+	}
+	scope := m.KeyScope(profile)
+	var wrong []string
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		if scope[key] == far {
+			wrong = append(wrong, key)
+		}
+	}
+	if len(wrong) > 0 {
+		return fmt.Errorf("nothing imported: %s belong(s) to the %s: run `gitsi devstack config import` there", strings.Join(wrong, ", "), farName)
+	}
 	return nil
 }
 

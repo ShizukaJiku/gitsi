@@ -110,6 +110,7 @@ versions, errors and events are exactly the ones above; only the carrier changes
 | `docker.client-hashes` | none | the published Docker client's pieces by relative path (`docker.exe`, `cli-plugins/docker-compose.exe`, `cli-plugins/docker-buildx.exe`): `found`, `sha256` (lowercase hex), `size`; from the hub's own `<home>/docker-cli` | exec |
 | `services.docker-ps` | none | the TCP ports the hub's running containers publish: `name`, `remote_port`, `local_port` (the edge checks each and uses `remote_port` on both sides) | services |
 | `devstack.registered` | `project` | the registered revision: `Digest`, `Archive` | exec |
+| `devstack.config` | `project`, `environment`, `roots` | `keys`: the hub-side variables the selection needs of the registered revision, each `true` (configured) or `false`; never a value | exec |
 | `devstack.status` | `project`, `environment`, `observe` | the project's `State` (applied plan, stage, failure, in_progress, destinations) | exec |
 | `devstack.plan` | `project`, `environment`, `roots`, `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` | exec |
 | `devstack.check` | as plan | none: an error when a prerequisite is missing | exec |

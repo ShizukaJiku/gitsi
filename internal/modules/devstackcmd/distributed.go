@@ -45,7 +45,7 @@ var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
 var mailboxID = regexp.MustCompile("^[a-f0-9]{16}$")
 
 // hubVerbs are the devstack operations the hub serves, as devstack.<verb>.
-var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway"}
+var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config"}
 
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
@@ -367,6 +367,11 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		if e.Source == "" {
 			return state, nil
 		}
+	} else if r.Verb == "config" {
+		_, e.Source, err = devstack.RegisteredProject(work, "")
+		if err != nil {
+			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
+		}
 	} else if r.Revision != "" {
 		if r.Item != "" {
 			return nil, invalidRequest("choose a registered project revision or an uploaded bundle")
@@ -412,6 +417,17 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		p, err := e.Preview(ctx, r.Roots, state)
 		p.Report(err)
 		return p, nil
+	case "config":
+		if err := e.LoadPrivate(); err != nil {
+			return nil, err
+		}
+		p, err := e.Resolve(ctx, r.Roots)
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			Keys map[string]bool `json:"keys"`
+		}{e.HubKeys(p)}, nil
 	case "recover":
 		if err := e.Recover(ctx); err != nil {
 			return nil, err

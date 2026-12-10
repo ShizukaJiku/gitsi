@@ -101,6 +101,13 @@ The template includes only missing keys for this machine. Each placeholder is `n
 template means the selected settings are present. `template` writes JSON to standard output by default, and `--out` creates a
 new file. `import` accepts `--file` or standard input and merges the supplied keys into the saved settings.
 
+Each variable belongs to the machine that reads it, and the manifest says which: the edge reads target addresses and the
+`check` variables (`tls_name_var`, `path_var`, `transport_var`); the hub reads everything Compose interpolates and the route
+`tls_name_var`; a name used by both is needed on both. `import` stores a key only on its own machine and refuses the whole
+file, writing nothing, when it holds a key that belongs to the other one ("belongs to the hub: run `gitsi devstack config
+import` there"). `config list` prints `key  state  side` and, on an edge with `--project`, also the hub's keys (state only,
+never a value) through the hub operation `devstack.config`; against an older hub it lists only the edge's keys and says so.
+
 From any directory on the paired edge, enable access and start the selection. For a remote profile, list and import edge values
 using that profile and enable `gateway`.
 
