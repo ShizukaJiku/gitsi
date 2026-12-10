@@ -21,7 +21,7 @@ type Finding struct {
 }
 
 var variableInMessage = regexp.MustCompile(`variable ([A-Za-z_][A-Za-z0-9_]*)`)
-var upperName = regexp.MustCompile(`\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b`) // fallback: "EBANK_X must contain ..."
+var upperName = regexp.MustCompile(`\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) (?:must|is required|is missing)\b`) // fallback: "EBANK_X must contain ..."; anything looser suggests keys that are not ours (COMPOSE_*)
 
 // flatten splits errors.Join'ed errors into the individual ones.
 func flatten(err error) []error {

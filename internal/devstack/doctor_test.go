@@ -21,6 +21,9 @@ func TestDoctorSplitsJoinedErrorsAndNamesTheKey(t *testing.T) {
 	if f := blocking("hub", errors.New("soap-core: EBANK_DEV_SOAP_TLS_NAME must contain a TLS hostname")); f.Key != "EBANK_DEV_SOAP_TLS_NAME" {
 		t.Fatalf("fallback key = %+v", f)
 	}
+	if f := blocking("hub", errors.New("docker: COMPOSE_PROJECT_NAME is set twice")); f.Key != "" {
+		t.Fatalf("a variable Docker mentions is not a key to set: %+v", f)
+	}
 	if f := blocking("hub", parts[1]); f.Key != "" {
 		t.Fatalf("no key expected: %+v", f)
 	}

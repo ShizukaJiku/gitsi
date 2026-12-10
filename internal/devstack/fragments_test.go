@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -134,4 +135,45 @@ func TestSourceStateFollowsTheRegisteredFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("unknown") // the folder moved: it cannot be compared
+}
+
+// With a real Docker Compose, the fragments are merged after the manifest: maps merge, lists append in path order.
+func TestReadMergesFragmentsWithRealCompose(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker is not installed")
+	}
+	if _, err := Exec(t.Context(), t.TempDir(), nil, nil, "docker", "compose", "version"); err != nil {
+		t.Skip("docker compose is not available")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("devstack.yml", `x-devstack:
+  version: 1
+  project: p
+  mode: local
+  compose: {g: {files: [compose.yml]}}
+  components: {a: {group: g, service: a}}
+  environments: {local: {values: [one.env]}}
+services:
+  a: {image: i, env_file: [missing.env]}
+`)
+	write("compose.yml", "services: {a: {image: i}}\n")
+	write("devstack.d/b.yml", "x-devstack:\n  components: {b: {kind: virtual}}\n  environments: {local: {values: [three.env]}}\n")
+	write("devstack.d/a.yml", "x-devstack:\n  environments: {local: {values: [two.env]}}\n")
+	m, err := Read(t.Context(), Exec, filepath.Join(dir, "devstack.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Components["b"]; !ok || !slices.Equal(m.Environments["local"].Values, []string{"one.env", "two.env", "three.env"}) {
+		t.Fatalf("values = %v", m.Environments["local"].Values)
+	}
 }
