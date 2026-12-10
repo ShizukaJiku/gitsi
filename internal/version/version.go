@@ -8,7 +8,7 @@ package version
 import "strings"
 
 // Version is gitsi's semantic version.
-var Version = "2.1.0"
+var Version = "2.1.1"
 
 // Commit is the commit it was built from (empty when not set).
 var Commit = ""
