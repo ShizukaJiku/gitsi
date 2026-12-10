@@ -3,6 +3,8 @@ package devstackcmd
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -76,5 +78,35 @@ func TestStopSaysWhatKeepsRunningAndHowToStopAll(t *testing.T) {
 	printStillRunning(&module.Env{Stdout: &out}, devstack.State{Applied: &devstack.Plan{}}, "", "dev", false)
 	if out.Len() != 0 {
 		t.Errorf("nothing left, nothing said: %q", out.String())
+	}
+}
+
+func TestFixValuesAsksForEachKeyOnceAndStoresThemWhereTheyBelong(t *testing.T) {
+	work := t.TempDir()
+	e := devstack.Engine{Work: work, Env: "dev", Manifest: devstack.Manifest{Project: "p", Mode: "hub", Environments: map[string]devstack.Environment{"dev": {
+		Private:  "private/p.json",
+		Targets:  map[string]devstack.Target{"soap": {AddressVar: "SOAP_ADDR"}},
+		Required: map[string][]string{"app": {"PW", "TOKEN"}},
+	}}}}
+	findings := []devstack.Finding{
+		devstack.BlockingFinding("hub", errors.New("a: required variable PW is missing (sources: x)")),
+		devstack.BlockingFinding("hub", errors.New("b: required variable PW is missing (sources: x)")),
+		devstack.BlockingFinding("hub", errors.New("a: required variable TOKEN is missing")),
+		devstack.BlockingFinding("edge", errors.New("soap: edge variable SOAP_ADDR must supply a valid host:port")),
+	}
+	var out, errOut bytes.Buffer
+	env := &module.Env{Stdin: strings.NewReader("pw-secret\n\n"), Stdout: &out, Stderr: &errOut}
+	n, err := fixValues(t.Context(), env, e, false, "", findings)
+	if err != nil || n != 1 {
+		t.Fatalf("stored %d, %v", n, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(work, "private", "p.json"))
+	if !strings.Contains(string(raw), `"PW": "pw-secret"`) || strings.Contains(string(raw), "TOKEN") {
+		t.Fatalf("private values = %s", raw)
+	}
+	asked := errOut.String()
+	if strings.Count(asked, "PW (") != 1 || !strings.Contains(asked, "PW (a, b, hidden; empty to skip)") ||
+		!strings.Contains(asked, "SOAP_ADDR is read by the edge") || strings.Contains(asked, "pw-secret") {
+		t.Fatalf("prompts = %q", asked)
 	}
 }

@@ -11,6 +11,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   recreates the selection once.
 
 ### Added
+- `gitsi devstack doctor --fix` and `up --fix` ask for each missing or invalid value, store it where it belongs and check again.
+  `up` on an edge now also checks that every destination is reachable before it starts anything, and reports all problems at once.
 - `gitsi devstack config set KEY` reads a value from a hidden prompt and stores it on the right machine.
 - `gitsi devstack register` says "Unchanged" when the revision is already the registered one. `plan`, `up` and the other commands
   that use `--project` warn, without registering anything, when the hub folder the revision came from has changed since

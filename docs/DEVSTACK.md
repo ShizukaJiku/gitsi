@@ -63,7 +63,12 @@ names, and that this edge can reach each destination (it only opens connections:
 warnings it lists a bind-mount source that does not exist on the hub (Docker would create an empty directory owned by root), a
 destination without consumers, and a hub folder that changed after it was registered. It exits 1 when something blocks `up`.
 On an edge, `up` runs the same value checks and, for a registered project, the hub's checks, and prints this report instead of
-stopping at the first error. `--json` prints `findings` and `blocking`.
+stopping at the first error, now including whether each destination is reachable. `--json` prints `findings` and `blocking`.
+
+`doctor --fix` and `up --fix` turn the report into questions: for each value that is missing or invalid they ask for it (the
+edge's addresses, TLS names and paths are typed in the open; the hub's values are typed hidden), store it where it belongs
+(the hub's through the edge's session, the hub asked first), and check again; `up --fix` goes on when the answers were
+enough. An empty answer skips that key. What is not a value (an unreachable destination, a check that fails) is only reported.
 
 ### Stop
 

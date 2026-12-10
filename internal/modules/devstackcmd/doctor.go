@@ -1,6 +1,7 @@
 package devstackcmd
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -132,4 +133,60 @@ func edgeFindings(ctx context.Context, env *module.Env, e devstack.Engine, p dev
 		return append(findings, devstack.Finding{Side: "hub", Level: "warning", Message: "the hub's checks could not run: " + strings.TrimSpace(err.Error())})
 	}
 	return append(reply.Findings, findings...)
+}
+
+// fixValues asks, for each value the findings say is missing or invalid, for the value and stores it where it belongs (the hub's
+// and the edge's go through storeValues, so the hub is asked first and a refusal writes nothing). What the edge reads (addresses,
+// TLS names, check paths) is typed in the open; what the hub reads is typed hidden. An empty answer skips that key. It returns
+// how many were stored.
+func fixValues(ctx context.Context, env *module.Env, e devstack.Engine, edge bool, project string, findings []devstack.Finding) (int, error) {
+	subjects := map[string][]string{}
+	for _, f := range findings {
+		if f.Level == "blocking" && f.Key != "" && !slices.Contains(subjects[f.Key], f.Subject) {
+			subjects[f.Key] = append(subjects[f.Key], f.Subject)
+		}
+	}
+	scope := e.Manifest.KeyScope(e.Env)
+	in := bufio.NewReader(io.LimitReader(env.Stdin, 1<<20))
+	values := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(subjects)) {
+		if !edge && scope[key] == devstack.ScopeEdge {
+			fmt.Fprintf(env.Stderr, "%s is read by the edge: set it from the edge.\n", key)
+			continue
+		}
+		who := strings.Join(slices.DeleteFunc(slices.Clone(subjects[key]), func(s string) bool { return s == "" }), ", ")
+		hidden := scope[key] != devstack.ScopeEdge
+		kind := ""
+		if hidden {
+			kind = ", hidden"
+		}
+		value, err := askValue(env.Stdin, in, env.Stderr, fmt.Sprintf("%s (%s%s; empty to skip): ", key, who, kind), hidden)
+		if err != nil {
+			break
+		}
+		if strings.TrimSpace(value) != "" {
+			values[key] = value
+		}
+	}
+	if len(values) == 0 {
+		return 0, nil
+	}
+	return len(values), storeValues(ctx, env, e, edge, project, values)
+}
+
+// checkEdge is the preflight `doctor` and `up` share on an edge. With fix it asks for what is missing, stores it and checks once
+// more, so `up --fix` goes on when the answers were enough.
+func checkEdge(ctx context.Context, env *module.Env, e *devstack.Engine, p devstack.Plan, req request, revision string, fix bool) ([]devstack.Finding, error) {
+	findings := edgeFindings(ctx, env, *e, p, req, revision, true)
+	if !fix || !devstack.Blocks(findings) {
+		return findings, nil
+	}
+	n, err := fixValues(ctx, env, *e, true, req.Project, findings)
+	if err != nil || n == 0 {
+		return findings, err
+	}
+	if err := e.LoadEdgeValues(); err != nil {
+		return nil, err
+	}
+	return edgeFindings(ctx, env, *e, p, req, revision, true), nil
 }

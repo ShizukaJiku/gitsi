@@ -157,7 +157,7 @@ func sendBundle(ctx context.Context, env *module.Env, file string, m devstack.Ma
 	return stored.ID, nil
 }
 
-func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool) error {
+func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput, fix bool) error {
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	req := request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}
@@ -193,7 +193,11 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			return err
 		}
 		req.Roots = roots
-		return doctor(env, e, edgeFindings(bound, env, e, p, req, revision, true), req.Project, jsonOutput)
+		findings, err := checkEdge(bound, env, &e, p, req, revision, fix)
+		if err != nil {
+			return err
+		}
+		return doctor(env, e, findings, req.Project, jsonOutput)
 	}
 	if verb == "plan" {
 		if revision == "" {
@@ -241,9 +245,12 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		return err
 	}
 	req.Roots = p.Requested
-	if findings := edgeFindings(bound, env, e, p, req, revision, false); devstack.Blocks(findings) {
-		findings = doctorReport(findings, req.Project, e.Env)
-		printDoctor(env.Stderr, req.Project, e.Env, findings)
+	findings, err := checkEdge(bound, env, &e, p, req, revision, fix)
+	if err != nil {
+		return err
+	}
+	if devstack.Blocks(findings) {
+		printDoctor(env.Stderr, req.Project, e.Env, doctorReport(findings, req.Project, e.Env))
 		return &module.ExitError{Code: 1}
 	}
 	if err := e.ValidateTargets(p); err != nil {

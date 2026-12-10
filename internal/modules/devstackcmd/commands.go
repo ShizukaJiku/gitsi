@@ -69,6 +69,9 @@ func (m mod) Commands() []module.Command {
 		if def.name == "plan" || def.name == "up" {
 			flags = append(flags, "-worktree")
 		}
+		if def.name == "doctor" || def.name == "up" {
+			flags = append(flags, "-fix")
+		}
 		roles := module.Both
 		if def.name == "watch" {
 			roles = module.Hub
@@ -141,6 +144,10 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	worktrees := worktreeFlags{}
 	if verb == "plan" || verb == "up" {
 		fs.Var(worktrees, "worktree", "build a selected repository from repository=path on this machine (repeatable)")
+	}
+	fix := false
+	if verb == "doctor" || verb == "up" {
+		fs.BoolVar(&fix, "fix", false, "ask for each missing or invalid value and store it where it belongs, then check again")
 	}
 	jsonOutput := env.JSON
 	if serviceFlag {
@@ -234,7 +241,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix)
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {
@@ -255,7 +262,17 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		}
 		return printRoutes(env, reply, jsonOutput)
 	case "doctor":
-		return doctor(env, e, e.DiagnoseHub(ctx, roots), *project, jsonOutput)
+		findings := e.DiagnoseHub(ctx, roots)
+		if fix && devstack.Blocks(findings) {
+			n, err := fixValues(ctx, env, e, false, *project, findings)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				findings = e.DiagnoseHub(ctx, roots)
+			}
+		}
+		return doctor(env, e, findings, *project, jsonOutput)
 	case "watch":
 		return e.Watch(ctx, env.Stdout)
 	case "status":

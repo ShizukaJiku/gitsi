@@ -30,3 +30,20 @@ var readSecret = func(in io.Reader, out io.Writer, prompt string) (string, error
 	}
 	return strings.TrimRight(line, "\r\n"), nil
 }
+
+// askValue reads one line through br (shared by the prompts of one run, so a pipe is not read ahead and lost). A hidden value
+// is read with the terminal's echo off when in is a terminal; a visible one is just prompted. An empty line is an answer: skip.
+func askValue(in io.Reader, br *bufio.Reader, out io.Writer, prompt string, hidden bool) (string, error) {
+	if f, ok := in.(*os.File); ok && hidden {
+		if restore, off := noEcho(f); off {
+			defer restore()
+			defer fmt.Fprintln(out)
+		}
+	}
+	fmt.Fprint(out, prompt)
+	line, err := br.ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
+		return "", errors.New("no more input")
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
