@@ -21,10 +21,14 @@ type tunnels struct {
 	transport.Transport
 	script []func() (transport.Tunnel, error)
 	calls  []transport.Forward
+	opened chan struct{} // receives one value per Forward call
 }
 
 func (t *tunnels) Forward(_ context.Context, f []transport.Forward) (transport.Tunnel, error) {
 	t.calls = append(t.calls, f...)
+	if t.opened != nil {
+		t.opened <- struct{}{}
+	}
 	next := t.script[0]
 	t.script = t.script[1:]
 	return next()
@@ -39,14 +43,13 @@ func TestTunnelReconnectsAndStopsWithTheUser(t *testing.T) {
 	tr := &tunnels{script: []func() (transport.Tunnel, error){
 		func() (transport.Tunnel, error) { return fakeTunnel{drops}, nil },
 		func() (transport.Tunnel, error) { return fakeTunnel{second}, nil },
-	}}
+	}, opened: make(chan struct{}, 2)}
 	tunnelGrace = 0
 	t.Cleanup(func() { tunnelGrace = 5 * time.Second })
 	var said, waits int
 	go func() {
-		for len(tr.calls) < 2 {
-			time.Sleep(time.Millisecond)
-		}
+		<-tr.opened
+		<-tr.opened
 		cancel() // Ctrl+C once the second tunnel is open
 	}()
 	err := holdTunnel(ctx, tr, 5005, 5006, func(string, ...any) { said++ }, func(_ context.Context, d time.Duration) bool {
