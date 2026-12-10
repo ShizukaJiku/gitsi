@@ -5,13 +5,16 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 type bridge struct {
@@ -24,6 +27,10 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 	opts, err := gateway.LocalOptions()
 	if err != nil || env.Config.Role != config.RoleHub {
 		return &bridge{}, nil
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		notices := watch.NoticeDir(layout.ForHub(env.Config, home).Home)
+		gateway.ProxyEnded = func(edge string) { _ = watch.PostNotice(notices, watch.Notice{Edge: edge, Type: watch.EvProxyLost}) }
 	}
 	return &bridge{opts.Control, opts.Directory}, []string{gateway.Capability, gateway.ProxyCapability}
 }

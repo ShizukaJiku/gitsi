@@ -39,8 +39,9 @@ func hubProxy(via string) (string, error) {
 	return url, err
 }
 
-// buildProxy offers the edge's build destinations to the hub for one up. Without any, it returns an empty URL.
-func buildProxy(ctx context.Context, env *module.Env, closed func()) (string, func(), error) {
+// buildProxy offers the edge's build destinations to the hub for one up. When shared, the hub also lists it for other sessions
+// (devstack proxy); an up's own proxy stays private to its builds. Without any, it returns an empty URL.
+func buildProxy(ctx context.Context, env *module.Env, shared bool, closed func()) (string, func(), error) {
 	none := func() {}
 	opts, err := gateway.LocalOptions()
 	if err != nil {
@@ -69,12 +70,16 @@ func buildProxy(ctx context.Context, env *module.Env, closed func()) (string, fu
 		current, err := config.Load()
 		return err == nil && current.Policy.AllowGateway
 	}
+	edge := ""
+	if shared {
+		edge = localEdge()
+	}
 	url, stop, err := gateway.OfferBuildHosts(ctx, conn.RW, func() {
 		conn.Close()
 		if closed != nil {
 			closed()
 		}
-	}, opts.Directory, localEdge(), hosts, allowed)
+	}, opts.Directory, edge, hosts, allowed)
 	if err != nil {
 		return "", none, err
 	}
@@ -140,7 +145,7 @@ func proxy(ctx context.Context, env *module.Env, args []string) error {
 		return errors.New("this edge offers no build destinations: apply a gateway configuration with build targets first")
 	}
 	lost := make(chan struct{})
-	url, stop, err := buildProxy(ctx, env, sync.OnceFunc(func() { close(lost) }))
+	url, stop, err := buildProxy(ctx, env, true, sync.OnceFunc(func() { close(lost) }))
 	if err != nil {
 		return err
 	}

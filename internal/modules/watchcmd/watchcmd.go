@@ -166,7 +166,16 @@ func (s *session) runEdge(ctx context.Context) error {
 	id := identity(sum)
 	r := &reactor{cfg: env.Config.Watch, self: execSelf, fetch: fetchHere(env.Config.RemoteName, env.Config.Hub.HostAlias()),
 		out: s.out, edge: id.User + "@" + id.Edge, now: time.Now, liveUpdate: func() bool { return s.liveConfig().Watch.AutoUpdate },
-		liveMirror: func() bool { return s.liveConfig().Watch.Mirror }}
+		liveMirror: func() bool { return s.liveConfig().Watch.Mirror },
+		liveNotify: func() bool { return s.liveConfig().Watch.Notify },
+		notify: func(title, message string) {
+			s.mu.Lock()
+			u := s.ui
+			s.mu.Unlock()
+			if u != nil && s.tray { // a notification is shown by the tray; in a terminal the line already printed is the notice
+				u.Notify(title, message, false)
+			}
+		}}
 	id.Reactions = r.names()
 	var hubClip atomic.Bool // the hub of the current session shares its clipboard
 	var told atomic.Bool    // the user was already told it does not

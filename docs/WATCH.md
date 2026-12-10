@@ -57,6 +57,8 @@ dies with the session.
 | `outbox.item` | id, kind, name, size | a new item appears in the outbox |
 | `job.finished` | id, exit code | a job started with `job start` ends |
 | `repo.updated` | repo, branch, commit | a bridge branch changes or appears (e.g. an agent on the hub pushed `feature/x`) |
+| `devstack.done`, `devstack.failed` | project/service, reason | a `devstack debug`, `undo` or `follow` this edge asked for ended (the hub's operation leaves a short-lived note; only the edge it names receives it) |
+| `proxy.lost` | - | the build proxy session this edge kept open with `devstack proxy` ended |
 | `hello` | hub version, time | on connection (to show which hub is talking) |
 
 The hub reads branch tips from each bare repo's ref files (loose and `packed-refs`), without starting git on every check. The edge
@@ -77,6 +79,7 @@ Optional, each one enabled in `watch`'s configuration and with its policy:
 | Update | `watch.auto_update on` | - | `update` with its hash verification. **Once per hash**: when it fails (e.g. security software removes the file), it does not retry that same hash on its own |
 | Fetch the repo | `watch.auto_fetch on` | - | when `watch` runs inside that repo (its bridge remote is that repo), `git fetch`: it only updates the remote branches, it does not touch the branch or the files |
 | Keep the origin mirrors up to date | `watch.mirror on` | - | when watch starts and every 10 minutes, `gitsi mirror sync`: the branches this edge follows (`gitsi mirror add`) travel to the bridge when they moved on the origin; a cycle never overlaps the previous one, and a lasting failure is said once |
+| Notify | `watch.notify on` | - | with `watch -tray`, shows each devstack and proxy notice as a tray notification. The line in the terminal is always printed. It runs nothing and moves no content; enabling it is audited like any setting. Notices posted while the edge is not listening are not replayed |
 | Report to the hub | `watch.report on` | `send` | after each reaction, leaves a text in the hub's inbox (`watch-update.txt`, `watch-take.txt`) with the result |
 
 Example cycle with `auto_update` and `report` on: the hub publishes, the edge receives `update.available`, updates verifying the

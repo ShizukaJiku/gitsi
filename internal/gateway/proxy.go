@@ -142,6 +142,9 @@ type buildProxy struct {
 	auth      string
 }
 
+// ProxyEnded, when set, is told which edge's build proxy session ended (the hub's watch uses it to tell that edge).
+var ProxyEnded func(edge string)
+
 // ServeBuildProxy is the hub's side: the proxy listens on loopback, needs a password of its own and lasts as long as the
 // edge's session.
 func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out io.Writer, directory string) error {
@@ -171,7 +174,12 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 	go server.Serve(socket)
 	if edgeName.MatchString(request.Edge) {
 		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: "http://gitsi:" + password + "@" + socket.Addr().String(), Since: time.Now(), Hosts: request.Hosts}); err == nil {
-			defer withdraw()
+			defer func() {
+				withdraw()
+				if ProxyEnded != nil {
+					ProxyEnded(request.Edge)
+				}
+			}()
 		}
 	}
 	err = p.mux.run(func() {}, func(msg message) error {

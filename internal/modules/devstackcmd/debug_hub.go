@@ -16,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 // debugArgs is the request of devstack.develop: an edge asks the hub to build its uncommitted source and replace the service that
@@ -81,7 +82,7 @@ func (a debugArgs) validate() error {
 }
 
 // develop chooses the service and, for debug, rebuilds the edge's tree on the hub and deploys it with the JVM debugger.
-func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit func(hubop.Event)) (any, error) {
+func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit func(hubop.Event)) (reply any, err error) {
 	var a debugArgs
 	if err := hubop.Args(raw, &a); err != nil {
 		return nil, err
@@ -113,6 +114,16 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 	lay, err := env.HubLayout(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if !a.Resolve {
+		// the edge's watch (if it runs) tells its user how this ended
+		defer func() {
+			n := watch.Notice{Edge: a.Edge, Type: watch.EvDevstack, Name: chosen.project.Name + "/" + chosen.item.Name}
+			if err != nil {
+				n.Type, n.Detail = watch.EvDevstackFailed, err.Error()
+			}
+			_ = watch.PostNotice(watch.NoticeDir(lay.Home), n)
+		}()
 	}
 	e := devstack.Engine{Work: chosen.project.work, Run: devstack.Exec, DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos),
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}

@@ -275,7 +275,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	}
 	req.Verb = "up"
 	var stopProxy func()
-	req.Proxy, stopProxy, err = buildProxy(bound, env, nil)
+	req.Proxy, stopProxy, err = buildProxy(bound, env, false, nil)
 	if err != nil {
 		return err
 	}

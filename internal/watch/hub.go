@@ -192,7 +192,17 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 		}
 	}
 
+	noticeMark := h.now().UnixNano()
 	check := func() error {
+		if h.StateDir != "" {
+			var news []Event
+			news, noticeMark = noticesFor(filepath.Join(h.StateDir, "notices"), edgeID, noticeMark)
+			for _, e := range news {
+				if err := send(e); err != nil {
+					return err
+				}
+			}
+		}
 		if sha, ver, err := h.Source.Binary(); err == nil && sha != "" && sha != req.SHA256 && sha != announced {
 			if err := send(Event{Type: EvUpdate, SHA256: sha, Version: ver}); err != nil {
 				return err

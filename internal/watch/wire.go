@@ -115,6 +115,8 @@ func (e Event) Valid() bool {
 		return itemIDRe.MatchString(e.ID) && (e.Kind == "file" || e.Kind == "dir" || e.Kind == "text") && e.Size >= 0 && len(e.Name) <= 255
 	case EvJobDone:
 		return itemIDRe.MatchString(e.ID) && exitRe.MatchString(e.Exit)
+	case EvDevstack, EvDevstackFailed, EvProxyLost:
+		return len(e.Name) <= 120 && len(e.Detail) <= 300
 	case EvClipStored:
 		return itemIDRe.MatchString(e.ID)
 	case EvClipRefused:

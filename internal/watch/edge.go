@@ -342,6 +342,12 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 	case EvJobDone:
 		c.printf("job %s finished (exit code %s). Output: gitsi job logs %s", e.ID, e.Exit, e.ID)
 		st.Jobs = appendCapped(st.Jobs, e.ID)
+	case EvDevstack:
+		c.printf("devstack: %s is deployed on the hub", Printable(e.Name, 120))
+	case EvDevstackFailed:
+		c.printf("devstack: %s failed on the hub: %s", Printable(e.Name, 120), Printable(e.Detail, 280))
+	case EvProxyLost:
+		c.printf("the hub no longer has this edge's build proxy: run gitsi devstack proxy again")
 	case EvRepo:
 		c.printf("repo %s changed: branch %s is at %s. In the repo: gitsi sync", e.Repo, e.Branch, e.Commit[:12])
 		if st.Heads == nil {
@@ -350,7 +356,7 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 		st.Heads[HeadKey(e.Repo, e.Branch)] = e.Commit
 	}
 	c.audit("watch.event", e.Type+" "+e.ID+e.SHA256)
-	react := c.React != nil && (e.Type == EvOutbox || e.Type == EvRepo || (e.Type == EvUpdate && st.Tried != e.SHA256))
+	react := c.React != nil && (e.Type == EvOutbox || e.Type == EvRepo || e.Type == EvDevstack || e.Type == EvDevstackFailed || e.Type == EvProxyLost || (e.Type == EvUpdate && st.Tried != e.SHA256))
 	if e.Type == EvUpdate && react {
 		st.Tried = e.SHA256 // before trying: if it fails (or an antivirus removes the binary) it is not retried on its own
 	}
