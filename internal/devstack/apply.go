@@ -27,6 +27,7 @@ import (
 // State records the applied plan and enough progress to retry a failed selection.
 type State struct {
 	Applied       *Plan                `json:"applied,omitempty"`
+	Fingerprint   string               `json:"fingerprint,omitempty"` // of what Applied was deployed from; see resume
 	Pending       *Plan                `json:"pending,omitempty"`
 	Stage         string               `json:"stage,omitempty"`
 	Failure       string               `json:"failure,omitempty"`
@@ -613,10 +614,14 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		err = e.stateStage(&s, "plan", func() error { return resolveErr })
 		return s, err
 	}
+	if len(roots) > 0 && e.resume(ctx, &p, old, &s) {
+		return s, nil
+	}
 	s.Pending, s.PendingSource, s.Restoration = &p, e.Source, ""
 	if err := e.stateStage(&s, "validate", func() error { return e.validate(ctx, &p, roots, old, before) }); err != nil {
 		return s, err
 	}
+	p.fingerprint = e.selectionFingerprint(p)
 	defer e.rollbackOnError(ctx, &s, &err)
 	p.buildInputs = map[string]string{}
 	if err := e.stateStage(&s, "record previous selection", func() error { return e.begin(ctx, old, &s) }); err != nil {
@@ -651,7 +656,10 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	if err != nil {
 		return err
 	}
-	s.Applied, s.Pending, s.Source = next, nil, e.Source
+	s.Applied, s.Pending, s.Source, s.Fingerprint = next, nil, e.Source, ""
+	if next != nil {
+		s.Fingerprint = next.fingerprint // empty for deployments that are not a plain up (debug, stop): no fast path after them
+	}
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
 	s.effective, s.change = effective, nil
 	s.previous = history

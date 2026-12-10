@@ -84,6 +84,7 @@ type Plan struct {
 	Errors       []string                   `json:"errors,omitempty"`
 	buildInputs  map[string]string
 	worktreeRefs map[string]MirrorRef
+	fingerprint  string
 }
 
 // Report records each diagnostic separately so the plan can still be inspected.

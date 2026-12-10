@@ -204,6 +204,15 @@ skips it. The file goes away when the session closes, and records whose port no 
 
 If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
 
+### Up after a restart
+
+The hub records a fingerprint of what the applied selection was deployed from: manifest, Compose files, build inputs, the
+repositories' commits, values and the Gitsi build. When `up` finds the same fingerprint, no unfinished stage and no debug
+deployment, it skips validation, builds and the rollout: it runs `compose up --no-recreate --wait` for each applied service
+(which starts only what is stopped), activates the listeners for this session's edge and checks them. Restarting the hub and the
+edge therefore costs the repository sync and the edge gateway, not a rebuild. Any difference, or a failure in these steps, runs
+the full `up`.
+
 ### One operation per project
 
 A project's workspace takes one operation at a time (`up`, `debug`, `undo`, `stop`, `follow`...). A second one stops at once with
