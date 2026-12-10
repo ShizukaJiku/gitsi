@@ -27,6 +27,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - A mirror command that finds the mirror lock taken waits up to 30 s for it, and when it gives up names the holder
   ("gitsi watch (pid N)") instead of failing at once.
+- `gitsi watch` restarts itself, in the terminal or the tray, when its executable is replaced on disk (a manual `gitsi update`,
+  or `update -publish` on the hub), instead of going on with the old version; it checks every 30 s and needs no setting.
 - A destination check that fails says what kind of failure it was (connection refused or timed out, the name does not
   resolve, the certificate does not match the TLS name, the server closed the connection or answered HTTP 502...), never the
   address or anything the peer sent.
