@@ -10,8 +10,4 @@ Planned improvements, in suggested order. When one is done it leaves this list, 
 2. **Desktop notifications for `watch`**, as an opt-in reaction.
 3. **Several hubs (profiles)** selected per command.
 4. **Folder sync without Git**, started by the edge, based on manifests and without silent conflicts.
-5. **Split `internal/devstack/apply.go`** (about 945 lines; `Engine.Apply` alone is about 190). The 2.0 audit planned a modularity
-   refactor of devstack (item Q7); its working branch was never found, so the work was not done and nothing is lost. The
-   layering rules hold (checked with `go list`); this is only about reading and testing the deploy flow stage by stage, split by job
-   (validate, build, start, rollback) and not by line count.
 
