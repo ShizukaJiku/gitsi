@@ -61,7 +61,11 @@ func printDoctor(w io.Writer, project, profile string, findings []devstack.Findi
 		}
 		blockers += len(keys) + len(others)
 		if len(keys) > 0 {
-			fmt.Fprintf(w, "On the %s, set %d value(s) (missing or invalid):\n  gitsi devstack config set <KEY> --project %s --env %s\n", side, len(keys), project, profile)
+			where := "run it on the edge"
+			if side == "hub" {
+				where = "run it on the edge or the hub"
+			}
+			fmt.Fprintf(w, "%d %s value(s) missing or invalid (%s):\n  gitsi devstack config set <KEY> --project %s --env %s\n", len(keys), side, where, project, profile)
 			for _, key := range slices.Sorted(maps.Keys(keys)) {
 				fmt.Fprintf(w, "    %-40s %s\n", key, strings.Join(slices.DeleteFunc(keys[key], func(s string) bool { return s == "" }), ", "))
 			}

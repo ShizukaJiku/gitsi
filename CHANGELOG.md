@@ -12,26 +12,25 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - `gitsi devstack config set KEY` reads a value from a hidden prompt and stores it on the right machine.
-
 - `gitsi devstack register` says "Unchanged" when the revision is already the registered one. `plan`, `up` and the other commands
   that use `--project` warn, without registering anything, when the hub folder the revision came from has changed since
   (`devstack.registered` answers `Source`; an older hub just does not).
-
 - `gitsi devstack doctor` reports, read-only and all at once and in a short form (one line per value to set, with the components
   that need it, and the command once), what would stop `up` (values on each side, Docker and tools,
   unreachable destinations) and warns about bind-mount sources that do not exist on the hub, destinations without consumers and
   a stale registration, each with the command that fixes it. On an edge, `up` prints the same report when the values it needs
   are missing instead of stopping at the first error (new hub operation `devstack.doctor`; an older hub only skips its part).
-
 - `gitsi devstack routes` shows, live after `up`, what each consumer of a remote destination resolves for the gateway's names and
   whether the edge listener is available (new hub operation `devstack.routes`).
-
 - `gitsi devstack stop` ends by listing what keeps running and why, and how to stop everything.
 
 ### Changed
 - A mirror command that finds the mirror lock taken waits up to 30 s for it, and when it gives up names the holder
   ("gitsi watch (pid N)") instead of failing at once.
-- `gitsi devstack config import` stores a key only on the machine that reads it and refuses a file with a key that belongs to
+- On an edge, `gitsi devstack config set` and `config import` (with `--project`) also store the hub's keys, sending them to the
+  hub over the edge's session (new hub operation `devstack.setvalues`, `exec`, audited by key name): the whole configuration
+  is done from one machine. The hub still refuses keys only the edge reads.
+- `gitsi devstack config import` on the hub stores a key only on the machine that reads it and refuses a file with a key that belongs to
   the other one, naming where to import it. `config list` shows the side of every key and, on an edge, the hub's keys too
   (new hub operation `devstack.config`, states only). An edge 2.3 against an older hub still lists its own keys.
 

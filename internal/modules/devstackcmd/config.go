@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
 
 func configValues(ctx context.Context, env *module.Env, args []string) error {
@@ -67,10 +68,10 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *profile, Work: work, Source: filepath.Dir(file), Run: run, DockerContext: dockerContext}
 	if pos[0] == "import" {
-		return importConfig(env, e, edge, *inputFile)
+		return importConfig(ctx, env, e, edge, *project, *inputFile)
 	}
 	if pos[0] == "set" {
-		return setConfig(env, e, edge, pos[1])
+		return setConfig(ctx, env, e, edge, *project, pos[1])
 	}
 	roots, err := manifest.Roots(services)
 	if err != nil {
@@ -141,7 +142,7 @@ func btoi(b bool) int {
 
 // setConfig stores one value read from the terminal without echo (or one line of a pipe): the value is never an argument, so it
 // stays out of the shell history, the process list and the chat.
-func setConfig(env *module.Env, e devstack.Engine, edge bool, key string) error {
+func setConfig(ctx context.Context, env *module.Env, e devstack.Engine, edge bool, project, key string) error {
 	value, err := readSecret(env.Stdin, env.Stderr, "Value for "+key+" (hidden): ")
 	if err != nil {
 		return err
@@ -150,10 +151,7 @@ func setConfig(env *module.Env, e devstack.Engine, edge bool, key string) error 
 		return errors.New("the value is empty")
 	}
 	values := map[string]string{key: value}
-	if err := checkScope(e.Manifest, e.Env, edge, values); err != nil {
-		return err
-	}
-	if err := e.UpdateValues(edge, values); err != nil {
+	if err := storeValues(ctx, env, e, edge, project, values); err != nil {
 		return err
 	}
 	if env.JSON {
@@ -163,7 +161,7 @@ func setConfig(env *module.Env, e devstack.Engine, edge bool, key string) error 
 	return nil
 }
 
-func importConfig(env *module.Env, e devstack.Engine, edge bool, filename string) error {
+func importConfig(ctx context.Context, env *module.Env, e devstack.Engine, edge bool, project, filename string) error {
 	in := env.Stdin
 	if filename != "" {
 		file, err := os.Open(filename)
@@ -188,10 +186,7 @@ func importConfig(env *module.Env, e devstack.Engine, edge bool, filename string
 	if len(values) == 0 {
 		return errors.New("provide a JSON object of private values with --file or on standard input")
 	}
-	if err := checkScope(e.Manifest, e.Env, edge, values); err != nil {
-		return err
-	}
-	if err := e.UpdateValues(edge, values); err != nil {
+	if err := storeValues(ctx, env, e, edge, project, values); err != nil {
 		return err
 	}
 	if env.JSON {
@@ -202,6 +197,51 @@ func importConfig(env *module.Env, e devstack.Engine, edge bool, filename string
 		}{e.Manifest.Project, e.Env, len(values)})
 	}
 	fmt.Fprintf(env.Stdout, "Imported %d private value(s) for %s (%s).\n", len(values), e.Manifest.Project, e.Env)
+	return nil
+}
+
+// storeValues puts each value where it is read. On the hub (or a local project) that is this machine's store, and a key only
+// the edge reads is refused. On an edge the keys the hub reads (and the ones no check names, which only Compose can use) go to
+// the hub over the session the edge opens, and the rest stay here; the hub is asked first, so a refusal writes nothing anywhere.
+func storeValues(ctx context.Context, env *module.Env, e devstack.Engine, edge bool, project string, values map[string]string) error {
+	if !edge || e.Manifest.Mode != "hub" {
+		if err := checkScope(e.Manifest, e.Env, edge, values); err != nil {
+			return err
+		}
+		return e.UpdateValues(edge, values)
+	}
+	scope := e.Manifest.KeyScope(e.Env)
+	toHub, local := map[string]string{}, map[string]string{}
+	for key, value := range values {
+		switch scope[key] {
+		case devstack.ScopeEdge:
+			local[key] = value
+		case devstack.ScopeBoth:
+			local[key], toHub[key] = value, value
+		default:
+			toHub[key] = value
+		}
+	}
+	if len(toHub) > 0 {
+		if project == "" {
+			return errors.New("these values belong to the hub: use --project with the registered project name so Gitsi can send them there")
+		}
+		if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
+			return err
+		}
+		_ = policy.Audit(env.Config.Policy, "devstack.setvalues", project+" "+strings.Join(slices.Sorted(maps.Keys(toHub)), ","))
+		var reply struct {
+			Stored int `json:"stored"`
+		}
+		if err := remote(ctx, env, request{Verb: "setvalues", Project: project, Environment: e.Env, Values: toHub}, &reply); err != nil {
+			return fmt.Errorf("the hub did not store its values, nothing was written: %w", err)
+		}
+	}
+	if len(local) > 0 {
+		if err := e.UpdateValues(true, local); err != nil {
+			return fmt.Errorf("the hub's values were stored but this machine's were not: %w", err)
+		}
+	}
 	return nil
 }
 

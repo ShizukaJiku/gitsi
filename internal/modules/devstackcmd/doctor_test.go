@@ -32,7 +32,7 @@ func TestDoctorReportOrdersFixesAndBuildsTheCommands(t *testing.T) {
 	}
 	var out bytes.Buffer
 	printDoctor(&out, "shop", "dev", got)
-	for _, want := range []string{"On the hub, set 1 value(s)", "gitsi devstack config set <KEY> --project shop --env dev", "On the edge, set 1 value(s)", "MQ_ADDR", "Warning: w-hub -> gitsi devstack register (on the hub)", "2 problem(s) block up."} {
+	for _, want := range []string{"1 hub value(s) missing or invalid (run it on the edge or the hub)", "gitsi devstack config set <KEY> --project shop --env dev", "1 edge value(s) missing or invalid (run it on the edge)", "MQ_ADDR", "Warning: w-hub -> gitsi devstack register (on the hub)", "2 problem(s) block up."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
 		}
@@ -51,7 +51,7 @@ func TestDoctorGroupsAKeyAcrossComponentsAndKeepsOtherProblemsOnOneLine(t *testi
 	}
 	var out bytes.Buffer
 	printDoctor(&out, "shop", "dev", doctorReport(findings, "shop", "dev"))
-	want := "On the hub, set 1 value(s) (missing or invalid):\n  gitsi devstack config set <KEY> --project shop --env dev\n    PG_USER                                  arsbsiamv2, arsbsrulessign\nOn the edge: broker-core: HTTP Core message broker protocol check failed\nshop (dev): 2 problem(s) block up.\n"
+	want := "1 hub value(s) missing or invalid (run it on the edge or the hub):\n  gitsi devstack config set <KEY> --project shop --env dev\n    PG_USER                                  arsbsiamv2, arsbsrulessign\nOn the edge: broker-core: HTTP Core message broker protocol check failed\nshop (dev): 2 problem(s) block up.\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
 	}

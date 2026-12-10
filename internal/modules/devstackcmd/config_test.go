@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -75,7 +77,7 @@ func TestConfigSetReadsTheValueFromInputAndNeverPrintsIt(t *testing.T) {
 	}}}}
 	var out, errOut bytes.Buffer
 	env := &module.Env{Stdin: strings.NewReader("s3cret!\r\n"), Stdout: &out, Stderr: &errOut}
-	if err := setConfig(env, e, true, "MQ_ADDR"); err != nil {
+	if err := setConfig(t.Context(), env, e, true, "", "MQ_ADDR"); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(work, "edge-dev.json"))
@@ -87,10 +89,16 @@ func TestConfigSetReadsTheValueFromInputAndNeverPrintsIt(t *testing.T) {
 	}
 	env = &module.Env{Stdin: strings.NewReader("x\n"), Stdout: &out, Stderr: &errOut}
 	e.Manifest.Environments["dev"] = devstack.Environment{Targets: e.Manifest.Environments["dev"].Targets, Required: map[string][]string{"app": {"PW"}}}
-	if err := setConfig(env, e, true, "PW"); err == nil || !strings.Contains(err.Error(), "belong(s) to the hub") {
-		t.Fatalf("a hub key on the edge must be refused: %v", err)
+	if err := setConfig(t.Context(), env, e, true, "", "PW"); err == nil || !strings.Contains(err.Error(), "use --project") {
+		t.Fatalf("a hub key on an edge without --project cannot be sent: %v", err)
 	}
-	if err := setConfig(&module.Env{Stdin: strings.NewReader("\n"), Stdout: &out, Stderr: &errOut}, e, true, "MQ_ADDR"); err == nil {
+	if _, err := os.Stat(filepath.Join(work, "edge-dev.json")); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(work, "edge-dev.json")); strings.Contains(string(raw), "PW") {
+		t.Fatalf("nothing of the refused set may be written: %s", raw)
+	}
+	if err := setConfig(t.Context(), &module.Env{Stdin: strings.NewReader("\n"), Stdout: &out, Stderr: &errOut}, e, true, "", "MQ_ADDR"); err == nil {
 		t.Fatal("an empty value must be refused")
 	}
 }
@@ -102,5 +110,25 @@ func TestWarnStaleOnlyWhenTheSourceChanged(t *testing.T) {
 		if got := strings.Contains(errOut.String(), "devstack register"); got != want {
 			t.Errorf("%q warned=%v", state, got)
 		}
+	}
+}
+
+// On an edge the hub is asked first: when it cannot take its values, nothing is written on this machine either.
+func TestStoreValuesFromAnEdgeWritesNothingWhenTheHubFails(t *testing.T) {
+	work := t.TempDir()
+	e := devstack.Engine{Work: work, Env: "dev", Manifest: devstack.Manifest{Project: "p", Mode: "hub", Environments: map[string]devstack.Environment{"dev": {
+		Targets:  map[string]devstack.Target{"mq": {AddressVar: "MQ_ADDR"}},
+		Required: map[string][]string{"app": {"PW"}},
+	}}}}
+	env := &module.Env{Config: &config.Config{Policy: config.Policy{AllowExec: true}}, Stderr: io.Discard}
+	err := storeValues(t.Context(), env, e, true, "p", map[string]string{"MQ_ADDR": "h:1", "PW": "x"})
+	if err == nil || !strings.Contains(err.Error(), "nothing was written") {
+		t.Fatalf("storeValues = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(work, "edge-dev.json")); statErr == nil {
+		t.Fatal("the edge's own store must not be written when the hub failed")
+	}
+	if err := storeValues(t.Context(), env, e, true, "", map[string]string{"MQ_ADDR": "h:1"}); err != nil {
+		t.Fatalf("an edge-only key needs no hub: %v", err)
 	}
 }

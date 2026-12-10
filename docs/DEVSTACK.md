@@ -156,9 +156,12 @@ argument, so it stays out of shell history, the process list and any chat; `conf
 
 Each variable belongs to the machine that reads it, and the manifest says which: the edge reads target addresses and the
 `check` variables (`tls_name_var`, `path_var`, `transport_var`); the hub reads everything Compose interpolates and the route
-`tls_name_var`; a name used by both is needed on both. `import` stores a key only on its own machine and refuses the whole
-file, writing nothing, when it holds a key that belongs to the other one ("belongs to the hub: run `gitsi devstack config
-import` there"). `config list` prints `key  state  side` and, on an edge with `--project`, also the hub's keys (state only,
+`tls_name_var`; a name used by both is needed on both. On the hub, `import` stores a key only on its own machine and refuses the whole
+file, writing nothing, when it holds a key that only the edge reads. On the edge you do not switch machines: with `--project`,
+`config set` and `config import` keep the edge's keys in the edge and send the hub's (and any key no check names) to the hub
+over the session the edge opens, with the hub operation `devstack.setvalues`. It needs the `exec` feature the other devstack
+commands already need, is audited by key name, never prints a value, and the hub is asked first so a refusal writes nothing on
+either side. The hub never connects to the edge: it only answers. `config list` prints `key  state  side` and, on an edge with `--project`, also the hub's keys (state only,
 never a value) through the hub operation `devstack.config`; against an older hub it lists only the edge's keys and says so.
 
 From any directory on the paired edge, enable access and start the selection. For a remote profile, list and import edge values

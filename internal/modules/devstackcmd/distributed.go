@@ -39,13 +39,14 @@ type request struct {
 	Candidates  map[string]*gateway.DevstackListener `json:"candidates,omitempty"`
 	Observe     bool                                 `json:"observe,omitempty"`
 	Proxy       string                               `json:"proxy,omitempty"`
+	Values      map[string]string                    `json:"values,omitempty"` // devstack.setvalues only; never logged
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
 var mailboxID = regexp.MustCompile("^[a-f0-9]{16}$")
 
 // hubVerbs are the devstack operations the hub serves, as devstack.<verb>.
-var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config", "doctor", "routes"}
+var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config", "doctor", "routes", "setvalues"}
 
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
@@ -396,7 +397,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 			}
 			return state, nil
 		}
-	} else if r.Verb == "config" || r.Verb == "doctor" {
+	} else if r.Verb == "config" || r.Verb == "doctor" || r.Verb == "setvalues" {
 		_, e.Source, err = devstack.RegisteredProject(work, "")
 		if err != nil {
 			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
@@ -457,6 +458,20 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		return struct {
 			Keys map[string]bool `json:"keys"`
 		}{e.HubKeys(p)}, nil
+	case "setvalues":
+		// Values sent by an edge are the hub's own: it refuses the ones only the edge reads, and writes all or nothing.
+		if len(r.Values) == 0 || len(r.Values) > 200 {
+			return nil, invalidRequest("send between 1 and 200 values")
+		}
+		if err := checkScope(e.Manifest, e.Env, false, r.Values); err != nil {
+			return nil, invalidRequest(err.Error())
+		}
+		if err := e.UpdateValues(false, r.Values); err != nil {
+			return nil, err
+		}
+		return struct {
+			Stored int `json:"stored"`
+		}{len(r.Values)}, nil
 	case "routes":
 		return liveRoutes(ctx, e)
 	case "doctor":
