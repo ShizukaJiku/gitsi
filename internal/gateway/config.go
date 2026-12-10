@@ -239,6 +239,9 @@ type Options struct {
 	Token        string
 	IdentityFile string
 	Allowed      func() bool
+	// TokenListen, on an edge, is a loopback address where access tokens for Azure resources are served (from Tokens).
+	TokenListen string
+	Tokens      TokenSource
 }
 
 // LocalOptions locates the private CLI control endpoint and state directory.

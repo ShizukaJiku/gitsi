@@ -11,6 +11,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   recreates the selection once.
 
 ### Added
+- `gitsi gateway up -azure-tokens <loopback address>` on an edge serves Azure access tokens from `azd auth token` through the
+  gateway, so a service with a passwordless PostgreSQL connection (Spring Cloud Azure) gets a fresh token whenever it needs one,
+  with no password to store and no `up` to repeat when it expires.
 - `up` on a terminal offers to fix what blocks it right there: a `.env`/JSON file with the values, or one by one. `--values-file`
   does it without questions; values are stored once and the next `up` needs nothing.
 - `gitsi devstack doctor --fix` and `up --fix` ask for each missing or invalid value, store it where it belongs and check again.

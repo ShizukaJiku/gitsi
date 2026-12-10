@@ -96,6 +96,18 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 	defer closeControl()
 	if o.Edge {
 		r.start(func() { r.edgeLoop(dial) })
+		if o.TokenListen != "" {
+			if _, _, err := net.SplitHostPort(o.TokenListen); err != nil || o.Tokens == nil {
+				cancel()
+				return errors.New("the token endpoint needs a loopback host:port")
+			}
+			r.start(func() {
+				if err := ServeTokens(ctx, o.TokenListen, o.Tokens); err != nil {
+					r.history.record(logEntry{Event: "token-endpoint-failed", At: time.Now().UTC()})
+					cancel()
+				}
+			})
+		}
 	}
 	var listenErr error
 	for {
