@@ -30,6 +30,18 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `selections`, `conflicts` | Named lists of roots, and component sets that cannot be active together. Omitting `--service` selects `default` for plan and up. |
 | `setup`, `routing` | Idempotent setup steps can prepare a Docker bridge with `setup[].network`. `routing.gateway_compose` can start a project gateway on its private network, and `routing.connect_network` attaches the Nginx proxy when a selection includes remote targets. A route may specify a different `remote` component or share a TLS port with other routes via a machine-private `tls_name_var`. |
 
+### Doctor
+
+`gitsi devstack doctor [--project name | --manifest path] --env <env> --service <selection>` is the read-only form of what `up`
+checks before it changes anything. It reports every problem at once, ordered as fixes (blocking before warnings, the hub's
+before the edge's), each with the side to run it on and the command when there is one (`gitsi devstack config set KEY ...`,
+`gitsi devstack register`). It checks Docker and the build tools, selection ownership, required values on each side, route
+names, and that this edge can reach each destination (it only opens connections: it never builds, starts or sends anything). As
+warnings it lists a bind-mount source that does not exist on the hub (Docker would create an empty directory owned by root), a
+destination without consumers, and a hub folder that changed after it was registered. It exits 1 when something blocks `up`.
+On an edge, `up` runs the same value checks and, for a registered project, the hub's checks, and prints this report instead of
+stopping at the first error. `--json` prints `findings` and `blocking`.
+
 ### Splitting the manifest
 
 Put extra YAML files with an `x-devstack:` mapping (and nothing else is required) under `devstack.d/`, next to `devstack.yml`, for

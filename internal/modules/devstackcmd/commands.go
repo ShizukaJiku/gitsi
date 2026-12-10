@@ -52,6 +52,7 @@ func (m mod) Commands() []module.Command {
 	}{
 		{"inspect", "Show direct and inverse component dependencies", false, true},
 		{"plan", "Resolve the changes for a selection without applying them", true, true},
+		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
 		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
@@ -202,7 +203,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return nil
 	}
 	var roots []string
-	if verb == "up" || verb == "plan" || len(services) > 0 {
+	if verb == "up" || verb == "plan" || verb == "doctor" || len(services) > 0 {
 		roots, err = manifest.Roots(services)
 		if err != nil {
 			return err
@@ -218,7 +219,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
 			return err
 		}
-		if verb == "up" || verb == "plan" {
+		if verb == "up" || verb == "plan" || verb == "doctor" {
 			e.Work, err = workspace(env, manifest.Project, false)
 			if err != nil {
 				return err
@@ -226,7 +227,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 			if err := e.LoadEdgeValues(); err != nil {
 				return err
 			}
-			if revision == "" || verb == "up" {
+			if verb == "up" || verb == "plan" && revision == "" {
 				if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
 					return err
 				}
@@ -246,6 +247,8 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		e.Bridge = filepath.FromSlash(lay.Repos)
 	}
 	switch verb {
+	case "doctor":
+		return doctor(env, e, e.DiagnoseHub(ctx, roots), *project, jsonOutput)
 	case "watch":
 		return e.Watch(ctx, env.Stdout)
 	case "status":

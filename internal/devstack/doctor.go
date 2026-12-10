@@ -1,0 +1,148 @@
+package devstack
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+)
+
+// Finding is one problem a doctor run found. It carries no value. Level is "blocking" (up would fail) or "warning".
+type Finding struct {
+	Side    string `json:"side"` // the machine where the fix is run: "edge" or "hub"
+	Level   string `json:"level"`
+	Subject string `json:"subject,omitempty"`
+	Message string `json:"message"`
+	Key     string `json:"key,omitempty"` // the variable to set, when the problem is a missing value
+	Fix     string `json:"fix,omitempty"`
+}
+
+var variableInMessage = regexp.MustCompile(`variable ([A-Za-z_][A-Za-z0-9_]*)`)
+var upperName = regexp.MustCompile(`\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b`) // fallback: "EBANK_X must contain ..."
+
+// flatten splits errors.Join'ed errors into the individual ones.
+func flatten(err error) []error {
+	if err == nil {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var out []error
+		for _, inner := range joined.Unwrap() {
+			out = append(out, flatten(inner)...)
+		}
+		return out
+	}
+	return []error{err}
+}
+
+func blocking(side string, err error) Finding {
+	f := Finding{Side: side, Level: "blocking", Message: err.Error()}
+	if m := variableInMessage.FindStringSubmatch(f.Message); m != nil {
+		f.Key = m[1]
+	} else if m := upperName.FindStringSubmatch(f.Message); m != nil {
+		f.Key = m[1]
+	}
+	return f
+}
+
+// DiagnoseEdge reports every problem the edge has with the plan's remote destinations: values that are missing or invalid and
+// destinations it cannot reach (only when reach is set). It only opens connections. Load the edge values first.
+func (e Engine) DiagnoseEdge(ctx context.Context, p Plan, reach bool) []Finding {
+	var out []Finding
+	env := e.Manifest.Environments[e.Env]
+	for _, item := range p.Components {
+		if item.Kind != "remote" {
+			continue
+		}
+		target := env.Targets[item.Name]
+		if _, err := e.targetOptions(target); err != nil {
+			f := blocking("edge", componentFailure(item.Name, err))
+			f.Subject = item.Name
+			out = append(out, f)
+			continue
+		}
+		if !reach {
+			continue
+		}
+		if err := e.CheckTarget(ctx, target); err != nil {
+			out = append(out, Finding{Side: "edge", Level: "blocking", Subject: item.Name, Message: componentFailure(item.Name, err).Error()})
+		}
+	}
+	return out
+}
+
+// DiagnoseHub reports every problem the hub has with the selection: Docker or tools missing, selection ownership, required
+// values, route names, and, as warnings, bind mounts whose source does not exist and destinations nothing consumes. It builds,
+// starts and records nothing.
+func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
+	if err := e.LoadPrivate(); err != nil {
+		return []Finding{blocking("hub", err)}
+	}
+	p, err := e.Resolve(ctx, roots)
+	if err != nil {
+		return []Finding{blocking("hub", err)}
+	}
+	var out []Finding
+	if s, err := e.Status(); err == nil {
+		if old, err := e.forPlan(ctx, s.Applied, s.Source); err == nil {
+			for _, problem := range flatten(e.checkSelectionOwnership(ctx, p, old, s)) {
+				out = append(out, blocking("hub", problem))
+			}
+		}
+	}
+	for _, problem := range flatten(e.preflight(ctx, p)) {
+		out = append(out, blocking("hub", problem))
+	}
+	env := e.Manifest.Environments[e.Env]
+	for _, item := range p.Components {
+		if target, ok := env.Targets[item.Name]; ok && len(target.Consumers) == 0 {
+			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name, Message: item.Name + ": the destination has no consumers, so nothing in the selection uses it"})
+		}
+		if item.Compose == "" {
+			continue
+		}
+		c := e.Manifest.Components[item.Name]
+		model, err := e.compose(ctx, c, "config", "--format", "json", c.Service)
+		if err != nil {
+			continue // preflight already reported it
+		}
+		for _, source := range missingBindSources(model, c.Service) {
+			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
+				Message: item.Name + ": bind mount source " + source + " does not exist on the hub; Docker would create an empty directory owned by root"})
+		}
+	}
+	return out
+}
+
+// missingBindSources lists the absolute bind-mount sources of a service, from `docker compose config --format json`, that do not exist.
+func missingBindSources(model []byte, service string) []string {
+	var m struct {
+		Services map[string]struct {
+			Volumes []struct {
+				Type   string `json:"type"`
+				Source string `json:"source"`
+			} `json:"volumes"`
+		} `json:"services"`
+	}
+	if json.Unmarshal(model, &m) != nil {
+		return nil
+	}
+	var out []string
+	for _, v := range m.Services[service].Volumes {
+		if v.Type != "bind" || !filepath.IsAbs(v.Source) {
+			continue
+		}
+		if _, err := os.Stat(v.Source); errors.Is(err, os.ErrNotExist) && !slices.Contains(out, v.Source) {
+			out = append(out, v.Source)
+		}
+	}
+	return out
+}
+
+// Blocks reports whether any finding stops `up`.
+func Blocks(findings []Finding) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool { return f.Level == "blocking" })
+}

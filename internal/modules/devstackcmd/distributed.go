@@ -45,7 +45,7 @@ var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
 var mailboxID = regexp.MustCompile("^[a-f0-9]{16}$")
 
 // hubVerbs are the devstack operations the hub serves, as devstack.<verb>.
-var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config"}
+var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config", "doctor"}
 
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
@@ -174,6 +174,14 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		}
 		return printState(env, state, jsonOutput)
 	}
+	if verb == "doctor" {
+		p, err := e.Resolve(bound, roots)
+		if err != nil {
+			return err
+		}
+		req.Roots = roots
+		return doctor(env, e, edgeFindings(bound, env, e, p, req, revision, true), req.Project, jsonOutput)
+	}
 	if verb == "plan" {
 		if revision == "" {
 			item, err := sendBundle(bound, env, path, e.Manifest, true)
@@ -219,10 +227,15 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err != nil {
 		return err
 	}
+	req.Roots = p.Requested
+	if findings := edgeFindings(bound, env, e, p, req, revision, false); devstack.Blocks(findings) {
+		findings = doctorReport(findings, req.Project, e.Env)
+		printDoctor(env.Stderr, req.Project, e.Env, findings)
+		return &module.ExitError{Code: 1}
+	}
 	if err := e.ValidateTargets(p); err != nil {
 		return err
 	}
-	req.Roots = p.Requested
 	if revision == "" {
 		req.Item, err = sendBundle(bound, env, path, e.Manifest, false)
 		if err != nil {
@@ -368,7 +381,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		if e.Source == "" {
 			return state, nil
 		}
-	} else if r.Verb == "config" {
+	} else if r.Verb == "config" || r.Verb == "doctor" {
 		_, e.Source, err = devstack.RegisteredProject(work, "")
 		if err != nil {
 			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
@@ -429,6 +442,15 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		return struct {
 			Keys map[string]bool `json:"keys"`
 		}{e.HubKeys(p)}, nil
+	case "doctor":
+		findings := e.DiagnoseHub(ctx, r.Roots)
+		if devstack.SourceState(work) == "stale" {
+			findings = append([]devstack.Finding{{Side: "hub", Level: "warning", Subject: "registration", Message: "the hub folder this revision was registered from changed afterwards; the registered revision is the one that runs",
+				Fix: "gitsi devstack register"}}, findings...)
+		}
+		return struct {
+			Findings []devstack.Finding `json:"findings"`
+		}{findings}, nil
 	case "recover":
 		if err := e.Recover(ctx); err != nil {
 			return nil, err

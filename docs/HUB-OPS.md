@@ -111,6 +111,7 @@ versions, errors and events are exactly the ones above; only the carrier changes
 | `services.docker-ps` | none | the TCP ports the hub's running containers publish: `name`, `remote_port`, `local_port` (the edge checks each and uses `remote_port` on both sides) | services |
 | `devstack.registered` | `project` | the registered revision: `Digest`, `Archive`, and `Source`: `current`, `stale` (a file of the hub folder it was registered from changed, vanished or gained a fragment) or `unknown` (the folder moved); the folder's path never leaves the hub | exec |
 | `devstack.config` | `project`, `environment`, `roots` | `keys`: the hub-side variables the selection needs of the registered revision, each `true` (configured) or `false`; never a value | exec |
+| `devstack.doctor` | `project`, `environment`, `roots` | `findings` for the registered revision: `side`, `level` (`blocking` or `warning`), `subject`, `message`, `key` and `fix` when the problem is a missing value; never a value | exec |
 | `devstack.status` | `project`, `environment`, `observe` | the project's `State` (applied plan, stage, failure, in_progress, destinations) | exec |
 | `devstack.plan` | `project`, `environment`, `roots`, `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` | exec |
 | `devstack.check` | as plan | none: an error when a prerequisite is missing | exec |

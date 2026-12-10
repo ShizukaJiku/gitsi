@@ -222,6 +222,7 @@ mounts a hub folder.
 ## Guide: Compose devstack (`devstack`)
 
 `gitsi devstack inspect` shows the dependencies of a component. `gitsi devstack plan` shows the versions and startup order.
+`gitsi devstack doctor` reports, read-only and all at once, what would stop `up` and the command that fixes each.
 `gitsi devstack up` prepares the selected services, `gitsi devstack status` reports progress, and `gitsi devstack stop`
 stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.md) for the manifest and the local example.
 
@@ -234,7 +235,7 @@ sends the changes as a patch; the `send` and `exec` features must be on), `gitsi
 anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps a build proxy open for the hub's builds, and
 `gitsi devstack proxies` lists the open ones. Use `gitsi devstack watch` to follow mirror changes on the hub.
 `gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
-from standard input into the current machine's private configuration.
+from standard input into the current machine's private configuration; `gitsi devstack config set KEY` stores one value typed at a hidden prompt.
 
 ### Guide: debug a hub service from a second edge
 

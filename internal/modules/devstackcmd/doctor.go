@@ -1,0 +1,96 @@
+package devstackcmd
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+)
+
+// doctorReport adds to every finding the command that fixes it, and orders them as fixes: blocking before warnings, the
+// hub's before the edge's (the hub is set up first), each group in the order found.
+func doctorReport(findings []devstack.Finding, project, profile string) []devstack.Finding {
+	out := slices.Clone(findings)
+	for i := range out {
+		f := &out[i]
+		if f.Fix == "" && f.Key != "" {
+			f.Fix = "gitsi devstack config set " + f.Key
+			if project != "" {
+				f.Fix += " --project " + project
+			}
+			f.Fix += " --env " + profile
+		}
+	}
+	rank := func(f devstack.Finding) int {
+		n := 0
+		if f.Level != "blocking" {
+			n += 2
+		}
+		if f.Side == "edge" {
+			n++
+		}
+		return n
+	}
+	slices.SortStableFunc(out, func(a, b devstack.Finding) int { return rank(a) - rank(b) })
+	return out
+}
+
+func printDoctor(w io.Writer, project, profile string, findings []devstack.Finding) {
+	blockers, warnings := 0, 0
+	for _, f := range findings {
+		if f.Level == "blocking" {
+			blockers++
+		} else {
+			warnings++
+		}
+		fmt.Fprintf(w, "[%s] %s: %s\n", f.Level, f.Side, f.Message)
+		if f.Fix != "" {
+			fmt.Fprintf(w, "    fix (run on the %s): %s\n", f.Side, f.Fix)
+		}
+	}
+	switch {
+	case len(findings) == 0:
+		fmt.Fprintf(w, "%s (%s): nothing found; up should start.\n", project, profile)
+	case blockers == 0:
+		fmt.Fprintf(w, "%s (%s): %d warning(s); up is not blocked.\n", project, profile, warnings)
+	default:
+		fmt.Fprintf(w, "%s (%s): %d problem(s) block up, %d warning(s).\n", project, profile, blockers, warnings)
+	}
+}
+
+// doctor prints every problem found, never acting on any, and fails when one blocks `up`.
+func doctor(env *module.Env, e devstack.Engine, findings []devstack.Finding, project string, jsonOutput bool) error {
+	findings = doctorReport(findings, project, e.Env)
+	if jsonOutput {
+		if err := env.PrintJSON(map[string]any{"project": e.Manifest.Project, "environment": e.Env, "findings": findings, "blocking": devstack.Blocks(findings)}); err != nil {
+			return err
+		}
+	} else {
+		printDoctor(env.Stdout, e.Manifest.Project, e.Env, findings)
+	}
+	if devstack.Blocks(findings) {
+		return &module.ExitError{Code: 1}
+	}
+	return nil
+}
+
+// edgeFindings is the preflight shared by `doctor` and `up` on an edge: this machine's values (and, with reach, the
+// destinations) plus what the hub reports for the registered revision. A hub that cannot answer is a warning, not a block.
+func edgeFindings(ctx context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, req request, revision string, reach bool) []devstack.Finding {
+	findings := e.DiagnoseEdge(ctx, p, reach)
+	if revision == "" {
+		return append(findings, devstack.Finding{Side: "hub", Level: "warning", Message: "the hub was not asked: a project given with --manifest is checked by the hub when `up` sends it"})
+	}
+	req.Verb = "doctor"
+	var reply struct {
+		Findings []devstack.Finding `json:"findings"`
+	}
+	if err := remote(ctx, env, req, &reply); err != nil {
+		return append(findings, devstack.Finding{Side: "hub", Level: "warning", Message: "the hub's checks could not run: " + strings.TrimSpace(err.Error())})
+	}
+	return append(reply.Findings, findings...)
+}
