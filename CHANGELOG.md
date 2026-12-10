@@ -17,7 +17,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   that use `--project` warn, without registering anything, when the hub folder the revision came from has changed since
   (`devstack.registered` answers `Source`; an older hub just does not).
 
-- `gitsi devstack doctor` reports, read-only and all at once, what would stop `up` (values on each side, Docker and tools,
+- `gitsi devstack doctor` reports, read-only and all at once and in a short form (one line per value to set, with the components
+  that need it, and the command once), what would stop `up` (values on each side, Docker and tools,
   unreachable destinations) and warns about bind-mount sources that do not exist on the hub, destinations without consumers and
   a stale registration, each with the command that fixes it. On an edge, `up` prints the same report when the values it needs
   are missing instead of stopping at the first error (new hub operation `devstack.doctor`; an older hub only skips its part).

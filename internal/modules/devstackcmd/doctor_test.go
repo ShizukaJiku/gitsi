@@ -2,6 +2,7 @@ package devstackcmd
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -31,10 +32,28 @@ func TestDoctorReportOrdersFixesAndBuildsTheCommands(t *testing.T) {
 	}
 	var out bytes.Buffer
 	printDoctor(&out, "shop", "dev", got)
-	for _, want := range []string{"[blocking] hub: b-hub", "fix (run on the hub): gitsi devstack config set PW", "2 problem(s) block up, 2 warning(s)"} {
+	for _, want := range []string{"On the hub, set 1 value(s)", "gitsi devstack config set <KEY> --project shop --env dev", "On the edge, set 1 value(s)", "MQ_ADDR", "Warning: w-hub -> gitsi devstack register (on the hub)", "2 problem(s) block up."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
 		}
+	}
+	if strings.Contains(out.String(), "sources") {
+		t.Errorf("the report must not list searched files:\n%s", out.String())
+	}
+}
+
+func TestDoctorGroupsAKeyAcrossComponentsAndKeepsOtherProblemsOnOneLine(t *testing.T) {
+	long := errors.New("arsbsiamv2: required variable PG_USER is missing (sources: a.yml, b.env, hub:private/x.json)")
+	findings := []devstack.Finding{
+		devstack.BlockingFinding("hub", long),
+		devstack.BlockingFinding("hub", errors.New("arsbsrulessign: required variable PG_USER is missing (sources: a.yml)")),
+		devstack.BlockingFinding("edge", errors.New("broker-core: HTTP Core message broker protocol check failed")),
+	}
+	var out bytes.Buffer
+	printDoctor(&out, "shop", "dev", doctorReport(findings, "shop", "dev"))
+	want := "On the hub, set 1 value(s) (missing or invalid):\n  gitsi devstack config set <KEY> --project shop --env dev\n    PG_USER                                  arsbsiamv2, arsbsrulessign\nOn the edge: broker-core: HTTP Core message broker protocol check failed\nshop (dev): 2 problem(s) block up.\n"
+	if out.String() != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
 

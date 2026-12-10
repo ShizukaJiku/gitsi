@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // Finding is one problem a doctor run found. It carries no value. Level is "blocking" (up would fail) or "warning".
@@ -38,8 +39,18 @@ func flatten(err error) []error {
 	return []error{err}
 }
 
+var componentPrefix = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*): `)
+
+// blocking turns an error into a finding: the component it names leads as the subject, and the list of files it searched
+// ("(sources: ...)") is left out, because it says where the value could have been, not what to do.
 func blocking(side string, err error) Finding {
 	f := Finding{Side: side, Level: "blocking", Message: err.Error()}
+	if m := componentPrefix.FindStringSubmatch(f.Message); m != nil {
+		f.Subject, f.Message = m[1], strings.TrimPrefix(f.Message, m[0])
+	}
+	if i := strings.Index(f.Message, " (sources:"); i >= 0 {
+		f.Message = f.Message[:i]
+	}
 	if m := variableInMessage.FindStringSubmatch(f.Message); m != nil {
 		f.Key = m[1]
 	} else if m := upperName.FindStringSubmatch(f.Message); m != nil {
@@ -59,16 +70,14 @@ func (e Engine) DiagnoseEdge(ctx context.Context, p Plan, reach bool) []Finding 
 		}
 		target := env.Targets[item.Name]
 		if _, err := e.targetOptions(target); err != nil {
-			f := blocking("edge", componentFailure(item.Name, err))
-			f.Subject = item.Name
-			out = append(out, f)
+			out = append(out, blocking("edge", componentFailure(item.Name, err)))
 			continue
 		}
 		if !reach {
 			continue
 		}
 		if err := e.CheckTarget(ctx, target); err != nil {
-			out = append(out, Finding{Side: "edge", Level: "blocking", Subject: item.Name, Message: componentFailure(item.Name, err).Error()})
+			out = append(out, Finding{Side: "edge", Level: "blocking", Subject: item.Name, Message: err.Error()})
 		}
 	}
 	return out
@@ -146,3 +155,6 @@ func missingBindSources(model []byte, service string) []string {
 func Blocks(findings []Finding) bool {
 	return slices.ContainsFunc(findings, func(f Finding) bool { return f.Level == "blocking" })
 }
+
+// BlockingFinding makes a blocking finding from an error; see blocking.
+func BlockingFinding(side string, err error) Finding { return blocking(side, err) }

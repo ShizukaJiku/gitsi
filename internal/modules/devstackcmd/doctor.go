@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -39,17 +40,44 @@ func doctorReport(findings []devstack.Finding, project, profile string) []devsta
 	return out
 }
 
+// printDoctor writes the report short: per machine, the values to set (one line per key, with who needs it, and the command
+// once) and then the other problems one line each; warnings last.
 func printDoctor(w io.Writer, project, profile string, findings []devstack.Finding) {
 	blockers, warnings := 0, 0
-	for _, f := range findings {
-		if f.Level == "blocking" {
-			blockers++
-		} else {
-			warnings++
+	for _, side := range []string{"hub", "edge"} {
+		keys := map[string][]string{}
+		var others []devstack.Finding
+		for _, f := range findings {
+			if f.Side != side || f.Level != "blocking" {
+				continue
+			}
+			if f.Key != "" {
+				if !slices.Contains(keys[f.Key], f.Subject) {
+					keys[f.Key] = append(keys[f.Key], f.Subject)
+				}
+			} else {
+				others = append(others, f)
+			}
 		}
-		fmt.Fprintf(w, "[%s] %s: %s\n", f.Level, f.Side, f.Message)
-		if f.Fix != "" {
-			fmt.Fprintf(w, "    fix (run on the %s): %s\n", f.Side, f.Fix)
+		blockers += len(keys) + len(others)
+		if len(keys) > 0 {
+			fmt.Fprintf(w, "On the %s, set %d value(s) (missing or invalid):\n  gitsi devstack config set <KEY> --project %s --env %s\n", side, len(keys), project, profile)
+			for _, key := range slices.Sorted(maps.Keys(keys)) {
+				fmt.Fprintf(w, "    %-40s %s\n", key, strings.Join(slices.DeleteFunc(keys[key], func(s string) bool { return s == "" }), ", "))
+			}
+		}
+		for _, f := range others {
+			fmt.Fprintf(w, "On the %s: %s\n", side, line(f))
+		}
+	}
+	for _, f := range findings {
+		if f.Level != "blocking" {
+			warnings++
+			fix := ""
+			if f.Fix != "" {
+				fix = " -> " + f.Fix + " (on the " + f.Side + ")"
+			}
+			fmt.Fprintf(w, "Warning: %s%s\n", line(f), fix)
 		}
 	}
 	switch {
@@ -58,8 +86,15 @@ func printDoctor(w io.Writer, project, profile string, findings []devstack.Findi
 	case blockers == 0:
 		fmt.Fprintf(w, "%s (%s): %d warning(s); up is not blocked.\n", project, profile, warnings)
 	default:
-		fmt.Fprintf(w, "%s (%s): %d problem(s) block up, %d warning(s).\n", project, profile, blockers, warnings)
+		fmt.Fprintf(w, "%s (%s): %d problem(s) block up.\n", project, profile, blockers)
 	}
+}
+
+func line(f devstack.Finding) string {
+	if f.Subject != "" && !strings.HasPrefix(f.Message, f.Subject) {
+		return f.Subject + ": " + f.Message
+	}
+	return f.Message
 }
 
 // doctor prints every problem found, never acting on any, and fails when one blocks `up`.
