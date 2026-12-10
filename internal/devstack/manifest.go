@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ type Manifest struct {
 	Conflicts    [][]string             `json:"conflicts"`
 	Setup        []Step                 `json:"setup"`
 	Routing      *Routing               `json:"routing"`
+	Destinations map[string]Destination `json:"destinations,omitempty"`
 }
 
 // Group keeps Compose files relative to their original project directory.
@@ -148,9 +150,21 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	var envelope struct {
 		Devstack json.RawMessage `json:"x-devstack"`
 	}
-	if json.Unmarshal(raw, &envelope) != nil {
-		out, err := run(ctx, filepath.Dir(filename), nil, bytes.NewReader(raw), "docker", "compose", "-p", "gitsi-manifest",
-			"-f", "-", "config", "--no-interpolate", "--no-env-resolution", "--format", "json")
+	fragments, err := Fragments(filename)
+	if err != nil {
+		return m, err
+	}
+	if len(fragments) > 0 || json.Unmarshal(raw, &envelope) != nil {
+		args := []string{"docker", "compose", "-p", "gitsi-manifest", "-f", "-"}
+		var stdin io.Reader = bytes.NewReader(raw)
+		if len(fragments) > 0 { // stdin carries one file: with fragments Compose reads real paths and merges them in order
+			args, stdin = []string{"docker", "compose", "-p", "gitsi-manifest", "-f", filepath.Base(filename)}, nil
+			for _, f := range fragments {
+				args = append(args, "-f", f)
+			}
+			args = append(args, "--no-path-resolution")
+		}
+		out, err := run(ctx, filepath.Dir(filename), nil, stdin, append(args, "config", "--no-interpolate", "--no-env-resolution", "--format", "json")...)
 		if err != nil {
 			return m, fmt.Errorf("parse %s with Docker Compose: %w", filepath.Base(filename), err)
 		}
@@ -166,7 +180,35 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	if err := decoder.Decode(&m); err != nil {
 		return m, fmt.Errorf("invalid x-devstack: %w", err)
 	}
+	if err := m.expandDestinations(); err != nil {
+		return m, err
+	}
 	return m, m.validate()
+}
+
+// FragmentsDir holds the manifest fragments next to the manifest; Compose merges them after it in path order.
+const FragmentsDir = "devstack.d"
+
+// Fragments lists, as slash paths relative to the manifest's directory, the YAML fragments of the manifest in merge order.
+func Fragments(filename string) ([]string, error) {
+	root := filepath.Join(filepath.Dir(filename), FragmentsDir)
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	var out []string
+	err := fs.WalkDir(os.DirFS(filepath.Dir(filename)), FragmentsDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s: manifest fragments must be regular files", path)
+		}
+		if strings.HasSuffix(path, ".yml") {
+			out = append(out, path) // WalkDir visits in lexical order
+		}
+		return nil
+	})
+	return out, err
 }
 
 func relative(value string) bool {
