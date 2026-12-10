@@ -15,6 +15,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - A build through the build proxy keeps the Maven installation's own `conf/settings.xml` (mirrors, profiles): the proxy is added
   to it instead of replacing it.
+- `gitsi devstack debug`, `undo` and `follow` from an edge use the SSH-session Docker configuration like `up` does, so a build on
+  a Windows hub no longer fails with "A specified logon session does not exist" when Docker asks its credential store.
 
 ## [2.1.0] - unreleased
 
