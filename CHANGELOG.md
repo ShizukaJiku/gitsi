@@ -12,6 +12,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `stop` or any difference falls back to the full rollout.
 
 ### Fixed
+- `gitsi devstack up` started and saved the services without the environment's private values since the stages of `Apply` were
+  split (2.0.x): they were loaded into a copy of the engine that was discarded. A service whose Compose file falls back to a
+  default (the gateway's TLS directory) was recreated with an empty folder and never became healthy ("container ds-gateway is
+  unhealthy"). The values now reach the rollout.
 - A devstack service that does not start or become healthy now reports why: the end of its container log (private values hidden)
   follows the error, and is kept in the project's state, read before the rollback replaces the container. Before, only
   "container is unhealthy" survived and the cause had to be caught by hand.
