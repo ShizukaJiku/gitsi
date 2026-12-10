@@ -235,18 +235,8 @@ func fatal(err error) bool {
 
 // identity is how this edge presents itself to the hub (shown by 'gitsi edges'). A name with odd characters is replaced.
 func identity(sum string) watch.Request {
-	clean := func(s, def string) string {
-		if watch.ValidIdentity(s) {
-			return s
-		}
-		return def
-	}
-	return watch.Request{
-		Edge:    clean(os.Getenv("COMPUTERNAME"), "edge"),
-		User:    clean(os.Getenv("USERNAME"), "user"),
-		Version: version.Version,
-		SHA256:  sum,
-	}
+	edge, user := watch.LocalIdentity()
+	return watch.Request{Edge: edge, User: user, Version: version.Version, SHA256: sum}
 }
 
 type edgeRow struct {

@@ -59,7 +59,7 @@ func IsProxyRequest(frame proto.Frame) bool {
 
 // OfferBuildHosts asks the hub for a proxy over this session and dials, from this machine, the connections it sends for the
 // offered hosts. It returns the proxy URL, valid on the hub until stop is called or the policy is disabled.
-func OfferBuildHosts(ctx context.Context, wire io.ReadWriter, closeWire func(), directory string, hosts []string, allowed func() bool) (string, func(), error) {
+func OfferBuildHosts(ctx context.Context, wire io.ReadWriter, closeWire func(), directory, edge string, hosts []string, allowed func() bool) (string, func(), error) {
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	closed := context.AfterFunc(ctx, closeWire)
@@ -71,7 +71,7 @@ func OfferBuildHosts(ctx context.Context, wire io.ReadWriter, closeWire func(), 
 		workers.Wait()
 	}
 	greeting := time.AfterFunc(openTimeout, closeWire)
-	err := write(wire, message{Type: "proxy", Hosts: hosts})
+	err := write(wire, message{Type: "proxy", Hosts: hosts, Edge: edge})
 	var reply message
 	if err == nil {
 		reply, err = read(wire)
@@ -169,6 +169,11 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 		return err
 	}
 	go server.Serve(socket)
+	if edgeName.MatchString(request.Edge) {
+		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: "http://gitsi:" + password + "@" + socket.Addr().String(), Since: time.Now(), Hosts: request.Hosts}); err == nil {
+			defer withdraw()
+		}
+	}
 	err = p.mux.run(func() {}, func(msg message) error {
 		if msg.Type != "opened" && msg.Type != "failed" {
 			return errors.New("invalid build proxy message from the edge")

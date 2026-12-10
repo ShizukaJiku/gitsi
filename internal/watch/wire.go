@@ -5,6 +5,7 @@
 package watch
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -142,3 +143,14 @@ func Printable(s string, max int) string {
 
 // ValidIdentity validates the machine or user name the edge sends (it ends up in a file name on the hub).
 func ValidIdentity(s string) bool { return nameRe.MatchString(s) }
+
+// LocalIdentity names this machine and its user the way every session of this edge declares itself to the hub.
+func LocalIdentity() (edge, user string) {
+	clean := func(s, def string) string {
+		if ValidIdentity(s) {
+			return s
+		}
+		return def
+	}
+	return clean(os.Getenv("COMPUTERNAME"), "edge"), clean(os.Getenv("USERNAME"), "user")
+}

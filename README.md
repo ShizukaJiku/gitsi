@@ -230,7 +230,8 @@ stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.
 `gitsi devstack projects` lists registered and applied projects. From a service repository, `gitsi devstack debug` builds and
 attaches a JVM debug port to that service, `gitsi devstack undo` restores its previous deployment, and
 `gitsi devstack follow` returns it to the mirror. `gitsi devstack test` runs the working copy's Maven tests without deploying
-anything (`--test` narrows them). Use `gitsi devstack watch` to follow mirror changes on the hub.
+anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps a build proxy open for the hub's builds, and
+`gitsi devstack proxies` lists the open ones. Use `gitsi devstack watch` to follow mirror changes on the hub.
 `gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
 from standard input into the current machine's private configuration.
 

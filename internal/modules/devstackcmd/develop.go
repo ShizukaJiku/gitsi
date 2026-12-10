@@ -32,6 +32,9 @@ func developmentCommands() []module.Command {
 		if def.name == "debug" {
 			flags = append(flags, "-port", "-idea")
 		}
+		if def.name == "debug" || def.name == "follow" {
+			flags = append(flags, "-via", "-no-proxy")
+		}
 		if def.name == "test" {
 			flags = append(flags, "-test")
 		}
@@ -158,8 +161,12 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	project := fs.String("project", "", "select an applied devstack")
 	service := fs.String("service", "", "select a component in the devstack")
 	var port int
-	var idea bool
-	var filter string
+	var idea, noProxy bool
+	var filter, via string
+	if action == "debug" || action == "follow" {
+		fs.StringVar(&via, "via", "", "edge whose build proxy the hub's build uses (default: the only one open)")
+		fs.BoolVar(&noProxy, "no-proxy", false, "build without a proxy from an edge")
+	}
 	if action == "test" {
 		fs.StringVar(&filter, "test", "", "run only these tests (Surefire pattern, e.g. FooTest#bar)")
 	}
@@ -209,6 +216,11 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 		return err
 	}
 	e := devstack.Engine{Work: chosen.project.work, Run: devstack.Exec, DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos)}
+	if (action == "debug" || action == "follow") && !noProxy {
+		if e.Proxy, err = hubProxy(via); err != nil {
+			return err
+		}
+	}
 	if action == "test" {
 		return runTests(ctx, env, e, chosen.item.Name, dir, filter)
 	}

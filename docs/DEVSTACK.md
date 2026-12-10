@@ -172,8 +172,15 @@ How each build receives it:
 - **`build.command`:** as `HTTP_PROXY`/`HTTPS_PROXY` in its environment. A command that builds an image passes them on,
   replacing `127.0.0.1` with `host.docker.internal`.
 
-Base image pulls are done by the Docker engine and do not use it. Builds started on the hub (`debug`, `follow`, `watch`) and
-`devstack test` have no proxy.
+Base image pulls are done by the Docker engine and do not use it. `devstack watch` and `devstack test` have no proxy.
+
+#### A proxy that outlives one `up`
+
+An edge with the VPN can keep its proxy open on its own: `gitsi devstack proxy` (foreground, Ctrl+C closes it; policy `gateway`).
+While that session lives, the hub records the proxy in a private file next to its gateway data, and `gitsi devstack debug` and
+`follow` run on the hub use it. `gitsi devstack proxies` (hub) lists the open ones. Without `--via`, the only open proxy is used,
+none means a build without proxy, and several make the command stop and list them; `--via <edge>` picks one and `--no-proxy`
+skips it. The file goes away when the session closes, and records whose port no longer answers are deleted.
 
 ### One operation per project
 
