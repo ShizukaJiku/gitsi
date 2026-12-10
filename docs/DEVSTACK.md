@@ -30,6 +30,29 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `selections`, `conflicts` | Named lists of roots, and component sets that cannot be active together. Omitting `--service` selects `default` for plan and up. |
 | `setup`, `routing` | Idempotent setup steps can prepare a Docker bridge with `setup[].network`. `routing.gateway_compose` can start a project gateway on its private network, and `routing.connect_network` attaches the Nginx proxy when a selection includes remote targets. A route may specify a different `remote` component or share a TLS port with other routes via a machine-private `tls_name_var`. |
 
+### The lifecycle of a remote destination
+
+The same steps, in the same order, for every destination (replace names):
+
+~~~text
+hub : gitsi devstack register                              # "Unchanged" when nothing differs
+edge: gitsi devstack config import --file values.json      # a key that belongs to the hub is refused, nothing written
+hub : gitsi devstack config set EBANK_DEV_REDIS_PASSWORD   # hidden prompt: no file, no chat
+edge: gitsi devstack doctor --project P --env dev --service S
+edge: gitsi devstack up     --project P --env dev --service S
+edge: gitsi devstack routes --project P --env dev --service S
+edge: gitsi devstack stop   --project P --env dev --service S
+~~~
+
+| Symptom | Cause | Where to look |
+| --- | --- | --- |
+| `up` ran the old configuration after an edit | an override or values file was edited before 2.3.0 (the fingerprint ignored its contents) | update Gitsi; the first `up` recreates once |
+| `up` starts the local service instead of the destination | the hub runs the registered revision, not your folder | `doctor` warns when the source changed; run `register` on the hub |
+| "required variable X is missing" on the hub right after `config import` on the edge | X belongs to the hub (Compose reads it) | `config list` shows each key's side; `config set X` on the hub |
+| a connection times out with no other message | the consumer cannot resolve the gateway's `address` | `routes` shows which name resolves and which does not |
+| a mounted CA or data file is an empty directory | its bind-mount source did not exist on the hub when Docker started | `doctor` warns about missing sources |
+| "another mirror ... is running" | a `watch` or another command holds the mirror lock | the error names the holder; it waits 30 s first |
+
 ### Doctor
 
 `gitsi devstack doctor [--project name | --manifest path] --env <env> --service <selection>` is the read-only form of what `up`
