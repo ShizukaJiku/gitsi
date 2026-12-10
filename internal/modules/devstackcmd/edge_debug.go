@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,10 +20,12 @@ import (
 )
 
 type developOptions struct {
-	project, service string
-	port             int
-	via              string
-	noProxy          bool
+	project, service   string
+	port               int
+	via                string
+	noProxy            bool
+	noTunnel           bool
+	idea, explicitIdea bool
 }
 
 // edgeDevelop is debug, undo and follow started from an edge: the hub builds and deploys; the edge only says which repository
@@ -107,10 +110,25 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 		return env.PrintJSON(done)
 	}
 	fmt.Fprintf(env.Stdout, "%s/%s (%s) @ %.12s\n", done.Project, done.Service, done.Environment, done.Commit)
-	if done.Port != 0 {
-		fmt.Fprintf(env.Stdout, "JVM debugger at 127.0.0.1:%d on the hub\n", done.Port)
+	if done.Port == 0 || action != "debug" {
+		return nil
 	}
-	return nil
+	if o.noTunnel {
+		fmt.Fprintf(env.Stdout, "JVM debugger at 127.0.0.1:%d on the hub (no tunnel: open one with gitsi svc up or ssh -L)\n", done.Port)
+		return nil
+	}
+	local, err := freeLoopbackPort(done.Port)
+	if err != nil {
+		return err
+	}
+	if file := ideaConfig(env, dir, done.Project, done.Service, local, o.idea, o.explicitIdea); file != "" {
+		fmt.Fprintln(env.Stdout, "IntelliJ Remote JVM Debug:", file)
+	}
+	_ = policy.Audit(env.Config.Policy, "devstack.tunnel", fmt.Sprintf("%s/%s 127.0.0.1:%d -> hub:%d", done.Project, done.Service, local, done.Port))
+	fmt.Fprintf(env.Stdout, "JVM debugger at 127.0.0.1:%d (tunnel to the hub, on this machine only). Ctrl+C closes the tunnel; the service stays deployed.\n", local)
+	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt)
+	defer stopSignals()
+	return holdTunnel(ctx, env.Transport, local, done.Port, func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) }, sleepCtx)
 }
 
 // patchBase is the commit of the mirrored branch this repository's history shares with the hub's mirror: the point the hub

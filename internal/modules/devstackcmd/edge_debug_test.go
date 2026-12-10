@@ -143,14 +143,14 @@ func TestEdgeDebugAsksTheHubAndSendsTheBase(t *testing.T) {
 
 	// the mirror is at HEAD and nothing is uncommitted: no patch, the hub builds the base
 	mirror, calls = head, nil
-	if err := edgeDevelop(t.Context(), env, "debug", developOptions{project: "shop", service: "orders-api"}); err != nil {
+	if err := edgeDevelop(t.Context(), env, "debug", developOptions{project: "shop", service: "orders-api", noTunnel: true}); err != nil {
 		t.Fatal(err)
 	}
 	last := calls[len(calls)-1]
 	if last.Resolve || last.Base != head || last.Patch != "" || last.Action != "debug" {
 		t.Fatalf("last call: %+v", last)
 	}
-	if !strings.Contains(stdout.String(), "JVM debugger at 127.0.0.1:5005") {
+	if !strings.Contains(stdout.String(), "JVM debugger at 127.0.0.1:5005 on the hub") {
 		t.Fatalf("output: %q", stdout.String())
 	}
 }

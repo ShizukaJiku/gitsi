@@ -195,6 +195,13 @@ skips it. The file goes away when the session closes, and records whose port no 
 3. The hub recreates that commit from its mirror in `patches/<edge>/<repo>`, applies the patch, builds it and replaces the
    service, with `--via`/`--no-proxy` as above. If the commit is not in the mirror it says to rebase onto `origin/<branch>`.
 
+4. The edge opens a tunnel from `127.0.0.1:<port>` on its own machine to the debugger's loopback port on the hub (the same port
+   when it is free here, else the next one the system gives; it is printed). The IntelliJ Remote JVM Debug configuration is written
+   in the repository with that local port when it has an `.idea` folder (or with `--idea`). The tunnel stays in the terminal: if
+   it drops it is reopened after growing waits and the message says so, so the IDE only has to reconnect. Ctrl+C closes the
+   tunnel and nothing else: the service stays deployed until `undo` or `follow`. `--no-tunnel` skips it; `--json` prints the
+   result and does not hold a tunnel.
+
 If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
 
 ### One operation per project
