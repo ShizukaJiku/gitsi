@@ -3,7 +3,7 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.6.0] - unreleased
+## [2.6.0] - 2026-12-11
 
 ### Added
 - `devstack plan` shows, for each remote destination, the path of its connection: consumers -> proxy:port -> listener -> edge variable. The plan JSON gets `gateway` per component. `doctor`, `up` and `status` keep their output.
