@@ -1,0 +1,104 @@
+package devstackcmd
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+)
+
+// printApplied writes what a deployment holds, grouped like Compose groups its output: what each piece is, the revision it
+// runs and why it is there. How the pieces connect is `plan`'s job and what is wrong is `doctor`'s.
+func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) {
+	sections := []struct {
+		title string
+		keep  func(devstack.Planned) bool
+	}{
+		{"Services", func(c devstack.Planned) bool { return c.Repo != "" && c.Kind != "job" }},
+		{"Infrastructure", func(c devstack.Planned) bool {
+			return c.Repo == "" && c.Kind != "job" && c.Kind != "remote" && c.Kind != "virtual"
+		}},
+		{"Jobs", func(c devstack.Planned) bool { return c.Kind == "job" }},
+		{"Destinations", func(c devstack.Planned) bool { return c.Kind == "remote" }},
+	}
+	total := 0
+	for _, c := range p.Components {
+		if c.Kind != "virtual" {
+			total++
+		}
+	}
+	fmt.Fprintf(w, "%s (%s): %d components\n", p.Project, p.Environment, total)
+	for _, section := range sections {
+		var rows [][3]string
+		for _, c := range p.Components {
+			if !section.keep(c) {
+				continue
+			}
+			rows = append(rows, [3]string{c.Name, detail(p, c, destinations), why(c.Reasons)})
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		width := 0
+		for _, r := range rows {
+			width = max(width, len(r[0]))
+		}
+		second := 0
+		for _, r := range rows {
+			second = max(second, len(r[1]))
+		}
+		fmt.Fprintf(w, "\n %s (%d)\n", section.title, len(rows))
+		for _, r := range rows {
+			fmt.Fprintf(w, "   %-*s  %-*s  %s\n", width, r[0], second, r[1], r[2])
+		}
+	}
+}
+
+// detail is the middle column: the revision a service runs, the protocol and state of a destination, the action of the rest.
+func detail(p devstack.Plan, c devstack.Planned, destinations map[string]string) string {
+	switch {
+	case c.Kind == "remote":
+		text := c.Protocol
+		if status, ok := destinations[c.Name]; ok {
+			text += " (" + status + ")"
+		}
+		return text
+	case c.Repo != "":
+		v := p.ServiceSource(c)
+		commit := v.Commit
+		if len(commit) > 8 {
+			commit = commit[:8]
+		}
+		text := commit
+		if v.Branch != "" {
+			text = v.Branch + "@" + commit
+		}
+		if v.Worktree != nil {
+			text += " (local copy)"
+		}
+		if v.DebugPort != 0 {
+			text += fmt.Sprintf(" debug:%d", v.DebugPort)
+		}
+		return text
+	case c.Kind == "job":
+		return "ran"
+	}
+	return "started"
+}
+
+// why keeps the reason short: "selected", or the first thing that required it and how many more did.
+func why(reasons []string) string {
+	if slices.Contains(reasons, "selected") {
+		return "selected"
+	}
+	if len(reasons) == 0 {
+		return ""
+	}
+	text := reasons[0]
+	if len(reasons) > 1 {
+		text += fmt.Sprintf(" +%d", len(reasons)-1)
+	}
+	return strings.TrimSpace(text)
+}

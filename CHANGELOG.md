@@ -13,6 +13,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `devstack plan` reports its problems like `doctor`: the values to set per machine, one line per key, instead of one long line per component; "required by" lists stop after three names and `values:` became `needs:` (only the required keys; `--json` keeps everything).
 - The `oracle` check falls back to opening the TCP port when `tnsping` is not installed on the edge (the Oracle Net handshake is then not verified); a failing `tnsping` now says which TNS error it printed.
 - `devstack plan` shows, for each remote destination, the path of its connection: consumers -> proxy:port -> listener -> edge variable. The plan JSON gets `gateway` per component. `doctor`, `up` and `status` keep their output.
+- The deployment that `up` and `status` print is grouped (Services, Infrastructure, Jobs, Destinations) with the revision each runs and why it is there, instead of repeating the whole plan with its `required:` lists. `plan` keeps the detailed form.
 
 - A dependency can give one named component its own variables (`env_for`), mount `volumes` in its consumers, and use
   `{KEY:default}` placeholders, so the hand-written per-profile Compose overrides are not needed.

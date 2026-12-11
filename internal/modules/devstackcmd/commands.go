@@ -448,15 +448,8 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 	}
 	if s.Applied == nil {
 		fmt.Fprintln(env.Stdout, "No selection applied.")
-	} else if err := printPlan(env, *s.Applied, false, false); err != nil {
-		return err
-	}
-	if s.Applied != nil {
-		for _, item := range s.Applied.Components {
-			if status, ok := s.Destinations[item.Name]; ok {
-				fmt.Fprintf(env.Stdout, "  %s: %s\n", item.Name, status)
-			}
-		}
+	} else {
+		printApplied(env.Stdout, *s.Applied, s.Destinations)
 	}
 	if s.Stage != "" {
 		fmt.Fprintf(env.Stdout, "Stage: %s\n", s.Stage)
