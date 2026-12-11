@@ -2,8 +2,10 @@ package devstack
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
@@ -11,23 +13,58 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // TargetCheck performs a read-only protocol check from the edge before cutover.
+//
+// A protocol is data: Send is written once the connection (and the TLS handshake, if TLS) is open, and the reply must start with
+// one of Expect (no Expect: opening the connection is the whole check). Escapes such as \r, \n and \x00 are understood. The
+// kinds postgres, redis-tls, sftp, smtp, smtps and tcp are shortcuts for these three fields; explicit fields win over them.
 type TargetCheck struct {
-	Kind         string `json:"kind"`
-	TLSNameVar   string `json:"tls_name_var,omitempty"`
-	PathVar      string `json:"path_var,omitempty"`
-	TransportVar string `json:"transport_var,omitempty"`
+	Kind         string     `json:"kind"`
+	TLS          bool       `json:"tls,omitempty"`
+	Send         string     `json:"send,omitempty"`
+	Expect       stringList `json:"expect,omitempty"`
+	TLSNameVar   string     `json:"tls_name_var,omitempty"`
+	PathVar      string     `json:"path_var,omitempty"`
+	TransportVar string     `json:"transport_var,omitempty"`
+}
+
+// stringList reads a YAML/JSON scalar or a list.
+type stringList []string
+
+func (l *stringList) UnmarshalJSON(raw []byte) error {
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		*l = stringList{one}
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]string)(l))
+}
+
+// checkShortcuts are the kinds that are only a TLS flag, a request and the replies that count as healthy.
+var checkShortcuts = map[string]TargetCheck{
+	"postgres":  {Send: `\x00\x00\x00\x08\x04\xd2\x16\x2f`, Expect: stringList{"N", "S"}},
+	"redis-tls": {TLS: true, Send: `*1\r\n$4\r\nPING\r\n`, Expect: stringList{"+PONG", "-NOAUTH "}},
+	"sftp":      {Expect: stringList{"SSH-2.0-"}},
+	"smtp":      {Expect: stringList{"220 ", "220-"}},
+	"smtps":     {TLS: true, Expect: stringList{"220 ", "220-"}},
+	"tcp":       {},
 }
 
 func (c TargetCheck) validate() error {
-	switch c.Kind {
-	case "http", "https", "postgres", "oracle", "redis-tls", "sftp", "mail", "tcp":
+	_, shortcut := checkShortcuts[c.Kind]
+	switch {
+	case c.Kind == "http" || c.Kind == "https" || c.Kind == "oracle" || c.Kind == "mail" || shortcut:
+	case c.Kind == "" && (c.Send != "" || len(c.Expect) > 0 || c.TLS):
 	default:
 		return errors.New("unknown protocol check")
+	}
+	if _, err := unescape(c.Send); err != nil {
+		return fmt.Errorf("check send: %w", err)
 	}
 	if c.Kind == "mail" && c.TransportVar == "" || c.Kind != "mail" && c.TransportVar != "" {
 		return errors.New("only a mail check requires a transport variable")
@@ -42,10 +79,47 @@ func (c TargetCheck) validate() error {
 
 type checkOptions struct {
 	kind, address, host, port, tlsName, path string
+	tls                                      bool       // explicit tls: true in the manifest
+	send                                     string     // explicit send, escaped
+	expect                                   stringList // explicit expect
 }
 
-func requiresTLS(kind string) bool {
-	return kind == "https" || kind == "redis-tls" || kind == "smtps"
+func requiresTLS(kind string) bool { return kind == "https" || checkShortcuts[kind].TLS }
+
+// unescape turns the manifest's text (\r, \n, \x00...) into the bytes it stands for.
+func unescape(s string) ([]byte, error) {
+	if s == "" {
+		return nil, nil
+	}
+	if strings.ContainsAny(s, "\"") {
+		return nil, errors.New("a double quote must be written \\\"")
+	}
+	text, err := strconv.Unquote(`"` + s + `"`)
+	return []byte(text), err
+}
+
+// matchesPrefix reads just enough of r to decide whether it starts with one of the prefixes.
+func matchesPrefix(r io.Reader, prefixes []string) bool {
+	shortest, longest := len(prefixes[0]), 0
+	for _, p := range prefixes {
+		shortest, longest = min(shortest, len(p)), max(longest, len(p))
+	}
+	buf := make([]byte, longest)
+	n, err := io.ReadAtLeast(r, buf, shortest)
+	if err != nil {
+		return false
+	}
+	for _, p := range prefixes {
+		if len(p) > n && strings.HasPrefix(p, string(buf[:n])) { // a longer reply is still arriving
+			if m, _ := io.ReadFull(r, buf[n:len(p)]); m == len(p)-n {
+				n = len(p)
+			}
+		}
+		if n >= len(p) && string(buf[:len(p)]) == p {
+			return true
+		}
+	}
+	return false
 }
 
 // TargetKeys reports the machine variables required by a selected destination.
@@ -60,7 +134,7 @@ func (e Engine) TargetKeys(t Target) []string {
 		kind = e.EdgeValue(t.Check.TransportVar)
 	}
 	host, _, _ := net.SplitHostPort(e.EdgeValue(t.AddressVar))
-	if t.Check.TLSNameVar != "" && requiresTLS(kind) && net.ParseIP(host) != nil {
+	if t.Check.TLSNameVar != "" && (t.Check.TLS || requiresTLS(kind)) && net.ParseIP(host) != nil {
 		keys = append(keys, t.Check.TLSNameVar)
 	}
 	return keys
@@ -78,7 +152,7 @@ func (e Engine) targetOptions(t Target) (checkOptions, error) {
 		return o, nil
 	}
 	c := *t.Check
-	o.kind = c.Kind
+	o.kind, o.tls, o.send, o.expect = c.Kind, c.TLS, c.Send, c.Expect
 	if o.kind == "mail" {
 		o.kind = e.EdgeValue(c.TransportVar)
 		switch o.kind {
@@ -96,7 +170,7 @@ func (e Engine) targetOptions(t Target) (checkOptions, error) {
 	if c.TLSNameVar != "" {
 		o.tlsName = e.EdgeValue(c.TLSNameVar)
 	}
-	if o.tlsName == "" && requiresTLS(o.kind) {
+	if o.tlsName == "" && (o.tls || requiresTLS(o.kind)) {
 		if net.ParseIP(o.host) != nil {
 			if c.TLSNameVar == "" {
 				return o, errors.New("TLS check for an IP address requires tls_name_var")
@@ -151,7 +225,7 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 			return errors.New("cannot set destination check deadline")
 		}
 		var stream io.ReadWriter = conn
-		if requiresTLS(o.kind) {
+		if o.tls || requiresTLS(o.kind) {
 			tlsConn := tls.Client(conn, &tls.Config{ServerName: o.tlsName, MinVersion: tls.VersionTLS12})
 			if err := tlsConn.HandshakeContext(ctx); err != nil {
 				return fmt.Errorf("%s TLS verification failed (%s)", t.Protocol, tlsReason(err))
@@ -243,33 +317,23 @@ func checkProtocol(conn io.ReadWriter, o checkOptions) error {
 			return nil
 		}
 		return statusError(res.StatusCode)
-	case "postgres":
-		if _, err := conn.Write([]byte{0, 0, 0, 8, 4, 210, 22, 47}); err != nil {
+	default:
+		shortcut := checkShortcuts[o.kind]
+		send, expect := cmp.Or(o.send, shortcut.Send), []string(shortcut.Expect)
+		if len(o.expect) > 0 {
+			expect = o.expect
+		}
+		request, err := unescape(send)
+		if err != nil {
 			return err
 		}
-		b, err := reader.ReadByte()
-		if err == nil && (b == 'N' || b == 'S') {
-			return nil
+		if len(request) > 0 {
+			if _, err := conn.Write(request); err != nil {
+				return err
+			}
 		}
-	case "redis-tls":
-		if _, err := io.WriteString(conn, "*1\r\n$4\r\nPING\r\n"); err != nil {
-			return err
-		}
-		line, _ := reader.ReadString('\n')
-		if strings.TrimSpace(line) == "+PONG" || strings.HasPrefix(line, "-NOAUTH ") {
-			return nil
-		}
-	case "tcp":
-		return nil // the connection opening is the whole check (a protocol that speaks only after a valid client, such as IBM MQ)
-	case "sftp":
-		line, _ := reader.ReadString('\n')
-		if strings.HasPrefix(line, "SSH-2.0-") {
-			return nil
-		}
-	case "smtp", "smtps":
-		line, _ := reader.ReadString('\n')
-		if strings.HasPrefix(line, "220 ") || strings.HasPrefix(line, "220-") {
-			return nil
+		if len(expect) == 0 || matchesPrefix(reader, expect) {
+			return nil // no expectation: the connection opening is the whole check (a server that speaks only after a valid client, such as IBM MQ)
 		}
 	}
 	return invalid

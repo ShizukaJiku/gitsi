@@ -15,6 +15,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   required values. gitsi generates the Compose override for the consumers (`gitsi devstack config generated`). See
   docs/DEVSTACK.md. A manifest that uses it is not readable by gitsi 2.3.0 or older.
 
+- A devstack check can be declared as data (`tls`, `send`, `expect`) instead of a kind, so a new protocol needs no code; the
+  existing kinds keep working as shortcuts.
+
 ### Changed
 - A devstack target no longer needs `protocol`: it defaults to the check kind, or TCP.
 

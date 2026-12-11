@@ -2,6 +2,7 @@ package devstack
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -128,5 +129,30 @@ func TestTargetCheckFailuresSayWhy(t *testing.T) {
 	e.EdgeValues["ADDR"] = addr
 	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
 		t.Fatalf("a refused connection must be named without the address: %v", err)
+	}
+}
+
+func TestCheckAsDataSendsAndExpects(t *testing.T) {
+	var c TargetCheck
+	if err := json.Unmarshal([]byte(`{"send":"HELLO\\r\\n","expect":"+OK"}`), &c); err != nil || c.validate() != nil {
+		t.Fatalf("%v %v", err, c.validate())
+	}
+	o := checkOptions{send: c.Send, expect: c.Expect}
+	var sent bytes.Buffer
+	stream := struct {
+		io.Reader
+		io.Writer
+	}{io.MultiReader(strings.NewReader("+"), strings.NewReader("OK ready\r\n")), &sent} // the reply arrives in two pieces
+	if err := checkProtocol(&stream, o); err != nil || sent.String() != "HELLO\r\n" {
+		t.Fatalf("%v sent %q", err, sent.String())
+	}
+	stream.Reader = strings.NewReader("-ERR\r\n")
+	if err := checkProtocol(&stream, o); err == nil {
+		t.Fatal("an unexpected reply was accepted")
+	}
+	for _, bad := range []TargetCheck{{}, {Kind: "gopher"}, {Send: `a"b`}, {Send: `\q`}} {
+		if bad.validate() == nil {
+			t.Errorf("%+v accepted", bad)
+		}
 	}
 }
