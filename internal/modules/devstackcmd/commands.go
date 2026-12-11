@@ -363,7 +363,7 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 	}
 	fmt.Fprintf(env.Stdout, "%s (%s)\n", p.Project, p.Environment)
 	for _, item := range p.Components {
-		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, strings.Join(item.Reasons, ", "))
+		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, shortReasons(item.Reasons))
 		if item.Target != "" {
 			fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)
 		}
@@ -377,14 +377,41 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 				fmt.Fprintf(env.Stdout, "    JVM debugger at 127.0.0.1:%d\n", version.DebugPort)
 			}
 		}
-		if len(item.Values) > 0 {
-			fmt.Fprintf(env.Stdout, "    values: %s\n", strings.Join(item.Values, ", "))
+		// the files a value may come from are in --json; here only the values the component insists on
+		if keys := requiredKeys(item.Values); len(keys) > 0 {
+			fmt.Fprintf(env.Stdout, "    needs: %s\n", strings.Join(keys, ", "))
 		}
 	}
-	for _, problem := range p.Errors {
-		fmt.Fprintln(env.Stderr, problem)
+	if len(p.Errors) > 0 {
+		findings := make([]devstack.Finding, 0, len(p.Errors))
+		for _, problem := range p.Errors {
+			side := "hub"
+			if strings.Contains(problem, ": edge variable ") {
+				side = "edge"
+			}
+			findings = append(findings, devstack.BlockingFinding(side, errors.New(problem)))
+		}
+		printDoctor(env.Stderr, p.Project, p.Environment, doctorReport(findings, p.Project, p.Environment))
 	}
 	return nil
+}
+
+// shortReasons keeps the first three reasons of a long list ("required by" can name twenty components).
+func shortReasons(reasons []string) string {
+	if len(reasons) <= 3 {
+		return strings.Join(reasons, ", ")
+	}
+	return strings.Join(reasons[:3], ", ") + fmt.Sprintf(" and %d more", len(reasons)-3)
+}
+
+func requiredKeys(values []string) []string {
+	var keys []string
+	for _, v := range values {
+		if key, ok := strings.CutPrefix(v, "required:"); ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // printStillRunning says, after a stop, what keeps running and why, and how to stop it all.

@@ -10,6 +10,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `environments.<name>.extends` and `local`: an environment starts from another one and lists the base's remote targets that
   are local here, so a hybrid profile (non-replicable dependencies remote, the rest local) does not repeat the whole `dev`
   profile. What it declares replaces or adds per key.
+- `devstack plan` reports its problems like `doctor`: the values to set per machine, one line per key, instead of one long line per component; "required by" lists stop after three names and `values:` became `needs:` (only the required keys; `--json` keeps everything).
 
 - A dependency can give one named component its own variables (`env_for`), mount `volumes` in its consumers, and use
   `{KEY:default}` placeholders, so the hand-written per-profile Compose overrides are not needed.
