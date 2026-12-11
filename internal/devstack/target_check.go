@@ -186,6 +186,31 @@ func (e Engine) targetOptions(t Target) (checkOptions, error) {
 	return o, nil
 }
 
+// probeCheck resolves the application-protocol check the hub gateway runs through the relay after cutover, from the target's
+// check alone. It returns a spec only for the kinds whose request and replies are constants (postgres, sftp, smtp, an explicit
+// send/expect): those need nothing from the edge, so the hub can run them over the stream the gateway opens.
+//
+// shortcut: TLS kinds (redis-tls, https, smtps) and http/oracle/mail are left as the plain TCP open, because a TLS check
+// through the relay needs the destination's server name, which is an edge value the hub does not hold. The edge's own preflight
+// already runs the full protocol check, TLS included, against DEV. Upgrade when the edge passes its resolved spec to the hub.
+func (e Engine) probeCheck(t Target) *gateway.ProbeCheck {
+	c := t.Check
+	if c == nil || c.TLS || requiresTLS(c.Kind) || c.Kind == "http" || c.Kind == "oracle" || c.Kind == "mail" {
+		return nil
+	}
+	shortcut := checkShortcuts[c.Kind]
+	send := cmp.Or(c.Send, shortcut.Send)
+	expect := []string(shortcut.Expect)
+	if len(c.Expect) > 0 {
+		expect = c.Expect
+	}
+	raw, err := unescape(send)
+	if err != nil || len(raw) == 0 && len(expect) == 0 {
+		return nil // nothing beyond a TCP open (for example kind tcp): the plain probe already covers it
+	}
+	return &gateway.ProbeCheck{Send: raw, Expect: expect}
+}
+
 // CheckTarget verifies reachability and the declared application protocol from the edge.
 func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	o, err := e.targetOptions(t)

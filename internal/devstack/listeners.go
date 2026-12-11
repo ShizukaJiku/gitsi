@@ -135,6 +135,7 @@ func (e Engine) changeListeners(ctx context.Context, old Engine, changes []liste
 }
 
 func (e Engine) verifyListeners(ctx context.Context, plan Plan) error {
+	env := e.Manifest.Environments[e.Env]
 	for _, item := range plan.Components {
 		if item.Kind != "remote" {
 			continue
@@ -142,7 +143,7 @@ func (e Engine) verifyListeners(ctx context.Context, plan Plan) error {
 		name := gateway.DevstackListenerName(plan.Project, item.Name)
 		binding := e.Candidates[name]
 		if _, err := e.Gateway(ctx, e, gateway.Command{
-			Verb: "devstack-probe", Name: name, Edge: binding.Edge, Revision: binding.Revision,
+			Verb: "devstack-probe", Name: name, Edge: binding.Edge, Revision: binding.Revision, Check: e.probeCheck(env.Targets[item.Name]),
 		}); err != nil {
 			return componentFailure(item.Name, fmt.Errorf("gateway check after cutover: %w", err))
 		}
