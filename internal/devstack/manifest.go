@@ -118,6 +118,7 @@ type Target struct {
 	Protocol   string       `json:"protocol,omitempty"`
 	Consumers  []string     `json:"consumers"`
 	Check      *TargetCheck `json:"check,omitempty"`
+	Seed       *TargetSeed  `json:"seed,omitempty"`
 	// Provider makes the edge answer this target itself, on its loopback address, instead of dialing one. "azd-token" is built
 	// in (access tokens from the edge's `azd auth token`); any other name is a command the edge owner defined on the edge
 	// (`gitsi provider add`): the manifest only names it.
@@ -439,6 +440,11 @@ func (m Manifest) validate() error {
 			}
 			if target.Check != nil {
 				if err := target.Check.validate(); err != nil {
+					return fmt.Errorf("%s/%s: %w", name, component, err)
+				}
+			}
+			if target.Seed != nil {
+				if err := target.Seed.validate(); err != nil {
 					return fmt.Errorf("%s/%s: %w", name, component, err)
 				}
 			}
