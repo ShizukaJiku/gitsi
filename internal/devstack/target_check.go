@@ -209,10 +209,19 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	defer cancel()
 	if o.kind == "oracle" {
 		descriptor := "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=" + o.host + ")(PORT=" + o.port + "))(CONNECT_DATA=(SERVICE_NAME=devstack-probe)))"
-		if out, err := e.Run(ctx, e.Source, nil, nil, "tnsping", descriptor, "1"); err != nil {
+		out, err := e.Run(ctx, e.Source, nil, nil, "tnsping", descriptor, "1")
+		if err == nil {
+			return nil
+		}
+		if _, missing := exec.LookPath("tnsping"); missing == nil { // tnsping exists: its answer stands
 			return errors.New("Oracle Net tnsping check failed" + tnspingReason(err, out))
 		}
-		return nil
+		// shortcut: without the Oracle client tools only the TCP listener is checked (not the Oracle Net handshake); install tnsping for the full check
+		conn, dialErr := net.DialTimeout("tcp", o.address, 5*time.Second)
+		if dialErr != nil {
+			return fmt.Errorf("edge cannot connect to the configured %s destination (%s)", t.Protocol, dialReason(dialErr))
+		}
+		return conn.Close()
 	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", o.address)
