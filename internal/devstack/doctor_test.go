@@ -48,3 +48,14 @@ func TestMissingBindSourcesReportsOnlyAbsentAbsolutePaths(t *testing.T) {
 		t.Fatalf("a model it cannot read reports nothing: %v", got)
 	}
 }
+
+func TestFindingKeyComesFromTheErrorNotItsText(t *testing.T) {
+	// the text names a different upper-case word on purpose: only the structured key may count
+	err := componentFailure("api", keyError("REAL_KEY", "required variable REAL_KEY is missing, not SOME_OTHER must be set (sources: a)"))
+	if f := blocking("hub", err); f.Key != "REAL_KEY" || f.Subject != "api" {
+		t.Fatalf("%+v", f)
+	}
+	if f := blocking("hub", errors.New("api: variable FOREIGN is not set")); f.Key != "FOREIGN" {
+		t.Fatalf("a foreign error still falls back to its text: %+v", f)
+	}
+}

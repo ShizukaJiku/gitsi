@@ -145,7 +145,7 @@ var checkPath = regexp.MustCompile(`^/[A-Za-z0-9_./?%=&,+:-]*$`)
 func (e Engine) targetOptions(t Target) (checkOptions, error) {
 	o := checkOptions{address: e.EdgeValue(t.AddressVar), path: "/"}
 	if !validEndpoint(o.address) {
-		return o, fmt.Errorf("edge variable %s must supply a valid host:port for %s", t.AddressVar, t.Protocol)
+		return o, keyError(t.AddressVar, "edge variable %s must supply a valid host:port for %s", t.AddressVar, t.Protocol)
 	}
 	o.host, o.port, _ = net.SplitHostPort(o.address)
 	if t.Check == nil {
@@ -158,13 +158,13 @@ func (e Engine) targetOptions(t Target) (checkOptions, error) {
 		switch o.kind {
 		case "https", "smtp", "smtps":
 		default:
-			return o, fmt.Errorf("edge variable %s must be https, smtp or smtps", c.TransportVar)
+			return o, keyError(c.TransportVar, "edge variable %s must be https, smtp or smtps", c.TransportVar)
 		}
 	}
 	if c.PathVar != "" && e.EdgeValue(c.PathVar) != "" {
 		o.path = e.EdgeValue(c.PathVar)
 		if !checkPath.MatchString(o.path) || strings.HasPrefix(o.path, "//") {
-			return o, fmt.Errorf("edge variable %s must be an HTTP request path", c.PathVar)
+			return o, keyError(c.PathVar, "edge variable %s must be an HTTP request path", c.PathVar)
 		}
 	}
 	if c.TLSNameVar != "" {
@@ -175,12 +175,12 @@ func (e Engine) targetOptions(t Target) (checkOptions, error) {
 			if c.TLSNameVar == "" {
 				return o, errors.New("TLS check for an IP address requires tls_name_var")
 			}
-			return o, fmt.Errorf("edge variable %s is required for a TLS check against an IP address", c.TLSNameVar)
+			return o, keyError(c.TLSNameVar, "edge variable %s is required for a TLS check against an IP address", c.TLSNameVar)
 		}
 		o.tlsName = o.host
 	}
 	if o.tlsName != "" && !hostPattern.MatchString(o.tlsName) {
-		return o, fmt.Errorf("edge variable %s must be a valid TLS server name", c.TLSNameVar)
+		return o, keyError(c.TLSNameVar, "edge variable %s must be a valid TLS server name", c.TLSNameVar)
 	}
 	return o, nil
 }
@@ -193,7 +193,7 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	}
 	if t.Provider != "" { // the edge answers this one itself: what has to work is the provider
 		if host, _, _ := net.SplitHostPort(o.address); host != "127.0.0.1" && host != "localhost" && host != "::1" {
-			return fmt.Errorf("edge variable %s must be a loopback address: the edge serves this destination", t.AddressVar)
+			return keyError(t.AddressVar, "edge variable %s must be a loopback address: the edge serves this destination", t.AddressVar)
 		}
 		if t.Provider == "azd-token" {
 			_, _, err := gateway.AzdToken(ctx, "")

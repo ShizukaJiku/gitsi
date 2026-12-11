@@ -281,7 +281,7 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 				value = group[key]
 			}
 			if strings.TrimSpace(value) == "" {
-				problems = append(problems, componentFailure(item.Name, fmt.Errorf("required variable %s is missing (sources: %s)", key, sources)))
+				problems = append(problems, componentFailure(item.Name, keyError(key, "required variable %s is missing (sources: %s)", key, sources)))
 			}
 		}
 	}

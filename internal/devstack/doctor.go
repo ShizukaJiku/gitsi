@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +22,18 @@ type Finding struct {
 	Fix     string `json:"fix,omitempty"`
 }
 
+// KeyError is an error about one variable the user must set: the key travels as data, so nothing has to read it back out of the text.
+type KeyError struct {
+	Key, Message string
+}
+
+func (e *KeyError) Error() string { return e.Message }
+
+func keyError(key, format string, args ...any) error {
+	return &KeyError{Key: key, Message: fmt.Sprintf(format, args...)}
+}
+
+// variableInMessage and upperName are the fallback for errors that are not ours.
 var variableInMessage = regexp.MustCompile(`variable ([A-Za-z_][A-Za-z0-9_]*)`)
 var upperName = regexp.MustCompile(`\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) (?:must|is required|is missing)\b`) // fallback: "EBANK_X must contain ..."; anything looser suggests keys that are not ours (COMPOSE_*)
 
@@ -51,10 +64,16 @@ func blocking(side string, err error) Finding {
 	if i := strings.Index(f.Message, " (sources:"); i >= 0 {
 		f.Message = f.Message[:i]
 	}
-	if m := variableInMessage.FindStringSubmatch(f.Message); m != nil {
+	var named *KeyError
+	switch m := variableInMessage.FindStringSubmatch(f.Message); {
+	case errors.As(err, &named):
+		f.Key = named.Key
+	case m != nil: // an error that is not ours (Compose's own) names the variable only in its text
 		f.Key = m[1]
-	} else if m := upperName.FindStringSubmatch(f.Message); m != nil {
-		f.Key = m[1]
+	default:
+		if m := upperName.FindStringSubmatch(f.Message); m != nil {
+			f.Key = m[1]
+		}
 	}
 	return f
 }

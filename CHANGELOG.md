@@ -19,6 +19,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   existing kinds keep working as shortcuts.
 
 ### Changed
+- `devstack doctor` takes the variable to set from the error itself instead of reading it out of the message text; the text is
+  only used for errors that are not gitsi's own (Compose).
 - A devstack target no longer needs `protocol`: it defaults to the check kind, or TCP.
 
 ## [2.3.0] - unreleased

@@ -50,7 +50,7 @@ func (e Engine) routeConfig(p Plan) ([]byte, error) {
 				host = os.Getenv(route.TLSNameVar)
 			}
 			if !hostPattern.MatchString(host) {
-				return nil, fmt.Errorf("%s: %s must contain a TLS hostname", name, route.TLSNameVar)
+				return nil, keyError(route.TLSNameVar, "%s: %s must contain a TLS hostname", name, route.TLSNameVar)
 			}
 			if tls[route.Listen] == nil {
 				tls[route.Listen] = map[string]string{}
