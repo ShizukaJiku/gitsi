@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -125,9 +126,9 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		out = append(out, blocking("hub", problem))
 	}
 	for _, item := range p.Components {
-		if item.Kind == "virtual" && e.Manifest.Components[item.Name].ServedBy == "" && e.isDestination(item.Name) {
+		if item.Kind == "virtual" && e.Manifest.Components[item.Name].ServedBy == "" && e.unbackedRoute(p, item.Name) {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
-				Message: item.Name + ": this destination runs locally here but nothing in the stack serves it; declare served_by: <service> or add the backing service to the selection"})
+				Message: item.Name + ": its gateway route forwards to " + e.Manifest.Routing.Routes[item.Name].Local + ", which nothing in the stack serves; declare served_by: <service> or add the backing service to the selection"})
 		}
 		if item.Kind == "remote" && len(item.Consumers) == 0 {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
@@ -153,20 +154,31 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 	return out
 }
 
-// isDestination reports whether a component is reached as an endpoint: it has a generated route, or it is a remote target in
-// some environment. Either marks it as something that needs a backing when it runs locally, without reading any label.
-func (e Engine) isDestination(name string) bool {
-	if e.Manifest.Routing != nil {
-		if _, ok := e.Manifest.Routing.Routes[name]; ok {
-			return true
-		}
+// unbackedRoute reports whether a virtual destination's gateway route forwards to an endpoint nothing in the stack serves.
+// That is the pathology behind the bug this guards: a hand-written virtual with a route but no backing linked to it. A
+// dependency made local is excluded two ways — it is a remote target in some profile (so its backing, local endpoint or
+// provider, is modeled), and its route's local endpoint names a Compose service that is actually running.
+func (e Engine) unbackedRoute(p Plan, name string) bool {
+	if e.Manifest.Routing == nil {
+		return false
+	}
+	route, ok := e.Manifest.Routing.Routes[name]
+	if !ok {
+		return false
 	}
 	for _, env := range e.Manifest.Environments {
-		if _, ok := env.Targets[name]; ok {
-			return true
+		if _, target := env.Targets[name]; target {
+			return false
 		}
 	}
-	return false
+	if host, _, err := net.SplitHostPort(route.Local); err == nil {
+		for _, item := range p.Components {
+			if item.Compose != "" && e.Manifest.Components[item.Name].Service == host {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 var trustStoreOption = regexp.MustCompile(`-Djavax\.net\.ssl\.trustStore=(\S+)`)

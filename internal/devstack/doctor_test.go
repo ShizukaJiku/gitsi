@@ -39,16 +39,28 @@ func TestMissingTrustStoreWarnsOnlyForABindMountedMissingFile(t *testing.T) {
 	}
 }
 
-func TestIsDestination(t *testing.T) {
+func TestUnbackedRoute(t *testing.T) {
 	e := Engine{Manifest: Manifest{
-		Routing:      &Routing{Routes: map[string]Route{"withRoute": {}}},
-		Environments: map[string]Environment{"dev": {Targets: map[string]Target{"withTarget": {}}}},
+		Components: map[string]Component{"redis": {Group: "g", Service: "redis"}},
+		Routing: &Routing{Routes: map[string]Route{
+			"broker":  {Local: "127.0.0.1:18081"}, // a route to a loopback nothing serves
+			"session": {Local: "redis:6380"},      // a route to a running service
+			"azure":   {Local: "127.0.0.1:1"},      // a loopback, but modeled as a dependency (target in dev)
+		}},
+		Environments: map[string]Environment{"dev": {Targets: map[string]Target{"azure": {}}}},
 	}}
-	if !e.isDestination("withRoute") || !e.isDestination("withTarget") {
-		t.Fatal("a component with a route or a target in some env is a destination")
+	p := Plan{Components: []Planned{{Name: "redis", Compose: "g/redis"}}}
+	if !e.unbackedRoute(p, "broker") {
+		t.Fatal("a route to a loopback with no backing modeled must be flagged")
 	}
-	if e.isDestination("plain") {
-		t.Fatal("a virtual with neither a route nor a target is not a destination to back")
+	if e.unbackedRoute(p, "session") {
+		t.Fatal("a route whose local endpoint is a running service is backed")
+	}
+	if e.unbackedRoute(p, "azure") {
+		t.Fatal("a destination that is a target in some profile is a modeled dependency")
+	}
+	if e.unbackedRoute(p, "nameless") {
+		t.Fatal("a component with no route is not an unbacked route")
 	}
 }
 
