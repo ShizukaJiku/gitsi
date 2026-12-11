@@ -125,6 +125,10 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		out = append(out, blocking("hub", problem))
 	}
 	for _, item := range p.Components {
+		if item.Kind == "virtual" && e.Manifest.Components[item.Name].ServedBy == "" && e.isDestination(item.Name) {
+			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
+				Message: item.Name + ": this destination runs locally here but nothing in the stack serves it; declare served_by: <service> or add the backing service to the selection"})
+		}
 		if item.Compose == "" {
 			continue
 		}
@@ -143,6 +147,22 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		}
 	}
 	return out
+}
+
+// isDestination reports whether a component is reached as an endpoint: it has a generated route, or it is a remote target in
+// some environment. Either marks it as something that needs a backing when it runs locally, without reading any label.
+func (e Engine) isDestination(name string) bool {
+	if e.Manifest.Routing != nil {
+		if _, ok := e.Manifest.Routing.Routes[name]; ok {
+			return true
+		}
+	}
+	for _, env := range e.Manifest.Environments {
+		if _, ok := env.Targets[name]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 var trustStoreOption = regexp.MustCompile(`-Djavax\.net\.ssl\.trustStore=(\S+)`)

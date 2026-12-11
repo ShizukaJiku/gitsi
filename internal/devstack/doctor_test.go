@@ -39,6 +39,19 @@ func TestMissingTrustStoreWarnsOnlyForABindMountedMissingFile(t *testing.T) {
 	}
 }
 
+func TestIsDestination(t *testing.T) {
+	e := Engine{Manifest: Manifest{
+		Routing:      &Routing{Routes: map[string]Route{"withRoute": {}}},
+		Environments: map[string]Environment{"dev": {Targets: map[string]Target{"withTarget": {}}}},
+	}}
+	if !e.isDestination("withRoute") || !e.isDestination("withTarget") {
+		t.Fatal("a component with a route or a target in some env is a destination")
+	}
+	if e.isDestination("plain") {
+		t.Fatal("a virtual with neither a route nor a target is not a destination to back")
+	}
+}
+
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

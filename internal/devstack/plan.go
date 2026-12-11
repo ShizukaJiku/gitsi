@@ -300,6 +300,9 @@ func (e Engine) buildGraph(models map[string]composeModel) (graph, error) {
 		c := e.Manifest.Components[name]
 		g.requires[name] = slices.Clone(c.Requires)
 		if c.Kind == "virtual" {
+			if c.ServedBy != "" {
+				g.requires[name] = append(g.requires[name], c.ServedBy)
+			}
 			continue
 		}
 		names[c.Group+"/"+c.Service] = name
@@ -435,8 +438,10 @@ func (e Engine) order(roots []string, g graph) (Plan, error) {
 		if _, remote := env.Targets[name]; !remote {
 			for _, dep := range g.requires[name] {
 				reason := "required by " + name + " (Compose)"
-				if slices.Contains(e.Manifest.Components[name].Requires, dep) {
+				if c := e.Manifest.Components[name]; slices.Contains(c.Requires, dep) {
 					reason = "required by " + name
+				} else if c.ServedBy == dep {
+					reason = "serves " + name
 				}
 				if err := visit(dep, reason); err != nil {
 					return err

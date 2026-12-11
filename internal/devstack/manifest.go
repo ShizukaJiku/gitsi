@@ -69,6 +69,9 @@ type Component struct {
 	Labels   []string `json:"labels"`
 	Required []string `json:"required"`
 	Debug    string   `json:"debug,omitempty"`
+	// ServedBy names the runtime component that answers a virtual destination locally. Selecting a consumer then pulls it in,
+	// the same way requiring a dependency's local backing does; it has no effect while the destination is a remote target.
+	ServedBy string `json:"served_by,omitempty"`
 }
 
 // Build lists the tools and input paths for a project-owned image builder.
@@ -329,6 +332,17 @@ func (m Manifest) validate() error {
 				return fmt.Errorf("%s and %s both declare Compose service %s", existing, name, key)
 			}
 			services[key] = name
+		}
+		if c.ServedBy != "" {
+			if c.Kind != "virtual" {
+				return fmt.Errorf("%s: served_by is only for virtual destinations", name)
+			}
+			if c.ServedBy == name {
+				return fmt.Errorf("%s: served_by cannot name itself", name)
+			}
+			if backing, ok := m.Components[c.ServedBy]; !ok || backing.Kind == "virtual" {
+				return fmt.Errorf("%s: served_by %q must be a runtime component", name, c.ServedBy)
+			}
 		}
 		if c.Repo != "" {
 			if _, ok := m.Repositories[c.Repo]; !ok || c.Build == nil {

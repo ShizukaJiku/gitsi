@@ -8,6 +8,7 @@ import (
 type Destination struct {
 	Requires   []string          `json:"requires"`
 	Labels     []string          `json:"labels"`
+	ServedBy   string            `json:"served_by,omitempty"`
 	Local      string            `json:"local"`
 	Listen     int               `json:"listen"`
 	TLSNameVar string            `json:"tls_name_var"`
@@ -27,7 +28,7 @@ func (m *Manifest) expandDestinations() error {
 		if m.Components == nil {
 			m.Components = map[string]Component{}
 		}
-		m.Components[name] = Component{Kind: "virtual", Requires: d.Requires, Labels: d.Labels}
+		m.Components[name] = Component{Kind: "virtual", Requires: d.Requires, Labels: d.Labels, ServedBy: d.ServedBy}
 		if d.Listen != 0 || d.Local != "" || d.TLSNameVar != "" {
 			if m.Routing == nil {
 				return fmt.Errorf("destination %s has a route but the manifest has no routing", name)

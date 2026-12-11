@@ -89,6 +89,37 @@ func TestGraphRunsPreviousJobsBeforeTheirServices(t *testing.T) {
 	}
 }
 
+func TestGraphServedByPullsLocalBacking(t *testing.T) {
+	components := map[string]Component{
+		"api":    {Group: "app", Service: "api", Requires: []string{"broker"}},
+		"broker": {Kind: "virtual", ServedBy: "svc"},
+		"svc":    {Group: "app", Service: "svc"},
+	}
+	loaded := loadedModels(t, `{"services":{"api":{},"svc":{}}}`)
+
+	// Local: the broker is not a remote target, so selecting its consumer pulls the backing service in.
+	p, err := orderInMemory(t, memoryEngine("local", components, nil), loaded, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := planNames(p); !slices.Equal(got, []string{"svc", "broker", "api"}) {
+		t.Fatalf("served_by must pull the backing when local: %v", got)
+	}
+	if !slices.Contains(p.Components[0].Reasons, "serves broker") {
+		t.Fatalf("backing reason = %v", p.Components[0].Reasons)
+	}
+
+	// Remote: the broker resolves to the edge, so its local backing must not be started.
+	targets := map[string]Target{"broker": {AddressVar: "DEV_BROKER", Port: 1414, Protocol: "TCP"}}
+	p, err = orderInMemory(t, memoryEngine("dev", components, targets), loaded, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := planNames(p); slices.Contains(got, "svc") {
+		t.Fatalf("a remote destination must not pull its local backing: %v", got)
+	}
+}
+
 func TestGraphResolvesRemoteDestinations(t *testing.T) {
 	targets := map[string]Target{"db": {AddressVar: "DEV_DB", Port: 5432, Protocol: "TCP", Consumers: []string{"api"}}}
 	e := memoryEngine("dev", map[string]Component{

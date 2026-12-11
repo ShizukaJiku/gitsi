@@ -66,6 +66,31 @@ func TestDestinationErrors(t *testing.T) {
 	}
 }
 
+func TestServedBy(t *testing.T) {
+	// Invalid: a non-virtual component, and a virtual one whose backing is not a runtime component.
+	bad := map[string]string{
+		"served_by is only for virtual": strings.Replace(manifestWith(`{}`, ``), `"app":{"group":"g","service":"app","uses":["mq"]}`,
+			`"app":{"group":"g","service":"app","served_by":"proxy"}`, 1),
+		"must be a runtime component": strings.Replace(manifestWith(`{}`, ``), `"app":{`,
+			`"mq":{"kind":"virtual","served_by":"ghost"},"app":{`, 1),
+	}
+	for want, body := range bad {
+		if _, err := readJSON(t, body); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v", want, err)
+		}
+	}
+	// Valid, via the destinations sugar: served_by lands on the expanded virtual component.
+	body := manifestWith(`{}`, strings.Replace(routing, "%s", `{}`, 1)+
+		`,"destinations":{"mq":{"local":"mq:1414","listen":19192,"served_by":"app","envs":{"dev":`+targetJSON+`}}}`)
+	m, err := readJSON(t, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Components["mq"].ServedBy != "app" {
+		t.Fatalf("served_by = %q", m.Components["mq"].ServedBy)
+	}
+}
+
 func TestDependencyExpandsLikeADestinationWithDerivedFacts(t *testing.T) {
 	routes := strings.Replace(routing, "%s", `{}`, 1)
 	routes = strings.Replace(routes, `"routes":{}`, `"routes":{},"connect_network":"net"`, 1)
