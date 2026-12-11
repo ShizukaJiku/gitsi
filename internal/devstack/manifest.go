@@ -38,6 +38,8 @@ type Manifest struct {
 	Routing      *Routing               `json:"routing"`
 	Destinations map[string]Destination `json:"destinations,omitempty"`
 	Dependencies map[string]Dependency  `json:"dependencies,omitempty"`
+	// Always lists components that every selection includes (observability, for example), so no component repeats them.
+	Always []string `json:"always,omitempty"`
 }
 
 // Group keeps Compose files relative to their original project directory.
@@ -98,6 +100,11 @@ type Environment struct {
 	Variables map[string]string   `json:"variables"`
 	Required  map[string][]string `json:"required"`
 	Targets   map[string]Target   `json:"targets"`
+	// Extends makes this environment start from another one (values, private file, overrides, variables, required keys and
+	// targets); what this one declares is added or replaces it per key. Local names the base's targets that are NOT remote here:
+	// the component runs from the Compose files again. Both are resolved right after decoding and cleared.
+	Extends string   `json:"extends,omitempty"`
+	Local   []string `json:"local,omitempty"`
 }
 
 // Target describes a remote dependency. Its address stays in an edge variable.
@@ -112,6 +119,8 @@ type Target struct {
 	// in (access tokens from the edge's `azd auth token`); any other name is a command the edge owner defined on the edge
 	// (`gitsi provider add`): the manifest only names it.
 	Provider string `json:"provider,omitempty"`
+	// Needs are the values (plain {KEY} placeholders of a dependency's env) the consumers must have: derived, never typed.
+	Needs []string `json:"needs,omitempty"`
 	// Env is what the components that require this target see in their environment while it is remote (from a dependency).
 	Env map[string]string `json:"env,omitempty"`
 	// Serve is the old spelling: "azure-token" means provider "azd-token".
@@ -198,6 +207,10 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	if err := m.expandDestinations(); err != nil {
 		return m, err
 	}
+	if err := m.resolveExtends(); err != nil {
+		return m, err
+	}
+	m.deriveRequired()
 	m.defaultProtocols()
 	return m, m.validate()
 }
@@ -373,6 +386,9 @@ func (m Manifest) validate() error {
 				return errors.New("network setup cannot include a command")
 			}
 		}
+	}
+	if err := m.checkComponents(m.Always); err != nil {
+		return fmt.Errorf("always: %w", err)
 	}
 	for name, env := range m.Environments {
 		if !namePattern.MatchString(name) {

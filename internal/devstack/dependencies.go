@@ -128,6 +128,7 @@ func (m *Manifest) expandDependencies() error {
 			if t.Env, err = dep.bindings(m, name); err != nil {
 				return err
 			}
+			t.Needs = dep.needs()
 			if t.Port == 0 {
 				if port == 0 {
 					port = derivedPort(name, taken)
@@ -141,7 +142,6 @@ func (m *Manifest) expandDependencies() error {
 				t.Network = m.Routing.ConnectNetwork
 			}
 			d.Envs[profile] = t
-			m.requireValues(profile, name, dep)
 		}
 		if m.Destinations == nil {
 			m.Destinations = map[string]Destination{}
@@ -199,28 +199,37 @@ func (dep Dependency) bindings(m *Manifest, name string) (map[string]string, err
 	return out, nil
 }
 
-// requireValues makes every value a binding asks for ({KEY}) required by the components that consume the dependency in that
-// profile, so doctor asks for it instead of letting Compose fill in an empty string.
-func (m *Manifest) requireValues(profile, name string, dep Dependency) {
-	env, ok := m.Environments[profile]
-	if !ok {
-		return
-	}
+// needs lists the plain {KEY} placeholders of the dependency's env (the route's own words are not values to ask for).
+func (dep Dependency) needs() []string {
+	var keys []string
 	for _, template := range dep.Env {
 		for _, match := range placeholder.FindAllStringSubmatch(template, -1) {
-			key := match[1]
-			if key == "gateway" || key == "listen" || key == "tls_name" {
-				continue
-			}
-			for consumer, c := range m.Components {
-				if slices.Contains(c.Requires, name) && !slices.Contains(env.Required[consumer], key) {
-					if env.Required == nil {
-						env.Required = map[string][]string{}
-					}
-					env.Required[consumer] = append(env.Required[consumer], key)
-				}
+			if key := match[1]; key != "gateway" && key != "listen" && key != "tls_name" && !slices.Contains(keys, key) {
+				keys = append(keys, key)
 			}
 		}
 	}
-	m.Environments[profile] = env
+	slices.Sort(keys)
+	return keys
+}
+
+// deriveRequired makes the values a remote dependency's bindings ask for required by the components that require it, in each
+// environment where it is remote, so doctor asks for them instead of letting Compose fill in an empty string. It runs after
+// extends, so an environment that makes the dependency local does not ask for them.
+func (m *Manifest) deriveRequired() {
+	for profile, env := range m.Environments {
+		for _, name := range sortedKeys(env.Targets) {
+			for _, key := range env.Targets[name].Needs {
+				for _, consumer := range sortedKeys(m.Components) {
+					if slices.Contains(m.Components[consumer].Requires, name) && !slices.Contains(env.Required[consumer], key) {
+						if env.Required == nil {
+							env.Required = map[string][]string{}
+						}
+						env.Required[consumer] = append(slices.Clone(env.Required[consumer]), key)
+					}
+				}
+			}
+		}
+		m.Environments[profile] = env
+	}
 }

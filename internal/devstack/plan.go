@@ -383,6 +383,7 @@ func (m Manifest) Roots(input []string) ([]string, error) {
 			return nil, fmt.Errorf("unknown service or selection %q", name)
 		}
 	}
+	roots = append(roots, m.Always...)
 	slices.Sort(roots)
 	return slices.Compact(roots), nil
 }

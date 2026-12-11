@@ -3,6 +3,18 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - unreleased
+
+### Added
+- `x-devstack.always`: components that every selection includes (observability, for example), so no component repeats them.
+- `environments.<name>.extends` and `local`: an environment starts from another one and lists the base's remote targets that
+  are local here, so a hybrid profile (non-replicable dependencies remote, the rest local) does not repeat the whole `dev`
+  profile. What it declares replaces or adds per key.
+
+### Changed
+- The values a dependency's bindings ask for are derived after `extends` is resolved, in a stable order, so an environment
+  that makes the dependency local no longer asks for them.
+
 ## [2.4.0] - 2026-12-10
 
 ### Added
