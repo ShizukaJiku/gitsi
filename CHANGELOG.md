@@ -11,6 +11,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   are local here, so a hybrid profile (non-replicable dependencies remote, the rest local) does not repeat the whole `dev`
   profile. What it declares replaces or adds per key.
 
+- A dependency can give one named component its own variables (`env_for`), mount `volumes` in its consumers, and use
+  `{KEY:default}` placeholders, so the hand-written per-profile Compose overrides are not needed.
+
 ### Changed
 - The values a dependency's bindings ask for are derived after `extends` is resolved, in a stable order, so an environment
   that makes the dependency local no longer asks for them.

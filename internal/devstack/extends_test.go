@@ -66,3 +66,31 @@ func TestAlwaysIsInEverySelection(t *testing.T) {
 		t.Fatal("an unknown always component must be refused")
 	}
 }
+
+func TestBindingsHaveDefaultsPerConsumerEnvAndVolumes(t *testing.T) {
+	routes := `,"routing":{"proxy":"proxy","connect_network":"net","routes":{}}`
+	dep := `,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"env":{"HOST":"{gateway}","CHANNEL":"{MQ_CHANNEL:DEV.APP}"},` +
+		`"env_for":{"other":{"ONLY_OTHER":"{OTHER_KEY}"}},"volumes":["{TRUST_DIR:../trust}:/trust:ro"],"dev":{"address":"MQ_ADDR"}}}`
+	body := strings.Replace(manifestWith(`{}`, routes+dep), `"app":{"group":"g","service":"app","uses":["mq"]}`,
+		`"app":{"group":"g","service":"app","requires":["mq"]},"other":{"group":"g","service":"other"}`, 1)
+	m, err := readJSON(t, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string((Engine{Manifest: m, Env: "dev"}).generatedOverride("g"))
+	for _, want := range []string{`"CHANNEL": "${MQ_CHANNEL:-DEV.APP}"`, `"ONLY_OTHER": "${OTHER_KEY:-}"`, `"${TRUST_DIR:-../trust}:/trust:ro"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+	if strings.Count(got, "ONLY_OTHER") != 1 || strings.Contains(got, "MQ_CHANNEL\":") {
+		t.Errorf("env_for must reach only its component: %s", got)
+	}
+	dev := m.Environments["dev"].Required
+	if !slices.Equal(dev["other"], []string{"OTHER_KEY"}) || len(dev["app"]) != 0 { // a placeholder with a default is not asked for
+		t.Fatalf("required = %v", dev)
+	}
+	if _, err := readJSON(t, strings.Replace(body, `"other":{"ONLY_OTHER"`, `"ghost":{"X"`, 1)); err == nil {
+		t.Fatal("env_for with an unknown component must be refused")
+	}
+}

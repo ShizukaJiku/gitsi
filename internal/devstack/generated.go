@@ -16,41 +16,39 @@ import (
 // Two dependencies setting the same variable of one service: the later name wins, in name order.
 func (e Engine) generatedOverride(group string) []byte {
 	targets := e.Manifest.Environments[e.Env].Targets
-	services := map[string]map[string]string{}
+	type service struct {
+		Environment map[string]string `json:"environment,omitempty"`
+		Volumes     []string          `json:"volumes,omitempty"`
+	}
+	services := map[string]service{}
 	for _, name := range sortedKeys(targets) {
-		env := targets[name].Env
-		if len(env) == 0 {
-			continue
-		}
-		for _, consumer := range sortedKeys(e.Manifest.Components) {
+		bindings := targets[name].Bindings
+		for _, consumer := range sortedKeys(bindings) {
 			c := e.Manifest.Components[consumer]
-			if c.Group != group || c.Service == "" || !slices.Contains(c.Requires, name) {
+			if c.Group != group || c.Service == "" {
 				continue
 			}
-			if services[c.Service] == nil {
-				services[c.Service] = map[string]string{}
+			s := services[c.Service]
+			if s.Environment == nil && len(bindings[consumer].Env) > 0 {
+				s.Environment = map[string]string{}
 			}
-			for k, v := range env {
-				services[c.Service][k] = v
+			for k, v := range bindings[consumer].Env {
+				s.Environment[k] = v
 			}
+			for _, v := range bindings[consumer].Volumes {
+				if !slices.Contains(s.Volumes, v) {
+					s.Volumes = append(s.Volumes, v)
+				}
+			}
+			services[c.Service] = s
 		}
 	}
 	if len(services) == 0 {
 		return nil
 	}
-	type service struct {
-		Environment map[string]string `json:"environment"`
-	}
-	out := map[string]map[string]service{"services": {}}
-	for name, env := range services {
-		out["services"][name] = service{env}
-	}
-	content, _ := json.MarshalIndent(out, "", "  ") // maps of strings cannot fail
+	content, _ := json.MarshalIndent(map[string]any{"services": services}, "", "  ") // plain values cannot fail
 	return append(content, '\n')
 }
-
-// Generated returns every group's generated override, for display (`devstack config generated`).
-func (e Engine) Generated() map[string]string { return e.generatedAll() }
 
 // generatedAll is every group's generated override, for the deployment fingerprint: a changed binding recreates the selection.
 func (e Engine) generatedAll() map[string]string {
@@ -62,6 +60,9 @@ func (e Engine) generatedAll() map[string]string {
 	}
 	return all
 }
+
+// Generated returns every group's generated override, for display (`devstack config generated`).
+func (e Engine) Generated() map[string]string { return e.generatedAll() }
 
 // generatedFile writes the group's generated override in the work directory and returns its path, or "" when there is none.
 // A failed write leaves the path anyway: Compose then names the missing file, which is the real problem.

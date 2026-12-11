@@ -121,6 +121,8 @@ type Target struct {
 	Provider string `json:"provider,omitempty"`
 	// Needs are the values (plain {KEY} placeholders of a dependency's env) the consumers must have: derived, never typed.
 	Needs []string `json:"needs,omitempty"`
+	// Bindings is what each consumer sees in its Compose service while this target is remote (from a dependency), by component.
+	Bindings map[string]Binding `json:"bindings,omitempty"`
 	// Env is what the components that require this target see in their environment while it is remote (from a dependency).
 	Env map[string]string `json:"env,omitempty"`
 	// Serve is the old spelling: "azure-token" means provider "azd-token".

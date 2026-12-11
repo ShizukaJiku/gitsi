@@ -8,21 +8,24 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Dependency declares a remote dependency once. Besides the shared facts (its route, its check) it holds one entry per
 // profile (any key that is not a field below), each saying where that profile gets it from. expandDependencies turns it into
 // the Destination it stands for, so the rest of Gitsi sees only the expanded manifest.
 type Dependency struct {
-	Requires   []string              `json:"requires"`
-	Labels     []string              `json:"labels"`
-	Local      string                `json:"local"`
-	Listen     int                   `json:"listen"`
-	TLSNameVar string                `json:"tls_name_var"`
-	Check      *TargetCheck          `json:"check"`
-	Network    string                `json:"network"`
-	Env        map[string]string     `json:"env"`
-	Profiles   map[string]DepProfile `json:"-"`
+	Requires   []string                     `json:"requires"`
+	Labels     []string                     `json:"labels"`
+	Local      string                       `json:"local"`
+	Listen     int                          `json:"listen"`
+	TLSNameVar string                       `json:"tls_name_var"`
+	Check      *TargetCheck                 `json:"check"`
+	Network    string                       `json:"network"`
+	Env        map[string]string            `json:"env"`
+	EnvFor     map[string]map[string]string `json:"env_for"`
+	Volumes    []string                     `json:"volumes"`
+	Profiles   map[string]DepProfile        `json:"-"`
 }
 
 // DepProfile is where one profile (dev, uat...) gets a dependency: the edge value holding its address, or a provider.
@@ -42,7 +45,7 @@ func (d *Dependency) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	known := map[string]any{"requires": &d.Requires, "labels": &d.Labels, "local": &d.Local, "listen": &d.Listen,
-		"tls_name_var": &d.TLSNameVar, "check": &d.Check, "network": &d.Network, "env": &d.Env}
+		"tls_name_var": &d.TLSNameVar, "check": &d.Check, "network": &d.Network, "env": &d.Env, "env_for": &d.EnvFor, "volumes": &d.Volumes}
 	for key, value := range fields {
 		if into, ok := known[key]; ok {
 			if err := json.Unmarshal(value, into); err != nil {
@@ -125,10 +128,9 @@ func (m *Manifest) expandDependencies() error {
 			if t.Check == nil {
 				t.Check = dep.Check
 			}
-			if t.Env, err = dep.bindings(m, name); err != nil {
+			if t.Bindings, err = dep.bindings(m, name); err != nil {
 				return err
 			}
-			t.Needs = dep.needs()
 			if t.Port == 0 {
 				if port == 0 {
 					port = derivedPort(name, taken)
@@ -152,80 +154,118 @@ func (m *Manifest) expandDependencies() error {
 	return nil
 }
 
-var placeholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+var placeholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(?::([^{}]*))?\}`)
 
-// bindings resolves the placeholders of the dependency's env into Compose text. {gateway}, {listen} and {tls_name} come from
-// the route; any other {KEY} becomes ${KEY:-}, which Compose fills from the environment's values files, so the manifest never
-// holds a value and a missing one is reported by doctor like any other.
-func (dep Dependency) bindings(m *Manifest, name string) (map[string]string, error) {
-	if len(dep.Env) == 0 {
-		return nil, nil
+// Binding is what one consumer sees in its Compose service while a dependency is remote: variables and volumes, and the values
+// they ask the user for (derived from the placeholders, never typed).
+type Binding struct {
+	Env     map[string]string `json:"env,omitempty"`
+	Volumes []string          `json:"volumes,omitempty"`
+	Needs   []string          `json:"needs,omitempty"`
+}
+
+// bindings resolves the dependency's env, env_for and volumes per consumer. {gateway}, {listen} and {tls_name} come from the
+// route; {KEY} becomes ${KEY:-}, and {KEY:default} becomes ${KEY:-default}: Compose fills them from the environment's values
+// files, so the manifest never holds a value. Only a {KEY} without a default is asked for. env and volumes go to every component
+// that requires the dependency; env_for names its components itself.
+func (dep Dependency) bindings(m *Manifest, name string) (map[string]Binding, error) {
+	consumers := map[string]bool{}
+	for component, c := range m.Components {
+		if slices.Contains(c.Requires, name) {
+			consumers[component] = true
+		}
 	}
-	out := map[string]string{}
-	for key, template := range dep.Env {
-		if !variablePattern.MatchString(key) {
-			return nil, fmt.Errorf("dependency %s: invalid variable name %q", name, key)
+	for component := range dep.EnvFor {
+		if _, ok := m.Components[component]; !ok {
+			return nil, fmt.Errorf("dependency %s: env_for names unknown component %q", name, component)
 		}
-		var failure error
-		out[key] = placeholder.ReplaceAllStringFunc(template, func(token string) string {
-			switch word := token[1 : len(token)-1]; word {
-			case "gateway":
-				if m.Routing == nil || m.Routing.Proxy == "" {
-					failure = fmt.Errorf("dependency %s: {gateway} needs routing.proxy", name)
-				} else {
-					return m.Routing.Proxy
+		consumers[component] = true
+	}
+	out := map[string]Binding{}
+	for component := range consumers {
+		var b Binding
+		var needs []string
+		resolve := func(template string) (string, error) {
+			var failure error
+			text := placeholder.ReplaceAllStringFunc(template, func(token string) string {
+				match := placeholder.FindStringSubmatch(token)
+				word, fallback, hasDefault := match[1], match[2], strings.Contains(token, ":")
+				switch word {
+				case "gateway", "listen", "tls_name":
+					switch {
+					case hasDefault:
+						failure = fmt.Errorf("dependency %s: {%s} takes no default", name, word)
+					case word == "gateway" && (m.Routing == nil || m.Routing.Proxy == ""):
+						failure = fmt.Errorf("dependency %s: {gateway} needs routing.proxy", name)
+					case word == "listen" && dep.Listen == 0:
+						failure = fmt.Errorf("dependency %s: {listen} needs a listen port", name)
+					case word == "tls_name" && dep.TLSNameVar == "":
+						failure = fmt.Errorf("dependency %s: {tls_name} needs tls_name_var", name)
+					case word == "gateway":
+						return m.Routing.Proxy
+					case word == "listen":
+						return strconv.Itoa(dep.Listen)
+					default:
+						return "${" + dep.TLSNameVar + ":-}"
+					}
+					return token
 				}
-			case "listen":
-				if dep.Listen == 0 {
-					failure = fmt.Errorf("dependency %s: {listen} needs a listen port", name)
-				} else {
-					return strconv.Itoa(dep.Listen)
+				if !hasDefault && !slices.Contains(needs, word) {
+					needs = append(needs, word)
 				}
-			case "tls_name":
-				if dep.TLSNameVar == "" {
-					failure = fmt.Errorf("dependency %s: {tls_name} needs tls_name_var", name)
-				} else {
-					return "${" + dep.TLSNameVar + ":-}"
+				return "${" + word + ":-" + fallback + "}"
+			})
+			return text, failure
+		}
+		for _, set := range []map[string]string{dep.Env, dep.EnvFor[component]} {
+			for _, key := range sortedKeys(set) {
+				if !variablePattern.MatchString(key) {
+					return nil, fmt.Errorf("dependency %s: invalid variable name %q", name, key)
 				}
-			default:
-				return "${" + word + ":-}"
+				text, err := resolve(set[key])
+				if err != nil {
+					return nil, err
+				}
+				if b.Env == nil {
+					b.Env = map[string]string{}
+				}
+				b.Env[key] = text
 			}
-			return token
-		})
-		if failure != nil {
-			return nil, failure
 		}
+		for _, volume := range dep.Volumes {
+			text, err := resolve(volume)
+			if err != nil {
+				return nil, err
+			}
+			b.Volumes = append(b.Volumes, text)
+		}
+		if b.Env == nil && b.Volumes == nil {
+			continue
+		}
+		slices.Sort(needs)
+		b.Needs = needs
+		out[component] = b
+	}
+	if len(out) == 0 {
+		return nil, nil
 	}
 	return out, nil
 }
 
-// needs lists the plain {KEY} placeholders of the dependency's env (the route's own words are not values to ask for).
-func (dep Dependency) needs() []string {
-	var keys []string
-	for _, template := range dep.Env {
-		for _, match := range placeholder.FindAllStringSubmatch(template, -1) {
-			if key := match[1]; key != "gateway" && key != "listen" && key != "tls_name" && !slices.Contains(keys, key) {
-				keys = append(keys, key)
-			}
-		}
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-// deriveRequired makes the values a remote dependency's bindings ask for required by the components that require it, in each
+// deriveRequired makes the values a remote dependency's bindings ask for required by the components that receive them, in each
 // environment where it is remote, so doctor asks for them instead of letting Compose fill in an empty string. It runs after
 // extends, so an environment that makes the dependency local does not ask for them.
 func (m *Manifest) deriveRequired() {
 	for profile, env := range m.Environments {
 		for _, name := range sortedKeys(env.Targets) {
-			for _, key := range env.Targets[name].Needs {
-				for _, consumer := range sortedKeys(m.Components) {
-					if slices.Contains(m.Components[consumer].Requires, name) && !slices.Contains(env.Required[consumer], key) {
+			bindings := env.Targets[name].Bindings
+			for _, component := range sortedKeys(bindings) {
+				for _, key := range bindings[component].Needs {
+					if !slices.Contains(env.Required[component], key) {
 						if env.Required == nil {
 							env.Required = map[string][]string{}
 						}
-						env.Required[consumer] = append(slices.Clone(env.Required[consumer]), key)
+						env.Required[component] = append(slices.Clone(env.Required[component]), key)
 					}
 				}
 			}

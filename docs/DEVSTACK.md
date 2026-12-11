@@ -80,8 +80,11 @@ x-devstack:
 - A profile accepts `address`, `provider`, `port`, `network`, `protocol`, `consumers` and `check`. `port` (the listener on the
   hub's gateway) is derived from the name when omitted, and `network` from `routing.connect_network`; `protocol` and
   `consumers` are derived as for any target.
-- In `env`, `{gateway}` is `routing.proxy`, `{listen}` the route's port and `{tls_name}` its `tls_name_var`. Any other `{KEY}`
-  becomes `${KEY:-}`, so Compose reads it from the environment's values; doctor asks for it because the components that
+- `env` goes to every component that requires the dependency; `env_for: {component: {KEY: value}}` adds variables for
+  one named component (it need not require the dependency); `volumes` are mounted in every consumer. All of it exists only
+  while the profile makes the dependency remote.
+- In `env`, `env_for` and `volumes`, `{gateway}` is `routing.proxy`, `{listen}` the route's port and `{tls_name}` its `tls_name_var`. Any other `{KEY}`
+  becomes `${KEY:-}` and `{KEY:default}` becomes `${KEY:-default}` (only a key without a default is asked for), so Compose reads it from the environment's values; doctor asks for it because the components that
   require the dependency now require it.
 - gitsi generates a Compose override with those variables for the consumers (only when the profile makes the dependency
   remote; the base Compose files are not touched) and adds it last to the group's files. It is part of the deployment
