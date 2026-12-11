@@ -38,7 +38,9 @@ func TestTokenEndpointAnswersTheManagedIdentityProtocol(t *testing.T) {
 			t.Errorf("%+v answered %d", bad, rec.Code)
 		}
 	}
-	failing := tokenHandler(func(context.Context, string) (string, time.Time, error) { return "", time.Time{}, errors.New("run azd auth login") })
+	failing := tokenHandler(func(context.Context, string) (string, time.Time, error) {
+		return "", time.Time{}, errors.New("run azd auth login")
+	})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/?resource=https%3A%2F%2Fx.example", nil)
 	req.Header.Set("X-IDENTITY-HEADER", TokenHeader)

@@ -32,6 +32,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi devstack stop` ends by listing what keeps running and why, and how to stop everything.
 
 ### Changed
+- A target's `consumers` is optional: left out, `plan` and `routes` use the components of the selection that require it, and
+  the "no consumers" warning is gone.
 - A mirror command that finds the mirror lock taken waits up to 30 s for it, and when it gives up names the holder
   ("gitsi watch (pid N)") instead of failing at once.
 - `gitsi watch` restarts itself, in the terminal or the tray, when its executable is replaced on disk (a manual `gitsi update`,

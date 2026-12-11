@@ -470,6 +470,13 @@ func (e Engine) order(roots []string, g graph) (Plan, error) {
 		if target, remote := env.Targets[name]; remote {
 			item.Kind, item.Action = "remote", "validate destination"
 			item.Protocol, item.Target, item.Consumers = target.Protocol, "edge:"+target.AddressVar, target.Consumers
+			if len(item.Consumers) == 0 { // not declared: whoever in the selection requires it
+				for _, other := range order {
+					if _, isRemote := env.Targets[other]; !isRemote && slices.Contains(g.requires[other], name) && e.Manifest.Components[other].Group != "" {
+						item.Consumers = append(item.Consumers, other)
+					}
+				}
+			}
 			item.Port, item.Network = target.Port, target.Network
 			if routing := e.Manifest.Routing; routing != nil {
 				for _, routeName := range sortedKeys(routing.Routes) {

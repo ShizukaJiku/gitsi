@@ -105,11 +105,7 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 	for _, problem := range flatten(e.preflight(ctx, p)) {
 		out = append(out, blocking("hub", problem))
 	}
-	env := e.Manifest.Environments[e.Env]
 	for _, item := range p.Components {
-		if target, ok := env.Targets[item.Name]; ok && len(target.Consumers) == 0 {
-			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name, Message: item.Name + ": the destination has no consumers, so nothing in the selection uses it"})
-		}
 		if item.Compose == "" {
 			continue
 		}

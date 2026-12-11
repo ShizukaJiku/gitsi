@@ -109,6 +109,13 @@ func TestGraphResolvesRemoteDestinations(t *testing.T) {
 		t.Fatalf("remote = %#v", db)
 	}
 
+	// Consumers are optional: undeclared, they are the selected components that require the destination.
+	targets["db"] = Target{AddressVar: "DEV_DB", Port: 5432, Protocol: "TCP"}
+	p, err = orderInMemory(t, memoryEngine("dev", e.Manifest.Components, targets), loadedModels(t, `{"services":{"api":{},"db":{},"seed":{}}}`), "api")
+	if err != nil || !slices.Equal(p.Components[0].Consumers, []string{"api"}) {
+		t.Fatalf("derived consumers = %v, %v", p.Components[0].Consumers, err)
+	}
+
 	// Compose would start the remote service next to the local one: the plan must refuse it rather than resolve it twice.
 	_, err = orderInMemory(t, e, loadedModels(t, `{"services":{"api":{"depends_on":{"db":{}}},"db":{},"seed":{}}}`), "api")
 	if err == nil || !strings.Contains(err.Error(), "api: Compose requires local service db, but dev resolves it remotely") {
