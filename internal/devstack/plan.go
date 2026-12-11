@@ -235,6 +235,9 @@ func (e Engine) composeArgs(group string, metadata bool) []string {
 	for _, f := range slices.Concat(g.Files, env.Overrides[group]) {
 		args = append(args, "-f", filepath.Join(e.Source, f))
 	}
+	if generated := e.generatedFile(group); generated != "" {
+		args = append(args, "-f", generated)
+	}
 	if metadata {
 		return append(args, "--profile", "*")
 	}

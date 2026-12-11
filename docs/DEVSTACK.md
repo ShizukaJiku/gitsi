@@ -53,6 +53,39 @@ edge: gitsi devstack stop   --project P --env dev --service S
 | a mounted CA or data file is an empty directory | its bind-mount source did not exist on the hub when Docker started | `doctor` warns about missing sources |
 | "another mirror ... is running" | a `watch` or another command holds the mirror lock | the error names the holder; it waits 30 s first |
 
+### Dependencies
+
+`dependencies` is the short form of `destinations`: the same dependency, declared once for every profile. Anything that is not a
+field below is a profile (an environment name) and says where that profile gets the dependency from.
+
+```yaml
+x-devstack:
+  dependencies:
+    db-canal:
+      local: postgres:5432        # the route in the local profile points here
+      listen: 18542               # stable port on the gateway (omit for a TLS-name route: tls_name_var)
+      check: { kind: postgres }
+      env:                        # what the components that `requires` it see while it is remote
+        POSTGRESQL_URL: "jdbc:postgresql://{gateway}:{listen}/{DB_NAME}?sslmode=require"
+      dev: { address: DB_ADDRESS }   # the edge dials the host:port in its value store
+      uat: { address: DB_ADDRESS }   # same key name; each profile has its own store
+    azure-token:
+      listen: 18090
+      env: { IDENTITY_ENDPOINT: "http://{gateway}:{listen}/msi/token", IDENTITY_HEADER: gitsi }
+      dev: { provider: azd-token, address: TOKEN_ADDRESS }
+```
+
+- A profile accepts `address`, `provider`, `port`, `network`, `protocol`, `consumers` and `check`. `port` (the listener on the
+  hub's gateway) is derived from the name when omitted, and `network` from `routing.connect_network`; `protocol` and
+  `consumers` are derived as for any target.
+- In `env`, `{gateway}` is `routing.proxy`, `{listen}` the route's port and `{tls_name}` its `tls_name_var`. Any other `{KEY}`
+  becomes `${KEY:-}`, so Compose reads it from the environment's values; doctor asks for it because the components that
+  require the dependency now require it.
+- gitsi generates a Compose override with those variables for the consumers (only when the profile makes the dependency
+  remote; the base Compose files are not touched) and adds it last to the group's files. It is part of the deployment
+  fingerprint. `gitsi devstack config generated --env dev` prints it.
+- Declaring a name both in `dependencies` and in `destinations` is an error.
+
 ### Doctor
 
 `gitsi devstack doctor [--project name | --manifest path] --env <env> --service <selection>` is the read-only form of what `up`

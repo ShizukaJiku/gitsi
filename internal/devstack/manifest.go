@@ -37,6 +37,7 @@ type Manifest struct {
 	Setup        []Step                 `json:"setup"`
 	Routing      *Routing               `json:"routing"`
 	Destinations map[string]Destination `json:"destinations,omitempty"`
+	Dependencies map[string]Dependency  `json:"dependencies,omitempty"`
 }
 
 // Group keeps Compose files relative to their original project directory.
@@ -111,6 +112,8 @@ type Target struct {
 	// in (access tokens from the edge's `azd auth token`); any other name is a command the edge owner defined on the edge
 	// (`gitsi provider add`): the manifest only names it.
 	Provider string `json:"provider,omitempty"`
+	// Env is what the components that require this target see in their environment while it is remote (from a dependency).
+	Env map[string]string `json:"env,omitempty"`
 	// Serve is the old spelling: "azure-token" means provider "azd-token".
 	Serve string `json:"serve,omitempty"`
 }
@@ -188,6 +191,9 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&m); err != nil {
 		return m, fmt.Errorf("invalid x-devstack: %w", err)
+	}
+	if err := m.expandDependencies(); err != nil {
+		return m, err
 	}
 	if err := m.expandDestinations(); err != nil {
 		return m, err

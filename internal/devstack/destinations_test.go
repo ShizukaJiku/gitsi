@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,59 @@ func TestDestinationErrors(t *testing.T) {
 		if _, err := readJSON(t, body); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v", want, err)
 		}
+	}
+}
+
+func TestDependencyExpandsLikeADestinationWithDerivedFacts(t *testing.T) {
+	routes := strings.Replace(routing, "%s", `{}`, 1)
+	routes = strings.Replace(routes, `"routes":{}`, `"routes":{},"connect_network":"net"`, 1)
+	_, err := readJSON(t, manifestWith(`{}`, routes+`,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"check":{"kind":"tcp"},`+
+		`"dev":{"address":"MQ_ADDR"},"uat":{"address":"MQ_ADDR","port":19999}}}`))
+	if err == nil || !strings.Contains(err.Error(), "unknown environment") {
+		t.Fatalf("a profile that is not an environment must be refused, got %v", err)
+	}
+	envs := `{}`
+	dep, err := readJSON(t, manifestWith(envs, routes+`,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"check":{"kind":"tcp"},`+
+		`"dev":{"address":"MQ_ADDR"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := dep.Environments["dev"].Targets["mq"]
+	if target.AddressVar != "MQ_ADDR" || target.Network != "net" || target.Protocol != "TCP" || target.Port < 19000 || target.Port >= 20000 ||
+		target.Check == nil || target.Check.Kind != "tcp" {
+		t.Fatalf("%+v", target)
+	}
+	if dep.Routing.Routes["mq"].Listen != 19192 || dep.Components["mq"].Kind != "virtual" {
+		t.Fatalf("route %+v component %+v", dep.Routing.Routes["mq"], dep.Components["mq"])
+	}
+	again, _ := readJSON(t, manifestWith(envs, routes+`,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"check":{"kind":"tcp"},"dev":{"address":"MQ_ADDR"}}}`))
+	if again.Environments["dev"].Targets["mq"].Port != target.Port {
+		t.Fatal("the derived port must be stable")
+	}
+}
+
+func TestDependencyEnvBecomesAGeneratedOverrideForItsConsumersOnly(t *testing.T) {
+	routes := `,"routing":{"proxy":"proxy","connect_network":"net","routes":{}}`
+	body := manifestWith(`{}`, routes+`,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"tls_name_var":"MQ_TLS",`+
+		`"env":{"MQ_URL":"tcp://{gateway}:{listen}/{MQ_QMGR}?sni={tls_name}"},"dev":{"address":"MQ_ADDR"}}}`)
+	body = strings.Replace(body, `"app":{"group":"g","service":"app","uses":["mq"]}`, `"app":{"group":"g","service":"app","requires":["mq"]},"other":{"group":"g","service":"other"}`, 1)
+	m, err := readJSON(t, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(m.Environments["dev"].Required["app"], []string{"MQ_QMGR"}) {
+		t.Fatalf("required = %v", m.Environments["dev"].Required)
+	}
+	e := Engine{Manifest: m, Env: "dev", Work: t.TempDir()}
+	got := string(e.generatedOverride("g"))
+	want := `"MQ_URL": "tcp://proxy:19192/${MQ_QMGR:-}?sni=${MQ_TLS:-}"`
+	if !strings.Contains(got, want) || !strings.Contains(got, `"app"`) || strings.Contains(got, `"other"`) {
+		t.Fatalf("%s", got)
+	}
+	if path := e.generatedFile("g"); path == "" || !slices.Contains(e.composeArgs("g", false), path) {
+		t.Fatalf("the generated file must be passed to compose: %q", path)
+	}
+	if (Engine{Manifest: m, Env: "local"}).generatedOverride("g") != nil {
+		t.Fatal("nothing is generated for a profile where the dependency is not remote")
 	}
 }

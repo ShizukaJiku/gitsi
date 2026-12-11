@@ -10,6 +10,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   add|ls|rm`, `gateway` feature), answering every GET with the command's output. `azd-token` is built in and `serve: azure-token`
   still works. The manifest names the provider; the hub never sends a command.
 
+- `x-devstack.dependencies`: a dependency declared once for every profile (route, check, the variables its consumers get, and
+  where each profile gets it from). The hub port of a target is derived from its name and the placeholders in `env` become
+  required values. gitsi generates the Compose override for the consumers (`gitsi devstack config generated`). See
+  docs/DEVSTACK.md. A manifest that uses it is not readable by gitsi 2.3.0 or older.
+
 ### Changed
 - A devstack target no longer needs `protocol`: it defaults to the check kind, or TCP.
 

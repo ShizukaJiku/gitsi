@@ -19,7 +19,7 @@ import (
 )
 
 func configValues(ctx context.Context, env *module.Env, args []string) error {
-	fs := module.NewFlagSet("devstack config list|template|import", env.Stderr)
+	fs := module.NewFlagSet("devstack config list|template|import|set|generated", env.Stderr)
 	filename := fs.String("manifest", "", "path to the versioned devstack YAML (default devstack.yml)")
 	project := fs.String("project", "", "registered hub project name")
 	profile := fs.String("env", "local", "manifest environment")
@@ -31,8 +31,8 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) == 0 || len(pos) != 1+btoi(pos[0] == "set") || !slices.Contains([]string{"list", "template", "import", "set"}, pos[0]) {
-		return errors.New("usage: gitsi devstack config list|template|import|set KEY [--project name | --manifest path] [--env profile]")
+	if len(pos) == 0 || len(pos) != 1+btoi(pos[0] == "set") || !slices.Contains([]string{"list", "template", "import", "set", "generated"}, pos[0]) {
+		return errors.New("usage: gitsi devstack config list|template|import|set KEY|generated [--project name | --manifest path] [--env profile]")
 	}
 	if *inputFile != "" && pos[0] != "import" || *outputFile != "" && pos[0] != "template" {
 		return errors.New("use --file with config import and --out with config template")
@@ -67,6 +67,19 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *profile, Work: work, Source: filepath.Dir(file), Run: run, DockerContext: dockerContext}
+	if pos[0] == "generated" { // what the dependencies' bindings add to each Compose group in this environment
+		all := e.Generated()
+		if env.JSON {
+			return env.PrintJSON(all)
+		}
+		if len(all) == 0 {
+			fmt.Fprintln(env.Stdout, "No Compose override is generated for this environment.")
+		}
+		for _, group := range slices.Sorted(maps.Keys(all)) {
+			fmt.Fprintf(env.Stdout, "# group %s\n%s", group, all[group])
+		}
+		return nil
+	}
 	if pos[0] == "import" {
 		return importConfig(ctx, env, e, edge, *project, *inputFile)
 	}

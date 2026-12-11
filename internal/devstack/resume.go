@@ -35,7 +35,7 @@ func (e Engine) selectionFingerprint(p Plan) string {
 	values := [2]map[string]string{{}, {}} // nil and empty must hash alike
 	maps.Copy(values[0], e.Private)
 	maps.Copy(values[1], e.EdgeValues)
-	return fingerprint([]any{version.Version, e.Manifest, composeHash, builds, p, values})
+	return fingerprint([]any{version.Version, e.Manifest, composeHash, builds, p, values, e.generatedAll()})
 }
 
 // resume re-attaches a selection that is already applied and unchanged: it starts whatever is not running, without building or
