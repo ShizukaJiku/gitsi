@@ -18,7 +18,7 @@ import (
 func TestConfigTemplateUsesOnlyMissingValuesAndDoesNotOverwriteFiles(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "private template.json")
 	values := map[string]bool{"MISSING": false, "PRESENT": true}
-	if err := writeConfigTemplate(&module.Env{}, file, values); err != nil {
+	if err := writeConfigTemplate(&module.Env{}, file, "json", values, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(file)
@@ -39,11 +39,25 @@ func TestConfigTemplateUsesOnlyMissingValuesAndDoesNotOverwriteFiles(t *testing.
 	if err := os.WriteFile(file, prepared, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeConfigTemplate(&module.Env{}, file, values); !errors.Is(err, os.ErrExist) {
+	if err := writeConfigTemplate(&module.Env{}, file, "json", values, nil); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("generating a template over an existing file returned %v", err)
 	}
 	if got, err := os.ReadFile(file); err != nil || string(got) != string(prepared) {
 		t.Fatalf("existing configuration file was changed: %v", err)
+	}
+}
+
+func TestConfigTemplateEnvFormatCommentsEachMissingKey(t *testing.T) {
+	var out bytes.Buffer
+	values := map[string]bool{"EBANK_DEV_ORACLE_ADDRESS": false, "EBANK_DEV_ORACLE_SERVICE": false, "DONE": true}
+	help := map[string]string{"EBANK_DEV_ORACLE_ADDRESS": "real host:port, reachable over the VPN from the edge"}
+	if err := writeConfigTemplate(&module.Env{Stdout: &out}, "", "env", values, help); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	want := "# real host:port, reachable over the VPN from the edge\nEBANK_DEV_ORACLE_ADDRESS=\nEBANK_DEV_ORACLE_SERVICE=\n"
+	if got != want {
+		t.Fatalf(".env template:\n got %q\nwant %q", got, want)
 	}
 }
 

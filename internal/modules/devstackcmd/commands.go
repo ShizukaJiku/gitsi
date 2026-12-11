@@ -45,7 +45,7 @@ func (m mod) Commands() []module.Command {
 	result = append(result, module.Command{Group: "devstack", Name: "checkout", Summary: "Create an editable Git checkout from the hub mirror",
 		Roles: module.Hub, Flags: []string{"-manifest", "-project", "-service", "-path"}, Run: checkout})
 	result = append(result, module.Command{Group: "devstack", Name: "config", Summary: "List, prepare or import private devstack values on this machine",
-		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out"}, Run: configValues})
+		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out", "-format"}, Run: configValues})
 	for _, def := range []struct {
 		name, summary  string
 		services, json bool
@@ -402,7 +402,7 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
 			}
 			findings = append(findings, devstack.BlockingFinding(side, errors.New(problem)))
 		}
-		printDoctor(env.Stderr, p.Project, p.Environment, doctorReport(findings, p.Project, p.Environment))
+		printDoctor(env.Stderr, p.Project, p.Environment, doctorReport(findings, p.Project, p.Environment), nil)
 	}
 	return nil
 }

@@ -125,6 +125,8 @@ type Target struct {
 	Bindings map[string]Binding `json:"bindings,omitempty"`
 	// Env is what the components that require this target see in their environment while it is remote (from a dependency).
 	Env map[string]string `json:"env,omitempty"`
+	// Help describes, per value the user must set, what to put in it (from the dependency's keys and the address variable).
+	Help map[string]string `json:"help,omitempty"`
 	// Serve is the old spelling: "azure-token" means provider "azd-token".
 	Serve string `json:"serve,omitempty"`
 }

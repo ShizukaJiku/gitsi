@@ -25,6 +25,7 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	profile := fs.String("env", "local", "manifest environment")
 	inputFile := fs.String("file", "", "read import values from a UTF-8 JSON file")
 	outputFile := fs.String("out", "", "write the missing-values template to a new file")
+	format := fs.String("format", "json", "template format: json or env (a .env with each key's help as a comment)")
 	var services selection
 	fs.Var(&services, "service", "component or saved selection to list (repeatable)")
 	pos, err := module.ParseInterleaved(fs, args)
@@ -36,6 +37,9 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	}
 	if *inputFile != "" && pos[0] != "import" || *outputFile != "" && pos[0] != "template" {
 		return errors.New("use --file with config import and --out with config template")
+	}
+	if *format != "json" && (pos[0] != "template" || *format != "env") {
+		return errors.New("--format applies to config template and is json or env")
 	}
 	file, revision, err := selectManifest(ctx, env, *filename, *project)
 	if err != nil {
@@ -117,7 +121,7 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 		values = e.HubKeys(plan)
 	}
 	if pos[0] == "template" {
-		return writeConfigTemplate(env, *outputFile, values)
+		return writeConfigTemplate(env, *outputFile, *format, values, manifest.KeyHelp(*profile))
 	}
 	if env.JSON {
 		return env.PrintJSON(values)
@@ -285,7 +289,20 @@ func checkScope(m devstack.Manifest, profile string, edge bool, values map[strin
 	return nil
 }
 
-func writeConfigTemplate(env *module.Env, output string, configured map[string]bool) error {
+func writeConfigTemplate(env *module.Env, output, format string, configured map[string]bool, help map[string]string) error {
+	if format == "env" {
+		var b strings.Builder
+		for _, key := range slices.Sorted(maps.Keys(configured)) {
+			if configured[key] {
+				continue
+			}
+			if h := help[key]; h != "" {
+				fmt.Fprintf(&b, "# %s\n", h)
+			}
+			fmt.Fprintf(&b, "%s=\n", key)
+		}
+		return writeTemplate(env, output, []byte(b.String()))
+	}
 	missing := make(map[string]*string)
 	for key, present := range configured {
 		if !present {
@@ -295,14 +312,25 @@ func writeConfigTemplate(env *module.Env, output string, configured map[string]b
 	if output == "" {
 		return env.PrintJSON(missing)
 	}
+	data, err := json.MarshalIndent(missing, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeTemplate(env, output, append(data, '\n'))
+}
+
+// writeTemplate writes a template to stdout, or to a new file (never overwriting one) when output names a path.
+func writeTemplate(env *module.Env, output string, data []byte) error {
+	if output == "" {
+		_, err := env.Stdout.Write(data)
+		return err
+	}
 	f, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	encoder := json.NewEncoder(f)
-	encoder.SetIndent("", "  ")
-	if err := errors.Join(encoder.Encode(missing), f.Close()); err != nil {
-		return errors.Join(err, os.Remove(output))
+	if _, err := f.Write(data); err != nil {
+		return errors.Join(err, f.Close(), os.Remove(output))
 	}
-	return nil
+	return f.Close()
 }

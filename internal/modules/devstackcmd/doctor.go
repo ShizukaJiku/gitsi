@@ -45,7 +45,7 @@ func doctorReport(findings []devstack.Finding, project, profile string) []devsta
 
 // printDoctor writes the report short: per machine, the values to set (one line per key, with who needs it, and the command
 // once) and then the other problems one line each; warnings last.
-func printDoctor(w io.Writer, project, profile string, findings []devstack.Finding) {
+func printDoctor(w io.Writer, project, profile string, findings []devstack.Finding, help map[string]string) {
 	blockers, warnings := 0, 0
 	for _, side := range []string{"hub", "edge"} {
 		keys := map[string][]string{}
@@ -69,8 +69,13 @@ func printDoctor(w io.Writer, project, profile string, findings []devstack.Findi
 				where = "run it on the edge or the hub"
 			}
 			fmt.Fprintf(w, "%d %s value(s) missing or invalid (%s):\n  gitsi devstack config set <KEY> --project %s --env %s\n", len(keys), side, where, project, profile)
+			var rows [][]string
 			for _, key := range slices.Sorted(maps.Keys(keys)) {
-				fmt.Fprintf(w, "    %-40s %s\n", key, strings.Join(slices.DeleteFunc(keys[key], func(s string) bool { return s == "" }), ", "))
+				subjects := strings.Join(slices.DeleteFunc(keys[key], func(s string) bool { return s == "" }), ", ")
+				rows = append(rows, []string{key, subjects, help[key]}) // key, who needs it, what to put in it
+			}
+			for _, line := range columns(rows) {
+				fmt.Fprintf(w, "    %s\n", line)
 			}
 		}
 		for _, f := range others {
@@ -112,7 +117,7 @@ func doctor(env *module.Env, e devstack.Engine, findings []devstack.Finding, pro
 			return err
 		}
 	} else {
-		printDoctor(env.Stdout, e.Manifest.Project, e.Env, findings)
+		printDoctor(env.Stdout, e.Manifest.Project, e.Env, findings, e.Manifest.KeyHelp(e.Env))
 	}
 	if devstack.Blocks(findings) {
 		return &module.ExitError{Code: 1}
@@ -224,7 +229,7 @@ func checkEdge(ctx context.Context, env *module.Env, e *devstack.Engine, p devst
 	}
 	mode.on = mode.on || mode.file != ""
 	if !mode.on && mode.ask && interactive(env) {
-		printDoctor(env.Stderr, req.Project, e.Env, doctorReport(findings, req.Project, e.Env))
+		printDoctor(env.Stderr, req.Project, e.Env, doctorReport(findings, req.Project, e.Env), e.Manifest.KeyHelp(e.Env))
 		answer, _ := askValue(env.Stdin, bufio.NewReader(env.Stdin), env.Stderr, "Fix the values now? [Y/n] ", false)
 		mode.on = !strings.HasPrefix(strings.ToLower(strings.TrimSpace(answer)), "n")
 	}

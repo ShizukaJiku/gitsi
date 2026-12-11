@@ -33,8 +33,8 @@ func TestDoctorReportOrdersFixesAndBuildsTheCommands(t *testing.T) {
 		t.Fatal("the caller's slice must not be reordered")
 	}
 	var out bytes.Buffer
-	printDoctor(&out, "shop", "dev", got)
-	for _, want := range []string{"1 hub value(s) missing or invalid (run it on the edge or the hub)", "gitsi devstack config set <KEY> --project shop --env dev", "1 edge value(s) missing or invalid (run it on the edge)", "MQ_ADDR", "Warning: w-hub -> gitsi devstack register (on the hub)", "2 problem(s) block up."} {
+	printDoctor(&out, "shop", "dev", got, map[string]string{"PW": "the database password"})
+	for _, want := range []string{"1 hub value(s) missing or invalid (run it on the edge or the hub)", "gitsi devstack config set <KEY> --project shop --env dev", "1 edge value(s) missing or invalid (run it on the edge)", "MQ_ADDR", "the database password", "Warning: w-hub -> gitsi devstack register (on the hub)", "2 problem(s) block up."} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
 		}
@@ -52,8 +52,8 @@ func TestDoctorGroupsAKeyAcrossComponentsAndKeepsOtherProblemsOnOneLine(t *testi
 		devstack.BlockingFinding("edge", errors.New("broker-core: HTTP Core message broker protocol check failed")),
 	}
 	var out bytes.Buffer
-	printDoctor(&out, "shop", "dev", doctorReport(findings, "shop", "dev"))
-	want := "1 hub value(s) missing or invalid (run it on the edge or the hub):\n  gitsi devstack config set <KEY> --project shop --env dev\n    PG_USER                                  arsbsiamv2, arsbsrulessign\nOn the edge: broker-core: HTTP Core message broker protocol check failed\nshop (dev): 2 problem(s) block up.\n"
+	printDoctor(&out, "shop", "dev", doctorReport(findings, "shop", "dev"), nil)
+	want := "1 hub value(s) missing or invalid (run it on the edge or the hub):\n  gitsi devstack config set <KEY> --project shop --env dev\n    PG_USER  arsbsiamv2, arsbsrulessign\nOn the edge: broker-core: HTTP Core message broker protocol check failed\nshop (dev): 2 problem(s) block up.\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
 	}

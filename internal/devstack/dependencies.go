@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,7 +26,10 @@ type Dependency struct {
 	Env        map[string]string            `json:"env"`
 	EnvFor     map[string]map[string]string `json:"env_for"`
 	Volumes    []string                     `json:"volumes"`
-	Profiles   map[string]DepProfile        `json:"-"`
+	// Keys describes, per value the bindings ask for ({KEY} placeholder), what the user must put in it: shown by doctor and
+	// written as a comment by `config template --format env`. The user puts real DEV values; the manifest builds gateway:port.
+	Keys     map[string]string     `json:"keys"`
+	Profiles map[string]DepProfile `json:"-"`
 }
 
 // DepProfile is where one profile (dev, uat...) gets a dependency: the edge value holding its address, or a provider.
@@ -45,7 +49,7 @@ func (d *Dependency) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	known := map[string]any{"requires": &d.Requires, "labels": &d.Labels, "local": &d.Local, "listen": &d.Listen,
-		"tls_name_var": &d.TLSNameVar, "check": &d.Check, "network": &d.Network, "env": &d.Env, "env_for": &d.EnvFor, "volumes": &d.Volumes}
+		"tls_name_var": &d.TLSNameVar, "check": &d.Check, "network": &d.Network, "env": &d.Env, "env_for": &d.EnvFor, "volumes": &d.Volumes, "keys": &d.Keys}
 	for key, value := range fields {
 		if into, ok := known[key]; ok {
 			if err := json.Unmarshal(value, into); err != nil {
@@ -124,7 +128,7 @@ func (m *Manifest) expandDependencies() error {
 		for _, profile := range profiles {
 			p := dep.Profiles[profile]
 			t := Target{AddressVar: p.Address, Provider: p.Provider, Port: p.Port, Network: p.Network, Protocol: p.Protocol,
-				Consumers: p.Consumers, Check: p.Check}
+				Consumers: p.Consumers, Check: p.Check, Help: dep.keyHelp(p.Address)}
 			if t.Check == nil {
 				t.Check = dep.Check
 			}
@@ -152,6 +156,24 @@ func (m *Manifest) expandDependencies() error {
 	}
 	m.Dependencies = nil
 	return nil
+}
+
+// keyHelp is the per-key description this dependency offers for a profile: what the author documented, plus an automatic line
+// for the edge address variable (the user sets a real host:port; the manifest turns it into a gateway listener).
+func (dep Dependency) keyHelp(addressVar string) map[string]string {
+	if len(dep.Keys) == 0 && addressVar == "" {
+		return nil
+	}
+	help := maps.Clone(dep.Keys)
+	if help == nil {
+		help = map[string]string{}
+	}
+	if addressVar != "" {
+		if _, ok := help[addressVar]; !ok {
+			help[addressVar] = "real host:port, reachable over the VPN from the edge"
+		}
+	}
+	return help
 }
 
 // environmentKey is a Compose environment variable name: Spring apps read names with dashes and dots (relaxed binding).

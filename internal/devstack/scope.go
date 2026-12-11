@@ -56,6 +56,18 @@ func (m Manifest) KeyScope(env string) map[string]Scope {
 	return out
 }
 
+// KeyHelp returns, for the environment, a short description of what to put in each value the user must set: the text a
+// dependency documents for a {KEY}, and an automatic line for each address variable. Keys without a description are absent.
+func (m Manifest) KeyHelp(env string) map[string]string {
+	help := map[string]string{}
+	for _, t := range m.Environments[env].Targets {
+		for key, text := range t.Help {
+			help[key] = text
+		}
+	}
+	return help
+}
+
 // HubKeys reports which variables the hub needs for the plan are configured. It never returns a value. Load the private values first.
 func (e Engine) HubKeys(p Plan) map[string]bool {
 	scope := e.Manifest.KeyScope(e.Env)

@@ -274,7 +274,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		return err
 	}
 	if devstack.Blocks(findings) {
-		printDoctor(env.Stderr, req.Project, e.Env, doctorReport(findings, req.Project, e.Env))
+		printDoctor(env.Stderr, req.Project, e.Env, doctorReport(findings, req.Project, e.Env), e.Manifest.KeyHelp(e.Env))
 		return &module.ExitError{Code: 1}
 	}
 	if err := e.ValidateTargets(p); err != nil {
