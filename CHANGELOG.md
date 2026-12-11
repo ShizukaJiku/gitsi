@@ -3,7 +3,7 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.5.0] - unreleased
+## [2.5.0] - 2026-12-10
 
 ### Added
 - `x-devstack.always`: components that every selection includes (observability, for example), so no component repeats them.
