@@ -50,7 +50,7 @@ A target with the consumer `build` is offered to devstack builds instead of to a
 ## Azure access tokens for a service
 
 A service that signs in to Azure with a token (for example a PostgreSQL passwordless connection) cannot be given a password that
-expires in an hour. A devstack target with `serve: azure-token` makes the edge, signed in with the Azure Developer CLI, serve
+expires in an hour. A devstack target with `provider: azd-token` (`serve: azure-token` still works) makes the edge, signed in with the Azure Developer CLI, serve
 tokens on the loopback address of its `address_var` while the `up` session lives (nothing to start by hand; the target's check is
 that `azd auth token` works). The edge serves, on that address, the managed-identity protocol the Azure SDK speaks when `IDENTITY_ENDPOINT` and
 `IDENTITY_HEADER` are set: it answers `GET ?resource=<https URL>` by running `azd auth token --scope <resource>/.default` and
@@ -58,6 +58,14 @@ returns the token with its expiry. Nothing is stored, and the SDK asks again whe
 address as a gateway target like any other (a devstack manifest does it with a destination); the service reaches it through the
 hub's listener, so the token travels only inside the edge's SSH session. The only command it can run is `azd auth token`, for an
 `https` resource name, and it only runs when the manifest declares the target and the edge has the `gateway` feature on.
+
+### Other providers
+
+`provider: <name>` with any other name asks the edge to serve that target with a command the edge owner defined on the edge
+itself: `gitsi provider add <name> -- <command> [args...]` (also `provider ls` and `provider rm`; it needs the `gateway` feature).
+Every `GET` to the target's loopback address runs the command, without a shell, and answers with its standard output as the body (a
+failing command answers 502). The manifest only names the provider: the hub never sends a command. If the edge lacks it, `up` and
+`doctor` say which command adds it.
 
 ## Configure and switch
 

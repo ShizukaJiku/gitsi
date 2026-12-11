@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,13 +112,18 @@ func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) ma
 func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, r request) (session edgeGateway, err error) {
 	var targets []destination
 	var serve string
+	var serveHandler http.Handler
 	for _, entry := range p.Components {
 		if entry.Kind != "remote" {
 			continue
 		}
 		t := e.Manifest.Environments[e.Env].Targets[entry.Name]
-		if t.Serve != "" {
-			serve = e.EdgeValue(t.AddressVar)
+		if t.Provider != "" {
+			handler, err := providerHandler(env, t.Provider)
+			if err != nil {
+				return session, fmt.Errorf("%s: %w", entry.Name, err)
+			}
+			serve, serveHandler = e.EdgeValue(t.AddressVar), handler
 		}
 		if err := e.CheckTarget(setup, t); err != nil {
 			return session, fmt.Errorf("%s: %w", entry.Name, err)
@@ -162,7 +168,7 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 	port := 20000 + (int(hash[0])*256+int(hash[1]))%20000
 	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
 	if serve != "" {
-		opts.TokenListen, opts.Tokens = serve, gateway.AzdToken
+		opts.ProviderListen, opts.ProviderHandler = serve, serveHandler
 	}
 	opts.Allowed = func() bool {
 		current, err := config.Load()
@@ -443,4 +449,20 @@ func containerGateway(ctx context.Context, e devstack.Engine, container string, 
 		args = append(args, "--profile", cmd.Profile)
 	}
 	return e.Run(ctx, e.Source, nil, nil, args...)
+}
+
+// providerHandler answers for a target the edge serves itself: azd-token is built in, any other name must be a command the
+// edge owner defined here. The hub never supplies the command, only the name.
+func providerHandler(env *module.Env, name string) (http.Handler, error) {
+	if name == "azd-token" {
+		return gateway.TokenHandler(gateway.AzdToken), nil
+	}
+	argv, ok := env.Config.Providers[name]
+	if !ok || len(argv) == 0 {
+		return nil, fmt.Errorf("this edge has no provider %q: add it with `gitsi provider add %s -- <command> [args...]`", name, name)
+	}
+	if _, err := exec.LookPath(argv[0]); err != nil {
+		return nil, fmt.Errorf("the command of provider %q is not available on this edge: %w", name, err)
+	}
+	return gateway.CommandHandler(argv), nil
 }

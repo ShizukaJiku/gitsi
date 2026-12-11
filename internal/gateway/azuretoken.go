@@ -51,9 +51,9 @@ func AzdToken(ctx context.Context, scope string) (string, time.Time, error) {
 	return reply.Token, time.Now().Add(30 * time.Minute), nil // shortcut: unknown format, assume half an hour; the client asks again
 }
 
-// tokenHandler answers the App Service flavor of the managed-identity protocol, the one DefaultAzureCredential uses when
+// TokenHandler answers the App Service flavor of the managed-identity protocol, the one DefaultAzureCredential uses when
 // IDENTITY_ENDPOINT and IDENTITY_HEADER are set: GET ?resource=<https URL>&api-version=... with X-IDENTITY-HEADER.
-func tokenHandler(source TokenSource) http.Handler {
+func TokenHandler(source TokenSource) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resource := r.URL.Query().Get("resource")
 		if r.Method != http.MethodGet || r.Header.Get("X-IDENTITY-HEADER") != TokenHeader || !tokenResource.MatchString(resource) {
@@ -71,22 +71,41 @@ func tokenHandler(source TokenSource) http.Handler {
 	})
 }
 
-// ServeTokens serves tokens on a loopback address until ctx ends. The edge's gateway offers that address as a target, so the
-// containers on the hub reach it like any other destination and the token never leaves the session.
-func ServeTokens(ctx context.Context, address string, source TokenSource) error {
+// ServeHTTP serves handler on a loopback address until ctx ends. The edge's gateway offers that address as a target, so the
+// containers on the hub reach it like any other destination and what it answers never leaves the session.
+func ServeHTTP(ctx context.Context, address string, handler http.Handler) error {
 	host, _, err := net.SplitHostPort(address)
 	ip, ipErr := netip.ParseAddr(host)
 	if err != nil || ipErr != nil || !ip.IsLoopback() {
-		return errors.New("the token endpoint needs a literal loopback address and port")
+		return errors.New("a provider needs a literal loopback address and port")
 	}
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
-		return fmt.Errorf("listen for tokens: %w", err)
+		return fmt.Errorf("listen for a provider: %w", err)
 	}
-	server := &http.Server{Handler: tokenHandler(source), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	context.AfterFunc(ctx, func() { server.Close() })
 	if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// CommandHandler answers every GET with the standard output of argv, run without a shell. argv is the edge owner's own
+// definition (config.json), never something the hub sent.
+func CommandHandler(argv []string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || len(argv) == 0 {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+		if err != nil {
+			http.Error(w, "the provider command failed: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		w.Write(out)
+	})
 }

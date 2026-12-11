@@ -60,10 +60,12 @@ type Engine struct {
 	Private       map[string]string
 	EdgeValues    map[string]string
 	DockerContext string
-	Gateway       func(context.Context, Engine, gateway.Command) (json.RawMessage, error)
-	Candidates    map[string]*gateway.DevstackListener
-	Progress      func(string)
-	Proxy         string // URL of the build proxy on this machine's loopback, if the edge offers one
+	// Provider checks, on the edge, that a command provider exists and can run (nil: not checked, as on the hub).
+	Provider   func(name string) error
+	Gateway    func(context.Context, Engine, gateway.Command) (json.RawMessage, error)
+	Candidates map[string]*gateway.DevstackListener
+	Progress   func(string)
+	Proxy      string // URL of the build proxy on this machine's loopback, if the edge offers one
 }
 
 func (e Engine) report(message string) {

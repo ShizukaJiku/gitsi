@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ import (
 
 func TestTokenEndpointAnswersTheManagedIdentityProtocol(t *testing.T) {
 	var scope string
-	h := tokenHandler(func(_ context.Context, s string) (string, time.Time, error) {
+	h := TokenHandler(func(_ context.Context, s string) (string, time.Time, error) {
 		scope = s
 		return "tok", time.Unix(2000000000, 0), nil
 	})
@@ -38,7 +39,7 @@ func TestTokenEndpointAnswersTheManagedIdentityProtocol(t *testing.T) {
 			t.Errorf("%+v answered %d", bad, rec.Code)
 		}
 	}
-	failing := tokenHandler(func(context.Context, string) (string, time.Time, error) {
+	failing := TokenHandler(func(context.Context, string) (string, time.Time, error) {
 		return "", time.Time{}, errors.New("run azd auth login")
 	})
 	rec := httptest.NewRecorder()
@@ -51,7 +52,31 @@ func TestTokenEndpointAnswersTheManagedIdentityProtocol(t *testing.T) {
 }
 
 func TestTokenEndpointOnlyListensOnLoopback(t *testing.T) {
-	if err := ServeTokens(t.Context(), "0.0.0.0:0", nil); err == nil {
+	if err := ServeHTTP(t.Context(), "0.0.0.0:0", nil); err == nil {
 		t.Fatal("a non-loopback address must be refused")
+	}
+}
+
+func TestCommandHandlerReturnsStdoutWithoutAShell(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the test binary prints its usage-less version flag output; any successful command works, so use -test.list
+	h := CommandHandler([]string{self, "-test.list", "NoSuchTestAnywhere"})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	CommandHandler([]string{"gitsi-no-such-command"}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != 502 {
+		t.Fatalf("a failing command answered %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", nil))
+	if rec.Code != 400 {
+		t.Fatalf("POST answered %d", rec.Code)
 	}
 }

@@ -52,6 +52,7 @@ Design principle: **the edge only makes outbound connections**. Nothing is expos
 | `git.exe` (`read-tree`, `add -A`, `diff`, `merge-base`) | `devstack debug` from an edge: compute the changes to send, over a temporary index | only when the user runs it |
 | `git.exe fetch` | the `watch.auto_fetch` reaction: update the remote branches of the repo where watch runs when it changes on the hub | only when the user enabled it |
 | `gitsi.exe watch -tray` | the same binary, detached (no console) so it stays in the tray | only when the user runs `gitsi watch -tray` |
+| a command the edge owner defined with `gitsi provider add` (no shell) | answer a devstack target the manifest names with `provider: <name>`; the hub only sends the name, never the command | only while `devstack up` runs, with the `gateway` feature on and the provider defined on this edge |
 | `notepad.exe` | open watch's log from the tray menu | only when the user picks it |
 
 Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`, so no console window flashes on the desktop.

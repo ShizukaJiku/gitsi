@@ -96,14 +96,14 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 	defer closeControl()
 	if o.Edge {
 		r.start(func() { r.edgeLoop(dial) })
-		if o.TokenListen != "" {
-			if _, _, err := net.SplitHostPort(o.TokenListen); err != nil || o.Tokens == nil {
+		if o.ProviderListen != "" {
+			if _, _, err := net.SplitHostPort(o.ProviderListen); err != nil || o.ProviderHandler == nil {
 				cancel()
-				return errors.New("the token endpoint needs a loopback host:port")
+				return errors.New("a provider needs a loopback host:port")
 			}
 			r.start(func() {
-				if err := ServeTokens(ctx, o.TokenListen, o.Tokens); err != nil {
-					r.history.record(logEntry{Event: "token-endpoint-failed", At: time.Now().UTC()})
+				if err := ServeHTTP(ctx, o.ProviderListen, o.ProviderHandler); err != nil {
+					r.history.record(logEntry{Event: "provider-failed", At: time.Now().UTC()})
 					cancel()
 				}
 			})

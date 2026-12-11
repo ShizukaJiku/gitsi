@@ -309,10 +309,13 @@ func TestParseValuesInputReadsJSONAndDotEnv(t *testing.T) {
 }
 func TestTargetProtocolIsDerivedWhenOmitted(t *testing.T) {
 	m := Manifest{Environments: map[string]Environment{"dev": {Targets: map[string]Target{
-		"a": {}, "b": {Check: &TargetCheck{Kind: "postgres"}}, "c": {Protocol: "custom"}}}}}
+		"a": {}, "b": {Check: &TargetCheck{Kind: "postgres"}}, "c": {Protocol: "custom"}, "d": {Serve: "azure-token"}}}}}
 	m.defaultProtocols()
 	got := m.Environments["dev"].Targets
 	if got["a"].Protocol != "TCP" || got["b"].Protocol != "POSTGRES" || got["c"].Protocol != "custom" {
 		t.Fatalf("protocols = %q %q %q", got["a"].Protocol, got["b"].Protocol, got["c"].Protocol)
+	}
+	if got["d"].Provider != "azd-token" || got["a"].Provider != "" {
+		t.Fatalf("providers = %q %q", got["d"].Provider, got["a"].Provider)
 	}
 }

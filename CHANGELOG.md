@@ -5,6 +5,11 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.4.0] - unreleased
 
+### Added
+- `provider: <name>` on a devstack target: the edge serves it with a command its owner defined on the edge (`gitsi provider
+  add|ls|rm`, `gateway` feature), answering every GET with the command's output. `azd-token` is built in and `serve: azure-token`
+  still works. The manifest names the provider; the hub never sends a command.
+
 ### Changed
 - A devstack target no longer needs `protocol`: it defaults to the check kind, or TCP.
 

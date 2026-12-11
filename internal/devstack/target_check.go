@@ -117,12 +117,16 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	if err != nil {
 		return err
 	}
-	if t.Serve != "" { // the edge answers this one itself: what has to work is its azd sign-in
+	if t.Provider != "" { // the edge answers this one itself: what has to work is the provider
 		if host, _, _ := net.SplitHostPort(o.address); host != "127.0.0.1" && host != "localhost" && host != "::1" {
 			return fmt.Errorf("edge variable %s must be a loopback address: the edge serves this destination", t.AddressVar)
 		}
-		if _, _, err := gateway.AzdToken(ctx, ""); err != nil {
+		if t.Provider == "azd-token" {
+			_, _, err := gateway.AzdToken(ctx, "")
 			return err
+		}
+		if e.Provider != nil {
+			return e.Provider(t.Provider)
 		}
 		return nil
 	}

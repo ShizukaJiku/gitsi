@@ -109,6 +109,9 @@ type Config struct {
 	Watch      Watch     `json:"watch"`
 	Clip       Clip      `json:"clip"`
 	Mirror     Mirror    `json:"mirror"`
+	// Providers are the edge owner's named commands that a devstack target may ask the edge to serve (gitsi provider add). The
+	// hub never supplies one.
+	Providers map[string][]string `json:"providers,omitempty"`
 }
 
 // Watch holds the automatic reactions of 'gitsi watch' on the edge (all off by default; docs/WATCH.md).

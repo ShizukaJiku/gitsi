@@ -107,6 +107,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `setup` | prepare the machine and set its role | `edge`, `hub`, `key` (change the edge's key without cutting access), `completion` (Tab in PowerShell) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
+| `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |

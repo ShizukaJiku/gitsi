@@ -107,8 +107,11 @@ type Target struct {
 	Protocol   string       `json:"protocol,omitempty"`
 	Consumers  []string     `json:"consumers"`
 	Check      *TargetCheck `json:"check,omitempty"`
-	// Serve makes the edge answer this target itself, on its loopback address, instead of dialing one: "azure-token" serves
-	// access tokens from the edge's `azd auth token`.
+	// Provider makes the edge answer this target itself, on its loopback address, instead of dialing one. "azd-token" is built
+	// in (access tokens from the edge's `azd auth token`); any other name is a command the edge owner defined on the edge
+	// (`gitsi provider add`): the manifest only names it.
+	Provider string `json:"provider,omitempty"`
+	// Serve is the old spelling: "azure-token" means provider "azd-token".
 	Serve string `json:"serve,omitempty"`
 }
 
@@ -193,17 +196,19 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	return m, m.validate()
 }
 
-// defaultProtocols fills the label of a target that omits it: the check kind, upper-cased, or TCP. The label is only shown to
-// the user, so it is derived instead of declared.
+// defaultProtocols fills what a target leaves out or spells the old way: the protocol label (the check kind, upper-cased, or
+// TCP; it is only shown to the user, so it is derived) and the provider (serve: azure-token).
 func (m Manifest) defaultProtocols() {
 	for _, env := range m.Environments {
 		for component, target := range env.Targets {
-			if target.Protocol != "" {
-				continue
+			if target.Serve == "azure-token" && target.Provider == "" {
+				target.Provider = "azd-token"
 			}
-			target.Protocol = "TCP"
-			if target.Check != nil && target.Check.Kind != "" {
-				target.Protocol = strings.ToUpper(target.Check.Kind)
+			if target.Protocol == "" {
+				target.Protocol = "TCP"
+				if target.Check != nil && target.Check.Kind != "" {
+					target.Protocol = strings.ToUpper(target.Check.Kind)
+				}
 			}
 			env.Targets[component] = target
 		}
@@ -389,8 +394,8 @@ func (m Manifest) validate() error {
 			if err := m.checkComponents(target.Consumers); err != nil {
 				return err
 			}
-			if target.Serve != "" && target.Serve != "azure-token" {
-				return fmt.Errorf("%s/%s: unknown serve %q (azure-token)", name, component, target.Serve)
+			if target.Provider != "" && !namePattern.MatchString(target.Provider) {
+				return fmt.Errorf("%s/%s: invalid provider %q", name, component, target.Provider)
 			}
 			if target.Check != nil {
 				if err := target.Check.validate(); err != nil {
