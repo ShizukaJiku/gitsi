@@ -3,7 +3,7 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.4.0] - unreleased
+## [2.4.0] - 2026-12-10
 
 ### Added
 - `provider: <name>` on a devstack target: the edge serves it with a command its owner defined on the edge (`gitsi provider
@@ -23,7 +23,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   only used for errors that are not gitsi's own (Compose).
 - A devstack target no longer needs `protocol`: it defaults to the check kind, or TCP.
 
-## [2.3.0] - unreleased
+## [2.3.0] - 2026-12-10
 
 ### Fixed
 - `gitsi devstack up` resumed the old containers after an edit to an environment override file or a values file, because only
