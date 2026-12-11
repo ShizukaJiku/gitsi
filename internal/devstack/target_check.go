@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -208,8 +209,8 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	defer cancel()
 	if o.kind == "oracle" {
 		descriptor := "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=" + o.host + ")(PORT=" + o.port + "))(CONNECT_DATA=(SERVICE_NAME=devstack-probe)))"
-		if _, err := e.Run(ctx, e.Source, nil, nil, "tnsping", descriptor, "1"); err != nil {
-			return errors.New("Oracle Net tnsping check failed")
+		if out, err := e.Run(ctx, e.Source, nil, nil, "tnsping", descriptor, "1"); err != nil {
+			return errors.New("Oracle Net tnsping check failed" + tnspingReason(err, out))
 		}
 		return nil
 	}
@@ -240,6 +241,20 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 }
 
 // The reasons below say what kind of failure it was, never the address, the host name or anything the peer sent.
+// tnspingReason says why tnsping failed: not installed here, or the last TNS error line it printed.
+func tnspingReason(err error, out []byte) string {
+	if errors.Is(err, exec.ErrNotFound) {
+		return " (tnsping is not installed on this machine: install the Oracle client tools and put them in PATH)"
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); strings.Contains(line, "TNS-") {
+			return " (" + line + ")"
+		}
+	}
+	return ""
+}
+
 func dialReason(err error) string {
 	text := strings.ToLower(err.Error())
 	switch {
