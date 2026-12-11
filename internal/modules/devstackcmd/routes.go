@@ -14,8 +14,9 @@ import (
 
 // routesReply is the answer of devstack.routes: the live name resolution per consumer, and the edge listener of each destination.
 type routesReply struct {
-	Rows      []devstack.RouteRow `json:"rows"`
-	Listeners map[string]string   `json:"listeners,omitempty"`
+	Rows      []devstack.RouteRow       `json:"rows"`
+	Listeners map[string]string         `json:"listeners,omitempty"`
+	InStack   []devstack.DestinationRow `json:"in_stack,omitempty"`
 }
 
 // liveRoutes inspects the applied selection of e's project. e.Source must hold the applied manifest.
@@ -36,7 +37,7 @@ func liveRoutes(ctx context.Context, e devstack.Engine) (routesReply, error) {
 	if err := e.LoadPrivate(); err != nil {
 		return routesReply{}, err
 	}
-	reply := routesReply{Rows: e.LiveRoutes(ctx, *state.Applied)}
+	reply := routesReply{Rows: e.LiveRoutes(ctx, *state.Applied), InStack: e.InStackDestinations(*state.Applied)}
 	if hasRemote(state.Applied) {
 		reply.Listeners = observeGateway(ctx, e, state)
 	}
@@ -53,8 +54,11 @@ func printRoutes(env *module.Env, r routesReply, jsonOutput bool) error {
 	for _, row := range r.Rows {
 		fmt.Fprintln(env.Stdout, row.String())
 	}
-	if len(r.Rows) == 0 && len(r.Listeners) == 0 {
-		fmt.Fprintln(env.Stdout, "The applied selection has no remote destinations.")
+	for _, row := range r.InStack {
+		fmt.Fprintln(env.Stdout, row.String())
+	}
+	if len(r.Rows) == 0 && len(r.Listeners) == 0 && len(r.InStack) == 0 {
+		fmt.Fprintln(env.Stdout, "The applied selection has no remote or in-stack destinations.")
 	}
 	return nil
 }

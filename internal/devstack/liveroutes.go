@@ -58,6 +58,36 @@ func (e Engine) LiveRoutes(ctx context.Context, applied Plan) []RouteRow {
 	return rows
 }
 
+// DestinationRow is an in-stack destination (a virtual one a service backs locally) and whether that backing is in the
+// applied selection. With the backing pulled in, a consumer reaches it; without it the stack is healthy but calls fail.
+type DestinationRow struct {
+	Destination string `json:"destination"`
+	ServedBy    string `json:"served_by"`
+	Selected    bool   `json:"selected"`
+}
+
+// InStackDestinations lists the served_by destinations of the applied selection with their backing status. It does no I/O.
+func (e Engine) InStackDestinations(applied Plan) []DestinationRow {
+	var rows []DestinationRow
+	for _, item := range applied.Components {
+		served := e.Manifest.Components[item.Name].ServedBy
+		if item.Kind != "virtual" || served == "" {
+			continue
+		}
+		selected := slices.ContainsFunc(applied.Components, func(p Planned) bool { return p.Name == served && p.Compose != "" })
+		rows = append(rows, DestinationRow{Destination: item.Name, ServedBy: served, Selected: selected})
+	}
+	return rows
+}
+
+func (d DestinationRow) String() string {
+	status := "NOT selected — declare it or select the backing"
+	if d.Selected {
+		status = "selected"
+	}
+	return fmt.Sprintf("%s served by %s: %s", d.Destination, d.ServedBy, status)
+}
+
 // gatewayNames are the names a consumer uses to reach the gateway for a destination: the gateway's host name, its proxy alias,
 // and the route's TLS name when the route shares a port by name.
 func (e Engine) gatewayNames(destination string) []string {

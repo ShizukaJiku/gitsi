@@ -33,3 +33,16 @@ func TestLiveRoutesReportsWhatEachNameResolvesToInsideTheConsumer(t *testing.T) 
 		t.Fatalf("a consumer that is not running cannot be inspected: %+v", rows)
 	}
 }
+
+func TestInStackDestinationsReportsBackingStatus(t *testing.T) {
+	e := Engine{Manifest: Manifest{Components: map[string]Component{"broker": {Kind: "virtual", ServedBy: "svc"}}}}
+	applied := Plan{Components: []Planned{{Name: "broker", Kind: "virtual"}, {Name: "svc", Compose: "app/svc"}}}
+	if rows := e.InStackDestinations(applied); len(rows) != 1 || rows[0] != (DestinationRow{"broker", "svc", true}) {
+		t.Fatalf("selected backing = %+v", rows)
+	}
+	// The destination is in the plan but its backing is not: the gap the day of the bug.
+	applied.Components = []Planned{{Name: "broker", Kind: "virtual"}}
+	if rows := e.InStackDestinations(applied); len(rows) != 1 || rows[0].Selected {
+		t.Fatalf("missing backing must read NOT selected: %+v", rows)
+	}
+}
