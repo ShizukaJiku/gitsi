@@ -156,3 +156,27 @@ func TestCheckAsDataSendsAndExpects(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeCheckResolvesStaticKindsOnly(t *testing.T) {
+	var e Engine
+	// postgres: a static request and the replies that count, no edge value needed.
+	if c := e.probeCheck(Target{Check: &TargetCheck{Kind: "postgres"}}); c == nil || len(c.Send) == 0 || len(c.Expect) != 2 {
+		t.Fatalf("postgres should resolve to a send/expect probe: %+v", c)
+	}
+	// sftp: a reply prefix, no request.
+	if c := e.probeCheck(Target{Check: &TargetCheck{Kind: "sftp"}}); c == nil || len(c.Send) != 0 || len(c.Expect) != 1 {
+		t.Fatalf("sftp should resolve to an expect-only probe: %+v", c)
+	}
+	// TLS kinds, http/oracle/mail, tcp and no check: left as the plain TCP probe.
+	for _, t2 := range []Target{
+		{Check: &TargetCheck{Kind: "redis-tls"}},
+		{Check: &TargetCheck{Kind: "https"}},
+		{Check: &TargetCheck{Kind: "oracle"}},
+		{Check: &TargetCheck{Kind: "tcp"}},
+		{},
+	} {
+		if c := e.probeCheck(t2); c != nil {
+			t.Fatalf("%+v must stay a TCP probe, got %+v", t2.Check, c)
+		}
+	}
+}

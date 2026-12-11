@@ -46,8 +46,6 @@ func (m mod) Commands() []module.Command {
 		Roles: module.Hub, Flags: []string{"-manifest", "-project", "-service", "-path"}, Run: checkout})
 	result = append(result, module.Command{Group: "devstack", Name: "config", Summary: "List, prepare or import private devstack values on this machine",
 		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out", "-format"}, Run: configValues})
-	result = append(result, module.Command{Group: "devstack", Name: "seed", Summary: "Print the script to copy a destination's data into its local stand-in",
-		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env"}, Run: seedScripts})
 	for _, def := range []struct {
 		name, summary  string
 		services, json bool

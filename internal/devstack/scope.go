@@ -25,11 +25,6 @@ func (m Manifest) KeyScope(env string) map[string]Scope {
 				edge[key] = true
 			}
 		}
-		if t.Seed != nil {
-			for _, key := range t.Seed.keys() {
-				edge[key] = true
-			}
-		}
 	}
 	if m.Routing != nil {
 		for _, route := range m.Routing.Routes {

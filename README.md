@@ -238,9 +238,6 @@ anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps 
 `gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
 from standard input into the current machine's private configuration; `gitsi devstack config set KEY` stores one value typed at a hidden prompt.
 
-`gitsi devstack seed <destination>` prints, from the edge, the script that copies a remote destination's data into its local
-stand-in: the extract command to run on the edge, its connection filled from the edge's values, and the load step for the hub.
-
 ### Guide: debug a hub service from a second edge
 
 Setup: the hub runs the stack (Docker, every microservice); one edge is your development PC; another edge, the laptop with

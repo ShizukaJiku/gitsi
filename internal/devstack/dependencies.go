@@ -22,7 +22,6 @@ type Dependency struct {
 	Listen     int                          `json:"listen"`
 	TLSNameVar string                       `json:"tls_name_var"`
 	Check      *TargetCheck                 `json:"check"`
-	Seed       *TargetSeed                  `json:"seed"`
 	Network    string                       `json:"network"`
 	Env        map[string]string            `json:"env"`
 	EnvFor     map[string]map[string]string `json:"env_for"`
@@ -50,7 +49,7 @@ func (d *Dependency) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	known := map[string]any{"requires": &d.Requires, "labels": &d.Labels, "local": &d.Local, "listen": &d.Listen,
-		"tls_name_var": &d.TLSNameVar, "check": &d.Check, "seed": &d.Seed, "network": &d.Network, "env": &d.Env, "env_for": &d.EnvFor, "volumes": &d.Volumes, "keys": &d.Keys}
+		"tls_name_var": &d.TLSNameVar, "check": &d.Check, "network": &d.Network, "env": &d.Env, "env_for": &d.EnvFor, "volumes": &d.Volumes, "keys": &d.Keys}
 	for key, value := range fields {
 		if into, ok := known[key]; ok {
 			if err := json.Unmarshal(value, into); err != nil {
@@ -129,7 +128,7 @@ func (m *Manifest) expandDependencies() error {
 		for _, profile := range profiles {
 			p := dep.Profiles[profile]
 			t := Target{AddressVar: p.Address, Provider: p.Provider, Port: p.Port, Network: p.Network, Protocol: p.Protocol,
-				Consumers: p.Consumers, Check: p.Check, Seed: dep.Seed, Help: dep.keyHelp(p.Address)}
+				Consumers: p.Consumers, Check: p.Check, Help: dep.keyHelp(p.Address)}
 			if t.Check == nil {
 				t.Check = dep.Check
 			}
