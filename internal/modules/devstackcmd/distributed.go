@@ -50,26 +50,35 @@ var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up"
 
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
-	label := ""
-	switch r.Verb {
-	case "plan":
-		label = "Preparing the devstack plan on the hub"
-	case "check":
-		label = "Checking deployment prerequisites on the hub"
-	case "up":
-		label = "Starting the devstack on the hub"
-	case "stop":
-		label = "Stopping the devstack selection on the hub"
-	case "recover":
-		label = "Checking the previous devstack deployment on the hub"
-	}
 	var onEvent func(hubop.Event)
-	if label != "" && !env.Quiet {
-		report, stop := env.Progress().Track(label)
-		defer stop()
+	switch {
+	case env.Quiet:
+	case r.Verb == "up":
+		// up runs on the hub but its progress is shown here: drive the same Compose-style phase rows as a local up from the
+		// hub's stage events, with the per-component reports as live detail.
+		fmt.Fprintln(env.Stderr, "Starting the devstack on the hub")
+		steps := env.Progress().Steps()
+		defer steps.Close()
 		onEvent = func(e hubop.Event) {
-			if e.Type == "progress" {
-				report(e.Message)
+			switch e.Type {
+			case "stage":
+				if label, state, shown := phaseOf(e.Message); shown {
+					steps.Begin(label, state)
+				}
+			case "stage-fail":
+				steps.Fail()
+			case "progress":
+				steps.Detail(e.Message)
+			}
+		}
+	default:
+		if label := remoteLabel(r.Verb); label != "" {
+			report, stop := env.Progress().Track(label)
+			defer stop()
+			onEvent = func(e hubop.Event) {
+				if e.Type == "progress" {
+					report(e.Message)
+				}
 			}
 		}
 	}
@@ -77,6 +86,21 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 		reflect.ValueOf(result).Elem().SetZero() // a reply omits empty fields: keep none of an earlier one
 	}
 	return env.CallHub(ctx, "devstack."+r.Verb, r, result, onEvent)
+}
+
+// remoteLabel is the single activity line shown while a hub verb other than up runs.
+func remoteLabel(verb string) string {
+	switch verb {
+	case "plan":
+		return "Preparing the devstack plan on the hub"
+	case "check":
+		return "Checking deployment prerequisites on the hub"
+	case "stop":
+		return "Stopping the devstack selection on the hub"
+	case "recover":
+		return "Checking the previous devstack deployment on the hub"
+	}
+	return ""
 }
 
 // unansweredUp tells what an up whose call failed reports. An error the hub answered is the outcome. Without an answer (ssh
@@ -374,6 +398,17 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 	}
 	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.Exec, DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
+	if r.Verb == "up" {
+		// Forward the Apply stage lifecycle so the edge can render Compose-style phase rows, like a local up.
+		e.Stage = func(stage string) func(*error) {
+			emit(hubop.Event{Type: "stage", Message: stage})
+			return func(err *error) {
+				if err != nil && *err != nil {
+					emit(hubop.Event{Type: "stage-fail", Message: stage})
+				}
+			}
+		}
+	}
 	if r.Verb == "status" {
 		state, err := e.Status()
 		if err != nil {

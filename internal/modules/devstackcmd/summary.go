@@ -10,20 +10,29 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
-// stageProgress maps Apply's internal stages to the few phases a user watches and drives the Compose-style rows. A stage not in
-// the map continues the current row (its detail still shows live) instead of adding a row of plumbing noise of its own.
-func stageProgress(steps *progress.Steps) func(string) func(*error) {
-	phase := map[string][2]string{ // stage -> {row label, state stamped on success}
-		"validate":                {"Resolve", "ready"},
-		"build":                   {"Build", "built"},
-		"infrastructure and jobs": {"Infra", "healthy"},
-		"update infrastructure":   {"Infra", "healthy"},
-		"services":                {"Services", "healthy"},
+// phaseOf maps an Apply stage to the visible phase row (label and the state stamped on success). shown is false for plumbing
+// stages, which continue the current row (their detail still shows live) instead of adding a row of noise of their own.
+func phaseOf(stage string) (label, state string, shown bool) {
+	switch stage {
+	case "validate":
+		return "Resolve", "ready", true
+	case "build":
+		return "Build", "built", true
+	case "infrastructure and jobs", "update infrastructure":
+		return "Infra", "healthy", true
+	case "services":
+		return "Services", "healthy", true
 	}
+	return "", "", false
+}
+
+// stageProgress drives the Compose-style rows from the engine's Stage hook (local up). The remote path drives the same rows from
+// the hub's stage events; both share phaseOf.
+func stageProgress(steps *progress.Steps) func(string) func(*error) {
 	return func(stage string) func(*error) {
-		p, shown := phase[stage]
+		label, state, shown := phaseOf(stage)
 		if shown {
-			steps.Begin(p[0], p[1])
+			steps.Begin(label, state)
 		}
 		return func(err *error) {
 			if shown && err != nil && *err != nil {
