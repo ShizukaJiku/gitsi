@@ -104,7 +104,7 @@ type Target struct {
 	AddressVar string       `json:"address_var"`
 	Port       int          `json:"port"`
 	Network    string       `json:"network"`
-	Protocol   string       `json:"protocol"`
+	Protocol   string       `json:"protocol,omitempty"`
 	Consumers  []string     `json:"consumers"`
 	Check      *TargetCheck `json:"check,omitempty"`
 	// Serve makes the edge answer this target itself, on its loopback address, instead of dialing one: "azure-token" serves
@@ -189,7 +189,25 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	if err := m.expandDestinations(); err != nil {
 		return m, err
 	}
+	m.defaultProtocols()
 	return m, m.validate()
+}
+
+// defaultProtocols fills the label of a target that omits it: the check kind, upper-cased, or TCP. The label is only shown to
+// the user, so it is derived instead of declared.
+func (m Manifest) defaultProtocols() {
+	for _, env := range m.Environments {
+		for component, target := range env.Targets {
+			if target.Protocol != "" {
+				continue
+			}
+			target.Protocol = "TCP"
+			if target.Check != nil && target.Check.Kind != "" {
+				target.Protocol = strings.ToUpper(target.Check.Kind)
+			}
+			env.Targets[component] = target
+		}
+	}
 }
 
 // FragmentsDir holds the manifest fragments next to the manifest; Compose merges them after it in path order.

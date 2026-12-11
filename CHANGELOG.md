@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - unreleased
+
+### Changed
+- A devstack target no longer needs `protocol`: it defaults to the check kind, or TCP.
+
 ## [2.3.0] - unreleased
 
 ### Fixed
