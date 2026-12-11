@@ -127,6 +127,7 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 		own, far = far, own
 	}
 	scope := manifest.KeyScope(*profile)
+	var rows [][]string
 	for _, row := range []struct {
 		side   string
 		values map[string]bool
@@ -136,12 +137,15 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 			if row.values[key] {
 				label = "configured"
 			}
-			fmt.Fprintf(env.Stdout, "%s  %s  %s", key, label, row.side)
+			where := row.side
 			if scope[key] == devstack.ScopeBoth {
-				fmt.Fprint(env.Stdout, " (also needed on the "+map[string]string{"hub": "edge", "edge": "hub"}[row.side]+")")
+				where += " (also needed on the " + map[string]string{"hub": "edge", "edge": "hub"}[row.side] + ")"
 			}
-			fmt.Fprintln(env.Stdout)
+			rows = append(rows, []string{key, label, where})
 		}
+	}
+	for _, line := range columns(rows) {
+		fmt.Fprintln(env.Stdout, line)
 	}
 	return nil
 }

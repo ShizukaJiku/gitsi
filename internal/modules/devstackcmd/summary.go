@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -64,28 +63,13 @@ func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) 
 	}
 	fmt.Fprintf(w, "%s (%s): %d components\n", p.Project, p.Environment, total)
 	for _, section := range sections {
-		var rows [][3]string
+		var rows [][]string
 		for _, c := range p.Components {
-			if !section.keep(c) {
-				continue
+			if section.keep(c) {
+				rows = append(rows, []string{c.Name, detail(p, c, destinations), why(c.Reasons)})
 			}
-			rows = append(rows, [3]string{c.Name, detail(p, c, destinations), why(c.Reasons)})
 		}
-		if len(rows) == 0 {
-			continue
-		}
-		width := 0
-		for _, r := range rows {
-			width = max(width, len(r[0]))
-		}
-		second := 0
-		for _, r := range rows {
-			second = max(second, len(r[1]))
-		}
-		fmt.Fprintf(w, "\n %s (%d)\n", section.title, len(rows))
-		for _, r := range rows {
-			fmt.Fprintf(w, "   %-*s  %-*s  %s\n", width, r[0], second, r[1], r[2])
-		}
+		writeSection(w, section.title, rows)
 	}
 }
 
@@ -126,12 +110,5 @@ func why(reasons []string) string {
 	if slices.Contains(reasons, "selected") {
 		return "selected"
 	}
-	if len(reasons) == 0 {
-		return ""
-	}
-	text := reasons[0]
-	if len(reasons) > 1 {
-		text += fmt.Sprintf(" +%d", len(reasons)-1)
-	}
-	return strings.TrimSpace(text)
+	return andMore(reasons, 1)
 }

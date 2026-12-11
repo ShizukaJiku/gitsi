@@ -409,10 +409,7 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
 
 // shortReasons keeps the first three reasons of a long list ("required by" can name twenty components).
 func shortReasons(reasons []string) string {
-	if len(reasons) <= 3 {
-		return strings.Join(reasons, ", ")
-	}
-	return strings.Join(reasons[:3], ", ") + fmt.Sprintf(" and %d more", len(reasons)-3)
+	return andMore(reasons, 3)
 }
 
 func requiredKeys(values []string) []string {
