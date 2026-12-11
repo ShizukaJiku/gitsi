@@ -8,6 +8,15 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - `devstack plan` shows, for each remote destination, the path of its connection: consumers -> proxy:port -> listener -> edge variable. The plan JSON gets `gateway` per component. `doctor`, `up` and `status` keep their output.
 - The deployment that `up` and `status` print is grouped (Services, Infrastructure, Jobs, Destinations) with the revision each runs and why it is there, instead of repeating the whole plan with its `required:` lists. `plan` keeps the detailed form.
+- `devstack up` shows its progress as Compose-style phase rows (Resolve, Build, Infra, Services), each with a final state and the time it took, instead of loose stage lines. An interactive console rewrites the active row with a live timer; a log writes one line per phase. A remote `up` renders the same rows from the hub's stage events.
+- A dependency can describe each value the user must set (`dependencies.<name>.keys`); `doctor` prints that help next to each missing key, and the edge address variable gets an automatic line (a real host:port reachable over the VPN). `devstack config template --format env` writes a `.env` with each missing key's help as a comment.
+- `doctor` warns when a service's `JAVA_TOOL_OPTIONS` points to a bind-mounted truststore whose file is not on the hub (a missing truststore makes the JVM fail to start).
+
+### Changed
+- One renderer for the devstack listings: aligned columns and a single "+N" truncation. `devstack config list` aligns its columns, and `plan`'s reason lists end with "+N" like the rest.
+
+### Fixed
+- `devstack up` no longer aborts when a previously deployed image was already pruned: the retain step (kept for rollback) skips an image that no longer exists instead of failing.
 
 ## [2.5.0] - 2026-12-10
 

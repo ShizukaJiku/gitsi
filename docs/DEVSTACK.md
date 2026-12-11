@@ -89,6 +89,9 @@ x-devstack:
 - gitsi generates a Compose override with those variables for the consumers (only when the profile makes the dependency
   remote; the base Compose files are not touched) and adds it last to the group's files. It is part of the deployment
   fingerprint. `gitsi devstack config generated --env dev` prints it.
+- `keys: {KEY: "what to put in it"}` documents a value the bindings ask for: `doctor` prints that line next to the missing key
+  and `config template --format env` writes it as a comment. The edge address variable gets an automatic line (a real
+  host:port reachable over the VPN). The user sets only real DEV values; the manifest builds the `gateway:port`.
 - Declaring a name both in `dependencies` and in `destinations` is an error.
 
 ### Doctor
@@ -99,7 +102,9 @@ before the edge's), each with the side to run it on and the command when there i
 `gitsi devstack register`). It checks Docker and the build tools, selection ownership, required values on each side, route
 names, and that this edge can reach each destination (it only opens connections: it never builds, starts or sends anything). As
 warnings it lists a bind-mount source that does not exist on the hub (Docker would create an empty directory owned by root), a
-destination without consumers, and a hub folder that changed after it was registered. It exits 1 when something blocks `up`.
+destination without consumers, a service whose `JAVA_TOOL_OPTIONS` points to a bind-mounted truststore that is not on the hub,
+and a hub folder that changed after it was registered. Each missing value is shown with one line of what to put in it when the
+manifest documents it (`dependencies.keys`). It exits 1 when something blocks `up`.
 On an edge, `up` runs the same value checks and, for a registered project, the hub's checks, and prints this report instead of
 stopping at the first error, now including whether each destination is reachable. `--json` prints `findings` and `blocking`.
 
@@ -124,6 +129,16 @@ proxy alias and a route's TLS name) resolves to from inside that consumer's runn
 when the consumer is not running or its image has no `getent`). A consumer that resolves the gateway's alias but not its
 `address` is the cause of a connection that times out with no other message. It reads only; it does not open a connection
 through the gateway. `--json` prints `rows` and `listeners`.
+
+### Output
+
+Each command answers one question and does not repeat another's. `plan` says how the pieces connect and what each needs;
+`doctor` says what is missing or wrong, grouped by machine, one line per key; `up` and `status` say what was applied, grouped
+(Services, Infrastructure, Jobs, Destinations). While `up` runs it shows its progress as phase rows (Resolve, Build, Infra,
+Services), each ending with a state and the time it took; an interactive console rewrites the active row with a live timer, a
+log writes one line per phase. A remote `up` renders the same rows from the hub's progress. The output is ASCII only (Windows
+PowerShell 5.1 mangles UTF-8), long lists are cut at three with `+N`, and file paths stay out of the screen (they are in
+`--json`).
 
 ### Splitting the manifest
 
