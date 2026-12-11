@@ -1,6 +1,7 @@
 package devstack
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,40 @@ import (
 	"slices"
 	"testing"
 )
+
+func TestMissingTrustStoreWarnsOnlyForABindMountedMissingFile(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "there.jks")
+	if err := os.WriteFile(present, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src, _ := json.Marshal(filepath.ToSlash(dir))
+	model := func(opts, target string) []byte {
+		return []byte(`{"services":{"app":{"environment":{"JAVA_TOOL_OPTIONS":` + jsonString(opts) +
+			`},"volumes":[{"type":"bind","source":` + string(src) + `,"target":"` + target + `"}]}}}`)
+	}
+	// Mounted dir, file missing inside it: warn with the host path.
+	if got := missingTrustStore(model("-Djavax.net.ssl.trustStore=/trust/missing.jks", "/trust"), "app"); got != filepath.Join(dir, "missing.jks") {
+		t.Errorf("missing file in a bind mount: got %q", got)
+	}
+	// The file is there: no warning.
+	if got := missingTrustStore(model("-Djavax.net.ssl.trustStore=/trust/there.jks", "/trust"), "app"); got != "" {
+		t.Errorf("present truststore must not warn: %q", got)
+	}
+	// Truststore path is not under any bind mount (baked into the image): not ours to check.
+	if got := missingTrustStore(model("-Djavax.net.ssl.trustStore=/opt/java/cacerts", "/trust"), "app"); got != "" {
+		t.Errorf("path outside a bind mount must not warn: %q", got)
+	}
+	// No JAVA_TOOL_OPTIONS at all.
+	if got := missingTrustStore([]byte(`{"services":{"app":{}}}`), "app"); got != "" {
+		t.Errorf("no options, no warning: %q", got)
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
 
 func TestDoctorSplitsJoinedErrorsAndNamesTheKey(t *testing.T) {
 	err := errors.Join(fmt.Errorf("api: required variable PW is missing (sources: a)"), errors.Join(errors.New("Docker engine is unavailable"), errors.New("x")))

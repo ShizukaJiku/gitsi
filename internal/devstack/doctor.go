@@ -137,8 +137,70 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
 				Message: item.Name + ": bind mount source " + source + " does not exist on the hub; Docker would create an empty directory owned by root"})
 		}
+		if host := missingTrustStore(model, c.Service); host != "" {
+			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
+				Message: item.Name + ": JAVA_TOOL_OPTIONS points to a truststore not on the hub: " + host + "; the JVM would fail to start"})
+		}
 	}
 	return out
+}
+
+var trustStoreOption = regexp.MustCompile(`-Djavax\.net\.ssl\.trustStore=(\S+)`)
+
+// missingTrustStore returns the host file a service's JAVA_TOOL_OPTIONS truststore resolves to when it is bind-mounted and that
+// file does not exist, or "" when there is nothing to warn about. It only warns when the truststore path falls inside a bind
+// mount, so the file is expected on the hub; a path baked into the image is not ours to check. A missing truststore makes the
+// JVM fail to start with an opaque error, so saying it up front saves a confusing rollback.
+func missingTrustStore(model []byte, service string) string {
+	var m struct {
+		Services map[string]struct {
+			Environment map[string]*string `json:"environment"`
+			Volumes     []struct {
+				Type   string `json:"type"`
+				Source string `json:"source"`
+				Target string `json:"target"`
+			} `json:"volumes"`
+		} `json:"services"`
+	}
+	if json.Unmarshal(model, &m) != nil {
+		return ""
+	}
+	svc := m.Services[service]
+	opts := svc.Environment["JAVA_TOOL_OPTIONS"]
+	if opts == nil {
+		return ""
+	}
+	store := trustStoreOption.FindStringSubmatch(*opts)
+	if store == nil {
+		return ""
+	}
+	for _, v := range svc.Volumes {
+		if v.Type != "bind" || v.Target == "" {
+			continue
+		}
+		rel, ok := underPath(v.Target, store[1])
+		if !ok {
+			continue
+		}
+		host := filepath.Join(v.Source, filepath.FromSlash(rel))
+		if _, err := os.Stat(host); errors.Is(err, os.ErrNotExist) {
+			return host
+		}
+		return "" // the truststore is where it is mounted from
+	}
+	return ""
+}
+
+// underPath reports whether file is target or sits inside it (container paths use forward slashes), and returns the remainder.
+func underPath(target, file string) (rel string, ok bool) {
+	target = strings.TrimRight(target, "/")
+	switch {
+	case file == target:
+		return "", true
+	case strings.HasPrefix(file, target+"/"):
+		return file[len(target)+1:], true
+	}
+	return "", false
 }
 
 // missingBindSources lists the absolute bind-mount sources of a service, from `docker compose config --format json`, that do not exist.

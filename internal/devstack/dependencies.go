@@ -288,6 +288,10 @@ func (dep Dependency) bindings(m *Manifest, name string) (map[string]Binding, er
 // deriveRequired makes the values a remote dependency's bindings ask for required by the components that receive them, in each
 // environment where it is remote, so doctor asks for them instead of letting Compose fill in an empty string. It runs after
 // extends, so an environment that makes the dependency local does not ask for them.
+//
+// shortcut: it derives required keys only from dependency bindings, not from ${VAR} placeholders without a default in the
+// Compose files themselves; declare those in a component's required: (or write ${VAR:?} to let Compose enforce them). Upgrade
+// when there is a robust way to read "no default" from Compose (the config JSON cannot tell it apart from an explicit empty).
 func (m *Manifest) deriveRequired() {
 	for profile, env := range m.Environments {
 		for _, name := range sortedKeys(env.Targets) {
