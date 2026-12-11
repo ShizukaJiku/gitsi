@@ -185,6 +185,7 @@ type Planned struct {
 	Protocol  string   `json:"protocol,omitempty"`
 	Target    string   `json:"target_source,omitempty"`
 	Port      int      `json:"listener_port,omitempty"`
+	Gateway   string   `json:"gateway,omitempty"` // proxy:port the consumers dial for this destination
 	Network   string   `json:"listener_network,omitempty"`
 	Consumers []string `json:"consumers,omitempty"`
 	Repo      string   `json:"repository,omitempty"`
@@ -487,8 +488,13 @@ func (e Engine) order(roots []string, g graph) (Plan, error) {
 			if routing := e.Manifest.Routing; routing != nil {
 				for _, routeName := range sortedKeys(routing.Routes) {
 					route := routing.Routes[routeName]
-					if route.TLSNameVar != "" && (route.Remote == name || route.Remote == "" && routeName == name) {
-						item.Values = append(item.Values, "required:"+route.TLSNameVar)
+					if route.Remote == name || route.Remote == "" && routeName == name {
+						if item.Gateway == "" || routeName == name {
+							item.Gateway = fmt.Sprintf("%s:%d", routing.Proxy, route.Listen)
+						}
+						if route.TLSNameVar != "" {
+							item.Values = append(item.Values, "required:"+route.TLSNameVar)
+						}
 					}
 				}
 			}

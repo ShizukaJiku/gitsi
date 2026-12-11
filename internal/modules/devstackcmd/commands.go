@@ -348,7 +348,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 }
 
 func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
-	if err := printPlan(env, p, jsonOutput); err != nil {
+	if err := printPlan(env, p, jsonOutput, true); err != nil {
 		return err
 	}
 	if len(p.Errors) > 0 {
@@ -357,7 +357,9 @@ func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 	return nil
 }
 
-func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
+// printPlan writes the plan; with path, each remote destination shows the way a consumer's connection takes to reach it (plan
+// only: doctor and up report what is wrong and what was done, not how the pieces connect).
+func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
 	if jsonOutput {
 		return env.PrintJSON(p)
 	}
@@ -365,7 +367,11 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 	for _, item := range p.Components {
 		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, shortReasons(item.Reasons))
 		if item.Target != "" {
-			fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)
+			if path && item.Gateway != "" {
+				fmt.Fprintf(env.Stdout, "    %s: %s -> %s -> listener %s:%d -> %s\n", item.Protocol, shortReasons(item.Consumers), item.Gateway, item.Network, item.Port, item.Target)
+			} else {
+				fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)
+			}
 		}
 		if item.Repo != "" {
 			version := p.ServiceSource(item)
@@ -442,7 +448,7 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 	}
 	if s.Applied == nil {
 		fmt.Fprintln(env.Stdout, "No selection applied.")
-	} else if err := printPlan(env, *s.Applied, false); err != nil {
+	} else if err := printPlan(env, *s.Applied, false, false); err != nil {
 		return err
 	}
 	if s.Applied != nil {
