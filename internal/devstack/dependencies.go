@@ -154,6 +154,9 @@ func (m *Manifest) expandDependencies() error {
 	return nil
 }
 
+// environmentKey is a Compose environment variable name: Spring apps read names with dashes and dots (relaxed binding).
+var environmentKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+
 var placeholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(?::([^{}]*))?\}`)
 
 // Binding is what one consumer sees in its Compose service while a dependency is remote: variables and volumes, and the values
@@ -169,10 +172,11 @@ type Binding struct {
 // files, so the manifest never holds a value. Only a {KEY} without a default is asked for. env and volumes go to every component
 // that requires the dependency; env_for names its components itself.
 func (dep Dependency) bindings(m *Manifest, name string) (map[string]Binding, error) {
+	requirer := map[string]bool{}
 	consumers := map[string]bool{}
 	for component, c := range m.Components {
 		if slices.Contains(c.Requires, name) {
-			consumers[component] = true
+			requirer[component], consumers[component] = true, true
 		}
 	}
 	for component := range dep.EnvFor {
@@ -217,9 +221,13 @@ func (dep Dependency) bindings(m *Manifest, name string) (map[string]Binding, er
 			})
 			return text, failure
 		}
-		for _, set := range []map[string]string{dep.Env, dep.EnvFor[component]} {
+		shared := dep.Env
+		if !requirer[component] { // env and volumes are for the components that require the dependency; env_for names its own
+			shared = nil
+		}
+		for _, set := range []map[string]string{shared, dep.EnvFor[component]} {
 			for _, key := range sortedKeys(set) {
-				if !variablePattern.MatchString(key) {
+				if !environmentKey.MatchString(key) {
 					return nil, fmt.Errorf("dependency %s: invalid variable name %q", name, key)
 				}
 				text, err := resolve(set[key])
@@ -233,6 +241,9 @@ func (dep Dependency) bindings(m *Manifest, name string) (map[string]Binding, er
 			}
 		}
 		for _, volume := range dep.Volumes {
+			if !requirer[component] {
+				break
+			}
 			text, err := resolve(volume)
 			if err != nil {
 				return nil, err

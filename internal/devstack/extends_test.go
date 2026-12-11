@@ -83,7 +83,8 @@ func TestBindingsHaveDefaultsPerConsumerEnvAndVolumes(t *testing.T) {
 			t.Errorf("missing %s in %s", want, got)
 		}
 	}
-	if strings.Count(got, "ONLY_OTHER") != 1 || strings.Contains(got, "MQ_CHANNEL\":") {
+	other := got[strings.Index(got, `"other"`):]
+	if strings.Count(got, "ONLY_OTHER") != 1 || strings.Contains(other, "CHANNEL") || strings.Contains(other, "trust") { // shared env/volumes: requirers only
 		t.Errorf("env_for must reach only its component: %s", got)
 	}
 	dev := m.Environments["dev"].Required
