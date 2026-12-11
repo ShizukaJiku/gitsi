@@ -3,6 +3,7 @@ package progress
 import (
 	"bytes"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,56 @@ func newRep(tty bool) (*Reporter, *bytes.Buffer, *clock) {
 }
 
 const mib = 1 << 20
+
+func TestStepsWithoutConsoleWritesOneLinePerPhaseOnClose(t *testing.T) {
+	r, out, clk := newRep(false)
+	s := r.Steps()
+	s.Begin("Build", "built")
+	s.Detail("building a (should not print without a console)")
+	clk.Advance(51 * time.Second)
+	s.Begin("Infra", "healthy") // a different phase stamps Build
+	clk.Advance(30 * time.Second)
+	s.Begin("Infra", "healthy") // same phase: continues the open row, no new line
+	clk.Advance(44 * time.Second)
+	s.Close() // stamps Infra
+
+	got := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	want := [][]string{
+		{"Build", "built", "51", "s"},
+		{"Infra", "healthy", "1", "min", "14", "s"}, // continued phase: its time spans both Infra stages
+	}
+	if len(got) != len(want) {
+		t.Fatalf("expected %d lines, got %d:\n%s", len(want), len(got), out)
+	}
+	for i := range want {
+		if fields := strings.Fields(got[i]); !slices.Equal(fields, want[i]) {
+			t.Errorf("line %d:\n got %v\nwant %v", i, fields, want[i])
+		}
+	}
+}
+
+func TestStepsFailStampsFailed(t *testing.T) {
+	r, out, _ := newRep(false)
+	s := r.Steps()
+	s.Begin("Services", "healthy")
+	s.Fail()
+	s.Close()
+	if g := strings.TrimSpace(out.String()); !strings.Contains(g, "failed") || strings.Contains(g, "healthy") {
+		t.Fatalf("a failed phase must stamp %q, not its success word: %q", "failed", g)
+	}
+}
+
+func TestStepsQuietIsSilent(t *testing.T) {
+	var buf bytes.Buffer
+	r := New(Options{Out: &buf, Quiet: true})
+	s := r.Steps()
+	s.Begin("Build", "built")
+	s.Detail("x")
+	s.Close()
+	if buf.Len() != 0 {
+		t.Fatalf("Quiet must write nothing, got %q", buf.String())
+	}
+}
 
 func TestTransferWithoutConsolePrintsOneLinePerDecileWithRateAndETA(t *testing.T) {
 	r, out, clk := newRep(false)

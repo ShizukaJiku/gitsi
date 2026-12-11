@@ -7,7 +7,31 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
+
+// stageProgress maps Apply's internal stages to the few phases a user watches and drives the Compose-style rows. A stage not in
+// the map continues the current row (its detail still shows live) instead of adding a row of plumbing noise of its own.
+func stageProgress(steps *progress.Steps) func(string) func(*error) {
+	phase := map[string][2]string{ // stage -> {row label, state stamped on success}
+		"validate":                {"Resolve", "ready"},
+		"build":                   {"Build", "built"},
+		"infrastructure and jobs": {"Infra", "healthy"},
+		"update infrastructure":   {"Infra", "healthy"},
+		"services":                {"Services", "healthy"},
+	}
+	return func(stage string) func(*error) {
+		p, shown := phase[stage]
+		if shown {
+			steps.Begin(p[0], p[1])
+		}
+		return func(err *error) {
+			if shown && err != nil && *err != nil {
+				steps.Fail()
+			}
+		}
+	}
+}
 
 // printApplied writes what a deployment holds, grouped like Compose groups its output: what each piece is, the revision it
 // runs and why it is there. How the pieces connect is `plan`'s job and what is wrong is `doctor`'s.

@@ -65,7 +65,10 @@ type Engine struct {
 	Gateway    func(context.Context, Engine, gateway.Command) (json.RawMessage, error)
 	Candidates map[string]*gateway.DevstackListener
 	Progress   func(string)
-	Proxy      string // URL of the build proxy on this machine's loopback, if the edge offers one
+	// Stage, when set, is notified when an Apply stage begins; it returns a function to call when the stage ends, which reports
+	// its error. It drives the command's grouped, Compose-style progress; nil leaves the plain Progress reports in place.
+	Stage func(stage string) func(err *error)
+	Proxy string // URL of the build proxy on this machine's loopback, if the edge offers one
 }
 
 func (e Engine) report(message string) {

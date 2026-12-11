@@ -100,15 +100,19 @@ func (e Engine) save(s *State) error {
 	return fsx.WriteFileAtomic(filepath.Join(e.Work, "state.json"), data, 0o600)
 }
 
-func (e Engine) stateStage(s *State, stage string, action func() error) error {
+func (e Engine) stateStage(s *State, stage string, action func() error) (err error) {
 	s.Stage, s.Failure, s.Component = stage, "", ""
 	if err := e.save(s); err != nil {
 		return err
 	}
-	e.report("Devstack stage: " + stage)
-	begin := time.Now()
-	defer func() { e.report(fmt.Sprintf("Stage %s took %s", stage, time.Since(begin).Round(time.Second))) }()
-	if err := action(); err != nil {
+	if e.Stage != nil {
+		defer e.Stage(stage)(&err)
+	} else {
+		e.report("Devstack stage: " + stage)
+		begin := time.Now()
+		defer func() { e.report(fmt.Sprintf("Stage %s took %s", stage, time.Since(begin).Round(time.Second))) }()
+	}
+	if err = action(); err != nil {
 		s.Failure = err.Error()
 		var component *componentError
 		if errors.As(err, &component) {

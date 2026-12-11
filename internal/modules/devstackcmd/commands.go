@@ -301,13 +301,18 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		stop()
 		return printPlanResult(env, p, jsonOutput)
 	case "up", "stop":
-		activity := "Starting the devstack"
-		if verb == "stop" {
-			activity = "Stopping the devstack selection"
+		var stop func()
+		if verb == "up" {
+			steps := env.Progress().Steps()
+			stop = steps.Close
+			e.Progress = steps.Detail
+			e.Stage = stageProgress(steps)
+		} else {
+			var report func(string)
+			report, stop = env.Progress().Track("Stopping the devstack selection")
+			e.Progress = report
 		}
-		report, stop := env.Progress().Track(activity)
 		defer stop()
-		e.Progress = report
 		bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 		defer cancel()
 		var s devstack.State
