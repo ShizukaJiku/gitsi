@@ -129,6 +129,10 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
 				Message: item.Name + ": this destination runs locally here but nothing in the stack serves it; declare served_by: <service> or add the backing service to the selection"})
 		}
+		if item.Kind == "remote" && len(item.Consumers) == 0 {
+			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
+				Message: item.Name + ": no selected service consumes this destination, so its gateway listener is not created and nothing routes to it"})
+		}
 		if item.Compose == "" {
 			continue
 		}
