@@ -3,6 +3,150 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-11
+
+### Added
+- `devstack plan` shows, for each remote destination, the path of its connection: consumers -> proxy:port -> listener -> edge variable. The plan JSON gets `gateway` per component. `doctor`, `up` and `status` keep their output.
+- The deployment that `up` and `status` print is grouped (Services, Infrastructure, Jobs, Destinations) with the revision each runs and why it is there, instead of repeating the whole plan with its `required:` lists. `plan` keeps the detailed form.
+- `devstack up` shows its progress as Compose-style phase rows (Resolve, Build, Infra, Services), each with a final state and the time it took, instead of loose stage lines. An interactive console rewrites the active row with a live timer; a log writes one line per phase. A remote `up` renders the same rows from the hub's stage events.
+- A dependency can describe each value the user must set (`dependencies.<name>.keys`); `doctor` prints that help next to each missing key, and the edge address variable gets an automatic line (a real host:port reachable over the VPN). `devstack config template --format env` writes a `.env` with each missing key's help as a comment.
+- `doctor` warns when a service's `JAVA_TOOL_OPTIONS` points to a bind-mounted truststore whose file is not on the hub (a missing truststore makes the JVM fail to start).
+
+### Changed
+- One renderer for the devstack listings: aligned columns and a single "+N" truncation. `devstack config list` aligns its columns, and `plan`'s reason lists end with "+N" like the rest.
+
+### Fixed
+- `devstack up` no longer aborts when a previously deployed image was already pruned: the retain step (kept for rollback) skips an image that no longer exists instead of failing.
+
+## [2.5.0] - 2026-12-10
+
+### Added
+- `x-devstack.always`: components that every selection includes (observability, for example), so no component repeats them.
+- `environments.<name>.extends` and `local`: an environment starts from another one and lists the base's remote targets that
+  are local here, so a hybrid profile (non-replicable dependencies remote, the rest local) does not repeat the whole `dev`
+  profile. What it declares replaces or adds per key.
+- `devstack plan` reports its problems like `doctor`: the values to set per machine, one line per key, instead of one long line per component; "required by" lists stop after three names and `values:` became `needs:` (only the required keys; `--json` keeps everything).
+- The `oracle` check falls back to opening the TCP port when `tnsping` is not installed on the edge (the Oracle Net handshake is then not verified); a failing `tnsping` now says which TNS error it printed.
+
+- A dependency can give one named component its own variables (`env_for`), mount `volumes` in its consumers, and use
+  `{KEY:default}` placeholders, so the hand-written per-profile Compose overrides are not needed.
+
+### Changed
+- The values a dependency's bindings ask for are derived after `extends` is resolved, in a stable order, so an environment
+  that makes the dependency local no longer asks for them.
+
+## [2.4.0] - 2026-12-10
+
+### Added
+- `provider: <name>` on a devstack target: the edge serves it with a command its owner defined on the edge (`gitsi provider
+  add|ls|rm`, `gateway` feature), answering every GET with the command's output. `azd-token` is built in and `serve: azure-token`
+  still works. The manifest names the provider; the hub never sends a command.
+
+- `x-devstack.dependencies`: a dependency declared once for every profile (route, check, the variables its consumers get, and
+  where each profile gets it from). The hub port of a target is derived from its name and the placeholders in `env` become
+  required values. gitsi generates the Compose override for the consumers (`gitsi devstack config generated`). See
+  docs/DEVSTACK.md. A manifest that uses it is not readable by gitsi 2.3.0 or older.
+
+- A devstack check can be declared as data (`tls`, `send`, `expect`) instead of a kind, so a new protocol needs no code; the
+  existing kinds keep working as shortcuts.
+
+### Changed
+- `devstack doctor` takes the variable to set from the error itself instead of reading it out of the message text; the text is
+  only used for errors that are not gitsi's own (Compose).
+- A devstack target no longer needs `protocol`: it defaults to the check kind, or TCP.
+
+## [2.3.0] - 2026-12-10
+
+### Fixed
+- `gitsi devstack up` resumed the old containers after an edit to an environment override file or a values file, because only
+  the Compose files themselves were part of the deployment fingerprint. Their contents now are; the first `up` after updating
+  recreates the selection once.
+
+### Added
+- A devstack target with `serve: azure-token` makes the edge serve Azure access tokens from `azd auth token` through the
+  gateway while `up` runs, so a service with a passwordless PostgreSQL connection (Spring Cloud Azure) gets a fresh token whenever it needs one,
+  with no password to store and no `up` to repeat when it expires.
+- `up` on a terminal offers to fix what blocks it right there: a `.env`/JSON file with the values, or one by one. `--values-file`
+  does it without questions; values are stored once and the next `up` needs nothing.
+- `gitsi devstack doctor --fix` and `up --fix` ask for each missing or invalid value, store it where it belongs and check again.
+  `up` on an edge now also checks that every destination is reachable before it starts anything, and reports all problems at once.
+- `gitsi devstack config set KEY` reads a value from a hidden prompt and stores it on the right machine.
+- `gitsi devstack register` says "Unchanged" when the revision is already the registered one. `plan`, `up` and the other commands
+  that use `--project` warn, without registering anything, when the hub folder the revision came from has changed since
+  (`devstack.registered` answers `Source`; an older hub just does not).
+- `gitsi devstack doctor` reports, read-only and all at once and in a short form (one line per value to set, with the components
+  that need it, and the command once), what would stop `up` (values on each side, Docker and tools,
+  unreachable destinations) and warns about bind-mount sources that do not exist on the hub, destinations without consumers and
+  a stale registration, each with the command that fixes it. On an edge, `up` prints the same report when the values it needs
+  are missing instead of stopping at the first error (new hub operation `devstack.doctor`; an older hub only skips its part).
+- `gitsi devstack routes` shows, live after `up`, what each consumer of a remote destination resolves for the gateway's names and
+  whether the edge listener is available (new hub operation `devstack.routes`).
+- `gitsi devstack stop` ends by listing what keeps running and why, and how to stop everything.
+
+### Changed
+- A target's `consumers` is optional: left out, `plan` and `routes` use the components of the selection that require it, and
+  the "no consumers" warning is gone.
+- A mirror command that finds the mirror lock taken waits up to 30 s for it, and when it gives up names the holder
+  ("gitsi watch (pid N)") instead of failing at once.
+- `gitsi watch` restarts itself, in the terminal or the tray, when its executable is replaced on disk (a manual `gitsi update`,
+  or `update -publish` on the hub), instead of going on with the old version; it checks every 30 s and needs no setting.
+- A destination check that fails says what kind of failure it was (connection refused or timed out, the name does not
+  resolve, the certificate does not match the TLS name, the server closed the connection or answered HTTP 502...), never the
+  address or anything the peer sent.
+- On an edge, `gitsi devstack config set` and `config import` (with `--project`) also store the hub's keys, sending them to the
+  hub over the edge's session (new hub operation `devstack.setvalues`, `exec`, audited by key name): the whole configuration
+  is done from one machine. The hub still refuses keys only the edge reads.
+- `gitsi devstack config import` on the hub stores a key only on the machine that reads it and refuses a file with a key that belongs to
+  the other one, naming where to import it. `config list` shows the side of every key and, on an edge, the hub's keys too
+  (new hub operation `devstack.config`, states only). An edge 2.3 against an older hub still lists its own keys.
+
+## [2.2.0] - unreleased
+
+### Added
+- A devstack manifest can be split: every `devstack.d/**/*.yml` next to `devstack.yml` is merged after it by Docker Compose
+  (maps merge, lists append in path order, a later fragment wins a scalar). The registered archive and its digest include
+  the fragments.
+- `x-devstack.destinations` declares a remote dependency once (virtual component, gateway route and per-environment target)
+  and is expanded when the manifest is read. Declaring the same name by hand as well is an error.
+
+### Upgrade
+- An edge older than 2.2.0 cannot read a registered project that uses fragments: run `gitsi update` on it. A manifest without
+  `devstack.d/` and `destinations` behaves exactly as before.
+
+## [2.1.2] - unreleased
+
+### Added
+- A devstack target can use `check.kind: tcp`: the connection opening is the whole check, for protocols that stay silent
+  until a valid client speaks (IBM MQ).
+- `gitsi devstack up` on a selection that is already applied and unchanged (same manifest, Compose files, commits, values and
+  Gitsi build) no longer validates, builds or recreates anything: it starts what is not running (for example after the hub
+  restarts), points the listeners at the edge and answers. The hub keeps a fingerprint of what it deployed; a debug deployment,
+  `stop` or any difference falls back to the full rollout.
+
+### Fixed
+- `gitsi devstack up` started and saved the services without the environment's private values since the stages of `Apply` were
+  split (2.0.x): they were loaded into a copy of the engine that was discarded. A service whose Compose file falls back to a
+  default (the gateway's TLS directory) was recreated with an empty folder and never became healthy ("container ds-gateway is
+  unhealthy"). The values now reach the rollout.
+- A devstack service that does not start or become healthy now reports why: the end of its container log (private values hidden)
+  follows the error, and is kept in the project's state, read before the rollback replaces the container. Before, only
+  "container is unhealthy" survived and the cause had to be caught by hand.
+- `gitsi devstack debug`, `undo` and `follow` from an edge use the SSH-session Docker configuration like `up` does, so a build on
+  a Windows hub no longer fails with "A specified logon session does not exist" when Docker asks its credential store.
+
+## [2.1.1] - unreleased
+
+### Changed
+- `send` of a folder hashes the archive while it writes it (one pass fewer over the data) and skips gzip when most of the folder
+  is already compressed (jars, zips, images, video).
+
+### Added
+- `scripts/measure-send.ps1` (on an edge) times `send` against scp for a big file and for a folder of many small files.
+
+### Fixed
+- A build through the build proxy keeps the Maven installation's own `conf/settings.xml` (mirrors, profiles): the proxy is added
+  to it instead of replacing it.
+
 ## [2.1.0] - unreleased
 
 ### Added

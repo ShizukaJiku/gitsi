@@ -1,6 +1,9 @@
 package devstack
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -23,7 +26,14 @@ var projectDigest = regexp.MustCompile("^[0-9a-f]{64}$")
 type Registration struct {
 	Digest  string `json:"sha256"`
 	Archive string `json:"archive,omitempty"`
+	// Unchanged is set by RegisterProject when the revision was already the registered one.
+	Unchanged bool `json:"unchanged,omitempty"`
+	// Source compares the registered revision with the hub folder it was registered from: current, stale or unknown (the folder
+	// is gone or unreadable). The folder's path stays on the hub.
+	Source string `json:"source,omitempty"`
 }
+
+const sourceFile = "source"
 
 func registrationDir(work string) string { return filepath.Join(work, "registry") }
 
@@ -63,6 +73,11 @@ func RegisterProject(work, filename string, manifest Manifest) (Registration, er
 			return Registration{}, err
 		}
 	} else if err != nil {
+		return Registration{}, err
+	}
+	previous, _ := os.ReadFile(filepath.Join(dir, registrationFile))
+	info.Unchanged = strings.TrimSpace(string(previous)) == digest
+	if err := fsx.WriteFileAtomic(filepath.Join(dir, sourceFile), []byte(filename+"\n"), 0o600); err != nil {
 		return Registration{}, err
 	}
 	if err := fsx.WriteFileAtomic(filepath.Join(dir, registrationFile), []byte(digest+"\n"), 0o600); err != nil {
@@ -138,4 +153,84 @@ func archiveDigest(f *os.File) (string, error) {
 		return "", fmt.Errorf("registered project archive exceeds the limit of %d bytes", mailbox.DefaultMaxSize)
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// SourceState tells whether the folder the current revision was registered from still matches it: "current", "stale" (a
+// registered file changed or vanished, or a fragment was added) or "unknown" (it was never recorded or cannot be read, for
+// example because the folder moved). It reads files only: no Docker, nothing is registered. A file added inside a listed
+// directory is not noticed (shortcut: upgrade by re-reading the manifest if that bites).
+func SourceState(work string) string {
+	dir := registrationDir(work)
+	raw, err := os.ReadFile(filepath.Join(dir, sourceFile))
+	if err != nil {
+		return "unknown"
+	}
+	source := strings.TrimSpace(string(raw))
+	if _, err := os.Stat(source); err != nil {
+		return "unknown" // the folder moved or is unreachable: it cannot be compared
+	}
+	digest, err := os.ReadFile(filepath.Join(dir, registrationFile))
+	if err != nil {
+		return "unknown"
+	}
+	f, err := os.Open(filepath.Join(dir, strings.TrimSpace(string(digest))+".tar.gz"))
+	if err != nil {
+		return "unknown"
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		return "unknown"
+	}
+	root := filepath.Dir(source)
+	inArchive := map[string]bool{}
+	t := tar.NewReader(z)
+	for {
+		h, err := t.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "unknown"
+		}
+		inArchive[h.Name] = true
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		name := filepath.FromSlash(h.Name)
+		if !filepath.IsLocal(name) {
+			continue // an entry whose name escapes the archive root (".." or absolute): never open it
+		}
+		path := filepath.Join(root, name)
+		if h.Name == "devstack.yml" {
+			path = source
+		}
+		current, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return "stale"
+		}
+		if err != nil {
+			return "unknown"
+		}
+		a, b := sha256.New(), sha256.New()
+		_, errA := io.Copy(a, t)
+		_, errB := io.Copy(b, current)
+		current.Close()
+		if errA != nil || errB != nil {
+			return "unknown"
+		}
+		if !bytes.Equal(a.Sum(nil), b.Sum(nil)) {
+			return "stale"
+		}
+	}
+	fragments, err := Fragments(source)
+	if err != nil {
+		return "unknown"
+	}
+	for _, fragment := range fragments {
+		if !inArchive[fragment] {
+			return "stale"
+		}
+	}
+	return "current"
 }

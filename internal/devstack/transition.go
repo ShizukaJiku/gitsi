@@ -271,14 +271,26 @@ func (e Engine) begin(ctx context.Context, old Engine, s *State, affected ...Pla
 		return err
 	}
 	// Keep old image content before building or replacing a container can drop its last reference.
+	cleared := false
 	for _, key := range sortedKeys(images) {
 		image := images[key]
 		if image.Retained == "" {
 			continue
 		}
 		if _, err := old.Run(ctx, old.Source, nil, nil, append(old.docker(), "image", "tag", image.ID, image.Retained)...); err != nil {
+			// The deployed image is already gone (pruned): there is nothing to preserve, and rollback could not restore it
+			// either, so do not block the deployment that replaces it. Any other docker failure still stops here.
+			if strings.Contains(err.Error(), "No such image") {
+				image.Retained = ""
+				images[key] = image
+				cleared = true
+				continue
+			}
 			return componentFailure(key, fmt.Errorf("retain deployed image before replacement: %w", err))
 		}
+	}
+	if cleared {
+		return e.save(s) // keep the state in step: do not record a retained tag that was never created
 	}
 	return nil
 }

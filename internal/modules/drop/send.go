@@ -106,9 +106,15 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 		if s.Excluded > 0 {
 			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude\n", s.Name, s.Excluded)
 		}
-		endHash := env.Progress().Phase("Hashing " + s.Name)
-		it, err := mailbox.NewItem(s.Kind, s.Name, s.R, s.Size)
-		endHash()
+		var it mailbox.Item
+		var err error
+		if s.SHA256 != "" {
+			it, err = mailbox.ItemFromSum(s.Kind, s.Name, s.SHA256, s.Size)
+		} else {
+			endHash := env.Progress().Phase("Hashing " + s.Name)
+			it, err = mailbox.NewItem(s.Kind, s.Name, s.R, s.Size)
+			endHash()
+		}
 		if err != nil {
 			return err
 		}

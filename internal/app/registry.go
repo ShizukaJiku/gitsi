@@ -22,6 +22,7 @@ var (
 		"gateway":  "Publish private TCP listeners and select local or edge targets",
 		"job":      "Long-running background jobs on the hub",
 		"devstack": "Plan and apply a versioned Compose selection",
+		"provider": "Commands the edge offers to a devstack target",
 	}
 )
 

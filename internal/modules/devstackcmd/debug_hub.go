@@ -139,6 +139,10 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 	if a.Action == "" {
 		a.Action = "debug"
 	}
+	// like hubRun: Docker's credential store does not open from an SSH session, and a build pulls base images
+	if err := useSessionDockerConfig(env); err != nil {
+		return nil, fmt.Errorf("prepare Docker's configuration for the SSH session: %w", err)
+	}
 	var patch []byte
 	if a.Patch != "" && a.Action == "debug" {
 		if patch, err = readPatch(&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}, a.Patch); err != nil {

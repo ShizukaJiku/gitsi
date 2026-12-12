@@ -309,10 +309,10 @@ func (r *runtime) openTarget(session context.Context, m *mux, s *stream, request
 	}
 }
 
-func (r *runtime) probe(e endpoint, consumer string) (map[string]string, error) {
+func (r *runtime) probe(e endpoint, consumer string, check *ProbeCheck) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, openTimeout)
 	defer cancel()
-	var conn io.Closer
+	var conn io.ReadWriteCloser
 	var err error
 	if e.Edge == "" {
 		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", e.Address)
@@ -322,6 +322,12 @@ func (r *runtime) probe(e endpoint, consumer string) (map[string]string, error) 
 	if err != nil {
 		return nil, fmt.Errorf("tcp check failed: %w", err)
 	}
-	conn.Close()
-	return map[string]string{"tcp": "reachable"}, nil
+	defer conn.Close()
+	if check == nil {
+		return map[string]string{"tcp": "reachable"}, nil
+	}
+	if err := runProbeCheck(ctx, conn, check); err != nil {
+		return nil, err
+	}
+	return map[string]string{"protocol": "reachable"}, nil
 }

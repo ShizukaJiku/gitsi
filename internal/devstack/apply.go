@@ -27,6 +27,7 @@ import (
 // State records the applied plan and enough progress to retry a failed selection.
 type State struct {
 	Applied       *Plan                `json:"applied,omitempty"`
+	Fingerprint   string               `json:"fingerprint,omitempty"` // of what Applied was deployed from; see resume
 	Pending       *Plan                `json:"pending,omitempty"`
 	Stage         string               `json:"stage,omitempty"`
 	Failure       string               `json:"failure,omitempty"`
@@ -99,15 +100,19 @@ func (e Engine) save(s *State) error {
 	return fsx.WriteFileAtomic(filepath.Join(e.Work, "state.json"), data, 0o600)
 }
 
-func (e Engine) stateStage(s *State, stage string, action func() error) error {
+func (e Engine) stateStage(s *State, stage string, action func() error) (err error) {
 	s.Stage, s.Failure, s.Component = stage, "", ""
 	if err := e.save(s); err != nil {
 		return err
 	}
-	e.report("Devstack stage: " + stage)
-	begin := time.Now()
-	defer func() { e.report(fmt.Sprintf("Stage %s took %s", stage, time.Since(begin).Round(time.Second))) }()
-	if err := action(); err != nil {
+	if e.Stage != nil {
+		defer e.Stage(stage)(&err)
+	} else {
+		e.report("Devstack stage: " + stage)
+		begin := time.Now()
+		defer func() { e.report(fmt.Sprintf("Stage %s took %s", stage, time.Since(begin).Round(time.Second))) }()
+	}
+	if err = action(); err != nil {
 		s.Failure = err.Error()
 		var component *componentError
 		if errors.As(err, &component) {
@@ -280,7 +285,7 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 				value = group[key]
 			}
 			if strings.TrimSpace(value) == "" {
-				problems = append(problems, componentFailure(item.Name, fmt.Errorf("required variable %s is missing (sources: %s)", key, sources)))
+				problems = append(problems, componentFailure(item.Name, keyError(key, "required variable %s is missing (sources: %s)", key, sources)))
 			}
 		}
 	}
@@ -613,10 +618,14 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		err = e.stateStage(&s, "plan", func() error { return resolveErr })
 		return s, err
 	}
+	if len(roots) > 0 && e.resume(ctx, &p, old, &s) {
+		return s, nil
+	}
 	s.Pending, s.PendingSource, s.Restoration = &p, e.Source, ""
 	if err := e.stateStage(&s, "validate", func() error { return e.validate(ctx, &p, roots, old, before) }); err != nil {
 		return s, err
 	}
+	p.fingerprint = e.selectionFingerprint(p)
 	defer e.rollbackOnError(ctx, &s, &err)
 	p.buildInputs = map[string]string{}
 	if err := e.stateStage(&s, "record previous selection", func() error { return e.begin(ctx, old, &s) }); err != nil {
@@ -651,7 +660,10 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	if err != nil {
 		return err
 	}
-	s.Applied, s.Pending, s.Source = next, nil, e.Source
+	s.Applied, s.Pending, s.Source, s.Fingerprint = next, nil, e.Source, ""
+	if next != nil {
+		s.Fingerprint = next.fingerprint // empty for deployments that are not a plain up (debug, stop): no fast path after them
+	}
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
 	s.effective, s.change = effective, nil
 	s.previous = history
@@ -722,7 +734,7 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 	}
 	e.report("Starting " + item.Name + " and checking health")
 	if _, err := compose(append(args, c.Service)...); err != nil {
-		return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w", err))
+		return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, c.Service)))
 	}
 	if s.Pending != nil {
 		if port := s.Pending.Services[item.Name].DebugPort; port != 0 {
@@ -740,6 +752,21 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 		}
 	}
 	return nil
+}
+
+// serviceLogs is the end of a service's container log, with the private values hidden, ready to follow an error message. It is
+// read when the service fails, before the rollback replaces the container and the log is gone: it says why a service did not
+// become healthy ("cannot load certificate ..."), which Compose's own message does not. Empty when there is nothing to read.
+func (e Engine) serviceLogs(compose func(...string) ([]byte, error), service string) string {
+	out, err := compose("logs", "--no-color", "--no-log-prefix", "--tail", "40", service)
+	if err != nil {
+		return ""
+	}
+	text := failureTail(out, e.runtimeEnv(), 15)
+	if text == "" {
+		return ""
+	}
+	return "\n--- last log lines of " + service + " ---\n" + text
 }
 
 func (e Engine) stopServices(ctx context.Context, prior Plan, next Engine, keep *Plan, s *State, touched map[string]bool, effective string) error {

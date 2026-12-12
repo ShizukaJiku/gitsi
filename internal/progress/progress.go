@@ -229,6 +229,139 @@ func (r *Reporter) Transfer(label string, total int64, after string) func(done, 
 	}
 }
 
+// Steps renders Compose-style phase rows: one row per phase (Build, Infra, Services...), each ending with a state word and the
+// time it took. On a console the active row is rewritten in place with a live timer; on a pipe or log one line is written when
+// the row closes, so it never floods a log. It is silent with Quiet. Safe for concurrent use.
+type Steps struct {
+	r       *Reporter
+	mu      sync.Mutex
+	open    bool
+	label   string
+	state   string
+	detail  string
+	failed  bool
+	start   time.Time
+	done    chan struct{} // closed to stop the live timer (TTY only)
+	stopped chan struct{}
+}
+
+// Steps starts a phase-row reporter on this reporter's output. Close it when the work ends.
+func (r *Reporter) Steps() *Steps {
+	s := &Steps{r: r}
+	if r == nil || r.opt.Quiet || !r.opt.TTY {
+		return s
+	}
+	s.done, s.stopped = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(s.stopped)
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-s.done:
+				return
+			case <-t.C:
+				s.mu.Lock()
+				s.redraw()
+				s.mu.Unlock()
+			}
+		}
+	}()
+	return s
+}
+
+// Begin opens a phase row with the given label and the state word to stamp when it ends ("healthy", "built"...). A Begin with the
+// label already open is a continuation: the same row keeps running, so several internal stages collapse into one visible phase.
+func (s *Steps) Begin(label, state string) {
+	if s.r == nil || s.r.opt.Quiet {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open && s.label == label {
+		return
+	}
+	s.flush()
+	s.open, s.label, s.state, s.detail, s.failed, s.start = true, label, state, "", false, s.r.opt.Now()
+	s.redraw()
+}
+
+// Detail updates the active row's middle column with the current action. With no row open (messages before the first phase, or
+// during rollback) it falls back to a plain line, like Track.
+func (s *Steps) Detail(text string) {
+	if s.r == nil || s.r.opt.Quiet {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.open {
+		s.r.mu.Lock()
+		s.r.endLive()
+		fmt.Fprintln(s.r.opt.Out, "  "+text)
+		s.r.mu.Unlock()
+		return
+	}
+	s.detail = text
+	s.redraw()
+}
+
+// Fail marks the active row as failed: it is stamped "failed" instead of its state word.
+func (s *Steps) Fail() {
+	if s.r == nil || s.r.opt.Quiet {
+		return
+	}
+	s.mu.Lock()
+	s.failed = true
+	s.mu.Unlock()
+}
+
+// Close stamps the active row and stops the live timer.
+func (s *Steps) Close() {
+	if s.r == nil || s.r.opt.Quiet {
+		return
+	}
+	s.mu.Lock()
+	s.flush()
+	s.mu.Unlock()
+	if s.done != nil {
+		close(s.done)
+		<-s.stopped
+	}
+}
+
+// redraw rewrites the running row on a console; on a pipe it does nothing (only flush prints there). Called with s.mu held.
+func (s *Steps) redraw() {
+	if !s.open || !s.r.opt.TTY {
+		return
+	}
+	s.r.mu.Lock()
+	s.r.write(s.row(s.detail, false), false)
+	s.r.mu.Unlock()
+}
+
+// flush stamps the active row with its final state and elapsed time, then closes it. Called with s.mu held.
+func (s *Steps) flush() {
+	if !s.open {
+		return
+	}
+	state := s.state
+	if s.failed {
+		state = "failed"
+	}
+	s.r.mu.Lock()
+	s.r.write(s.row(state, true), true)
+	s.r.mu.Unlock()
+	s.open = false
+}
+
+// row formats one phase line: label, a middle column (live detail, or the final state), and elapsed time.
+func (s *Steps) row(middle string, final bool) string {
+	if !final && len([]rune(middle)) > 36 {
+		middle = string([]rune(middle)[:33]) + "..." // ASCII only: PowerShell 5.1 mangles UTF-8
+	}
+	return fmt.Sprintf(" %-9s %-36s %s", s.label, middle, Duration(s.r.opt.Now().Sub(s.start)))
+}
+
 // write writes a line. On a console it leaves it open and replaces it on the next call; final closes it. Called with r.mu held.
 func (r *Reporter) write(line string, final bool) {
 	if !r.opt.TTY {

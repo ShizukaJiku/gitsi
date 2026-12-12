@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,11 +84,51 @@ func localDir(name string) (string, error) {
 var lock = func() (func(), error) {
 	p, _ := config.Path()
 	sum := sha256.Sum256([]byte(strings.ToLower(p)))
-	release, err := desktop.Lock("gitsi-mirror-" + hex.EncodeToString(sum[:8]))
-	if errors.Is(err, desktop.ErrRunning) {
-		return nil, errors.New("another mirror add, sync or rm is running with this profile: wait for it to end and try again")
+	name := "gitsi-mirror-" + hex.EncodeToString(sum[:8])
+	holder := ""
+	if dir, err := mirrorsDir(); err == nil {
+		holder = filepath.Join(dir, ".lock-holder")
 	}
-	return release, err
+	return acquire(func() (func(), error) { return desktop.Lock(name) }, holder, lockWait, 250*time.Millisecond)
+}
+
+// lockWait is how long a mirror command waits for the lock before it gives up: a sync that is about to end is not an error.
+const lockWait = 30 * time.Second
+
+// acquire takes the lock with try, retrying every step until wait has passed, and records in the holder file who has it (best
+// effort: it is only there to name the holder in the error). The holder is "gitsi <command> (pid N)".
+func acquire(try func() (func(), error), holderFile string, wait, step time.Duration) (func(), error) {
+	deadline := time.Now().Add(wait)
+	for {
+		release, err := try()
+		if err == nil {
+			if holderFile != "" {
+				_ = os.MkdirAll(filepath.Dir(holderFile), 0o700)
+				command := ""
+				if len(os.Args) > 1 {
+					command = " " + os.Args[1]
+				}
+				_ = os.WriteFile(holderFile, []byte(fmt.Sprintf("gitsi%s (pid %d)", command, os.Getpid())), 0o600)
+			}
+			return func() {
+				if holderFile != "" {
+					_ = os.Remove(holderFile)
+				}
+				release()
+			}, nil
+		}
+		if !errors.Is(err, desktop.ErrRunning) {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			who := "another gitsi process"
+			if raw, err := os.ReadFile(holderFile); err == nil && holderFile != "" && len(raw) > 0 {
+				who = string(raw)
+			}
+			return nil, fmt.Errorf("%s has held the mirror lock for this profile for %s: wait for it to end and try again", who, wait)
+		}
+		time.Sleep(step)
+	}
 }
 
 // bridgeFor returns the bridge URL of a repo, asking the hub for its layout only when it is needed: a cycle with no news does not

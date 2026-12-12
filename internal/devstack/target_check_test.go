@@ -2,7 +2,9 @@ package devstack
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,5 +76,106 @@ func TestTLSCheckRequiresNameForIPAndTrustsSystemRoots(t *testing.T) {
 	e.EdgeValues["TEST_NAME"] = "example.com"
 	if err := e.CheckTarget(t.Context(), check); err == nil || !strings.Contains(err.Error(), "TLS verification failed") {
 		t.Fatalf("untrusted TLS error: %v", err)
+	}
+}
+
+func TestTCPTargetCheckNeedsNoResponse(t *testing.T) {
+	var sent bytes.Buffer
+	stream := struct {
+		io.Reader
+		io.Writer
+	}{strings.NewReader(""), &sent}
+	if err := checkProtocol(&stream, checkOptions{kind: "tcp"}); err != nil || sent.Len() != 0 {
+		t.Fatalf("tcp check returned %v, sent %q", err, sent.String())
+	}
+	if err := (TargetCheck{Kind: "tcp"}).validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed check says what kind of failure it was, without the address or anything the peer sent.
+func TestTargetCheckFailuresSayWhy(t *testing.T) {
+	status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer status.Close()
+	target := Target{Protocol: "fixture HTTP", AddressVar: "ADDR", Check: &TargetCheck{Kind: "http"}}
+	e := Engine{EdgeValues: map[string]string{"ADDR": status.Listener.Addr().String()}}
+	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "HTTP status 502") {
+		t.Fatalf("a 502 must be named: %v", err)
+	}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := closed.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	defer closed.Close()
+	e.EdgeValues["ADDR"] = closed.Addr().String()
+	err = e.CheckTarget(t.Context(), target)
+	if err == nil || !strings.Contains(err.Error(), "closed the connection") {
+		t.Fatalf("a closed connection must be named: %v", err)
+	}
+	if strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("the address must not appear: %v", err)
+	}
+	addr := closed.Addr().String()
+	closed.Close()
+	e.EdgeValues["ADDR"] = addr
+	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("a refused connection must be named without the address: %v", err)
+	}
+}
+
+func TestCheckAsDataSendsAndExpects(t *testing.T) {
+	var c TargetCheck
+	if err := json.Unmarshal([]byte(`{"send":"HELLO\\r\\n","expect":"+OK"}`), &c); err != nil || c.validate() != nil {
+		t.Fatalf("%v %v", err, c.validate())
+	}
+	o := checkOptions{send: c.Send, expect: c.Expect}
+	var sent bytes.Buffer
+	stream := struct {
+		io.Reader
+		io.Writer
+	}{io.MultiReader(strings.NewReader("+"), strings.NewReader("OK ready\r\n")), &sent} // the reply arrives in two pieces
+	if err := checkProtocol(&stream, o); err != nil || sent.String() != "HELLO\r\n" {
+		t.Fatalf("%v sent %q", err, sent.String())
+	}
+	stream.Reader = strings.NewReader("-ERR\r\n")
+	if err := checkProtocol(&stream, o); err == nil {
+		t.Fatal("an unexpected reply was accepted")
+	}
+	for _, bad := range []TargetCheck{{}, {Kind: "gopher"}, {Send: `a"b`}, {Send: `\q`}} {
+		if bad.validate() == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+}
+
+func TestProbeCheckResolvesStaticKindsOnly(t *testing.T) {
+	var e Engine
+	// postgres: a static request and the replies that count, no edge value needed.
+	if c := e.probeCheck(Target{Check: &TargetCheck{Kind: "postgres"}}); c == nil || len(c.Send) == 0 || len(c.Expect) != 2 {
+		t.Fatalf("postgres should resolve to a send/expect probe: %+v", c)
+	}
+	// sftp: a reply prefix, no request.
+	if c := e.probeCheck(Target{Check: &TargetCheck{Kind: "sftp"}}); c == nil || len(c.Send) != 0 || len(c.Expect) != 1 {
+		t.Fatalf("sftp should resolve to an expect-only probe: %+v", c)
+	}
+	// TLS kinds, http/mail, tcp and no check: left as the plain TCP probe.
+	for _, t2 := range []Target{
+		{Check: &TargetCheck{Kind: "redis-tls"}},
+		{Check: &TargetCheck{Kind: "https"}},
+		{Check: &TargetCheck{Kind: "tcp"}},
+		{},
+	} {
+		if c := e.probeCheck(t2); c != nil {
+			t.Fatalf("%+v must stay a TCP probe, got %+v", t2.Check, c)
+		}
 	}
 }

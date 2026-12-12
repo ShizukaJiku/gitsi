@@ -39,36 +39,46 @@ type request struct {
 	Candidates  map[string]*gateway.DevstackListener `json:"candidates,omitempty"`
 	Observe     bool                                 `json:"observe,omitempty"`
 	Proxy       string                               `json:"proxy,omitempty"`
+	Values      map[string]string                    `json:"values,omitempty"` // devstack.setvalues only; never logged
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
 var mailboxID = regexp.MustCompile("^[a-f0-9]{16}$")
 
 // hubVerbs are the devstack operations the hub serves, as devstack.<verb>.
-var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway"}
+var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up", "stop", "gateway", "config", "doctor", "routes", "setvalues"}
 
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
-	label := ""
-	switch r.Verb {
-	case "plan":
-		label = "Preparing the devstack plan on the hub"
-	case "check":
-		label = "Checking deployment prerequisites on the hub"
-	case "up":
-		label = "Starting the devstack on the hub"
-	case "stop":
-		label = "Stopping the devstack selection on the hub"
-	case "recover":
-		label = "Checking the previous devstack deployment on the hub"
-	}
 	var onEvent func(hubop.Event)
-	if label != "" && !env.Quiet {
-		report, stop := env.Progress().Track(label)
-		defer stop()
+	switch {
+	case env.Quiet:
+	case r.Verb == "up":
+		// up runs on the hub but its progress is shown here: drive the same Compose-style phase rows as a local up from the
+		// hub's stage events, with the per-component reports as live detail.
+		fmt.Fprintln(env.Stderr, "Starting the devstack on the hub")
+		steps := env.Progress().Steps()
+		defer steps.Close()
 		onEvent = func(e hubop.Event) {
-			if e.Type == "progress" {
-				report(e.Message)
+			switch e.Type {
+			case "stage":
+				if label, state, shown := phaseOf(e.Message); shown {
+					steps.Begin(label, state)
+				}
+			case "stage-fail":
+				steps.Fail()
+			case "progress":
+				steps.Detail(e.Message)
+			}
+		}
+	default:
+		if label := remoteLabel(r.Verb); label != "" {
+			report, stop := env.Progress().Track(label)
+			defer stop()
+			onEvent = func(e hubop.Event) {
+				if e.Type == "progress" {
+					report(e.Message)
+				}
 			}
 		}
 	}
@@ -76,6 +86,21 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 		reflect.ValueOf(result).Elem().SetZero() // a reply omits empty fields: keep none of an earlier one
 	}
 	return env.CallHub(ctx, "devstack."+r.Verb, r, result, onEvent)
+}
+
+// remoteLabel is the single activity line shown while a hub verb other than up runs.
+func remoteLabel(verb string) string {
+	switch verb {
+	case "plan":
+		return "Preparing the devstack plan on the hub"
+	case "check":
+		return "Checking deployment prerequisites on the hub"
+	case "stop":
+		return "Stopping the devstack selection on the hub"
+	case "recover":
+		return "Checking the previous devstack deployment on the hub"
+	}
+	return ""
 }
 
 // unansweredUp tells what an up whose call failed reports. An error the hub answered is the outcome. Without an answer (ssh
@@ -156,7 +181,7 @@ func sendBundle(ctx context.Context, env *module.Env, file string, m devstack.Ma
 	return stored.ID, nil
 }
 
-func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool) error {
+func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode) error {
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	req := request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}
@@ -172,7 +197,31 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if err := remote(bound, env, req, &state); err != nil {
 			return err
 		}
-		return printState(env, state, jsonOutput)
+		if err := printState(env, state, jsonOutput); err != nil {
+			return err
+		}
+		printStillRunning(env, state, req.Project, e.Env, jsonOutput)
+		return nil
+	}
+	if verb == "routes" {
+		req.Verb = "routes"
+		var reply routesReply
+		if err := remote(bound, env, req, &reply); err != nil {
+			return err
+		}
+		return printRoutes(env, reply, jsonOutput)
+	}
+	if verb == "doctor" {
+		p, err := e.Resolve(bound, roots)
+		if err != nil {
+			return err
+		}
+		req.Roots = roots
+		findings, err := checkEdge(bound, env, &e, p, req, revision, fix)
+		if err != nil {
+			return err
+		}
+		return doctor(env, e, findings, req.Project, jsonOutput)
 	}
 	if verb == "plan" {
 		if revision == "" {
@@ -219,10 +268,18 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err != nil {
 		return err
 	}
+	req.Roots = p.Requested
+	findings, err := checkEdge(bound, env, &e, p, req, revision, fix)
+	if err != nil {
+		return err
+	}
+	if devstack.Blocks(findings) {
+		printDoctor(env.Stderr, req.Project, e.Env, doctorReport(findings, req.Project, e.Env), e.Manifest.KeyHelp(e.Env))
+		return &module.ExitError{Code: 1}
+	}
 	if err := e.ValidateTargets(p); err != nil {
 		return err
 	}
-	req.Roots = p.Requested
 	if revision == "" {
 		req.Item, err = sendBundle(bound, env, path, e.Manifest, false)
 		if err != nil {
@@ -336,10 +393,22 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		if err != nil {
 			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
 		}
+		info.Source = devstack.SourceState(work)
 		return info, nil
 	}
 	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.Exec, DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
+	if r.Verb == "up" {
+		// Forward the Apply stage lifecycle so the edge can render Compose-style phase rows, like a local up.
+		e.Stage = func(stage string) func(*error) {
+			emit(hubop.Event{Type: "stage", Message: stage})
+			return func(err *error) {
+				if err != nil && *err != nil {
+					emit(hubop.Event{Type: "stage-fail", Message: stage})
+				}
+			}
+		}
+	}
 	if r.Verb == "status" {
 		state, err := e.Status()
 		if err != nil {
@@ -355,7 +424,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		return nil, err
 	}
 	e.Bridge = filepath.FromSlash(lay.Repos)
-	if r.Verb == "stop" || r.Verb == "recover" {
+	if r.Verb == "stop" || r.Verb == "recover" || r.Verb == "routes" {
 		state, err := e.Status()
 		if err != nil {
 			return nil, err
@@ -365,7 +434,15 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 			e.Source = state.PendingSource
 		}
 		if e.Source == "" {
+			if r.Verb == "routes" {
+				return nil, errors.New("nothing is applied for this project: run devstack up first")
+			}
 			return state, nil
+		}
+	} else if r.Verb == "config" || r.Verb == "doctor" || r.Verb == "setvalues" {
+		_, e.Source, err = devstack.RegisteredProject(work, "")
+		if err != nil {
+			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
 		}
 	} else if r.Revision != "" {
 		if r.Item != "" {
@@ -412,6 +489,42 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		p, err := e.Preview(ctx, r.Roots, state)
 		p.Report(err)
 		return p, nil
+	case "config":
+		if err := e.LoadPrivate(); err != nil {
+			return nil, err
+		}
+		p, err := e.Resolve(ctx, r.Roots)
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			Keys map[string]bool `json:"keys"`
+		}{e.HubKeys(p)}, nil
+	case "setvalues":
+		// Values sent by an edge are the hub's own: it refuses the ones only the edge reads, and writes all or nothing.
+		if len(r.Values) == 0 || len(r.Values) > 200 {
+			return nil, invalidRequest("send between 1 and 200 values")
+		}
+		if err := checkScope(e.Manifest, e.Env, false, r.Values); err != nil {
+			return nil, invalidRequest(err.Error())
+		}
+		if err := e.UpdateValues(false, r.Values); err != nil {
+			return nil, err
+		}
+		return struct {
+			Stored int `json:"stored"`
+		}{len(r.Values)}, nil
+	case "routes":
+		return liveRoutes(ctx, e)
+	case "doctor":
+		findings := e.DiagnoseHub(ctx, r.Roots)
+		if devstack.SourceState(work) == "stale" {
+			findings = append([]devstack.Finding{{Side: "hub", Level: "warning", Subject: "registration", Message: "the hub folder this revision was registered from changed afterwards; the registered revision is the one that runs",
+				Fix: "gitsi devstack register"}}, findings...)
+		}
+		return struct {
+			Findings []devstack.Finding `json:"findings"`
+		}{findings}, nil
 	case "recover":
 		if err := e.Recover(ctx); err != nil {
 			return nil, err

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/archive"
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
@@ -973,5 +974,27 @@ func TestEdgeTakeShowAndRm(t *testing.T) {
 	left, _ := store(r.hubEnv.Config).List(mailbox.Outbox)
 	if len(left) != 1 || left[0].ID != nota.ID {
 		t.Fatalf("show takes nothing out; rm does: %+v", left)
+	}
+}
+
+// A folder of already compressed files travels as a plain tar, and the hash taken while packing is the hash of the bytes sent.
+func TestSendFolderOfCompressedFilesSkipsGzipAndHashesWhilePacking(t *testing.T) {
+	r := newRig(t)
+	r.file("libs/a.jar", strings.Repeat("jar", 3000))
+	if err := r.m.send(context.Background(), r.edge, []string{filepath.Join(r.home, "src", "libs")}); err != nil {
+		t.Fatal(err)
+	}
+	it := inboxItem(t, r)
+	if it.Enc != "" {
+		t.Fatalf("a folder of jars should not be gzipped: enc=%q", it.Enc)
+	}
+	s, err := fromPath(filepath.Join(r.home, "src", "libs"), archive.Options{Gzip: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	again, err := mailbox.NewItem(s.Kind, s.Name, s.R, s.Size)
+	if err != nil || again.SHA256 != s.SHA256 {
+		t.Fatalf("hash while packing differs from hashing the file: %q vs %q (%v)", s.SHA256, again.SHA256, err)
 	}
 }

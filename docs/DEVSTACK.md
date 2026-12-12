@@ -25,9 +25,129 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `components` | Each runtime entry names a Compose `group` and `service`. `kind` can be `infra`, `job`, `service` (default) or `virtual`. Components can add `requires`, document `uses`, declare `labels` and list required Compose interpolation variables. |
 | `repositories`, `build` | Repositories name an `origin` and `branch`. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile, `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
 | `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
-| `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, `protocol` and optional `consumers`. Set `check.kind` to `http`, `https`, `postgres`, `oracle`, `redis-tls`, `sftp` or `mail`. The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. The check is built in: a manifest cannot supply a command for the edge to run. |
+| `always` | Components every selection includes, in addition to what it names. |
+| `environments.*.extends`, `local` | An environment starts from another (values, private file, overrides, variables, required keys, targets); what it declares replaces or adds per key. `local` lists targets of the base that are not remote here, so a hybrid profile is `extends: dev` plus `local: [redis-sesion, db-canal]`. Hand-written overrides carry over from the base: put settings that only apply while a dependency is remote in the dependency's `env` instead. |
+| `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, optional `protocol` (a label; defaults to the check kind, or TCP) and optional `consumers` (without it, the components of the selection that require the destination). A target may set `provider` (`azd-token`, or a command defined on the edge with `gitsi provider add`; see GATEWAY.md) so the edge answers it itself instead of dialing `address_var`, which must then be a loopback address. Set `check.kind` to `http`, `https`, `postgres`, `oracle`, `redis-tls`, `sftp`, `mail` or `tcp` (the connection opening is the check; for protocols that stay silent until a valid client speaks, such as IBM MQ). The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. A protocol that has no kind is declared as data: `check: {tls: true, send: "PING\r\n", expect: ["+PONG", "-NOAUTH "]}` (TLS first if `tls`, then `send`, and the reply must start with one `expect`; without `expect` the connection opening is the check). `postgres`, `redis-tls`, `sftp`, `smtp`, `smtps` and `tcp` are shortcuts for those fields, and explicit fields win. The check is built in: a manifest cannot supply a command for the edge to run. |
+| `dependencies` | A remote dependency declared once for every profile: `requires`, `labels`, `served_by`, the gateway route (`local`, `listen`, `tls_name_var`), the shared `check`, `network`, `env`, `env_for`, `volumes`, `keys`, and one profile entry per environment. It is expanded into a virtual component, a `routing.routes` entry and `environments.<env>.targets`; declaring the same name in those places as well is an error. Detailed below. |
 | `selections`, `conflicts` | Named lists of roots, and component sets that cannot be active together. Omitting `--service` selects `default` for plan and up. |
 | `setup`, `routing` | Idempotent setup steps can prepare a Docker bridge with `setup[].network`. `routing.gateway_compose` can start a project gateway on its private network, and `routing.connect_network` attaches the Nginx proxy when a selection includes remote targets. A route may specify a different `remote` component or share a TLS port with other routes via a machine-private `tls_name_var`. |
+
+### The lifecycle of a remote destination
+
+The same steps, in the same order, for every destination (replace names):
+
+~~~text
+hub : gitsi devstack register                              # "Unchanged" when nothing differs
+edge: gitsi devstack config import --file values.json      # a key that belongs to the hub is refused, nothing written
+hub : gitsi devstack config set SHOP_DEV_REDIS_PASSWORD    # hidden prompt: no file, no chat
+edge: gitsi devstack doctor --project P --env dev --service S
+edge: gitsi devstack up     --project P --env dev --service S
+edge: gitsi devstack routes --project P --env dev
+edge: gitsi devstack stop   --project P --env dev --service S
+~~~
+
+| Symptom | Cause | Where to look |
+| --- | --- | --- |
+| `up` ran the old configuration after an edit | an override or values file was edited before 2.3.0 (the fingerprint ignored its contents) | update Gitsi; the first `up` recreates once |
+| `up` starts the local service instead of the destination | the hub runs the registered revision, not your folder | `doctor` warns when the source changed; run `register` on the hub |
+| "required variable X is missing" on the hub right after `config import` on the edge | X belongs to the hub (Compose reads it) | `config list` shows each key's side; `config set X` on the hub |
+| a connection times out with no other message | the consumer cannot resolve the gateway's `address` | `routes` shows which name resolves and which does not |
+| a mounted CA or data file is an empty directory | its bind-mount source did not exist on the hub when Docker started | `doctor` warns about missing sources |
+| "another mirror ... is running" | a `watch` or another command holds the mirror lock | the error names the holder; it waits 30 s first |
+
+### Dependencies
+
+`dependencies` declares a remote dependency once for every profile. Anything that is not a
+field below is a profile (an environment name) and says where that profile gets the dependency from.
+
+```yaml
+x-devstack:
+  dependencies:
+    db-canal:
+      local: postgres:5432        # the route in the local profile points here
+      listen: 18542               # stable port on the gateway (omit for a TLS-name route: tls_name_var)
+      check: { kind: postgres }
+      env:                        # what the components that `requires` it see while it is remote
+        POSTGRESQL_URL: "jdbc:postgresql://{gateway}:{listen}/{DB_NAME}?sslmode=require"
+      dev: { address: DB_ADDRESS }   # the edge dials the host:port in its value store
+      uat: { address: DB_ADDRESS }   # same key name; each profile has its own store
+    azure-token:
+      listen: 18090
+      env: { IDENTITY_ENDPOINT: "http://{gateway}:{listen}/msi/token", IDENTITY_HEADER: gitsi }
+      dev: { provider: azd-token, address: TOKEN_ADDRESS }
+```
+
+- A profile accepts `address`, `provider`, `port`, `network`, `protocol`, `consumers` and `check`. `port` (the listener on the
+  hub's gateway) is derived from the name when omitted, and `network` from `routing.connect_network`; `protocol` and
+  `consumers` are derived as for any target.
+- `served_by` names a runtime component that answers the dependency locally: selecting a consumer pulls it in (as a local
+  backing), with no effect while the dependency is a remote target.
+- `env` goes to every component that requires the dependency; `env_for: {component: {KEY: value}}` adds variables for
+  one named component (it need not require the dependency); `volumes` are mounted in every consumer. All of it exists only
+  while the profile makes the dependency remote.
+- In `env`, `env_for` and `volumes`, `{gateway}` is `routing.proxy`, `{listen}` the route's port and `{tls_name}` its `tls_name_var`. Any other `{KEY}`
+  becomes `${KEY:-}` and `{KEY:default}` becomes `${KEY:-default}` (only a key without a default is asked for), so Compose reads it from the environment's values; doctor asks for it because the components that
+  require the dependency now require it.
+- gitsi generates a Compose override with those variables for the consumers (only when the profile makes the dependency
+  remote; the base Compose files are not touched) and adds it last to the group's files. It is part of the deployment
+  fingerprint. `gitsi devstack config generated --env dev` prints it.
+- `keys: {KEY: "what to put in it"}` documents a value the bindings ask for: `doctor` prints that line next to the missing key
+  and `config template --format env` writes it as a comment. The edge address variable gets an automatic line (a real
+  host:port reachable over the VPN). The user sets only real DEV values; the manifest builds the `gateway:port`.
+- Declaring a dependency's name also as a component, a `routing.routes` entry or an `environments.<env>.targets` is an error.
+
+### Doctor
+
+`gitsi devstack doctor [--project name | --manifest path] --env <env> --service <selection>` is the read-only form of what `up`
+checks before it changes anything. It reports every problem at once, ordered as fixes (blocking before warnings, the hub's
+before the edge's), each with the side to run it on and the command when there is one (`gitsi devstack config set KEY ...`,
+`gitsi devstack register`). It checks Docker and the build tools, selection ownership, required values on each side, route
+names, and that this edge can reach each destination (it only opens connections: it never builds, starts or sends anything). As
+warnings it lists a bind-mount source that does not exist on the hub (Docker would create an empty directory owned by root), a
+destination without consumers, a service whose `JAVA_TOOL_OPTIONS` points to a bind-mounted truststore that is not on the hub,
+and a hub folder that changed after it was registered. Each missing value is shown with one line of what to put in it when the
+manifest documents it (`dependencies.keys`). It exits 1 when something blocks `up`.
+On an edge, `up` runs the same value checks and, for a registered project, the hub's checks, and prints this report instead of
+stopping at the first error, now including whether each destination is reachable. `--json` prints `findings` and `blocking`.
+
+`doctor --fix` and `up --fix` turn the report into questions: for each value that is missing or invalid they ask for it (the
+edge's addresses, TLS names and paths are typed in the open; the hub's values are typed hidden), store it where it belongs
+(the hub's through the edge's session, the hub asked first), and check again; `up --fix` goes on when the answers were
+enough. `--values-file <file>` (a `.env` or JSON file; implies `--fix`) supplies the values first, taking only the keys that are
+missing and ignoring the rest; what it lacks is asked. On a terminal, `up` offers the same without any flag ("Fix the values
+now?", then "File with them, or Enter to type them one by one"), so the first `up` of a project can be the only setup step.
+An empty answer skips that key. What is not a value (an unreachable destination, a check that fails) is only reported.
+
+### Stop
+
+`stop --service X` removes X as a root and stops only what nothing else needs; it then lists what keeps running and why. `stop`
+without `--service` stops the whole selection of the environment.
+
+### Routes
+
+After `up`, `gitsi devstack routes [--project name] --env <env>` shows, for the applied selection, whether the edge's listener
+of each remote destination is available and what each name a consumer uses to reach the gateway (the routing `address`, the
+proxy alias and a route's TLS name) resolves to from inside that consumer's running container (`getent hosts`; "cannot tell"
+when the consumer is not running or its image has no `getent`). A consumer that resolves the gateway's alias but not its
+`address` is the cause of a connection that times out with no other message. It reads only; it does not open a connection
+through the gateway. `--json` prints `rows` and `listeners`.
+
+### Output
+
+Each command answers one question and does not repeat another's. `plan` says how the pieces connect and what each needs;
+`doctor` says what is missing or wrong, grouped by machine, one line per key; `up` and `status` say what was applied, grouped
+(Services, Infrastructure, Jobs, Destinations). While `up` runs it shows its progress as phase rows (Resolve, Build, Infra,
+Services), each ending with a state and the time it took; an interactive console rewrites the active row with a live timer, a
+log writes one line per phase. A remote `up` renders the same rows from the hub's progress. The output is ASCII only (Windows
+PowerShell 5.1 mangles UTF-8), long lists are cut at three with `+N`, and file paths stay out of the screen (they are in
+`--json`).
+
+### Splitting the manifest
+
+Put extra YAML files with an `x-devstack:` mapping (and nothing else is required) under `devstack.d/`, next to `devstack.yml`, for
+example `devstack.d/destinations.yml` or one file per product. Docker Compose merges them after the manifest in path order: maps
+merge, lists append, and for a scalar the later file wins. `register` bundles them and the digest changes when one changes; an
+edge needs Gitsi 2.2.0 or later to read a registered project that has fragments.
 
 A build command runs on the Compose machine. It receives `GITSI_DEVSTACK_SOURCE`, `GITSI_DEVSTACK_WORKSPACE`,
 `GITSI_DEVSTACK_REPO`, `GITSI_DEVSTACK_COMPONENT`, `GITSI_DEVSTACK_IMAGE`, `GITSI_DEVSTACK_BRANCH` and
@@ -92,6 +212,20 @@ gitsi devstack config import --project my-shop --env local --file C:\private\hub
 The template includes only missing keys for this machine. Each placeholder is `null`, and importing requires strings. An empty
 template means the selected settings are present. `template` writes JSON to standard output by default, and `--out` creates a
 new file. `import` accepts `--file` or standard input and merges the supplied keys into the saved settings.
+
+`gitsi devstack config set KEY` stores one value typed at a hidden prompt (from a pipe it reads one line): the value is never an
+argument, so it stays out of shell history, the process list and any chat; `config list` and its JSON show only `configured` or
+`missing`.
+
+Each variable belongs to the machine that reads it, and the manifest says which: the edge reads target addresses and the
+`check` variables (`tls_name_var`, `path_var`, `transport_var`); the hub reads everything Compose interpolates and the route
+`tls_name_var`; a name used by both is needed on both. On the hub, `import` stores a key only on its own machine and refuses the whole
+file, writing nothing, when it holds a key that only the edge reads. On the edge you do not switch machines: with `--project`,
+`config set` and `config import` keep the edge's keys in the edge and send the hub's (and any key no check names) to the hub
+over the session the edge opens, with the hub operation `devstack.setvalues`. It needs the `exec` feature the other devstack
+commands already need, is audited by key name, never prints a value, and the hub is asked first so a refusal writes nothing on
+either side. The hub never connects to the edge: it only answers. `config list` prints `key  state  side` and, on an edge with `--project`, also the hub's keys (state only,
+never a value) through the hub operation `devstack.config`; against an older hub it lists only the edge's keys and says so.
 
 From any directory on the paired edge, enable access and start the selection. For a remote profile, list and import edge values
 using that profile and enable `gateway`.
@@ -203,6 +337,15 @@ skips it. The file goes away when the session closes, and records whose port no 
    result and does not hold a tunnel.
 
 If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
+
+### Up after a restart
+
+The hub records a fingerprint of what the applied selection was deployed from: manifest, Compose files, build inputs, the
+repositories' commits, values and the Gitsi build. When `up` finds the same fingerprint, no unfinished stage and no debug
+deployment, it skips validation, builds and the rollout: it runs `compose up --no-recreate --wait` for each applied service
+(which starts only what is stopped), activates the listeners for this session's edge and checks them. Restarting the hub and the
+edge therefore costs the repository sync and the edge gateway, not a rebuild. Any difference, or a failure in these steps, runs
+the full `up`.
 
 ### One operation per project
 

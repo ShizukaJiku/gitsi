@@ -131,7 +131,7 @@ func (r *runtime) devstackProbe(cmd Command) (any, error) {
 	if r.opts.Edge || !managedListener(cmd.Name) || !identifier.MatchString(cmd.Edge) || cmd.Revision == 0 {
 		return nil, errors.New("invalid devstack probe")
 	}
-	return r.probe(endpoint{Edge: cmd.Edge, Target: cmd.Name, Revision: cmd.Revision}, cmd.Name)
+	return r.probe(endpoint{Edge: cmd.Edge, Target: cmd.Name, Revision: cmd.Revision}, cmd.Name, cmd.Check)
 }
 
 func (r *runtime) devstackTargets(cmd Command) (any, error) {

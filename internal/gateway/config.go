@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -239,6 +240,9 @@ type Options struct {
 	Token        string
 	IdentityFile string
 	Allowed      func() bool
+	// ProviderListen, on an edge, is a loopback address where ProviderHandler answers: a destination the edge serves itself.
+	ProviderListen  string
+	ProviderHandler http.Handler
 }
 
 // LocalOptions locates the private CLI control endpoint and state directory.

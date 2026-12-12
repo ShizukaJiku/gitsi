@@ -46,7 +46,11 @@ func registerProject(ctx context.Context, env *module.Env, args []string) error 
 		return err
 	}
 	if env.JSON {
-		return env.PrintJSON(map[string]string{"project": manifest.Project, "sha256": info.Digest})
+		return env.PrintJSON(map[string]any{"project": manifest.Project, "sha256": info.Digest, "unchanged": info.Unchanged})
+	}
+	if info.Unchanged {
+		fmt.Fprintf(env.Stdout, "Unchanged: %s is already registered (%s).\n", manifest.Project, info.Digest[:12])
+		return nil
 	}
 	fmt.Fprintf(env.Stdout, "Registered %s (%s).\n", manifest.Project, info.Digest[:12])
 	return nil
@@ -75,7 +79,16 @@ func selectManifest(ctx context.Context, env *module.Env, filename, project stri
 	if err != nil {
 		return "", "", fmt.Errorf("registered project %s: %w", project, err)
 	}
+	warnStale(env, devstack.SourceState(work), project)
 	return filepath.Join(dir, "devstack.yml"), info.Digest, nil
+}
+
+// warnStale says, never acting on it, that the hub's source folder no longer matches the revision that will run: registering
+// silently would change what runs without anyone asking. "unknown" (the folder moved) says nothing: it cannot be compared.
+func warnStale(env *module.Env, state, project string) {
+	if state == "stale" {
+		fmt.Fprintf(env.Stderr, "Warning: the hub's source for %s changed after it was registered; the registered revision runs. Run `gitsi devstack register` on the hub to use the new one.\n", project)
+	}
 }
 
 func fetchRegisteredProject(ctx context.Context, env *module.Env, project string) (string, string, error) {
@@ -92,6 +105,7 @@ func fetchRegisteredProject(ctx context.Context, env *module.Env, project string
 	if err := remote(ctx, env, request{Verb: "registered", Project: project}, &info); err != nil {
 		return "", "", err
 	}
+	warnStale(env, info.Source, project)
 	work, err := workspace(env, project, false)
 	if err != nil {
 		return "", "", err

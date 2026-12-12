@@ -107,6 +107,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `setup` | prepare the machine and set its role | `edge`, `hub`, `key` (change the edge's key without cutting access), `completion` (Tab in PowerShell) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
+| `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
@@ -222,6 +223,7 @@ mounts a hub folder.
 ## Guide: Compose devstack (`devstack`)
 
 `gitsi devstack inspect` shows the dependencies of a component. `gitsi devstack plan` shows the versions and startup order.
+`gitsi devstack routes` shows what each consumer of a remote destination resolves, live. `gitsi devstack doctor` reports, read-only and all at once, what would stop `up` and the command that fixes each.
 `gitsi devstack up` prepares the selected services, `gitsi devstack status` reports progress, and `gitsi devstack stop`
 stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.md) for the manifest and the local example.
 
@@ -234,7 +236,7 @@ sends the changes as a patch; the `send` and `exec` features must be on), `gitsi
 anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps a build proxy open for the hub's builds, and
 `gitsi devstack proxies` lists the open ones. Use `gitsi devstack watch` to follow mirror changes on the hub.
 `gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
-from standard input into the current machine's private configuration.
+from standard input into the current machine's private configuration; `gitsi devstack config set KEY` stores one value typed at a hidden prompt.
 
 ### Guide: debug a hub service from a second edge
 
@@ -389,6 +391,7 @@ Go (version in `go.mod`), standard library only.
 .\scripts\e2e-ssh.ps1 [-RealClipboard]       # tests against a disposable REAL sshd: starts, tests and cleans up on its own
 .\scripts\race.ps1 [-Count N] [-Run regex]   # race detector (-race) in a Linux Docker container, read-only code
 .\scripts\measure-ssh.ps1                   # on a real edge: where short commands spend their time (read-only commands)
+.\scripts\measure-send.ps1 -HubHost u@hub  # on a real edge: send vs scp for a big file and for many small files
 ```
 `build.ps1 -Publish` makes the new binary available to edges (`gitsi update`); `-Dist` builds the release archives and checksums
 in `dist\`. `e2e-ssh.ps1` does not touch the system's sshd service, the firewall or `authorized_keys`; with `-RealClipboard` it

@@ -147,3 +147,47 @@ func (e Engine) EdgeValue(key string) string {
 	}
 	return os.Getenv(key)
 }
+
+// ParseValuesInput reads values given by a person: a JSON string map, or a .env file (KEY=VALUE lines; "#" comments; an
+// optional "export "; a value may be in single or double quotes; a double-quoted value may span lines, and "\n" in it is a
+// newline, which is how a private key travels in one). Which one it is follows from the first character.
+func ParseValuesInput(raw []byte) (map[string]string, error) {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}))
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return ParseValues(raw)
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("values must be encoded as UTF-8")
+	}
+	values := map[string]string{}
+	lines := strings.Split(strings.ReplaceAll(string(trimmed), "\r\n", "\n"), "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if !ok {
+			return nil, fmt.Errorf("line %d is not KEY=VALUE", i+1)
+		}
+		switch {
+		case strings.HasPrefix(value, `"`):
+			for !(len(value) >= 2 && strings.HasSuffix(value, `"`)) {
+				if i+1 >= len(lines) {
+					return nil, fmt.Errorf("%s: the quoted value never closes", key)
+				}
+				i++
+				value += "\n" + lines[i]
+			}
+			value = strings.ReplaceAll(value[1:len(value)-1], `\n`, "\n")
+		case strings.HasPrefix(value, `'`) && len(value) >= 2 && strings.HasSuffix(value, `'`):
+			value = value[1 : len(value)-1]
+		}
+		if err := checkValue(key, value); err != nil {
+			return nil, err
+		}
+		values[key] = value
+	}
+	return values, nil
+}

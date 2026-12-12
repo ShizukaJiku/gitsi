@@ -60,10 +60,15 @@ type Engine struct {
 	Private       map[string]string
 	EdgeValues    map[string]string
 	DockerContext string
-	Gateway       func(context.Context, Engine, gateway.Command) (json.RawMessage, error)
-	Candidates    map[string]*gateway.DevstackListener
-	Progress      func(string)
-	Proxy         string // URL of the build proxy on this machine's loopback, if the edge offers one
+	// Provider checks, on the edge, that a command provider exists and can run (nil: not checked, as on the hub).
+	Provider   func(name string) error
+	Gateway    func(context.Context, Engine, gateway.Command) (json.RawMessage, error)
+	Candidates map[string]*gateway.DevstackListener
+	Progress   func(string)
+	// Stage, when set, is notified when an Apply stage begins; it returns a function to call when the stage ends, which reports
+	// its error. It drives the command's grouped, Compose-style progress; nil leaves the plain Progress reports in place.
+	Stage func(stage string) func(err *error)
+	Proxy string // URL of the build proxy on this machine's loopback, if the edge offers one
 }
 
 func (e Engine) report(message string) {
@@ -84,6 +89,7 @@ type Plan struct {
 	Errors       []string                   `json:"errors,omitempty"`
 	buildInputs  map[string]string
 	worktreeRefs map[string]MirrorRef
+	fingerprint  string
 }
 
 // Report records each diagnostic separately so the plan can still be inspected.
@@ -182,6 +188,7 @@ type Planned struct {
 	Protocol  string   `json:"protocol,omitempty"`
 	Target    string   `json:"target_source,omitempty"`
 	Port      int      `json:"listener_port,omitempty"`
+	Gateway   string   `json:"gateway,omitempty"` // proxy:port the consumers dial for this destination
 	Network   string   `json:"listener_network,omitempty"`
 	Consumers []string `json:"consumers,omitempty"`
 	Repo      string   `json:"repository,omitempty"`
@@ -231,6 +238,9 @@ func (e Engine) composeArgs(group string, metadata bool) []string {
 	args := append(e.docker(), "compose", "--project-directory", base, "-p", e.composeProject(group))
 	for _, f := range slices.Concat(g.Files, env.Overrides[group]) {
 		args = append(args, "-f", filepath.Join(e.Source, f))
+	}
+	if generated := e.generatedFile(group); generated != "" {
+		args = append(args, "-f", generated)
 	}
 	if metadata {
 		return append(args, "--profile", "*")
@@ -290,6 +300,9 @@ func (e Engine) buildGraph(models map[string]composeModel) (graph, error) {
 		c := e.Manifest.Components[name]
 		g.requires[name] = slices.Clone(c.Requires)
 		if c.Kind == "virtual" {
+			if c.ServedBy != "" {
+				g.requires[name] = append(g.requires[name], c.ServedBy)
+			}
 			continue
 		}
 		names[c.Group+"/"+c.Service] = name
@@ -377,6 +390,7 @@ func (m Manifest) Roots(input []string) ([]string, error) {
 			return nil, fmt.Errorf("unknown service or selection %q", name)
 		}
 	}
+	roots = append(roots, m.Always...)
 	slices.Sort(roots)
 	return slices.Compact(roots), nil
 }
@@ -424,8 +438,10 @@ func (e Engine) order(roots []string, g graph) (Plan, error) {
 		if _, remote := env.Targets[name]; !remote {
 			for _, dep := range g.requires[name] {
 				reason := "required by " + name + " (Compose)"
-				if slices.Contains(e.Manifest.Components[name].Requires, dep) {
+				if c := e.Manifest.Components[name]; slices.Contains(c.Requires, dep) {
 					reason = "required by " + name
+				} else if c.ServedBy == dep {
+					reason = "serves " + name
 				}
 				if err := visit(dep, reason); err != nil {
 					return err
@@ -469,12 +485,24 @@ func (e Engine) order(roots []string, g graph) (Plan, error) {
 		if target, remote := env.Targets[name]; remote {
 			item.Kind, item.Action = "remote", "validate destination"
 			item.Protocol, item.Target, item.Consumers = target.Protocol, "edge:"+target.AddressVar, target.Consumers
+			if len(item.Consumers) == 0 { // not declared: whoever in the selection requires it
+				for _, other := range order {
+					if _, isRemote := env.Targets[other]; !isRemote && slices.Contains(g.requires[other], name) && e.Manifest.Components[other].Group != "" {
+						item.Consumers = append(item.Consumers, other)
+					}
+				}
+			}
 			item.Port, item.Network = target.Port, target.Network
 			if routing := e.Manifest.Routing; routing != nil {
 				for _, routeName := range sortedKeys(routing.Routes) {
 					route := routing.Routes[routeName]
-					if route.TLSNameVar != "" && (route.Remote == name || route.Remote == "" && routeName == name) {
-						item.Values = append(item.Values, "required:"+route.TLSNameVar)
+					if route.Remote == name || route.Remote == "" && routeName == name {
+						if item.Gateway == "" || routeName == name {
+							item.Gateway = fmt.Sprintf("%s:%d", routing.Proxy, route.Listen)
+						}
+						if route.TLSNameVar != "" {
+							item.Values = append(item.Values, "required:"+route.TLSNameVar)
+						}
 					}
 				}
 			}
@@ -643,7 +671,10 @@ func Exec(ctx context.Context, dir string, env map[string]string, stdin io.Reade
 }
 
 // failureCause keeps the last lines of a tool's error output, safe to show on either machine.
-func failureCause(stderr []byte, env map[string]string) string {
+func failureCause(stderr []byte, env map[string]string) string { return failureTail(stderr, env, 8) }
+
+// failureTail is failureCause with the number of lines to keep.
+func failureTail(stderr []byte, env map[string]string, keep int) string {
 	text := string(stderr)
 	for key, value := range env {
 		if len(value) >= 4 && !strings.HasPrefix(key, "GITSI_") {
@@ -657,7 +688,7 @@ func failureCause(stderr []byte, env map[string]string) string {
 		return r
 	}, text)
 	lines := strings.Split(strings.TrimSpace(text), "\n")
-	text = strings.Join(lines[max(0, len(lines)-8):], "\n")
+	text = strings.Join(lines[max(0, len(lines)-keep):], "\n")
 	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
 }
 

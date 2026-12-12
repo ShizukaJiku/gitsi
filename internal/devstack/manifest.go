@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,6 +36,9 @@ type Manifest struct {
 	Conflicts    [][]string             `json:"conflicts"`
 	Setup        []Step                 `json:"setup"`
 	Routing      *Routing               `json:"routing"`
+	Dependencies map[string]Dependency  `json:"dependencies,omitempty"`
+	// Always lists components that every selection includes (observability, for example), so no component repeats them.
+	Always []string `json:"always,omitempty"`
 }
 
 // Group keeps Compose files relative to their original project directory.
@@ -64,6 +68,9 @@ type Component struct {
 	Labels   []string `json:"labels"`
 	Required []string `json:"required"`
 	Debug    string   `json:"debug,omitempty"`
+	// ServedBy names the runtime component that answers a virtual destination locally. Selecting a consumer then pulls it in,
+	// the same way requiring a dependency's local backing does; it has no effect while the destination is a remote target.
+	ServedBy string `json:"served_by,omitempty"`
 }
 
 // Build lists the tools and input paths for a project-owned image builder.
@@ -95,6 +102,11 @@ type Environment struct {
 	Variables map[string]string   `json:"variables"`
 	Required  map[string][]string `json:"required"`
 	Targets   map[string]Target   `json:"targets"`
+	// Extends makes this environment start from another one (values, private file, overrides, variables, required keys and
+	// targets); what this one declares is added or replaces it per key. Local names the base's targets that are NOT remote here:
+	// the component runs from the Compose files again. Both are resolved right after decoding and cleared.
+	Extends string   `json:"extends,omitempty"`
+	Local   []string `json:"local,omitempty"`
 }
 
 // Target describes a remote dependency. Its address stays in an edge variable.
@@ -102,9 +114,21 @@ type Target struct {
 	AddressVar string       `json:"address_var"`
 	Port       int          `json:"port"`
 	Network    string       `json:"network"`
-	Protocol   string       `json:"protocol"`
+	Protocol   string       `json:"protocol,omitempty"`
 	Consumers  []string     `json:"consumers"`
 	Check      *TargetCheck `json:"check,omitempty"`
+	// Provider makes the edge answer this target itself, on its loopback address, instead of dialing one. "azd-token" is built
+	// in (access tokens from the edge's `azd auth token`); any other name is a command the edge owner defined on the edge
+	// (`gitsi provider add`): the manifest only names it.
+	Provider string `json:"provider,omitempty"`
+	// Needs are the values (plain {KEY} placeholders of a dependency's env) the consumers must have: derived, never typed.
+	Needs []string `json:"needs,omitempty"`
+	// Bindings is what each consumer sees in its Compose service while this target is remote (from a dependency), by component.
+	Bindings map[string]Binding `json:"bindings,omitempty"`
+	// Env is what the components that require this target see in their environment while it is remote (from a dependency).
+	Env map[string]string `json:"env,omitempty"`
+	// Help describes, per value the user must set, what to put in it (from the dependency's keys and the address variable).
+	Help map[string]string `json:"help,omitempty"`
 }
 
 // Step is a project command with an optional successful existence check.
@@ -148,9 +172,24 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	var envelope struct {
 		Devstack json.RawMessage `json:"x-devstack"`
 	}
-	if json.Unmarshal(raw, &envelope) != nil {
-		out, err := run(ctx, filepath.Dir(filename), nil, bytes.NewReader(raw), "docker", "compose", "-p", "gitsi-manifest",
-			"-f", "-", "config", "--no-interpolate", "--no-env-resolution", "--format", "json")
+	fragments, err := Fragments(filename)
+	if err != nil {
+		return m, err
+	}
+	if len(fragments) > 0 || json.Unmarshal(raw, &envelope) != nil {
+		args := []string{"docker", "compose", "-p", "gitsi-manifest", "-f", "-"}
+		var stdin io.Reader = bytes.NewReader(raw)
+		if len(fragments) > 0 { // stdin carries one file: with fragments Compose reads real paths and merges them in order
+			args, stdin = []string{"docker", "compose", "-p", "gitsi-manifest", "-f", filepath.Base(filename)}, nil
+			for _, f := range fragments {
+				args = append(args, "-f", f)
+			}
+		}
+		args = append(args, "config", "--no-interpolate", "--no-env-resolution")
+		if len(fragments) > 0 {
+			args = append(args, "--no-path-resolution")
+		}
+		out, err := run(ctx, filepath.Dir(filename), nil, stdin, append(args, "--format", "json")...)
 		if err != nil {
 			return m, fmt.Errorf("parse %s with Docker Compose: %w", filepath.Base(filename), err)
 		}
@@ -166,7 +205,56 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	if err := decoder.Decode(&m); err != nil {
 		return m, fmt.Errorf("invalid x-devstack: %w", err)
 	}
+	if err := m.expandDependencies(); err != nil {
+		return m, err
+	}
+	if err := m.resolveExtends(); err != nil {
+		return m, err
+	}
+	m.deriveRequired()
+	m.defaultProtocols()
 	return m, m.validate()
+}
+
+// defaultProtocols fills the protocol label a target leaves out: the check kind, upper-cased, or TCP. It is only shown to the
+// user, so it is derived.
+func (m Manifest) defaultProtocols() {
+	for _, env := range m.Environments {
+		for component, target := range env.Targets {
+			if target.Protocol == "" {
+				target.Protocol = "TCP"
+				if target.Check != nil && target.Check.Kind != "" {
+					target.Protocol = strings.ToUpper(target.Check.Kind)
+				}
+			}
+			env.Targets[component] = target
+		}
+	}
+}
+
+// FragmentsDir holds the manifest fragments next to the manifest; Compose merges them after it in path order.
+const FragmentsDir = "devstack.d"
+
+// Fragments lists, as slash paths relative to the manifest's directory, the YAML fragments of the manifest in merge order.
+func Fragments(filename string) ([]string, error) {
+	root := filepath.Join(filepath.Dir(filename), FragmentsDir)
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	var out []string
+	err := fs.WalkDir(os.DirFS(filepath.Dir(filename)), FragmentsDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s: manifest fragments must be regular files", path)
+		}
+		if strings.HasSuffix(path, ".yml") {
+			out = append(out, path) // WalkDir visits in lexical order
+		}
+		return nil
+	})
+	return out, err
 }
 
 func relative(value string) bool {
@@ -236,6 +324,17 @@ func (m Manifest) validate() error {
 			}
 			services[key] = name
 		}
+		if c.ServedBy != "" {
+			if c.Kind != "virtual" {
+				return fmt.Errorf("%s: served_by is only for virtual destinations", name)
+			}
+			if c.ServedBy == name {
+				return fmt.Errorf("%s: served_by cannot name itself", name)
+			}
+			if backing, ok := m.Components[c.ServedBy]; !ok || backing.Kind == "virtual" {
+				return fmt.Errorf("%s: served_by %q must be a runtime component", name, c.ServedBy)
+			}
+		}
 		if c.Repo != "" {
 			if _, ok := m.Repositories[c.Repo]; !ok || c.Build == nil {
 				return fmt.Errorf("%s: repository %q requires a build command", name, c.Repo)
@@ -297,6 +396,9 @@ func (m Manifest) validate() error {
 			}
 		}
 	}
+	if err := m.checkComponents(m.Always); err != nil {
+		return fmt.Errorf("always: %w", err)
+	}
 	for name, env := range m.Environments {
 		if !namePattern.MatchString(name) {
 			return fmt.Errorf("invalid environment %q", name)
@@ -322,6 +424,9 @@ func (m Manifest) validate() error {
 			}
 			if err := m.checkComponents(target.Consumers); err != nil {
 				return err
+			}
+			if target.Provider != "" && !namePattern.MatchString(target.Provider) {
+				return fmt.Errorf("%s/%s: invalid provider %q", name, component, target.Provider)
 			}
 			if target.Check != nil {
 				if err := target.Check.validate(); err != nil {
@@ -364,7 +469,7 @@ func (m Manifest) validate() error {
 				remote = name
 			}
 			isTLS := route.TLSNameVar != ""
-			if _, ok := m.Components[remote]; !ok || (!isTLS && !validEndpoint(route.Local)) ||
+			if _, ok := m.Components[remote]; !ok || (!isTLS && route.Local != "" && !validEndpoint(route.Local)) ||
 				(isTLS && !variablePattern.MatchString(route.TLSNameVar)) || route.Listen < 1 || route.Listen > 65535 {
 				return fmt.Errorf("invalid stream route for %s", name)
 			}

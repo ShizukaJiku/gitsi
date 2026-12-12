@@ -242,7 +242,7 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 		if !strings.Contains(out.String(), "\"applied\"") {
 			t.Fatalf("up did not apply: %s%s", out.String(), diagnostic.String())
 		}
-		if !json.Valid([]byte(out.String())) || !strings.Contains(diagnostic.String(), "Devstack stage: listeners") {
+		if !json.Valid([]byte(out.String())) || !strings.Contains(diagnostic.String(), "Starting the devstack on the hub") && !strings.Contains(diagnostic.String(), "The applied selection is unchanged") {
 			t.Fatalf("expected JSON on stdout and hub progress on stderr: %s%s", out.String(), diagnostic.String())
 		}
 		return done

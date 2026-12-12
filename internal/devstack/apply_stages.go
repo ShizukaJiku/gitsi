@@ -8,8 +8,10 @@ import (
 
 // The stages of Apply, one method each so a stage can be read and tested on its own.
 
-// validate checks the resolved selection before anything is built or touched.
-func (e Engine) validate(ctx context.Context, p *Plan, roots []string, old Engine, before State) error {
+// validate checks the resolved selection before anything is built or touched. It loads the private values into Apply's own
+// engine (hence the pointer): the rollout starts the services with them, and without them Compose falls back to the defaults of
+// its files (a TLS directory that does not exist) and the container starts empty.
+func (e *Engine) validate(ctx context.Context, p *Plan, roots []string, old Engine, before State) error {
 	if err := e.retainDevelopment(p, before.Applied, old); err != nil {
 		return err
 	}

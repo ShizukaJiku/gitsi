@@ -283,3 +283,36 @@ func TestBundleExcludesPrivateValuesAndStaysReproducible(t *testing.T) {
 		t.Fatalf("private values should be blocked: %v", err)
 	}
 }
+
+func TestParseValuesInputReadsJSONAndDotEnv(t *testing.T) {
+	got, err := ParseValuesInput(append([]byte{0xef, 0xbb, 0xbf}, "# comment\nexport A=1\nB = two words \nC=\"quoted # not a comment\"\nD='single'\n\nKEY=\"-----BEGIN\\nabc\\n-----END\"\nML=\"line1\nline2\"\n"...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"A": "1", "B": "two words", "C": "quoted # not a comment", "D": "single", "KEY": "-----BEGIN\nabc\n-----END", "ML": "line1\nline2"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	if j, err := ParseValuesInput([]byte(` {"X":"y"}`)); err != nil || j["X"] != "y" {
+		t.Fatalf("json = %v, %v", j, err)
+	}
+	for _, bad := range []string{"no equals", "A=\"never closes", "COMPOSE_X=1", "1BAD=2"} {
+		if _, err := ParseValuesInput([]byte(bad)); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+}
+func TestTargetProtocolIsDerivedWhenOmitted(t *testing.T) {
+	m := Manifest{Environments: map[string]Environment{"dev": {Targets: map[string]Target{
+		"a": {}, "b": {Check: &TargetCheck{Kind: "postgres"}}, "c": {Protocol: "custom"}}}}}
+	m.defaultProtocols()
+	got := m.Environments["dev"].Targets
+	if got["a"].Protocol != "TCP" || got["b"].Protocol != "POSTGRES" || got["c"].Protocol != "custom" {
+		t.Fatalf("protocols = %q %q %q", got["a"].Protocol, got["b"].Protocol, got["c"].Protocol)
+	}
+}

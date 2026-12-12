@@ -138,10 +138,18 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.cancel = cancel
+	var replaced atomic.Bool
+	if self, serr := os.Executable(); serr == nil {
+		go watchBinary(ctx, self, binaryCheckEvery, func() { replaced.Store(true); cancel() })
+	}
 	if env.Config.Role == config.RoleHub {
 		err = s.runHub(ctx)
 	} else {
 		err = s.runEdge(ctx)
+	}
+	if replaced.Load() {
+		s.printf("gitsi was updated on disk; restarting watch with the new version")
+		err = watch.ErrRestart
 	}
 	if errors.Is(err, watch.ErrRestart) {
 		s.close()
@@ -152,6 +160,40 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 		s.printf("watch stopped: %v", err)
 	}
 	return err
+}
+
+// binaryCheckEvery is how often watch looks at its own executable (a variable in tests).
+var binaryCheckEvery = 30 * time.Second
+
+// watchBinary calls changed once when the file at path is no longer the one this process started from, which is what
+// `gitsi update` (or `update -publish` on a hub) leaves behind. A cheap size and time comparison comes first and the hash only
+// when they differ; an unreadable file is ignored, because a replacement in progress looks like that.
+func watchBinary(ctx context.Context, path string, every time.Duration, changed func()) {
+	start, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	sum, err := install.FileSHA256(path)
+	if err != nil {
+		return
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		now, err := os.Stat(path)
+		if err != nil || now.Size() == start.Size() && now.ModTime().Equal(start.ModTime()) {
+			continue
+		}
+		if again, err := install.FileSHA256(path); err == nil && again != sum {
+			changed()
+			return
+		}
+	}
 }
 
 // runEdge listens to the hub's notices and, when enabled, shares the clipboard inside the same session.

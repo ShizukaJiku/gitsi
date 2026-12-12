@@ -45,13 +45,15 @@ func (m mod) Commands() []module.Command {
 	result = append(result, module.Command{Group: "devstack", Name: "checkout", Summary: "Create an editable Git checkout from the hub mirror",
 		Roles: module.Hub, Flags: []string{"-manifest", "-project", "-service", "-path"}, Run: checkout})
 	result = append(result, module.Command{Group: "devstack", Name: "config", Summary: "List, prepare or import private devstack values on this machine",
-		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out"}, Run: configValues})
+		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out", "-format"}, Run: configValues})
 	for _, def := range []struct {
 		name, summary  string
 		services, json bool
 	}{
 		{"inspect", "Show direct and inverse component dependencies", false, true},
 		{"plan", "Resolve the changes for a selection without applying them", true, true},
+		{"routes", "Show what each consumer of a remote destination resolves, live, after up", false, true},
+		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
 		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
@@ -66,6 +68,9 @@ func (m mod) Commands() []module.Command {
 		}
 		if def.name == "plan" || def.name == "up" {
 			flags = append(flags, "-worktree")
+		}
+		if def.name == "doctor" || def.name == "up" {
+			flags = append(flags, "-fix", "-values-file")
 		}
 		roles := module.Both
 		if def.name == "watch" {
@@ -140,6 +145,12 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	if verb == "plan" || verb == "up" {
 		fs.Var(worktrees, "worktree", "build a selected repository from repository=path on this machine (repeatable)")
 	}
+	var fix fixMode
+	if verb == "doctor" || verb == "up" {
+		fs.BoolVar(&fix.on, "fix", false, "fix each missing or invalid value (from -values-file, then by asking) and check again")
+		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
+		fix.ask = verb == "up"
+	}
 	jsonOutput := env.JSON
 	if serviceFlag {
 		fs.Var(&services, "service", "component or saved selection (repeatable)")
@@ -189,7 +200,8 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	if _, ok := manifest.Environments[*environment]; !ok {
 		return fmt.Errorf("unknown environment %q", *environment)
 	}
-	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees}
+	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
+		Provider: func(name string) error { _, err := providerHandler(env, name); return err }}
 	if verb == "inspect" {
 		info, err := e.Inspect(ctx, pos[0])
 		if err != nil {
@@ -202,7 +214,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return nil
 	}
 	var roots []string
-	if verb == "up" || verb == "plan" || len(services) > 0 {
+	if verb == "up" || verb == "plan" || verb == "doctor" || len(services) > 0 {
 		roots, err = manifest.Roots(services)
 		if err != nil {
 			return err
@@ -218,7 +230,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
 			return err
 		}
-		if verb == "up" || verb == "plan" {
+		if verb == "up" || verb == "plan" || verb == "doctor" {
 			e.Work, err = workspace(env, manifest.Project, false)
 			if err != nil {
 				return err
@@ -226,13 +238,13 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 			if err := e.LoadEdgeValues(); err != nil {
 				return err
 			}
-			if revision == "" || verb == "up" {
+			if verb == "up" || verb == "plan" && revision == "" {
 				if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
 					return err
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix)
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {
@@ -246,6 +258,24 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		e.Bridge = filepath.FromSlash(lay.Repos)
 	}
 	switch verb {
+	case "routes":
+		reply, err := liveRoutes(ctx, e)
+		if err != nil {
+			return err
+		}
+		return printRoutes(env, reply, jsonOutput)
+	case "doctor":
+		findings := e.DiagnoseHub(ctx, roots)
+		if (fix.on || fix.file != "") && devstack.Blocks(findings) {
+			n, err := fixValues(ctx, env, e, false, *project, fix.file, findings)
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				findings = e.DiagnoseHub(ctx, roots)
+			}
+		}
+		return doctor(env, e, findings, *project, jsonOutput)
 	case "watch":
 		return e.Watch(ctx, env.Stdout)
 	case "status":
@@ -271,13 +301,18 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		stop()
 		return printPlanResult(env, p, jsonOutput)
 	case "up", "stop":
-		activity := "Starting the devstack"
-		if verb == "stop" {
-			activity = "Stopping the devstack selection"
+		var stop func()
+		if verb == "up" {
+			steps := env.Progress().Steps()
+			stop = steps.Close
+			e.Progress = steps.Detail
+			e.Stage = stageProgress(steps)
+		} else {
+			var report func(string)
+			report, stop = env.Progress().Track("Stopping the devstack selection")
+			e.Progress = report
 		}
-		report, stop := env.Progress().Track(activity)
 		defer stop()
-		e.Progress = report
 		bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 		defer cancel()
 		var s devstack.State
@@ -308,13 +343,17 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 			return err
 		}
 		stop()
-		return printState(env, s, jsonOutput)
+		if err := printState(env, s, jsonOutput); err != nil || verb != "stop" {
+			return err
+		}
+		printStillRunning(env, s, *project, e.Env, jsonOutput)
+		return nil
 	}
 	return errors.New("unknown devstack command")
 }
 
 func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
-	if err := printPlan(env, p, jsonOutput); err != nil {
+	if err := printPlan(env, p, jsonOutput, true); err != nil {
 		return err
 	}
 	if len(p.Errors) > 0 {
@@ -323,15 +362,21 @@ func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 	return nil
 }
 
-func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
+// printPlan writes the plan; with path, each remote destination shows the way a consumer's connection takes to reach it (plan
+// only: doctor and up report what is wrong and what was done, not how the pieces connect).
+func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
 	if jsonOutput {
 		return env.PrintJSON(p)
 	}
 	fmt.Fprintf(env.Stdout, "%s (%s)\n", p.Project, p.Environment)
 	for _, item := range p.Components {
-		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, strings.Join(item.Reasons, ", "))
+		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, shortReasons(item.Reasons))
 		if item.Target != "" {
-			fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)
+			if path && item.Gateway != "" {
+				fmt.Fprintf(env.Stdout, "    %s: %s -> %s -> listener %s:%d -> %s\n", item.Protocol, shortReasons(item.Consumers), item.Gateway, item.Network, item.Port, item.Target)
+			} else {
+				fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)
+			}
 		}
 		if item.Repo != "" {
 			version := p.ServiceSource(item)
@@ -343,14 +388,60 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 				fmt.Fprintf(env.Stdout, "    JVM debugger at 127.0.0.1:%d\n", version.DebugPort)
 			}
 		}
-		if len(item.Values) > 0 {
-			fmt.Fprintf(env.Stdout, "    values: %s\n", strings.Join(item.Values, ", "))
+		// the files a value may come from are in --json; here only the values the component insists on
+		if keys := requiredKeys(item.Values); len(keys) > 0 {
+			fmt.Fprintf(env.Stdout, "    needs: %s\n", strings.Join(keys, ", "))
 		}
 	}
-	for _, problem := range p.Errors {
-		fmt.Fprintln(env.Stderr, problem)
+	if len(p.Errors) > 0 {
+		findings := make([]devstack.Finding, 0, len(p.Errors))
+		for _, problem := range p.Errors {
+			side := "hub"
+			if strings.Contains(problem, ": edge variable ") {
+				side = "edge"
+			}
+			findings = append(findings, devstack.BlockingFinding(side, errors.New(problem)))
+		}
+		printDoctor(env.Stderr, p.Project, p.Environment, doctorReport(findings, p.Project, p.Environment), nil)
 	}
 	return nil
+}
+
+// shortReasons keeps the first three reasons of a long list ("required by" can name twenty components).
+func shortReasons(reasons []string) string {
+	return andMore(reasons, 3)
+}
+
+func requiredKeys(values []string) []string {
+	var keys []string
+	for _, v := range values {
+		if key, ok := strings.CutPrefix(v, "required:"); ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// printStillRunning says, after a stop, what keeps running and why, and how to stop it all.
+func printStillRunning(env *module.Env, s devstack.State, project, profile string, jsonOutput bool) {
+	if jsonOutput || s.Applied == nil {
+		return
+	}
+	left := false
+	for _, item := range s.Applied.Components {
+		if item.Kind == "remote" || item.Kind == "virtual" {
+			continue
+		}
+		left = true
+		fmt.Fprintf(env.Stdout, "Still running: %s (%s)\n", item.Name, strings.Join(item.Reasons, ", "))
+	}
+	if left {
+		cmd := "gitsi devstack stop"
+		if project != "" {
+			cmd += " --project " + project
+		}
+		fmt.Fprintf(env.Stdout, "To stop everything in this environment, run `%s --env %s` without --service.\n", cmd, profile)
+	}
 }
 
 func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
@@ -359,15 +450,8 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 	}
 	if s.Applied == nil {
 		fmt.Fprintln(env.Stdout, "No selection applied.")
-	} else if err := printPlan(env, *s.Applied, false); err != nil {
-		return err
-	}
-	if s.Applied != nil {
-		for _, item := range s.Applied.Components {
-			if status, ok := s.Destinations[item.Name]; ok {
-				fmt.Fprintf(env.Stdout, "  %s: %s\n", item.Name, status)
-			}
-		}
+	} else {
+		printApplied(env.Stdout, *s.Applied, s.Destinations)
 	}
 	if s.Stage != "" {
 		fmt.Fprintf(env.Stdout, "Stage: %s\n", s.Stage)

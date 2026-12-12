@@ -44,6 +44,17 @@ type Command struct {
 	After     map[string]*DevstackListener `json:"after,omitempty"`
 	Retired   map[string]uint64            `json:"retired,omitempty"`
 	Targets   map[string]string            `json:"targets,omitempty"`
+	Check     *ProbeCheck                  `json:"check,omitempty"`
+}
+
+// ProbeCheck is an optional application-protocol check a devstack probe runs over the stream it opens to the edge: it proves
+// the whole consumer path carries the protocol, not just that the TCP connection opens. Send and the Expect prefixes are the
+// raw bytes already resolved by the caller (the gateway holds no per-protocol knowledge).
+type ProbeCheck struct {
+	TLS     bool     `json:"tls,omitempty"`
+	TLSName string   `json:"tls_name,omitempty"`
+	Send    []byte   `json:"send,omitempty"`
+	Expect  []string `json:"expect,omitempty"`
 }
 
 type openRequest struct {

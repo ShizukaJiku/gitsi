@@ -371,7 +371,7 @@ func (r *runtime) switchProfile(cmd Command) (any, error) {
 		return nil, errors.New("this listener has only an edge destination")
 	}
 	if cmd.Profile == "edge" {
-		if _, err := r.probe(entry.Remote, entry.Consumer); err != nil {
+		if _, err := r.probe(entry.Remote, entry.Consumer, nil); err != nil {
 			return nil, err
 		}
 	}
@@ -417,5 +417,5 @@ func (r *runtime) check(cmd Command) (any, error) {
 	if dest.Address == "" && dest.Edge == "" {
 		return nil, errors.New("unknown gateway destination")
 	}
-	return r.probe(dest, consumer)
+	return r.probe(dest, consumer, nil)
 }

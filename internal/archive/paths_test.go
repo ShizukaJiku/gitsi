@@ -64,3 +64,19 @@ func TestTreeSizeStopsAtTheLimit(t *testing.T) {
 		t.Fatalf("over the limit: %v", err)
 	}
 }
+
+func TestMostlyCompressedLooksAtBytesByExtension(t *testing.T) {
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.jar"), strings.Repeat("x", 600))
+	write(t, filepath.Join(src, "sub", "b.txt"), strings.Repeat("x", 400))
+	if !MostlyCompressed(src) {
+		t.Fatal("60% jar should count as compressed")
+	}
+	write(t, filepath.Join(src, "c.txt"), strings.Repeat("x", 600))
+	if MostlyCompressed(src) {
+		t.Fatal("30% jar should not")
+	}
+	if MostlyCompressed(filepath.Join(src, "missing")) || MostlyCompressed(t.TempDir()) {
+		t.Fatal("nothing to read is not compressed")
+	}
+}

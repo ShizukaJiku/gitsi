@@ -1,11 +1,14 @@
 package devstack
 
 import (
+	"cmp"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -44,34 +47,77 @@ func (e Engine) proxyEnv(env map[string]string) {
 	}
 }
 
-// mavenProxySettings writes the proxy as Maven settings, because Maven ignores the proxy variables. The caller removes the file.
-//
-// shortcut: passed with -gs, it replaces the installation's conf/settings.xml for that build (the account's own settings still
-// apply); merge both if a build ever depends on that file.
+// mavenProxySettings writes the installation's global settings (mirrors, profiles) with the proxy added, because Maven ignores
+// the proxy variables and -gs replaces that file for the build. The caller removes the file.
 func (e Engine) mavenProxySettings() (string, error) {
 	u, err := url.Parse(e.Proxy)
 	if err != nil || u.User == nil {
 		return "", errors.New("invalid build proxy")
 	}
 	password, _ := u.User.Password()
-	var xml strings.Builder
-	xml.WriteString("<settings><proxies>")
+	var proxies strings.Builder
 	for _, protocol := range []string{"http", "https"} {
-		fmt.Fprintf(&xml, "<proxy><id>gitsi-%s</id><active>true</active><protocol>%s</protocol><host>%s</host><port>%s</port>"+
+		fmt.Fprintf(&proxies, "<proxy><id>gitsi-%s</id><active>true</active><protocol>%s</protocol><host>%s</host><port>%s</port>"+
 			"<username>%s</username><password>%s</password><nonProxyHosts>localhost|127.0.0.1</nonProxyHosts></proxy>",
 			protocol, protocol, u.Hostname(), u.Port(), u.User.Username(), password)
 	}
-	xml.WriteString("</proxies></settings>\n")
+	base, _ := os.ReadFile(mavenGlobalSettings())
+	doc := addMavenProxies(string(base), proxies.String())
 	f, err := os.CreateTemp(e.Work, "maven-proxy-*.xml")
 	if err != nil {
 		return "", err
 	}
-	_, err = f.WriteString(xml.String())
+	_, err = f.WriteString(doc)
 	if err = errors.Join(err, f.Close()); err != nil {
 		os.Remove(f.Name())
 		return "", err
 	}
 	return f.Name(), nil
+}
+
+// mavenGlobalSettings is the installation's conf/settings.xml ("" when Maven's home is not known): M2_HOME or MAVEN_HOME, else
+// the folder above the mvn on the PATH. A variable so tests can point it elsewhere.
+var mavenGlobalSettings = func() string {
+	home := cmp.Or(os.Getenv("M2_HOME"), os.Getenv("MAVEN_HOME"))
+	if home == "" {
+		mvn, err := exec.LookPath("mvn")
+		if err != nil {
+			return ""
+		}
+		if real, err := filepath.EvalSymlinks(mvn); err == nil {
+			mvn = real
+		}
+		home = filepath.Dir(filepath.Dir(mvn))
+	}
+	return filepath.Join(home, "conf", "settings.xml")
+}
+
+// addMavenProxies puts the proxy elements into a settings document: inside its own <proxies> if it has one, else in a new one
+// before </settings>. The XML is walked, not searched, because the stock file carries a commented <proxies> example. A document
+// that is empty or does not parse becomes just the proxies (what the build had before merging).
+func addMavenProxies(doc, proxies string) string {
+	plain := "<settings><proxies>" + proxies + "</proxies></settings>\n"
+	d := xml.NewDecoder(strings.NewReader(doc))
+	depth := 0
+	for {
+		at := d.InputOffset()
+		tok, err := d.Token()
+		if err != nil {
+			return plain
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+		case xml.EndElement:
+			depth--
+			if t.Name.Local == "proxies" && depth == 1 {
+				return doc[:at] + proxies + doc[at:]
+			}
+			if t.Name.Local == "settings" && depth == 0 {
+				return doc[:at] + "<proxies>" + proxies + "</proxies>" + doc[at:]
+			}
+		}
+	}
 }
 
 // trustedCAFiles lists the certificates the hub's administrator placed by hand in the gateway's proxy-ca folder: gitsi never

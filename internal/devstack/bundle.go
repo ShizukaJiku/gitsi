@@ -26,7 +26,11 @@ func Bundle(filename string, manifest Manifest, out io.Writer) error {
 		return err
 	}
 	defer root.Close()
-	paths := slices.Concat([]string{filepath.Base(filename)}, manifest.ProjectFiles())
+	fragments, err := Fragments(filename)
+	if err != nil {
+		return err
+	}
+	paths := slices.Concat([]string{filepath.Base(filename)}, fragments, manifest.ProjectFiles())
 	private := map[string]bool{}
 	for _, env := range manifest.Environments {
 		if env.Private != "" {

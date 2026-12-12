@@ -1,0 +1,114 @@
+package devstackcmd
+
+import (
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
+)
+
+// phaseOf maps an Apply stage to the visible phase row (label and the state stamped on success). shown is false for plumbing
+// stages, which continue the current row (their detail still shows live) instead of adding a row of noise of their own.
+func phaseOf(stage string) (label, state string, shown bool) {
+	switch stage {
+	case "validate":
+		return "Resolve", "ready", true
+	case "build":
+		return "Build", "built", true
+	case "infrastructure and jobs", "update infrastructure":
+		return "Infra", "healthy", true
+	case "services":
+		return "Services", "healthy", true
+	}
+	return "", "", false
+}
+
+// stageProgress drives the Compose-style rows from the engine's Stage hook (local up). The remote path drives the same rows from
+// the hub's stage events; both share phaseOf.
+func stageProgress(steps *progress.Steps) func(string) func(*error) {
+	return func(stage string) func(*error) {
+		label, state, shown := phaseOf(stage)
+		if shown {
+			steps.Begin(label, state)
+		}
+		return func(err *error) {
+			if shown && err != nil && *err != nil {
+				steps.Fail()
+			}
+		}
+	}
+}
+
+// printApplied writes what a deployment holds, grouped like Compose groups its output: what each piece is, the revision it
+// runs and why it is there. How the pieces connect is `plan`'s job and what is wrong is `doctor`'s.
+func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) {
+	sections := []struct {
+		title string
+		keep  func(devstack.Planned) bool
+	}{
+		{"Services", func(c devstack.Planned) bool { return c.Repo != "" && c.Kind != "job" }},
+		{"Infrastructure", func(c devstack.Planned) bool {
+			return c.Repo == "" && c.Kind != "job" && c.Kind != "remote" && c.Kind != "virtual"
+		}},
+		{"Jobs", func(c devstack.Planned) bool { return c.Kind == "job" }},
+		{"Destinations", func(c devstack.Planned) bool { return c.Kind == "remote" }},
+	}
+	total := 0
+	for _, c := range p.Components {
+		if c.Kind != "virtual" {
+			total++
+		}
+	}
+	fmt.Fprintf(w, "%s (%s): %d components\n", p.Project, p.Environment, total)
+	for _, section := range sections {
+		var rows [][]string
+		for _, c := range p.Components {
+			if section.keep(c) {
+				rows = append(rows, []string{c.Name, detail(p, c, destinations), why(c.Reasons)})
+			}
+		}
+		writeSection(w, section.title, rows)
+	}
+}
+
+// detail is the middle column: the revision a service runs, the protocol and state of a destination, the action of the rest.
+func detail(p devstack.Plan, c devstack.Planned, destinations map[string]string) string {
+	switch {
+	case c.Kind == "remote":
+		text := c.Protocol
+		if status, ok := destinations[c.Name]; ok {
+			text += " (" + status + ")"
+		}
+		return text
+	case c.Repo != "":
+		v := p.ServiceSource(c)
+		commit := v.Commit
+		if len(commit) > 8 {
+			commit = commit[:8]
+		}
+		text := commit
+		if v.Branch != "" {
+			text = v.Branch + "@" + commit
+		}
+		if v.Worktree != nil {
+			text += " (local copy)"
+		}
+		if v.DebugPort != 0 {
+			text += fmt.Sprintf(" debug:%d", v.DebugPort)
+		}
+		return text
+	case c.Kind == "job":
+		return "ran"
+	}
+	return "started"
+}
+
+// why keeps the reason short: "selected", or the first thing that required it and how many more did.
+func why(reasons []string) string {
+	if slices.Contains(reasons, "selected") {
+		return "selected"
+	}
+	return andMore(reasons, 1)
+}
