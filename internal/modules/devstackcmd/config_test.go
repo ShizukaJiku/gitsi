@@ -49,13 +49,13 @@ func TestConfigTemplateUsesOnlyMissingValuesAndDoesNotOverwriteFiles(t *testing.
 
 func TestConfigTemplateEnvFormatCommentsEachMissingKey(t *testing.T) {
 	var out bytes.Buffer
-	values := map[string]bool{"EBANK_DEV_ORACLE_ADDRESS": false, "EBANK_DEV_ORACLE_SERVICE": false, "DONE": true}
-	help := map[string]string{"EBANK_DEV_ORACLE_ADDRESS": "real host:port, reachable over the VPN from the edge"}
+	values := map[string]bool{"SHOP_DEV_ORACLE_ADDRESS": false, "SHOP_DEV_ORACLE_SERVICE": false, "DONE": true}
+	help := map[string]string{"SHOP_DEV_ORACLE_ADDRESS": "real host:port, reachable over the VPN from the edge"}
 	if err := writeConfigTemplate(&module.Env{Stdout: &out}, "", "env", values, help); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
-	want := "# real host:port, reachable over the VPN from the edge\nEBANK_DEV_ORACLE_ADDRESS=\nEBANK_DEV_ORACLE_SERVICE=\n"
+	want := "# real host:port, reachable over the VPN from the edge\nSHOP_DEV_ORACLE_ADDRESS=\nSHOP_DEV_ORACLE_SERVICE=\n"
 	if got != want {
 		t.Fatalf(".env template:\n got %q\nwant %q", got, want)
 	}

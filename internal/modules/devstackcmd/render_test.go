@@ -8,12 +8,12 @@ import (
 func TestColumnsAlignAllButTheLast(t *testing.T) {
 	got := columns([][]string{
 		{"gateway", "started", "selected"},
-		{"arsbkhomev2", "dev@abc123", "required by login +2"},
+		{"home-api-v2", "dev@abc123", "required by login +2"},
 		{"redis", "started", ""}, // empty last cell: no trailing spaces
 	})
 	want := []string{
 		"gateway      started     selected",
-		"arsbkhomev2  dev@abc123  required by login +2",
+		"home-api-v2  dev@abc123  required by login +2",
 		"redis        started",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

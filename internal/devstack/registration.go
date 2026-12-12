@@ -197,7 +197,11 @@ func SourceState(work string) string {
 		if h.Typeflag != tar.TypeReg {
 			continue
 		}
-		path := filepath.Join(root, filepath.FromSlash(h.Name))
+		name := filepath.FromSlash(h.Name)
+		if !filepath.IsLocal(name) {
+			continue // an entry whose name escapes the archive root (".." or absolute): never open it
+		}
+		path := filepath.Join(root, name)
 		if h.Name == "devstack.yml" {
 			path = source
 		}

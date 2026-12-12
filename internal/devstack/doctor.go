@@ -36,7 +36,7 @@ func keyError(key, format string, args ...any) error {
 
 // variableInMessage and upperName are the fallback for errors that are not ours.
 var variableInMessage = regexp.MustCompile(`variable ([A-Za-z_][A-Za-z0-9_]*)`)
-var upperName = regexp.MustCompile(`\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) (?:must|is required|is missing)\b`) // fallback: "EBANK_X must contain ..."; anything looser suggests keys that are not ours (COMPOSE_*)
+var upperName = regexp.MustCompile(`\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+) (?:must|is required|is missing)\b`) // fallback: "SHOP_X must contain ..."; anything looser suggests keys that are not ours (COMPOSE_*)
 
 // flatten splits errors.Join'ed errors into the individual ones.
 func flatten(err error) []error {

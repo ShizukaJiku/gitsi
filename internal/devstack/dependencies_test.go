@@ -3,12 +3,12 @@ package devstack
 import "testing"
 
 func TestDependencyKeyHelpAddsAddressAndKeepsDocumented(t *testing.T) {
-	dep := Dependency{Keys: map[string]string{"EBANK_DEV_ORACLE_SERVICE": "the Oracle service name"}}
-	help := dep.keyHelp("EBANK_DEV_ORACLE_ADDRESS")
-	if help["EBANK_DEV_ORACLE_SERVICE"] != "the Oracle service name" {
-		t.Errorf("documented key help lost: %q", help["EBANK_DEV_ORACLE_SERVICE"])
+	dep := Dependency{Keys: map[string]string{"SHOP_DEV_ORACLE_SERVICE": "the Oracle service name"}}
+	help := dep.keyHelp("SHOP_DEV_ORACLE_ADDRESS")
+	if help["SHOP_DEV_ORACLE_SERVICE"] != "the Oracle service name" {
+		t.Errorf("documented key help lost: %q", help["SHOP_DEV_ORACLE_SERVICE"])
 	}
-	if help["EBANK_DEV_ORACLE_ADDRESS"] == "" {
+	if help["SHOP_DEV_ORACLE_ADDRESS"] == "" {
 		t.Error("the address variable got no automatic help")
 	}
 	// A documented address keeps the author's own text, not the automatic one.

@@ -39,7 +39,7 @@ The same steps, in the same order, for every destination (replace names):
 ~~~text
 hub : gitsi devstack register                              # "Unchanged" when nothing differs
 edge: gitsi devstack config import --file values.json      # a key that belongs to the hub is refused, nothing written
-hub : gitsi devstack config set EBANK_DEV_REDIS_PASSWORD   # hidden prompt: no file, no chat
+hub : gitsi devstack config set SHOP_DEV_REDIS_PASSWORD    # hidden prompt: no file, no chat
 edge: gitsi devstack doctor --project P --env dev --service S
 edge: gitsi devstack up     --project P --env dev --service S
 edge: gitsi devstack routes --project P --env dev

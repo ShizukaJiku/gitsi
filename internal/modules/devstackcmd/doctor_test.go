@@ -45,15 +45,15 @@ func TestDoctorReportOrdersFixesAndBuildsTheCommands(t *testing.T) {
 }
 
 func TestDoctorGroupsAKeyAcrossComponentsAndKeepsOtherProblemsOnOneLine(t *testing.T) {
-	long := errors.New("arsbsiamv2: required variable PG_USER is missing (sources: a.yml, b.env, hub:private/x.json)")
+	long := errors.New("auth-api: required variable PG_USER is missing (sources: a.yml, b.env, hub:private/x.json)")
 	findings := []devstack.Finding{
 		devstack.BlockingFinding("hub", long),
-		devstack.BlockingFinding("hub", errors.New("arsbsrulessign: required variable PG_USER is missing (sources: a.yml)")),
+		devstack.BlockingFinding("hub", errors.New("rules-api: required variable PG_USER is missing (sources: a.yml)")),
 		devstack.BlockingFinding("edge", errors.New("broker-core: HTTP Core message broker protocol check failed")),
 	}
 	var out bytes.Buffer
 	printDoctor(&out, "shop", "dev", doctorReport(findings, "shop", "dev"), nil)
-	want := "1 hub value(s) missing or invalid (run it on the edge or the hub):\n  gitsi devstack config set <KEY> --project shop --env dev\n    PG_USER  arsbsiamv2, arsbsrulessign\nOn the edge: broker-core: HTTP Core message broker protocol check failed\nshop (dev): 2 problem(s) block up.\n"
+	want := "1 hub value(s) missing or invalid (run it on the edge or the hub):\n  gitsi devstack config set <KEY> --project shop --env dev\n    PG_USER  auth-api, rules-api\nOn the edge: broker-core: HTTP Core message broker protocol check failed\nshop (dev): 2 problem(s) block up.\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", out.String(), want)
 	}

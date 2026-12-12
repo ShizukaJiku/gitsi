@@ -11,15 +11,15 @@ import (
 // values: without them Compose uses the defaults of its files (a gateway that starts with an empty TLS directory).
 func TestApplyPassesPrivateValuesToCompose(t *testing.T) {
 	e := fixture(t)
-	e.Manifest.Environments["local"] = Environment{Variables: map[string]string{"EBANK_TLS_DIR": "C:/tls-dir"}}
+	e.Manifest.Environments["local"] = Environment{Variables: map[string]string{"SHOP_TLS_DIR": "C:/tls-dir"}}
 	var started, saved []string
 	run := e.Run
 	e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
 		switch {
 		case slices.Contains(args, "--wait"):
-			started = append(started, env["EBANK_TLS_DIR"])
+			started = append(started, env["SHOP_TLS_DIR"])
 		case slices.Contains(args, "config") && slices.Contains(args, "json") && !slices.Contains(args, "--no-interpolate"):
-			saved = append(saved, env["EBANK_TLS_DIR"])
+			saved = append(saved, env["SHOP_TLS_DIR"])
 		}
 		return run(ctx, dir, env, in, args...)
 	}

@@ -98,7 +98,7 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	values := map[string]bool{}
+	var values map[string]bool
 	other := map[string]bool{} // the other machine's keys, read from the hub: states only, never values
 	if edge {
 		if err := e.LoadEdgeValues(); err != nil {

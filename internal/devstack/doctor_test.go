@@ -45,7 +45,7 @@ func TestUnbackedRoute(t *testing.T) {
 		Routing: &Routing{Routes: map[string]Route{
 			"broker":  {Local: "127.0.0.1:18081"}, // a route to a loopback nothing serves
 			"session": {Local: "redis:6380"},      // a route to a running service
-			"azure":   {Local: "127.0.0.1:1"},      // a loopback, but modeled as a dependency (target in dev)
+			"azure":   {Local: "127.0.0.1:1"},     // a loopback, but modeled as a dependency (target in dev)
 		}},
 		Environments: map[string]Environment{"dev": {Targets: map[string]Target{"azure": {}}}},
 	}}
@@ -78,7 +78,7 @@ func TestDoctorSplitsJoinedErrorsAndNamesTheKey(t *testing.T) {
 	if f := blocking("hub", parts[0]); f.Key != "PW" || f.Level != "blocking" || f.Side != "hub" {
 		t.Fatalf("finding = %+v", f)
 	}
-	if f := blocking("hub", errors.New("soap-core: EBANK_DEV_SOAP_TLS_NAME must contain a TLS hostname")); f.Key != "EBANK_DEV_SOAP_TLS_NAME" {
+	if f := blocking("hub", errors.New("soap-core: SHOP_DEV_SOAP_TLS_NAME must contain a TLS hostname")); f.Key != "SHOP_DEV_SOAP_TLS_NAME" {
 		t.Fatalf("fallback key = %+v", f)
 	}
 	if f := blocking("hub", errors.New("docker: COMPOSE_PROJECT_NAME is set twice")); f.Key != "" {
