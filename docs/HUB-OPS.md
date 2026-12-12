@@ -127,10 +127,13 @@ The devstack operations run the hub's devstack engine with the request validated
 ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
 
 The hub derives every folder from its own layout or its own job record, never from the request. `repo.ensure-bare` creates
-the repo in Go; `run.prepare` and `run.get` run the hub's own scripts (`internal/modules/remote/runrepo_hub.go`).
+the repo in Go. The hub calls Git directly for `run.prepare` and its published gitsi executable for `run.get`.
 
-The jobs operations run the hub's own job scripts with the hub's PowerShell (`internal/modules/remote/jobs_hub.go`); the job
-itself is started through WMI so it outlives the SSH session.
+Each hub starts a detached Go supervisor for a background job. Windows runs the user's command
+in Windows PowerShell and uses a Job Object to stop the process tree. Linux and macOS run the
+command through `/bin/sh` and stop its process group. The supervisor captures both output streams,
+holds the running lock, and records the exit code. Jobs created by older Windows releases can
+still be listed, read, and stopped. Stopping an older job requires a matching PID and creation time.
 
 ## Code
 - `internal/hubop`: the envelope, `Serve` (hub) and `Call` (edge). It knows no operation.

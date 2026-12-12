@@ -49,6 +49,21 @@ func wrap(cwd, command string) string {
 	return b.String()
 }
 
+// shellCommand selects the hub's shell independently of the edge's OS.
+// safe.Path excludes quotes. Disable CDPATH and keep option-like paths literal.
+func shellCommand(hubOS, cwd, command string) string {
+	if transport.IsWindows(hubOS) {
+		return wrap(cwd, command)
+	}
+	if cwd == "" {
+		return command
+	}
+	if strings.HasPrefix(cwd, "-") {
+		cwd = "./" + cwd
+	}
+	return "CDPATH='' cd '" + cwd + "' || exit 1\n" + command
+}
+
 func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	return runWith(ctx, env, args, m.take)
 }
@@ -103,9 +118,12 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 		return errors.New("the transport does not support running with live output")
 	}
 	command := strings.Join(rest, " ")
+	if strings.TrimSpace(command) == "" {
+		return errors.New("empty command")
+	}
 	_ = policy.Audit(env.Config.Policy, "run", fmt.Sprintf("exe=%s cwd=%s", strings.Fields(command)[0], *cwd))
 
-	code, err := ex.Exec(ctx, wrap(*cwd, command), env.Stdout, env.Stderr)
+	code, err := ex.Exec(ctx, shellCommand(transport.OSOf(env.Transport), *cwd, command), env.Stdout, env.Stderr)
 	if err != nil {
 		return fmt.Errorf("could not run ssh: %w", err)
 	}

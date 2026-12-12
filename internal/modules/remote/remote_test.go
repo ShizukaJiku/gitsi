@@ -43,7 +43,7 @@ func env(t *testing.T, tr transport.Transport) (*module.Env, *bytes.Buffer) {
 	t.Setenv("HOME", t.TempDir())
 	var out bytes.Buffer
 	return &module.Env{Stdout: &out, Stderr: &out, Config: config.Default(), Transport: overHub(tr),
-		HubOps: module.IndexHubOps(hubOps(nil))}, &out
+		HubOps: module.IndexHubOps(hubOps())}, &out
 }
 
 // overHub lets a fake transport answer hub operations: they are served in process, and the hub's scripts run through the
@@ -75,13 +75,20 @@ func hubEnvFor(*module.Env) *module.Env {
 }
 
 func (h hubOver) Call(ctx context.Context, _ string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	ops := module.IndexHubOps(hubOps(func(ctx context.Context, script string) (string, error) {
+	ps := func(ctx context.Context, script string) (string, error) {
 		r, err := h.Run(ctx, script)
 		if err == nil && r.ExitCode != 0 {
 			err = fmt.Errorf("exit code %d: %s", r.ExitCode, r.Stderr)
 		}
 		return r.Stdout, err
-	}))
+	}
+	send := func(ctx context.Context, bin, target string) (string, error) {
+		return ps(ctx, "'"+bin+"' send $p '"+target+"'")
+	}
+	list := func(ctx context.Context, env *module.Env) ([]Job, error) {
+		return legacyListForTest(ctx, env, ps)
+	}
+	ops := module.IndexHubOps(append(legacyOpsForTest(ps), runOps(list, send)...))
 	hub := hubEnvFor(nil)
 	if dir, err := hubJobsDir(ctx, hub); err == nil { // a hub in use has its jobs folder
 		_ = os.MkdirAll(filepath.FromSlash(dir), 0o755)

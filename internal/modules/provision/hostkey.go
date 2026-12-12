@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -64,7 +66,24 @@ func SystemScanner(ctx context.Context, host string, port int) (string, error) {
 	args = append(args, host)
 	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	out, err := procx.Background(exec.CommandContext(cctx, "ssh-keyscan", args...)).Output() // stdout: the key; stderr: comments
+	scan := exec.CommandContext(cctx, "ssh-keyscan", args...)
+	if scan.Err != nil {
+		return "", fmt.Errorf("OpenSSH ssh-keyscan is required on the edge: %w", scan.Err)
+	}
+	out, err := procx.Background(scan).Output() // stdout: the key; stderr: comments
+	// Win32-OpenSSH #2140: some versions advertise a KEX they cannot use.
+	// Git for Windows ships another OpenSSH. Keep the same timeout, key type and pin check.
+	if runtime.GOOS == "windows" && len(out) == 0 && unsupportedKEX(err) {
+		base := os.Getenv("ProgramFiles")
+		alt := filepath.Join(base, "Git", "usr", "bin", "ssh-keyscan.exe")
+		if !filepath.IsAbs(base) {
+			return "", fmt.Errorf("Windows ssh-keyscan cannot negotiate with this hub: %w", err)
+		}
+		out, err = procx.Background(exec.CommandContext(cctx, alt, args...)).Output()
+		if err != nil && len(out) == 0 {
+			return "", fmt.Errorf("Windows ssh-keyscan could not negotiate with the hub and Git for Windows ssh-keyscan failed: %w", err)
+		}
+	}
 	if err != nil && len(out) == 0 {
 		return "", fmt.Errorf("ssh-keyscan: %w", err)
 	}
@@ -75,6 +94,11 @@ func SystemScanner(ctx context.Context, host string, port int) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("the hub presented no ed25519 key (is sshd running on %s:%d?)", host, portOr22(port))
+}
+
+func unsupportedKEX(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "choose_kex: unsupported KEX method")
 }
 
 func portOr22(p int) int {

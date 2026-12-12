@@ -71,6 +71,9 @@ func hubOps(mods []module.Module) []module.HubOp {
 
 // Run runs gitsi and returns the process exit code.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "__job_worker" && stdin == os.Stdin && stdout == os.Stdout {
+		return remote.JobWorker()
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)

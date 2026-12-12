@@ -53,7 +53,11 @@ func fakeJob(t *testing.T, jobs, id string, pid int, start string) {
 
 func stateOf(t *testing.T, jobs, id string) string {
 	t.Helper()
-	for _, j := range parseJobs(runPS(t, listScript(filepath.ToSlash(jobs)))) {
+	records, err := nativeList(jobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range records {
 		if j.ID == id {
 			return j.State
 		}
@@ -92,9 +96,9 @@ func TestReusedPIDIsNotTheJobAndStopDoesNotKillIt(t *testing.T) {
 	if s := stateOf(t, jobs, "bbbbbbbb"); s != "lost" {
 		t.Fatalf("reused pid: it must be lost, it is %s", s)
 	}
-	out := runPS(t, stopScript(filepath.ToSlash(jobs), "bbbbbbbb"))
-	if !strings.Contains(out, "NOTRUNNING") {
-		t.Fatalf("stop of a reused pid: %s", out)
+	result, err := nativeStop(context.Background(), filepath.Join(jobs, "bbbbbbbb"))
+	if err != nil || result.Outcome != "not-running" {
+		t.Fatalf("stop of a reused pid: %+v %v", result, err)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if !alive(pid) {
@@ -146,8 +150,9 @@ func TestStartRecordsStartTimeAndStopStillWorks(t *testing.T) {
 	if s := stateOf(t, jobs, "eeeeeeee"); s != "running" {
 		t.Fatalf("just started it must be running, it is %s", s)
 	}
-	if out := runPS(t, stopScript(jobs, "eeeeeeee")); !strings.Contains(out, "STOPPED") {
-		t.Fatalf("%s", out)
+	dir := filepath.Join(jobs, "eeeeeeee")
+	if result, err := nativeStop(context.Background(), dir); err != nil || result.Outcome != "stopped" {
+		t.Fatalf("%+v %v", result, err)
 	}
 	// Windows ends the process a moment after stop returns; a slow machine (CI) takes longer than a fixed wait allowed.
 	for deadline := time.Now().Add(10 * time.Second); alive(pid); time.Sleep(100 * time.Millisecond) {
@@ -155,9 +160,8 @@ func TestStartRecordsStartTimeAndStopStillWorks(t *testing.T) {
 			t.Fatal("stop must end the job")
 		}
 	}
-	for _, j := range parseJobs(runPS(t, listScript(jobs))) {
-		if j.ID == "eeeeeeee" && (j.State != "exited" || j.Exit != "137") {
-			t.Fatalf("stopped: it must end up exited 137, it is %s %s", j.State, j.Exit)
-		}
+	chunk, err := nativeLogs(dir, 0)
+	if err != nil || chunk.State != "exited" || chunk.Exit != "137" {
+		t.Fatalf("stopped: %+v %v", chunk, err)
 	}
 }

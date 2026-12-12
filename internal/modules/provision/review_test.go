@@ -161,9 +161,13 @@ func dryEnv(t *testing.T) (*module.Env, *bytes.Buffer, string) {
 	return env, out, cfgPath
 }
 
+func setupWindowsHub(ctx context.Context, env *module.Env, args []string) error {
+	return setupHubForOS(ctx, env, args, "windows")
+}
+
 func TestSetupHubDryRunShowsThePlanAndChangesNothing(t *testing.T) {
 	env, out, cfgPath := dryEnv(t)
-	err := setupHubCmd(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3 edge", "-user", "other"})
+	err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3 edge", "-user", "other"})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -204,7 +208,7 @@ func TestSetupHubDryRunWithoutOpenSSHServerShowsThePlan(t *testing.T) {
 			}
 			want = def
 		}
-		err := setupHubCmd(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3 edge", "-user", "other"})
+		err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3 edge", "-user", "other"})
 		if err != nil {
 			t.Fatalf("with default=%v: %v\n%s", withDefault, err, out)
 		}
@@ -235,13 +239,13 @@ func TestSetupHubReadsThePublicKeyFromAFile(t *testing.T) {
 	env, out, _ := dryEnv(t)
 	kf := filepath.Join(t.TempDir(), "edge.pub")
 	os.WriteFile(kf, []byte("\r\n\n  ssh-ed25519 AAAAC3 from-file  \n# other\n"), 0o644)
-	if err := setupHubCmd(context.Background(), env, []string{"-dry-run", "-edge-ip", "10.0.0.5", "-public-key-file", kf, "-user", "other"}); err != nil {
+	if err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "10.0.0.5", "-public-key-file", kf, "-user", "other"}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !strings.Contains(out.String(), "write") {
 		t.Fatalf("it should reach the plan:\n%s", out)
 	}
-	if err := setupHubCmd(context.Background(), env, []string{"-dry-run", "-edge-ip", "10.0.0.5", "-public-key-file", filepath.Join(t.TempDir(), "missing.pub")}); err == nil {
+	if err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "10.0.0.5", "-public-key-file", filepath.Join(t.TempDir(), "missing.pub")}); err == nil {
 		t.Fatal("a missing key file must be an error")
 	}
 }
@@ -254,7 +258,7 @@ func TestSetupHubRejectsBadInputsWithUsageAndTouchesNothing(t *testing.T) {
 		"port":          {"-dry-run", "-edge-ip", "10.0.0.5", "-public-key", "ssh-ed25519 AAAAC3 e", "-user", "u", "-port", "70000"},
 	} {
 		env, out, _ := dryEnv(t)
-		err := setupHubCmd(context.Background(), env, args)
+		err := setupWindowsHub(context.Background(), env, args)
 		if err == nil || !strings.Contains(err.Error(), "usage: gitsi setup hub") {
 			t.Errorf("%s: it must be rejected with the usage: %v", name, err)
 		}

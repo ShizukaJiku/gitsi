@@ -1,0 +1,19 @@
+x-devstack:
+  version: 1
+  mode: local
+  project: LAB_PROJECT
+  compose:
+    app: {name: LAB_PROJECT, files: [compose.yml]}
+  components:
+    db: {group: app, service: db, kind: infra}
+    api: {group: app, service: api, uses: [metrics]}
+    worker: {group: app, service: worker, requires: [db]}
+    metrics: {group: app, service: metrics}
+    secure: {group: app, service: secure, required: [LAB_FIRST, LAB_SECOND]}
+  environments:
+    local: {private: private/local.json}
+    staging: {extends: local, private: private/staging.json}
+  conflicts: [[worker, metrics]]
+  selections:
+    default: [api]
+    pair: [api, worker]

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
@@ -94,11 +95,11 @@ func copyFile(src, dst string) (err error) {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".tmp"
-	out, err := os.Create(tmp)
+	out, err := os.CreateTemp(filepath.Dir(dst), ".gitsi-publish-*")
 	if err != nil {
 		return err
 	}
+	tmp := out.Name()
 	defer func() {
 		if err != nil {
 			os.Remove(tmp)
@@ -107,6 +108,12 @@ func copyFile(src, dst string) (err error) {
 	if _, err = io.Copy(out, in); err != nil {
 		out.Close()
 		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err = out.Chmod(0700); err != nil {
+			out.Close()
+			return err
+		}
 	}
 	if err = out.Sync(); err != nil { // on disk before renaming: a power loss never leaves a half-written executable
 		out.Close()

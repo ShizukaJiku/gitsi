@@ -44,6 +44,14 @@ func (s *SSHExec) binary() string {
 	return "ssh"
 }
 
+func openSSHCommand(ctx context.Context, binary string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	if cmd.Err != nil {
+		cmd.Err = fmt.Errorf("OpenSSH client is required on the edge (%s): %w", binary, cmd.Err)
+	}
+	return cmd
+}
+
 // options returns the common ssh options (without the target).
 func (s *SSHExec) options() []string {
 	return s.commonOptions("-p", "-o", "ServerAliveInterval=30", "-o", "ForwardAgent=no", "-o", "ForwardX11=no")
@@ -190,7 +198,7 @@ func (s *SSHExec) forwardArgs(forwards []Forward) ([]string, error) {
 // Run implements Transport.
 func (s *SSHExec) Run(ctx context.Context, command string) (Result, error) {
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, s.binary(), s.runArgs(command)...)
+	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	ph := s.phases(&errb)
@@ -259,7 +267,7 @@ func (st *sshStream) Close() error {
 // Stream implements Transport.
 func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 	s.trace("ssh (channel)", command, time.Now(), "open")
-	cmd := exec.CommandContext(ctx, s.binary(), s.runArgs(command)...)
+	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -309,7 +317,7 @@ func (s *SSHExec) Forward(ctx context.Context, forwards []Forward) (Tunnel, erro
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, s.binary(), args...)
+	cmd := openSSHCommand(ctx, s.binary(), args...)
 	errb := &lockedBuffer{}
 	cmd.Stderr = errb
 	if err := procx.Background(cmd).Start(); err != nil {
@@ -352,7 +360,7 @@ var opensshVersionRe = regexp.MustCompile(`OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)
 
 // sshVersion runs `<ssh> -V` (it prints to stderr). A variable so tests do not depend on the installed OpenSSH.
 var sshVersion = func(ctx context.Context, bin string) string {
-	out, _ := procx.Background(exec.CommandContext(ctx, bin, "-V")).CombinedOutput()
+	out, _ := procx.Background(openSSHCommand(ctx, bin, "-V")).CombinedOutput()
 	return string(out)
 }
 
@@ -364,7 +372,7 @@ func (s *SSHExec) Fetch(ctx context.Context, remotePath, localPath string) error
 	}
 	// scp has no -V: the version is asked to ssh, which ships in the same OpenSSH. Only when it matters (a path with spaces).
 	legacy := strings.ContainsAny(remotePath, " \t") && legacySCP(sshVersion(ctx, s.binary()))
-	cmd := exec.CommandContext(ctx, bin, s.fetchArgs(remotePath, localPath, legacy)...)
+	cmd := openSSHCommand(ctx, bin, s.fetchArgs(remotePath, localPath, legacy)...)
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	start := time.Now()
@@ -392,7 +400,7 @@ func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Wr
 // Call implements Caller. A nil stdin is an empty input.
 func (s *SSHExec) Call(ctx context.Context, command string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, s.binary(), s.runArgs(command)...)
+	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
 	cmd.Stdin = stdin
 	errb := &lockedBuffer{}
 	cmd.Stdout, cmd.Stderr = stdout, io.MultiWriter(stderr, errb) // live for the user and a copy to classify

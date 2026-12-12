@@ -1,0 +1,15 @@
+x-service: &service
+  image: busybox:1.37
+  command: ["sleep", "1800"]
+services:
+  db: *service
+  api:
+    <<: *service
+    depends_on: [db]
+  worker: *service
+  metrics: *service
+  secure:
+    <<: *service
+    environment:
+      LAB_FIRST: "${LAB_FIRST:-}"
+      LAB_SECOND: "${LAB_SECOND:-}"

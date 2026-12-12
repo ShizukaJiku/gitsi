@@ -412,6 +412,7 @@ end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it
 - [`docs/CLIP.md`](docs/CLIP.md) - the shared clipboard between hub and edge (design and behavior)
 - [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md) - what gitsi does on a managed machine, for security reviewers
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) - planned improvements
+- [Testing](docs/TESTING.md) - local OpenSSH and the Tailscale test matrix
 - [`CHANGELOG.md`](CHANGELOG.md) - release notes
 
 ## License

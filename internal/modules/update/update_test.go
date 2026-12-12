@@ -194,7 +194,7 @@ func TestPublishSelfInHub(t *testing.T) {
 	self, _ := os.Executable()
 	want, _ := install.FileSHA256(self)
 	// where 1.x edges look, and this system's folder for 2.0 edges
-	for _, pub := range []string{filepath.Join(home, ".gitsi", "gitsi.exe"), filepath.Join(home, ".gitsi", "bin", runtime.GOOS+"-"+runtime.GOARCH, exeName(runtime.GOOS))} {
+	for _, pub := range []string{filepath.Join(home, ".gitsi", exeName(runtime.GOOS)), filepath.Join(home, ".gitsi", "bin", runtime.GOOS+"-"+runtime.GOARCH, exeName(runtime.GOOS))} {
 		if got, err := install.FileSHA256(pub); err != nil || got != want {
 			t.Fatalf("%s: %v\n%s", pub, err, out)
 		}
