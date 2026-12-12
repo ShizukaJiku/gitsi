@@ -130,8 +130,6 @@ type Target struct {
 	Env map[string]string `json:"env,omitempty"`
 	// Help describes, per value the user must set, what to put in it (from the dependency's keys and the address variable).
 	Help map[string]string `json:"help,omitempty"`
-	// Serve is the old spelling: "azure-token" means provider "azd-token".
-	Serve string `json:"serve,omitempty"`
 }
 
 // Step is a project command with an optional successful existence check.
@@ -222,14 +220,11 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	return m, m.validate()
 }
 
-// defaultProtocols fills what a target leaves out or spells the old way: the protocol label (the check kind, upper-cased, or
-// TCP; it is only shown to the user, so it is derived) and the provider (serve: azure-token).
+// defaultProtocols fills the protocol label a target leaves out: the check kind, upper-cased, or TCP. It is only shown to the
+// user, so it is derived.
 func (m Manifest) defaultProtocols() {
 	for _, env := range m.Environments {
 		for component, target := range env.Targets {
-			if target.Serve == "azure-token" && target.Provider == "" {
-				target.Provider = "azd-token"
-			}
 			if target.Protocol == "" {
 				target.Protocol = "TCP"
 				if target.Check != nil && target.Check.Kind != "" {

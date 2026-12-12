@@ -50,7 +50,7 @@ A target with the consumer `build` is offered to devstack builds instead of to a
 ## Azure access tokens for a service
 
 A service that signs in to Azure with a token (for example a PostgreSQL passwordless connection) cannot be given a password that
-expires in an hour. A devstack target with `provider: azd-token` (`serve: azure-token` still works) makes the edge, signed in with the Azure Developer CLI, serve
+expires in an hour. A devstack target with `provider: azd-token` makes the edge, signed in with the Azure Developer CLI, serve
 tokens on the loopback address of its `address_var` while the `up` session lives (nothing to start by hand; the target's check is
 that `azd auth token` works). The edge serves, on that address, the managed-identity protocol the Azure SDK speaks when `IDENTITY_ENDPOINT` and
 `IDENTITY_HEADER` are set: it answers `GET ?resource=<https URL>` by running `azd auth token --scope <resource>/.default` and
