@@ -40,10 +40,11 @@ func (m *mux) send(msg message) error {
 }
 
 func (m *mux) frame(kind proto.Kind, id uint32, data []byte) error {
-	payload := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(data)), id)
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], id)
 	m.writing.Lock()
 	defer m.writing.Unlock()
-	return proto.WriteFrame(m.wire, proto.Frame{Kind: kind, Payload: append(payload, data...)})
+	return proto.WriteFrame(m.wire, proto.Frame{Kind: kind, Payload: append(hdr[:], data...)})
 }
 
 // open allocates the next stream. Only the hub opens streams, so identifiers cannot collide.
