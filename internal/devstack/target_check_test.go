@@ -167,11 +167,10 @@ func TestProbeCheckResolvesStaticKindsOnly(t *testing.T) {
 	if c := e.probeCheck(Target{Check: &TargetCheck{Kind: "sftp"}}); c == nil || len(c.Send) != 0 || len(c.Expect) != 1 {
 		t.Fatalf("sftp should resolve to an expect-only probe: %+v", c)
 	}
-	// TLS kinds, http/oracle/mail, tcp and no check: left as the plain TCP probe.
+	// TLS kinds, http/mail, tcp and no check: left as the plain TCP probe.
 	for _, t2 := range []Target{
 		{Check: &TargetCheck{Kind: "redis-tls"}},
 		{Check: &TargetCheck{Kind: "https"}},
-		{Check: &TargetCheck{Kind: "oracle"}},
 		{Check: &TargetCheck{Kind: "tcp"}},
 		{},
 	} {

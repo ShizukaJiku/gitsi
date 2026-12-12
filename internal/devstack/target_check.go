@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -59,7 +58,7 @@ var checkShortcuts = map[string]TargetCheck{
 func (c TargetCheck) validate() error {
 	_, shortcut := checkShortcuts[c.Kind]
 	switch {
-	case c.Kind == "http" || c.Kind == "https" || c.Kind == "oracle" || c.Kind == "mail" || shortcut:
+	case c.Kind == "http" || c.Kind == "https" || c.Kind == "mail" || shortcut:
 	case c.Kind == "" && (c.Send != "" || len(c.Expect) > 0 || c.TLS):
 	default:
 		return errors.New("unknown protocol check")
@@ -190,12 +189,12 @@ func (e Engine) targetOptions(t Target) (checkOptions, error) {
 // check alone. It returns a spec only for the kinds whose request and replies are constants (postgres, sftp, smtp, an explicit
 // send/expect): those need nothing from the edge, so the hub can run them over the stream the gateway opens.
 //
-// shortcut: TLS kinds (redis-tls, https, smtps) and http/oracle/mail are left as the plain TCP open, because a TLS check
+// shortcut: TLS kinds (redis-tls, https, smtps) and http/mail are left as the plain TCP open, because a TLS check
 // through the relay needs the destination's server name, which is an edge value the hub does not hold. The edge's own preflight
 // already runs the full protocol check, TLS included, against DEV. Upgrade when the edge passes its resolved spec to the hub.
 func (e Engine) probeCheck(t Target) *gateway.ProbeCheck {
 	c := t.Check
-	if c == nil || c.TLS || requiresTLS(c.Kind) || c.Kind == "http" || c.Kind == "oracle" || c.Kind == "mail" {
+	if c == nil || c.TLS || requiresTLS(c.Kind) || c.Kind == "http" || c.Kind == "mail" {
 		return nil
 	}
 	shortcut := checkShortcuts[c.Kind]
@@ -232,22 +231,6 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	if o.kind == "oracle" {
-		descriptor := "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=" + o.host + ")(PORT=" + o.port + "))(CONNECT_DATA=(SERVICE_NAME=devstack-probe)))"
-		out, err := e.Run(ctx, e.Source, nil, nil, "tnsping", descriptor, "1")
-		if err == nil {
-			return nil
-		}
-		if _, missing := exec.LookPath("tnsping"); missing == nil { // tnsping exists: its answer stands
-			return errors.New("Oracle Net tnsping check failed" + tnspingReason(err, out))
-		}
-		// shortcut: without the Oracle client tools only the TCP listener is checked (not the Oracle Net handshake); install tnsping for the full check
-		conn, dialErr := net.DialTimeout("tcp", o.address, 5*time.Second)
-		if dialErr != nil {
-			return fmt.Errorf("edge cannot connect to the configured %s destination (%s)", t.Protocol, dialReason(dialErr))
-		}
-		return conn.Close()
-	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", o.address)
 	if err != nil {
@@ -275,20 +258,6 @@ func (e Engine) CheckTarget(ctx context.Context, t Target) error {
 }
 
 // The reasons below say what kind of failure it was, never the address, the host name or anything the peer sent.
-// tnspingReason says why tnsping failed: not installed here, or the last TNS error line it printed.
-func tnspingReason(err error, out []byte) string {
-	if errors.Is(err, exec.ErrNotFound) {
-		return " (tnsping is not installed on this machine: install the Oracle client tools and put them in PATH)"
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if line := strings.TrimSpace(lines[i]); strings.Contains(line, "TNS-") {
-			return " (" + line + ")"
-		}
-	}
-	return ""
-}
-
 func dialReason(err error) string {
 	text := strings.ToLower(err.Error())
 	switch {
