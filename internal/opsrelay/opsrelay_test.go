@@ -90,7 +90,12 @@ func newRig(t *testing.T, dialOK bool) *rig {
 	go func() {
 		_ = hub.Serve(r.ctx, toHubR, toEdgeW, hub.Config{Agent: "test", Caps: []string{Cap}, Handler: hub.Mux{Router{Lookup: lookup}}})
 	}()
-	r.cut = func() { toHubW.Close(); toEdgeW.Close(); toEdgeR.Close() }
+	r.cut = func() {
+		// Cut the hub's reply path before EOF cancels its active operation.
+		toEdgeW.Close()
+		toEdgeR.Close()
+		toHubW.Close()
+	}
 	relay := &Relay{Dir: r.dir, Hub: "u@h:22", Dial: func(ctx context.Context) (io.ReadWriter, func(), error) {
 		if !dialOK {
 			return nil, nil, errors.New("no hub")
