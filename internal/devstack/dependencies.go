@@ -14,10 +14,13 @@ import (
 
 // Dependency declares a remote dependency once. Besides the shared facts (its route, its check) it holds one entry per
 // profile (any key that is not a field below), each saying where that profile gets it from. expandDependencies turns it into
-// the Destination it stands for, so the rest of Gitsi sees only the expanded manifest.
+// the virtual component, gateway route and per-environment targets it stands for, so the rest of Gitsi sees only the expanded
+// manifest.
 type Dependency struct {
-	Requires   []string                     `json:"requires"`
-	Labels     []string                     `json:"labels"`
+	Requires []string `json:"requires"`
+	Labels   []string `json:"labels"`
+	// ServedBy names the runtime component that answers this dependency locally (lands on the expanded virtual component).
+	ServedBy   string                       `json:"served_by"`
 	Local      string                       `json:"local"`
 	Listen     int                          `json:"listen"`
 	TLSNameVar string                       `json:"tls_name_var"`
@@ -48,7 +51,7 @@ func (d *Dependency) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	known := map[string]any{"requires": &d.Requires, "labels": &d.Labels, "local": &d.Local, "listen": &d.Listen,
+	known := map[string]any{"requires": &d.Requires, "labels": &d.Labels, "served_by": &d.ServedBy, "local": &d.Local, "listen": &d.Listen,
 		"tls_name_var": &d.TLSNameVar, "check": &d.Check, "network": &d.Network, "env": &d.Env, "env_for": &d.EnvFor, "volumes": &d.Volumes, "keys": &d.Keys}
 	for key, value := range fields {
 		if into, ok := known[key]; ok {
@@ -85,15 +88,11 @@ func derivedPort(name string, taken map[int]bool) int {
 	return port
 }
 
-// expandDependencies adds to Destinations what each dependency stands for. A port or network a profile leaves out is derived
-// (the port from the name, the network from routing.connect_network).
+// expandDependencies turns every dependency into the virtual component, gateway route and per-environment targets it stands
+// for, then drops the block so the rest of Gitsi sees only the expanded manifest. A port or network a profile leaves out is
+// derived (the port from the name, the network from routing.connect_network). Declaring the same name by hand as well is an error.
 func (m *Manifest) expandDependencies() error {
 	taken := map[int]bool{}
-	for _, d := range m.Destinations {
-		for _, t := range d.Envs {
-			taken[t.Port] = true
-		}
-	}
 	for _, env := range m.Environments {
 		for _, t := range env.Targets {
 			taken[t.Port] = true
@@ -111,14 +110,39 @@ func (m *Manifest) expandDependencies() error {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	var err error
+	// Bindings read the hand-written consumers, so resolve them all before any dependency adds its own virtual component.
+	binds := map[string]map[string]Binding{}
 	for _, name := range names {
-		dep := m.Dependencies[name]
-		if _, ok := m.Destinations[name]; ok {
-			return fmt.Errorf("dependency %s is declared twice: also in destinations", name)
+		b, err := m.Dependencies[name].bindings(m, name)
+		if err != nil {
+			return err
 		}
-		d := Destination{Requires: dep.Requires, Labels: dep.Labels, Local: dep.Local, Listen: dep.Listen,
-			TLSNameVar: dep.TLSNameVar, Envs: map[string]Target{}}
+		binds[name] = b
+	}
+	for _, name := range names {
+		if !namePattern.MatchString(name) {
+			return fmt.Errorf("invalid dependency %q", name)
+		}
+		if _, ok := m.Components[name]; ok {
+			return fmt.Errorf("dependency %s is declared twice: also in components", name)
+		}
+		dep := m.Dependencies[name]
+		if m.Components == nil {
+			m.Components = map[string]Component{}
+		}
+		m.Components[name] = Component{Kind: "virtual", Requires: dep.Requires, Labels: dep.Labels, ServedBy: dep.ServedBy}
+		if dep.Listen != 0 || dep.Local != "" || dep.TLSNameVar != "" {
+			if m.Routing == nil {
+				return fmt.Errorf("dependency %s has a route but the manifest has no routing", name)
+			}
+			if _, ok := m.Routing.Routes[name]; ok {
+				return fmt.Errorf("dependency %s is declared twice: also in routing.routes", name)
+			}
+			if m.Routing.Routes == nil {
+				m.Routing.Routes = map[string]Route{}
+			}
+			m.Routing.Routes[name] = Route{Local: dep.Local, Listen: dep.Listen, TLSNameVar: dep.TLSNameVar}
+		}
 		profiles := make([]string, 0, len(dep.Profiles))
 		for profile := range dep.Profiles {
 			profiles = append(profiles, profile)
@@ -126,14 +150,18 @@ func (m *Manifest) expandDependencies() error {
 		slices.Sort(profiles)
 		port := 0 // one port for every profile of the dependency: only one profile is active at a time
 		for _, profile := range profiles {
+			env, ok := m.Environments[profile]
+			if !ok {
+				return fmt.Errorf("dependency %s: unknown environment %q", name, profile)
+			}
+			if _, ok := env.Targets[name]; ok {
+				return fmt.Errorf("dependency %s is declared twice: also in environments.%s.targets", name, profile)
+			}
 			p := dep.Profiles[profile]
 			t := Target{AddressVar: p.Address, Provider: p.Provider, Port: p.Port, Network: p.Network, Protocol: p.Protocol,
-				Consumers: p.Consumers, Check: p.Check, Help: dep.keyHelp(p.Address)}
+				Consumers: p.Consumers, Check: p.Check, Help: dep.keyHelp(p.Address), Bindings: binds[name]}
 			if t.Check == nil {
 				t.Check = dep.Check
-			}
-			if t.Bindings, err = dep.bindings(m, name); err != nil {
-				return err
 			}
 			if t.Port == 0 {
 				if port == 0 {
@@ -147,12 +175,12 @@ func (m *Manifest) expandDependencies() error {
 			if t.Network == "" && m.Routing != nil {
 				t.Network = m.Routing.ConnectNetwork
 			}
-			d.Envs[profile] = t
+			if env.Targets == nil {
+				env.Targets = map[string]Target{}
+			}
+			env.Targets[name] = t
+			m.Environments[profile] = env
 		}
-		if m.Destinations == nil {
-			m.Destinations = map[string]Destination{}
-		}
-		m.Destinations[name] = d
 	}
 	m.Dependencies = nil
 	return nil

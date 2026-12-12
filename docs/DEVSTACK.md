@@ -28,7 +28,7 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `always` | Components every selection includes, in addition to what it names. |
 | `environments.*.extends`, `local` | An environment starts from another (values, private file, overrides, variables, required keys, targets); what it declares replaces or adds per key. `local` lists targets of the base that are not remote here, so a hybrid profile is `extends: dev` plus `local: [redis-sesion, db-canal]`. Hand-written overrides carry over from the base: put settings that only apply while a dependency is remote in the dependency's `env` instead. |
 | `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, optional `protocol` (a label; defaults to the check kind, or TCP) and optional `consumers` (without it, the components of the selection that require the destination). A target may set `provider` (`azd-token`, or a command defined on the edge with `gitsi provider add`; see GATEWAY.md) so the edge answers it itself instead of dialing `address_var`, which must then be a loopback address. Set `check.kind` to `http`, `https`, `postgres`, `oracle`, `redis-tls`, `sftp`, `mail` or `tcp` (the connection opening is the check; for protocols that stay silent until a valid client speaks, such as IBM MQ). The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. A protocol that has no kind is declared as data: `check: {tls: true, send: "PING\r\n", expect: ["+PONG", "-NOAUTH "]}` (TLS first if `tls`, then `send`, and the reply must start with one `expect`; without `expect` the connection opening is the check). `postgres`, `redis-tls`, `sftp`, `smtp`, `smtps` and `tcp` are shortcuts for those fields, and explicit fields win. The check is built in: a manifest cannot supply a command for the edge to run. |
-| `destinations` | A remote dependency declared once: `requires`, `labels`, the gateway route (`local`, `listen`, `tls_name_var`) and `envs.<env>` with the target fields. It is expanded into a virtual component, a `routing.routes` entry and `environments.<env>.targets`; declaring the same name in those places as well is an error. |
+| `dependencies` | A remote dependency declared once for every profile: `requires`, `labels`, `served_by`, the gateway route (`local`, `listen`, `tls_name_var`), the shared `check`, `network`, `env`, `env_for`, `volumes`, `keys`, and one profile entry per environment. It is expanded into a virtual component, a `routing.routes` entry and `environments.<env>.targets`; declaring the same name in those places as well is an error. Detailed below. |
 | `selections`, `conflicts` | Named lists of roots, and component sets that cannot be active together. Omitting `--service` selects `default` for plan and up. |
 | `setup`, `routing` | Idempotent setup steps can prepare a Docker bridge with `setup[].network`. `routing.gateway_compose` can start a project gateway on its private network, and `routing.connect_network` attaches the Nginx proxy when a selection includes remote targets. A route may specify a different `remote` component or share a TLS port with other routes via a machine-private `tls_name_var`. |
 
@@ -57,7 +57,7 @@ edge: gitsi devstack stop   --project P --env dev --service S
 
 ### Dependencies
 
-`dependencies` is the short form of `destinations`: the same dependency, declared once for every profile. Anything that is not a
+`dependencies` declares a remote dependency once for every profile. Anything that is not a
 field below is a profile (an environment name) and says where that profile gets the dependency from.
 
 ```yaml
@@ -80,6 +80,8 @@ x-devstack:
 - A profile accepts `address`, `provider`, `port`, `network`, `protocol`, `consumers` and `check`. `port` (the listener on the
   hub's gateway) is derived from the name when omitted, and `network` from `routing.connect_network`; `protocol` and
   `consumers` are derived as for any target.
+- `served_by` names a runtime component that answers the dependency locally: selecting a consumer pulls it in (as a local
+  backing), with no effect while the dependency is a remote target.
 - `env` goes to every component that requires the dependency; `env_for: {component: {KEY: value}}` adds variables for
   one named component (it need not require the dependency); `volumes` are mounted in every consumer. All of it exists only
   while the profile makes the dependency remote.
@@ -92,7 +94,7 @@ x-devstack:
 - `keys: {KEY: "what to put in it"}` documents a value the bindings ask for: `doctor` prints that line next to the missing key
   and `config template --format env` writes it as a comment. The edge address variable gets an automatic line (a real
   host:port reachable over the VPN). The user sets only real DEV values; the manifest builds the `gateway:port`.
-- Declaring a name both in `dependencies` and in `destinations` is an error.
+- Declaring a dependency's name also as a component, a `routing.routes` entry or an `environments.<env>.targets` is an error.
 
 ### Doctor
 

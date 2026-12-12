@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -33,31 +32,12 @@ func manifestWith(env, extra string) string {
 const targetJSON = `{"address_var":"MQ_ADDR","port":1414,"network":"net","protocol":"tcp","consumers":["app"]}`
 const routing = `,"routing":{"proxy":"proxy","routes":%s}`
 
-func TestDestinationExpandsToTheHandWrittenManifest(t *testing.T) {
-	by := manifestWith(`{"targets":{"mq":`+targetJSON+`}}`, strings.Replace(routing, "%s", `{"mq":{"listen":19192,"local":"mq:1414"}}`, 1))
-	by = strings.Replace(by, `"app":{`, `"mq":{"kind":"virtual"},"app":{`, 1)
-	hand, err := readJSON(t, by)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dest := manifestWith(`{}`, strings.Replace(routing, "%s", `{}`, 1)+
-		`,"destinations":{"mq":{"local":"mq:1414","listen":19192,"envs":{"dev":`+targetJSON+`}}}`)
-	got, err := readJSON(t, dest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, hand) {
-		t.Fatalf("expanded manifest differs:\n got %#v\nwant %#v", got, hand)
-	}
-}
-
-func TestDestinationErrors(t *testing.T) {
-	envs := `{"targets":{"mq":` + targetJSON + `}}`
+func TestDependencyConflicts(t *testing.T) {
 	cases := map[string]string{
-		"declared twice: also in environments": manifestWith(envs, `,"destinations":{"mq":{"envs":{"dev":`+targetJSON+`}}}`),
-		"unknown environment":                  manifestWith(`{}`, `,"destinations":{"mq":{"envs":{"qa":`+targetJSON+`}}}`),
-		"no routing":                           manifestWith(`{}`, `,"destinations":{"mq":{"listen":1,"envs":{}}}`),
-		"also in components":                   manifestWith(`{}`, `,"destinations":{"app":{"envs":{}}}`),
+		"declared twice: also in environments": manifestWith(`{"targets":{"mq":`+targetJSON+`}}`, `,"dependencies":{"mq":{"dev":{"address":"MQ_ADDR"}}}`),
+		"unknown environment":                  manifestWith(`{}`, `,"dependencies":{"mq":{"qa":{"address":"MQ_ADDR"}}}`),
+		"no routing":                           manifestWith(`{}`, `,"dependencies":{"mq":{"listen":1}}`),
+		"also in components":                   manifestWith(`{}`, `,"dependencies":{"app":{}}`),
 	}
 	for want, body := range cases {
 		if _, err := readJSON(t, body); err == nil || !strings.Contains(err.Error(), want) {
@@ -79,10 +59,10 @@ func TestServedBy(t *testing.T) {
 			t.Errorf("%s: got %v", want, err)
 		}
 	}
-	// Valid, via the destinations sugar: served_by lands on the expanded virtual component.
-	body := manifestWith(`{}`, strings.Replace(routing, "%s", `{}`, 1)+
-		`,"destinations":{"mq":{"local":"mq:1414","listen":19192,"served_by":"app","envs":{"dev":`+targetJSON+`}}}`)
-	m, err := readJSON(t, body)
+	// Valid: served_by on a dependency lands on the expanded virtual component.
+	routes := strings.Replace(strings.Replace(routing, "%s", `{}`, 1), `"routes":{}`, `"routes":{},"connect_network":"net"`, 1)
+	m, err := readJSON(t, manifestWith(`{}`, routes+
+		`,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"served_by":"app","dev":{"address":"MQ_ADDR"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

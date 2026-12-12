@@ -36,7 +36,6 @@ type Manifest struct {
 	Conflicts    [][]string             `json:"conflicts"`
 	Setup        []Step                 `json:"setup"`
 	Routing      *Routing               `json:"routing"`
-	Destinations map[string]Destination `json:"destinations,omitempty"`
 	Dependencies map[string]Dependency  `json:"dependencies,omitempty"`
 	// Always lists components that every selection includes (observability, for example), so no component repeats them.
 	Always []string `json:"always,omitempty"`
@@ -207,9 +206,6 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 		return m, fmt.Errorf("invalid x-devstack: %w", err)
 	}
 	if err := m.expandDependencies(); err != nil {
-		return m, err
-	}
-	if err := m.expandDestinations(); err != nil {
 		return m, err
 	}
 	if err := m.resolveExtends(); err != nil {
