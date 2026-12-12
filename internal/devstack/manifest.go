@@ -469,7 +469,7 @@ func (m Manifest) validate() error {
 				remote = name
 			}
 			isTLS := route.TLSNameVar != ""
-			if _, ok := m.Components[remote]; !ok || (!isTLS && !validEndpoint(route.Local)) ||
+			if _, ok := m.Components[remote]; !ok || (!isTLS && route.Local != "" && !validEndpoint(route.Local)) ||
 				(isTLS && !variablePattern.MatchString(route.TLSNameVar)) || route.Listen < 1 || route.Listen > 65535 {
 				return fmt.Errorf("invalid stream route for %s", name)
 			}

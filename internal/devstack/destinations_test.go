@@ -2,6 +2,7 @@ package devstack
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -96,6 +97,28 @@ func TestDependencyExpandsLikeADestinationWithDerivedFacts(t *testing.T) {
 	again, _ := readJSON(t, manifestWith(envs, routes+`,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"check":{"kind":"tcp"},"dev":{"address":"MQ_ADDR"}}}`))
 	if again.Environments["dev"].Targets["mq"].Port != target.Port {
 		t.Fatal("the derived port must be stable")
+	}
+}
+
+func TestRouteMayOmitLocalWhenAlwaysRemote(t *testing.T) {
+	routes := strings.Replace(strings.Replace(routing, "%s", `{}`, 1), `"routes":{}`, `"routes":{},"connect_network":"net","address":"gw"`, 1)
+	m, err := readJSON(t, manifestWith(`{}`, routes+`,"dependencies":{"mq":{"listen":19192,"check":{"kind":"tcp"},"dev":{"address":"MQ_ADDR"}}}`))
+	if err != nil {
+		t.Fatalf("a non-TLS route with no local must validate: %v", err)
+	}
+	if got := m.Routing.Routes["mq"]; got.Local != "" || got.Listen != 19192 {
+		t.Fatalf("route = %+v", got)
+	}
+	e := Engine{Manifest: m, Env: "dev"}
+	if cfg, err := e.routeConfig(Plan{}); err != nil || strings.Contains(string(cfg), "19192") {
+		t.Fatalf("an inactive route with no local must emit nothing: %v\n%s", err, cfg)
+	}
+	cfg, err := e.routeConfig(Plan{Components: []Planned{{Name: "mq", Kind: "remote"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("set $destination gw:%d", m.Environments["dev"].Targets["mq"].Port); !strings.Contains(string(cfg), want) {
+		t.Fatalf("an active route must dial the edge (%s):\n%s", want, cfg)
 	}
 }
 

@@ -62,6 +62,9 @@ func (e Engine) routeConfig(p Plan) ([]byte, error) {
 			tls[route.Listen][host] = dest
 			continue
 		}
+		if dest == "" { // always-remote destination with no local endpoint: nothing to forward to until it is a selected target
+			continue
+		}
 		if ports[route.Listen] {
 			return nil, fmt.Errorf("%s: duplicate stream port %d", name, route.Listen)
 		}
