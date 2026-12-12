@@ -1,0 +1,182 @@
+name: Gitsi lab
+on:
+  workflow_dispatch:
+    inputs:
+      tailscale:
+        description: Run all nine pairs on the isolated lab tailnet
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    name: Loopback OpenSSH
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Run unit and black-box tests against the native binary
+        run: |
+          go build -o gitsi ./cmd/gitsi
+          export GITSI_LAB_BINARY="$PWD/gitsi"
+          export GITSI_LAB_SSHD=/usr/sbin/sshd
+          export GITSI_LAB_REPORT="$PWD/lab.json"
+          go test -count=1 -coverprofile=lab-coverage.out ./cmd/gitsi-lab
+      - name: Summarize scenarios
+        run: |
+          jq -r '.[] | "\(.Edge) -> \(.Hub)  \(.Passed)/\(.Planned) passed"' lab.json >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lab-loopback
+          path: |
+            lab.json
+            lab-coverage.out
+          if-no-files-found: error
+
+  windows-loopback:
+    name: Loopback OpenSSH (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Run Windows job scenarios through native OpenSSH
+        shell: pwsh
+        run: |
+          $server = "$env:SystemRoot\System32\OpenSSH\sshd.exe"
+          if (!(Test-Path $server)) { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null }
+          if (!(Test-Path $server)) { throw 'OpenSSH Server unavailable' }
+          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+          go build -o gitsi.exe ./cmd/gitsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:GITSI_LAB_BINARY = Join-Path $PWD 'gitsi.exe'
+          $env:GITSI_LAB_SSHD = $server
+          $env:GITSI_LAB_REPORT = Join-Path $PWD 'lab.json'
+          go test -count=1 -run '^TestOpenSSH$' ./cmd/gitsi-lab
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lab-windows-loopback
+          path: lab.json
+          if-no-files-found: error
+
+  matrix:
+    if: github.event_name == 'workflow_dispatch' && inputs.tailscale && github.ref == 'refs/heads/main'
+    needs: [local, windows-loopback]
+    name: ${{ matrix.platform }} edge and hub
+    environment: gitsi-lab
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+          - platform: windows
+            runner: windows-2025
+          - platform: darwin
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check federated identity
+        env:
+          CLIENT: ${{ vars.TS_CLIENT_ID }}
+          AUDIENCE: ${{ vars.TS_AUDIENCE }}
+        run: |
+          if (!$env:CLIENT -or !$env:AUDIENCE) { throw 'Configure TS_CLIENT_ID and TS_AUDIENCE per docs/TESTING.md' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Compile native binaries
+        run: |
+          go build ./cmd/gitsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build ./cmd/gitsi-lab
+      - name: Prepare OpenSSH in the disposable Windows VM
+        if: runner.os == 'Windows'
+        run: |
+          $server = "$env:SystemRoot\System32\OpenSSH\sshd.exe"
+          if (!(Test-Path $server)) { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null }
+          if (!(Test-Path $server)) { throw 'OpenSSH Server unavailable' }
+          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+      - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:gitsi-lab
+          hostname: lab-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}
+          use-cache: 'false'
+      - name: Create temporary identities
+        run: |
+          $state = Join-Path $HOME "gitsi-lab-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          "LAB_STATE=$state" | Add-Content $env:GITHUB_ENV
+          ./gitsi-lab -mode prepare -state $state
+      - name: Publish public keys and tailnet address only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: peer-${{ github.run_attempt }}-${{ matrix.platform }}
+          path: ${{ env.LAB_STATE }}/peer.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Exchange public descriptors within this run
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($os in 'linux','windows','darwin') {
+            $dest = Join-Path $env:LAB_STATE $os
+            $name = "peer-$env:GITHUB_RUN_ATTEMPT-$os"
+            do {
+              gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n $name -D $dest
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 5
+            } while ($true)
+          }
+      - name: Run one edge against all hubs
+        run: |
+          $server = '/usr/sbin/sshd'
+          if ($IsWindows) {
+            $server = "$env:SystemRoot\System32\OpenSSH\sshd.exe"
+            $ip = tailscale ip -4
+            New-NetFirewallRule -DisplayName gitsi-lab -Direction Inbound -Action Allow -Protocol TCP -LocalAddress $ip -RemoteAddress 100.64.0.0/10 -LocalPort 22440-22442 -Program $server | Out-Null
+          }
+          ./gitsi-lab -mode matrix -state $env:LAB_STATE -sshd $server
+      - name: Record pair results
+        if: always()
+        run: |
+          if (!(Test-Path lab.json)) { throw 'No pair results' }
+          $pairs = @(Get-Content -Raw lab.json | ConvertFrom-Json)
+          foreach ($pair in $pairs) {
+            "$($pair.Edge) -> $($pair.Hub)  $($pair.Passed)/$($pair.Planned) passed" | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+          if ($pairs.Count -ne 3) { throw 'Missing hub results' }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lab-${{ github.run_attempt }}-${{ matrix.platform }}
+          path: lab.json
+          if-no-files-found: error

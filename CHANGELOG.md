@@ -3,6 +3,15 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-12
+
+### Added
+- Gitsi lab tests all nine Windows, Linux and macOS edge and hub pairs over Tailscale using GitHub Actions workload identity federation.
+
+### Changed
+- Background jobs use a detached Go supervisor on all three platforms. Windows uses a Job Object to stop the process tree and can still read and stop legacy jobs after checking their process identity.
+- Unix hubs publish a native executable and repository jobs use the hub's shell. Updates preserve executable permissions on Unix.
+
 ## [2.6.0] - 2026-12-11
 
 ### Added

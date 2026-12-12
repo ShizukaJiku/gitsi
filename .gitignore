@@ -1,6 +1,10 @@
 # build output
 /bin/
 /dist/
+/gitsi
+/gitsi-lab
+/lab.json
+/lab-coverage.out
 *.exe
 # private keys: never
 *_ed25519

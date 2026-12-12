@@ -4,12 +4,22 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 )
+
+func TestUnsupportedKEX(t *testing.T) {
+	if !unsupportedKEX(&exec.ExitError{Stderr: []byte("choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com")}) {
+		t.Fatal("Windows key exchange failure not recognized")
+	}
+	if unsupportedKEX(nil) || unsupportedKEX(context.DeadlineExceeded) || unsupportedKEX(&exec.ExitError{Stderr: []byte("Connection refused")}) {
+		t.Fatal("unrelated error triggered a retry")
+	}
+}
 
 // Keys and fingerprints generated with the real ssh-keygen: the computation is pinned against the official tool, not itself.
 const (

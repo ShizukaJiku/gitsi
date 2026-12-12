@@ -2,8 +2,8 @@ package provision
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io/fs"
 	"runtime"
 	"strings"
 	"testing"
@@ -118,7 +118,7 @@ func (f *fakeSystem) ReadFile(p string) ([]byte, error) {
 	if v, ok := f.files[p]; ok {
 		return []byte(v), nil
 	}
-	return nil, errors.New("does not exist")
+	return nil, fs.ErrNotExist
 }
 func (f *fakeSystem) WriteFile(p string, d []byte) error { f.files[p] = string(d); return nil }
 func (f *fakeSystem) Logf(string, ...any)                {}

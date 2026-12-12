@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 
 // uninstaller holds everything uninstall touches, so tests can point it at temporary places.
 type uninstaller struct {
+	userOnly                 bool // Unix setup leaves SSH server, PATH and desktop settings to the operator.
 	cfg                      *config.Config
 	home, cache, programData string // user profile, %LOCALAPPDATA%, C:\ProgramData
 	sys                      System
@@ -78,48 +80,50 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 		add("delete "+p, func(context.Context) error { return os.RemoveAll(p) })
 	}
 
-	// first the other processes: the tray holds the binary and would write its files again
-	add("close the other gitsi processes (tray, tunnels, sessions)", func(ctx context.Context) error {
-		_, err := u.sys.PowerShell(ctx, fmt.Sprintf(`Get-Process -Name gitsi -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d } | Stop-Process -Force`, os.Getpid()))
-		return err
-	})
-	add("remove the logon entry of the tray, if any", func(context.Context) error { return u.removeLogon() })
-	add("remove tab completion from the PowerShell profiles", u.removeCompletion)
+	if !u.userOnly {
+		// first the other processes: the tray holds the binary and would write its files again
+		add("close the other gitsi processes (tray, tunnels, sessions)", func(ctx context.Context) error {
+			_, err := u.sys.PowerShell(ctx, fmt.Sprintf(`Get-Process -Name gitsi -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne %d } | Stop-Process -Force`, os.Getpid()))
+			return err
+		})
+		add("remove the logon entry of the tray, if any", func(context.Context) error { return u.removeLogon() })
+		add("remove tab completion from the PowerShell profiles", u.removeCompletion)
 
-	clientDir := filepath.Join(u.cache, "gitsi", "docker", dockercli.Dir)
-	dirs := []string{filepath.Join(u.cache, "gitsi", "bin"), filepath.Join(u.home, ".gitsi", "bin"), clientDir}
-	if hubHome != "" {
-		dirs = append(dirs, hubHome)
-	}
-	add("remove from the account's PATH: "+strings.Join(dirs, ", "), func(ctx context.Context) error {
-		for _, d := range dirs {
-			if _, err := u.sys.PowerShell(ctx, dockercli.RemovePathScript(u.pathKey, d)); err != nil {
-				return err
-			}
+		clientDir := filepath.Join(u.cache, "gitsi", "docker", dockercli.Dir)
+		dirs := []string{filepath.Join(u.cache, "gitsi", "bin"), filepath.Join(u.home, ".gitsi", "bin"), clientDir}
+		if hubHome != "" {
+			dirs = append(dirs, hubHome)
 		}
-		return nil
-	})
-
-	if _, err := os.Stat(clientDir); err == nil { // 'gitsi docker' ran here
-		add("remove the docker context "+dockercli.ContextName+" and the plugins gitsi installed", func(ctx context.Context) error {
-			docker := filepath.Join(clientDir, "docker.exe")
-			if out, err := u.docker(ctx, docker, "context", "show"); err == nil && strings.TrimSpace(out) == dockercli.ContextName {
-				if _, err := u.docker(ctx, docker, "context", "use", "default"); err != nil {
-					return err
-				}
-			}
-			if out, err := u.docker(ctx, docker, "context", "rm", "-f", dockercli.ContextName); err != nil {
-				return fmt.Errorf("docker context rm: %w %s", err, strings.TrimSpace(out))
-			}
-			for _, f := range dockercli.Files[1:] {
-				if err := removeIfThere(filepath.Join(u.home, ".docker", filepath.FromSlash(f.Rel))); err != nil {
+		add("remove from the account's PATH: "+strings.Join(dirs, ", "), func(ctx context.Context) error {
+			for _, d := range dirs {
+				if _, err := u.sys.PowerShell(ctx, dockercli.RemovePathScript(u.pathKey, d)); err != nil {
 					return err
 				}
 			}
 			return nil
 		})
-	}
 
+		if _, err := os.Stat(clientDir); err == nil { // 'gitsi docker' ran here
+			add("remove the docker context "+dockercli.ContextName+" and the plugins gitsi installed", func(ctx context.Context) error {
+				docker := filepath.Join(clientDir, "docker.exe")
+				if out, err := u.docker(ctx, docker, "context", "show"); err == nil && strings.TrimSpace(out) == dockercli.ContextName {
+					if _, err := u.docker(ctx, docker, "context", "use", "default"); err != nil {
+						return err
+					}
+				}
+				if out, err := u.docker(ctx, docker, "context", "rm", "-f", dockercli.ContextName); err != nil {
+					return fmt.Errorf("docker context rm: %w %s", err, strings.TrimSpace(out))
+				}
+				for _, f := range dockercli.Files[1:] {
+					if err := removeIfThere(filepath.Join(u.home, ".docker", filepath.FromSlash(f.Rel))); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		}
+
+	}
 	sshDir := filepath.Join(u.home, ".ssh")
 	sshConfig := filepath.Join(sshDir, "config")
 	if b, err := os.ReadFile(sshConfig); err == nil && strings.Contains(string(b), blockStart) {
@@ -141,8 +145,11 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	remove(filepath.Join(sshDir, "gitsi_ed25519"))
 	remove(filepath.Join(sshDir, "gitsi_ed25519.pub"))
 
-	hub, needsAdmin := u.hubSteps()
-	list = append(list, hub...)
+	if !u.userOnly {
+		hub, admin := u.hubSteps()
+		needsAdmin = admin
+		list = append(list, hub...)
+	}
 
 	if hubHome != "" && hubHome != own { // a folder the user chose: only what gitsi creates there
 		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
@@ -292,10 +299,14 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 			failed = append(failed, fmt.Errorf("%s: %w", s.what, err))
 		}
 	}
-	if u.self != "" {
+	if u.self != "" && u.userOnly {
+		fmt.Fprintf(env.Stdout, "The executable remains at %s. Remove it with the tool you used to install it.\n", u.self)
+	} else if u.self != "" {
 		fmt.Fprintf(env.Stdout, "A running program cannot delete itself. To finish:\n  Remove-Item -LiteralPath '%s'\n", strings.ReplaceAll(u.self, "'", "''"))
 	}
-	if u.cfg.Role == config.RoleHub {
+	if u.userOnly && u.cfg.Role == config.RoleHub {
+		fmt.Fprintln(env.Stdout, "SSH server settings and authorized keys were left unchanged.")
+	} else if u.cfg.Role == config.RoleHub {
 		fmt.Fprintln(env.Stdout, "Check the keys left in authorized_keys before using sshd again.")
 	} else {
 		fmt.Fprintln(env.Stdout, "On the hub, remove this machine's public key from authorized_keys.")
@@ -328,8 +339,9 @@ func (m mod) uninstallCmd(ctx context.Context, env *module.Env, args []string) e
 	}
 	self, _ := os.Executable()
 	u := uninstaller{
-		self: self,
-		cfg:  env.Config, home: home, cache: cache, programData: programData,
+		userOnly: runtime.GOOS != "windows",
+		self:     self,
+		cfg:      env.Config, home: home, cache: cache, programData: programData,
 		sys: realSystem{out: env.Stdout}, admin: IsAdmin(), pathKey: dockercli.UserPathKey, docker: dockercli.ExecRunner,
 		removeLogon:      desktop.Autostart{Key: desktop.RunKey, Name: desktop.WatchEntry}.Remove,
 		removeCompletion: m.removeCompletion,

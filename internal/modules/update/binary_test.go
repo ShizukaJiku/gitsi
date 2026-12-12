@@ -65,14 +65,14 @@ func TestHubServesItsSetupBinaryForItsOwnPlatform(t *testing.T) {
 	home := filepath.ToSlash(t.TempDir())
 	self, _ := os.Executable()
 	b, err := os.ReadFile(self)
-	if err != nil || os.WriteFile(filepath.Join(home, "gitsi.exe"), b, 0o755) != nil {
+	if err != nil || os.WriteFile(filepath.Join(home, exeName(runtime.GOOS)), b, 0o755) != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
 	cfg.Role, cfg.Home = config.RoleHub, home
 	raw, _ := json.Marshal(binaryArgs{OS: runtime.GOOS, Arch: runtime.GOARCH})
 	got, err := hubBinary(context.Background(), &module.Env{Config: cfg}, raw, nil)
-	if r, _ := got.(binaryResult); err != nil || r.Path != home+"/gitsi.exe" {
+	if r, _ := got.(binaryResult); err != nil || r.Path != home+"/"+exeName(runtime.GOOS) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	raw, _ = json.Marshal(binaryArgs{OS: "plan9", Arch: runtime.GOARCH})

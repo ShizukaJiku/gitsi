@@ -14,7 +14,7 @@ import (
 func TestForHubDefaultsUnderTheUserProfile(t *testing.T) {
 	l := ForHub(&config.Config{}, `C:\Users\user`)
 	want := Layout{
-		Home: "C:/Users/user/.gitsi", Repos: "C:/Users/user/.gitsi/repos", Binary: "C:/Users/user/.gitsi/gitsi.exe",
+		Home: "C:/Users/user/.gitsi", Repos: "C:/Users/user/.gitsi/repos", Binary: "C:/Users/user/.gitsi/" + BinaryName,
 		Mailbox: "C:/Users/user/.gitsi/mailbox", Jobs: "C:/Users/user/.gitsi/jobs",
 	}
 	if l != want {
@@ -25,14 +25,14 @@ func TestForHubDefaultsUnderTheUserProfile(t *testing.T) {
 // A hub that already has its repos elsewhere keeps them there (explicit repos_dir) without moving anything else.
 func TestForHubKeepsAnExistingReposDir(t *testing.T) {
 	l := ForHub(&config.Config{ReposDir: "C:/Users/user/repos"}, `C:\Users\user`)
-	if l.Repos != "C:/Users/user/repos" || l.Binary != "C:/Users/user/.gitsi/gitsi.exe" || l.Mailbox != "C:/Users/user/.gitsi/mailbox" {
+	if l.Repos != "C:/Users/user/repos" || l.Binary != "C:/Users/user/.gitsi/"+BinaryName || l.Mailbox != "C:/Users/user/.gitsi/mailbox" {
 		t.Fatalf("%+v", l)
 	}
 }
 
 func TestForHubHomeOverridesEverythingUnderIt(t *testing.T) {
 	l := ForHub(&config.Config{Home: `D:\data\gitsi`}, `C:\Users\x`)
-	if l.Home != "D:/data/gitsi" || l.Repos != "D:/data/gitsi/repos" || l.Binary != "D:/data/gitsi/gitsi.exe" || l.Jobs != "D:/data/gitsi/jobs" {
+	if l.Home != "D:/data/gitsi" || l.Repos != "D:/data/gitsi/repos" || l.Binary != "D:/data/gitsi/"+BinaryName || l.Jobs != "D:/data/gitsi/jobs" {
 		t.Fatalf("%+v", l)
 	}
 	// and repos_dir may live elsewhere

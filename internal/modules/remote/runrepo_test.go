@@ -290,3 +290,35 @@ func TestRepoRefusesWhileAJobRunsInTheWorkingClone(t *testing.T) {
 		t.Fatalf("a job in another folder does not block: %s", id)
 	}
 }
+
+func TestPrepareCloneRetainsOnlyIgnoredCache(t *testing.T) {
+	gitIdentity(t)
+	root := t.TempDir()
+	bridge := filepath.Join(root, "bridge")
+	work := filepath.Join(root, "working copy")
+	git(t, root, "init", "-q", bridge)
+	write(t, filepath.Join(bridge, ".gitignore"), "cache/\n")
+	write(t, filepath.Join(bridge, "source"), "first")
+	for _, version := range []string{"first", "second"} {
+		write(t, filepath.Join(bridge, "source"), version)
+		git(t, bridge, "add", ".")
+		git(t, bridge, "commit", "-qm", version)
+		git(t, bridge, "update-ref", runRef, "HEAD")
+		if err := prepareClone(context.Background(), filepath.ToSlash(bridge), filepath.ToSlash(work)); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(filepath.Join(work, "source")); err != nil || string(b) != version {
+			t.Fatal(string(b), err)
+		}
+		if version == "first" {
+			write(t, filepath.Join(work, "cache", "keep"), "build")
+			write(t, filepath.Join(work, "obsolete"), "remove")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "obsolete")); !os.IsNotExist(err) {
+		t.Fatal("obsolete file survived")
+	}
+	if _, err := os.Stat(filepath.Join(work, "cache", "keep")); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -218,8 +218,7 @@ func TestJobsDirIsTheHubsOwn(t *testing.T) {
 func TestJobsListOfAHubWithoutJobsFolder(t *testing.T) {
 	t.Setenv("USERPROFILE", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
-	never := func(context.Context, string) (string, error) { t.Fatal("no script may run"); return "", nil }
-	got, err := module.IndexHubOps(jobOps(never))["jobs.list"].Run(context.Background(), hubEnvFor(nil), nil, nil)
+	got, err := module.IndexHubOps(jobOps())["jobs.list"].Run(context.Background(), hubEnvFor(nil), nil, nil)
 	if jobs, ok := got.([]Job); err != nil || !ok || len(jobs) != 0 {
 		t.Fatalf("%#v %v", got, err)
 	}

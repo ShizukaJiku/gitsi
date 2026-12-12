@@ -27,19 +27,9 @@ func TestGetPathMustStayInsideTheWorkingClone(t *testing.T) {
 	}
 }
 
-// The hub's script, really in PowerShell: with the path present it calls the hub's gitsi (here, a .cmd that answers like it);
-// without it, it says NOPATH.
-func TestGetScriptRealPowerShell(t *testing.T) {
-	needWindows(t)
-	dir := filepath.ToSlash(t.TempDir())
-	bin := dir + "/gitsi.cmd"
-	os.WriteFile(filepath.FromSlash(bin), []byte("@echo Left for the edge: %2 (file, 1 B)  id 0123456789abcdef\r\n"), 0o755)
-	os.WriteFile(filepath.FromSlash(dir+"/report.xml"), []byte("x"), 0o644)
-	if out := runPS(t, getScript(bin, dir+"/report.xml")); !strings.Contains(out, "id 0123456789abcdef") || !strings.Contains(out, "report.xml") {
-		t.Fatalf("%s", out)
-	}
-	if out := runPS(t, getScript(bin, dir+"/missing")); !strings.Contains(out, "NOPATH") {
-		t.Fatalf("%s", out)
+func TestSendResultMissingPath(t *testing.T) {
+	if _, err := sendResult(context.Background(), "unused", filepath.Join(t.TempDir(), "missing")); !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 }
 

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+
 	"io"
 	"io/fs"
 	"net"
@@ -12,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -104,10 +107,12 @@ Stop-Service sshd`); err != nil {
 	if err != nil {
 		return fmt.Errorf("could not read %s: %w", cfgPath, err)
 	}
-	if _, err := sys.ReadFile(bakPath); err != nil { // only the first backup: it keeps the factory original
+	if _, err := sys.ReadFile(bakPath); errors.Is(err, fs.ErrNotExist) { // keep the original
 		if err := sys.WriteFile(bakPath, orig); err != nil {
 			return err
 		}
+	} else if err != nil {
+		return fmt.Errorf("could not verify OpenSSH configuration backup %s: %w", bakPath, err)
 	}
 	hardened := HardenSSHD(strings.Split(strings.ReplaceAll(string(orig), "\r\n", "\n"), "\n"), o.User, o.Port)
 	if err := sys.WriteFile(cfgPath, []byte(strings.Join(hardened, "\n")+"\n")); err != nil {
@@ -135,6 +140,8 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	var existing []string
 	if b, err := sys.ReadFile(akPath); err == nil {
 		existing = strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("could not read existing authorized keys %s: %w", akPath, err)
 	}
 	lines, added := AddKeyLine(existing, o.PublicKey)
 	if added || existing == nil {
@@ -165,7 +172,9 @@ New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' -Dire
 	if _, err := sys.Run(ctx, o.SSHDBinary, "-t"); err != nil {
 		// It goes back to the configuration there was when THIS run started (the working one), not to the factory backup: on a
 		// second run the backup is the original, unhardened sshd_config.
-		_ = sys.WriteFile(cfgPath, orig)
+		if restoreErr := sys.WriteFile(cfgPath, orig); restoreErr != nil {
+			return errors.Join(fmt.Errorf("invalid sshd_config: %w", err), fmt.Errorf("restore previous sshd_config: %w", restoreErr))
+		}
 		return fmt.Errorf("invalid sshd_config, the previous configuration was restored (sshd stays stopped until you fix it): %w", err)
 	}
 	if _, err := sys.PowerShell(ctx, `Start-Service sshd`); err != nil {
@@ -247,6 +256,65 @@ func (d dryRun) WriteFile(p string, data []byte) error {
 
 // setupHubCmd is the `gitsi setup hub` command.
 func setupHubCmd(ctx context.Context, env *module.Env, args []string) error {
+	return setupHubForOS(ctx, env, args, runtime.GOOS)
+}
+
+func setupUserHub(env *module.Env, home, repos string, dry bool) error {
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	var lay layout.Layout
+	configure := func(c *config.Config) error {
+		if home != "" {
+			c.Home = home
+		}
+		if repos != "" {
+			c.ReposDir = repos
+		}
+		lay = layout.ForHub(c, user)
+		if err := lay.Check(); err != nil {
+			return err
+		}
+		if !filepath.IsAbs(lay.Home) || !filepath.IsAbs(lay.Repos) {
+			return errors.New("hub folders must be absolute")
+		}
+		if dry {
+			return nil
+		}
+		for _, dir := range []string{lay.Home, lay.Repos, lay.Mailbox, lay.Jobs} {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return err
+			}
+		}
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if _, err = install.PublishSelf(self, lay.Binary); err != nil {
+			return err
+		}
+		c.Role = config.RoleHub
+		return nil
+	}
+	if dry {
+		preview := *env.Config
+		err = configure(&preview)
+	} else {
+		err = env.Config.Update(configure)
+	}
+	if err != nil {
+		return err
+	}
+	printLayout(env.Stdout, lay)
+	fmt.Fprintln(env.Stdout, "Configure SSH, authorized keys and firewall separately.")
+	if lay.Home != filepath.Join(user, ".gitsi") {
+		fmt.Fprintln(env.Stdout, "For custom home, make this gitsi available on the SSH user's PATH.")
+	}
+	return nil
+}
+
+func setupHubForOS(ctx context.Context, env *module.Env, args []string, platform string) error {
 	fs := module.NewFlagSet("setup hub", env.Stderr)
 	edgeIP := fs.String("edge-ip", "", "edge IP (or CIDR), the only one with firewall access")
 	pub := fs.String("public-key", "", "the edge's public key (line 'ssh-ed25519 ...')")
@@ -258,6 +326,23 @@ func setupHubCmd(ctx context.Context, env *module.Env, args []string) error {
 	dry := fs.Bool("dry-run", false, "show what it would do without changing anything")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected setup hub arguments")
+	}
+	if platform != "windows" {
+		var unsupported []string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "home", "repos-dir", "dry-run":
+			default:
+				unsupported = append(unsupported, "-"+f.Name)
+			}
+		})
+		if len(unsupported) > 0 {
+			return fmt.Errorf("configure SSH separately on %s, unsupported flags: %s", platform, strings.Join(unsupported, ", "))
+		}
+		return setupUserHub(env, *homeDir, *reposDir, *dry)
 	}
 	if *pubFile != "" {
 		b, err := os.ReadFile(*pubFile)

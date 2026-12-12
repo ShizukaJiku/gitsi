@@ -1,26 +1,57 @@
 package remote
 
-// prepareScript runs on the hub: it makes the working clone <work> equal to the snapshot the edge pushed to the bridge <bridge>
-// (runRef). What .gitignore ignores (node_modules, bin...) is kept to build fast; anything else not in the snapshot is removed.
-// git runs with safe.directory='*' because folders created over SSH are owned by the Administrators group (dubious ownership).
-// No $ErrorActionPreference = 'Stop': in PowerShell 5.1 git's error output (2>&1) would be an exception; each step checks
-// $LASTEXITCODE. The paths arrive validated (safe.Path) and in single quotes.
-func prepareScript(bridge, work string) string {
-	return `$b = '` + bridge + `'; $w = '` + work + `'
-function Step($what) { if ($LASTEXITCODE -ne 0) { "FAIL|$what|" + ($out | Out-String).Trim(); exit 1 } }
-if (-not (Test-Path -LiteralPath (Join-Path $w '.git'))) {
-  [void][IO.Directory]::CreateDirectory((Split-Path -Parent $w))
-  $out = & git -c safe.directory='*' clone --quiet --no-checkout $b $w 2>&1; Step 'clone'
-}
-Set-Location -LiteralPath $w
-$out = & git -c safe.directory='*' fetch --quiet --force $b '+` + runRef + `:` + runRef + `' 2>&1; Step 'fetch'
-$out = & git -c safe.directory='*' checkout --quiet --force --detach '` + runRef + `' 2>&1; Step 'checkout'
-$out = & git -c safe.directory='*' clean --quiet -fd 2>&1; Step 'clean'
-"READY"`
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/ShizukaJiku/gitsi/internal/procx"
+)
+
+func sendResult(ctx context.Context, bin, target string) (string, error) {
+	if _, err := os.Stat(target); err != nil {
+		return "", err
+	}
+	out, err := procx.Background(exec.CommandContext(ctx, bin, "send", target)).CombinedOutput()
+	return string(out), err
 }
 
-// getScript runs on the hub: it leaves <target> (file or folder) in its outbox with its own gitsi, or says NOPATH when it does
-// not exist. The paths arrive validated (safe.Path) and in single quotes.
-func getScript(bin, target string) string {
-	return `$p = '` + target + `'; if (-not (Test-Path -LiteralPath $p)) { 'NOPATH'; exit 0 }; & '` + bin + `' send $p 2>&1 | ForEach-Object { "$_" }`
+// prepareClone refreshes the detached checkout while retaining ignored build caches.
+func prepareClone(ctx context.Context, bridge, work string) error {
+	git := func(args ...string) error {
+		// Windows SSH-created folders may belong to the Administrators group.
+		if runtime.GOOS == "windows" {
+			args = append([]string{"-c", "safe.directory=" + bridge, "-c", "safe.directory=" + work}, args...)
+		}
+		cmd := exec.CommandContext(ctx, "git", args...)
+		if cmd.Err != nil {
+			return fmt.Errorf("Git is required on the hub to prepare a repository: %w", cmd.Err)
+		}
+		out, err := procx.Background(cmd).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("prepare %s: %w: %s", work, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(work, ".git")); os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(work), 0700); err != nil {
+			return err
+		}
+		if err := git("clone", "--quiet", "--no-checkout", "--", bridge, work); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if err := git("-C", work, "fetch", "--quiet", "--force", bridge, "+"+runRef+":"+runRef); err != nil {
+		return err
+	}
+	if err := git("-C", work, "checkout", "--quiet", "--force", "--detach", runRef); err != nil {
+		return err
+	}
+	return git("-C", work, "clean", "--quiet", "-fd")
 }

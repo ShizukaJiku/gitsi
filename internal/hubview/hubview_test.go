@@ -63,7 +63,9 @@ func newFixture(t *testing.T, info map[string]string, mutate func(*config.Config
 }
 
 func announced() map[string]string {
-	info := layout.ForHub(&config.Config{ReposDir: "D:/my/repos"}, "C:/Users/hub").Info()
+	remote := layout.ForHub(&config.Config{ReposDir: "D:/my/repos"}, "C:/Users/hub")
+	remote.Binary = "C:/Users/hub/.gitsi/gitsi.exe"
+	info := remote.Info()
 	info[hubop.InfoKey] = "1"
 	return info
 }

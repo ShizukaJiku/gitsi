@@ -17,15 +17,12 @@ import (
 type Layout struct {
 	Home    string // gitsi's root on the hub; holds the binary, the mailbox and the jobs
 	Repos   string // folder of the bridge repos
-	Binary  string // gitsi.exe published for the edges
+	Binary  string // native executable published for the edges
 	Mailbox string // mailbox (inbox/outbox)
 	Jobs    string // background jobs
 }
 
 func slash(p string) string { return strings.ReplaceAll(p, `\`, "/") }
-
-// BinaryName is the name of the executable published on the hub.
-const BinaryName = "gitsi.exe"
 
 // ForHub computes the layout from the hub's configuration and its user's home folder.
 //

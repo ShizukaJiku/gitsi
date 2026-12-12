@@ -172,7 +172,7 @@ func getResult(ctx context.Context, env *module.Env, a getArgs, work string, tak
 }
 
 // The hub operations of run -repo and its -get (docs/HUB-OPS.md). The hub derives every folder from its own layout or its own
-// job records, and runs the scripts of runrepo_hub.go with its own PowerShell.
+// job records and invokes git and gitsi directly.
 
 type (
 	prepareArgs struct {
@@ -193,7 +193,7 @@ type (
 	}
 )
 
-func runOps(ps psRunner) []module.HubOp {
+func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(context.Context, string, string) (string, error)) []module.HubOp {
 	return []module.HubOp{
 		{Name: "run.prepare", Feature: policy.Exec, Run: func(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
 			var a prepareArgs
@@ -211,9 +211,8 @@ func runOps(ps psRunner) []module.HubOp {
 			if err := errors.Join(safe.Path("bridge", bridge), safe.Path("working clone", work)); err != nil {
 				return nil, err
 			}
-			out, err := ps(ctx, prepareScript(bridge, work))
-			if err != nil || !strings.Contains(out, "READY") {
-				return nil, fmt.Errorf("could not prepare the working clone %s: %s", work, strings.TrimSpace(out+" "+errText(err)))
+			if err := prepareClone(ctx, bridge, work); err != nil {
+				return nil, err
 			}
 			return prepareResult{Work: work}, nil
 		}},
@@ -232,7 +231,7 @@ func runOps(ps psRunner) []module.HubOp {
 			}
 			dir := workDir(lay, a.Repo)
 			if a.Job != "" {
-				if dir, err = jobDir(ctx, env, ps, a.Job); err != nil {
+				if dir, err = jobDir(ctx, env, list, a.Job); err != nil {
 					return nil, err
 				}
 			}
@@ -243,8 +242,8 @@ func runOps(ps psRunner) []module.HubOp {
 			if err := invalid(safe.Path("path to bring", target)); err != nil {
 				return nil, err
 			}
-			out, err := ps(ctx, getScript(lay.Binary, target))
-			if strings.Contains(out, "NOPATH") {
+			out, err := send(ctx, lay.Binary, target)
+			if os.IsNotExist(err) {
 				return leftItem{NoPath: true}, nil
 			}
 			m := getIDRe.FindStringSubmatch(out)
@@ -274,8 +273,8 @@ func checkGetArgs(a getArgs) error {
 }
 
 // jobDir is the folder a job of this hub ran in, from the job's own record.
-func jobDir(ctx context.Context, env *module.Env, ps psRunner, id string) (string, error) {
-	jobs, err := listJobs(ctx, env, ps)
+func jobDir(ctx context.Context, env *module.Env, list func(context.Context, *module.Env) ([]Job, error), id string) (string, error) {
+	jobs, err := list(ctx, env)
 	if err != nil {
 		return "", err
 	}
