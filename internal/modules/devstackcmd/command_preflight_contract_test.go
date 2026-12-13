@@ -3,6 +3,7 @@ package devstackcmd
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -58,8 +59,16 @@ func TestRepoContextReadsLocalAndRemoteRepositoryAliases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root != filepath.Clean(dir) {
-		t.Fatalf("repository root = %q, want %q", root, filepath.Clean(dir))
+	gotInfo, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantInfo, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("repository root = %q, want same directory as %q", root, dir)
 	}
 	for _, name := range []string{strings.ToLower(filepath.Base(dir)), "customer-catalog", "storefront", "sharedlib"} {
 		if !repos[name] {
