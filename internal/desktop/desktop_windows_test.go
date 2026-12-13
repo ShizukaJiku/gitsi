@@ -384,3 +384,31 @@ func TestTrayUpdateEncodesTooltipsAndNotificationPriority(t *testing.T) {
 		t.Fatal("invalid Win32 text was not cleared")
 	}
 }
+
+func TestTrayInstallationAndIconReplacementWithoutShellNotifications(t *testing.T) {
+	d := &Desktop{hwnd: 37, tooltip: "Waiting for hub", iconState: IconRetrying}
+	defer func() {
+		if d.icon != 0 {
+			procDestroyIcon.Call(d.icon)
+		}
+	}()
+	refused := errors.New("tray unavailable")
+	check := func(n *notifyIconData) {
+		t.Helper()
+		if n.wnd != d.hwnd || n.flags != nifMessage|nifIcon|nifTip || n.callbackMessage != wmTray ||
+			syscall.UTF16ToString(n.tip[:]) != d.tooltip || n.icon == 0 {
+			t.Fatalf("invalid registration flags %x, callback %#x, icon %d", n.flags, n.callbackMessage, n.icon)
+		}
+	}
+	if err := d.installTray(func(n *notifyIconData) error { check(n); return refused }); !errors.Is(err, refused) || d.trayAdded {
+		t.Fatalf("failed tray installation returned %v, added %v", err, d.trayAdded)
+	}
+	if err := d.installTray(func(n *notifyIconData) error { check(n); return nil }); err != nil || !d.trayAdded {
+		t.Fatalf("tray retry returned %v, added %v", err, d.trayAdded)
+	}
+	d.applyTray("Connected", nil, IconConnected, func(n *notifyIconData) {
+		if n.flags != nifTip|nifIcon || n.icon == 0 || d.iconShown != IconConnected {
+			t.Fatalf("replacement emitted flags %x, icon %d, state %v", n.flags, n.icon, d.iconShown)
+		}
+	})
+}

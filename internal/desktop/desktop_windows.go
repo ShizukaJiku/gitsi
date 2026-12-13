@@ -409,6 +409,15 @@ func (d *Desktop) iconData() notifyIconData {
 }
 
 func (d *Desktop) addTray() error {
+	return d.installTray(func(n *notifyIconData) error {
+		if ok, _, err := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(n))); ok == 0 {
+			return fmt.Errorf("could not add the tray icon: %v", err)
+		}
+		return nil
+	})
+}
+
+func (d *Desktop) installTray(add func(*notifyIconData) error) error {
 	n := d.iconData()
 	n.flags = nifMessage | nifIcon | nifTip
 	n.callbackMessage = wmTray
@@ -417,8 +426,8 @@ func (d *Desktop) addTray() error {
 	st := d.iconState
 	d.mu.Unlock()
 	n.icon = d.setIconHandle(st)
-	if ok, _, err := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&n))); ok == 0 {
-		return fmt.Errorf("could not add the tray icon: %v", err)
+	if err := add(&n); err != nil {
+		return err
 	}
 	d.trayAdded = true
 	return nil
