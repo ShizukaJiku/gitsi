@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"slices"
 	"testing"
 )
 
@@ -116,5 +117,56 @@ func TestClipboardFileDropUsesWidePathsAndDoubleTerminator(t *testing.T) {
 	}
 	if !bytes.Equal(payload, []byte{0, 0}) {
 		t.Fatalf("missing list terminator: %x", payload)
+	}
+}
+
+func TestReadClipboardFormatsPrefersFilesThenImagesThenText(t *testing.T) {
+	var imageBytes bytes.Buffer
+	if err := png.Encode(&imageBytes, image.NewNRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	words, err := appendClipboardString(nil, "note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable := errors.New("clipboard format unavailable")
+	for _, tc := range []struct {
+		name                       string
+		files                      []string
+		png, bitmap, text          []byte
+		pngErr, bitmapErr, textErr error
+		want                       Content
+		wantErr                    error
+		calls                      []string
+	}{
+		{name: "files win", files: []string{"file.txt"}, png: imageBytes.Bytes(), want: Content{Kind: Files, Files: []string{"file.txt"}}, calls: []string{"files"}},
+		{name: "native PNG", png: imageBytes.Bytes(), want: Content{Kind: Image, PNG: imageBytes.Bytes()}, calls: []string{"files", "png"}},
+		{name: "malformed PNG falls back to bitmap", png: []byte("invalid"), bitmap: imageBytes.Bytes(), want: Content{Kind: Image, PNG: imageBytes.Bytes()}, calls: []string{"files", "png", "bitmap"}},
+		{name: "text fallback", text: words, want: Content{Kind: Text, Text: "note"}, calls: []string{"files", "png", "bitmap", "text"}},
+		{name: "empty", wantErr: ErrEmpty, calls: []string{"files", "png", "bitmap", "text"}},
+		{name: "PNG read error", pngErr: unavailable, wantErr: unavailable, calls: []string{"files", "png"}},
+		{name: "bitmap read error", bitmapErr: unavailable, wantErr: unavailable, want: Content{Kind: Image}, calls: []string{"files", "png", "bitmap"}},
+		{name: "text read error", textErr: unavailable, wantErr: unavailable, calls: []string{"files", "png", "bitmap", "text"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			source := func(name string, data []byte, err error) func() ([]byte, error) {
+				return func() ([]byte, error) {
+					calls = append(calls, name)
+					return data, err
+				}
+			}
+			got, err := readClipboardFormats(func() []string {
+				calls = append(calls, "files")
+				return tc.files
+			}, source("png", tc.png, tc.pngErr), source("bitmap", tc.bitmap, tc.bitmapErr), source("text", tc.text, tc.textErr))
+			if !errors.Is(err, tc.wantErr) || got.Kind != tc.want.Kind || got.Text != tc.want.Text ||
+				!bytes.Equal(got.PNG, tc.want.PNG) || !slices.Equal(got.Files, tc.want.Files) {
+				t.Fatalf("got %+v, error %v", got, err)
+			}
+			if !slices.Equal(calls, tc.calls) {
+				t.Fatalf("called %v, want %v", calls, tc.calls)
+			}
+		})
 	}
 }

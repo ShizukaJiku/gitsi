@@ -109,36 +109,51 @@ func clipBytes(format uintptr) ([]byte, error) {
 
 func readSystemClipboard(ctx context.Context) (c Content, err error) {
 	err = winClipboard(ctx, false, func() error {
-		if files := clipboardFiles(); len(files) != 0 {
-			c = Content{Kind: Files, Files: files}
-			return nil
-		}
-		if format := pngFormat(); format != 0 {
-			raw, err := clipBytes(format)
-			if err != nil {
-				return err
-			}
-			if data := clipboardPNG(raw); data != nil {
-				c = Content{Kind: Image, PNG: data}
-				return nil
-			}
-		}
-		if h, _, _ := getClip.Call(cfBitmap); h != 0 {
-			data, err := bitmapPNG(h)
-			c = Content{Kind: Image, PNG: data}
-			return err
-		}
-		text, err := clipBytes(cfUnicodeText)
-		if err != nil {
-			return err
-		}
-		if value := utf16Clipboard(text); value != "" {
-			c = Content{Kind: Text, Text: value}
-			return nil
-		}
-		return ErrEmpty
+		var readErr error
+		c, readErr = readClipboardFormats(
+			clipboardFiles,
+			func() ([]byte, error) {
+				if format := pngFormat(); format != 0 {
+					return clipBytes(format)
+				}
+				return nil, nil
+			},
+			func() ([]byte, error) {
+				if h, _, _ := getClip.Call(cfBitmap); h != 0 {
+					return bitmapPNG(h)
+				}
+				return nil, nil
+			},
+			func() ([]byte, error) { return clipBytes(cfUnicodeText) },
+		)
+		return readErr
 	})
 	return c, err
+}
+
+func readClipboardFormats(files func() []string, pngBytes, bitmap, text func() ([]byte, error)) (Content, error) {
+	if paths := files(); len(paths) != 0 {
+		return Content{Kind: Files, Files: paths}, nil
+	}
+	raw, err := pngBytes()
+	if err != nil {
+		return Content{}, err
+	}
+	if data := clipboardPNG(raw); data != nil {
+		return Content{Kind: Image, PNG: data}, nil
+	}
+	data, err := bitmap()
+	if data != nil || err != nil {
+		return Content{Kind: Image, PNG: data}, err
+	}
+	raw, err = text()
+	if err != nil {
+		return Content{}, err
+	}
+	if value := utf16Clipboard(raw); value != "" {
+		return Content{Kind: Text, Text: value}, nil
+	}
+	return Content{}, ErrEmpty
 }
 
 func clipboardFiles() []string {
