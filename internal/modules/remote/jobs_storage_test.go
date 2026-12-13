@@ -1,10 +1,14 @@
 package remote
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 )
 
 func TestNativeJobStorageSkipsInvalidRecordsAndReportsMissingExit(t *testing.T) {
@@ -65,5 +69,36 @@ func TestNativeJobStorageSkipsInvalidRecordsAndReportsMissingExit(t *testing.T) 
 	}
 	if _, err := nativeJob(filepath.Join(root, "bbbbbbbb")); err == nil {
 		t.Fatal("malformed job metadata was accepted")
+	}
+}
+
+func TestNativeStopSignalsSupervisorAndHonorsCancellation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, err := fsx.Lock(filepath.Join(dir, "running"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	marker := filepath.Join(dir, "stop")
+	if err := os.Mkdir(marker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nativeStop(t.Context(), dir); err == nil {
+		t.Fatal("stop reported success with a blocked stop marker")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := nativeStop(ctx, dir); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stop returned %v, expected cancellation", err)
+	}
+	info, err := os.Stat(marker)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("supervisor did not receive the stop request: %v", err)
 	}
 }
