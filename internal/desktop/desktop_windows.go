@@ -769,15 +769,7 @@ func writeText(hwnd uintptr, s string) error {
 // ReadText returns the clipboard's text directly when text is what it holds. ok is false when it holds files or an image (they
 // take precedence, as in the full reader) or nothing readable: then the full clipboard reader decides.
 func ReadText() (text string, ok bool, err error) {
-	for _, f := range []uintptr{cfHDrop, cfBitmap, cfDIB, cfDIBV5} {
-		if r, _, _ := procIsClipboardFormatAvailable.Call(f); r != 0 {
-			return "", false, nil
-		}
-	}
-	if available("PNG") != 0 {
-		return "", false, nil
-	}
-	if r, _, _ := procIsClipboardFormatAvailable.Call(cfUnicodeText); r == 0 {
+	if !clipboardHasDirectText(clipboardHasFormat, func() bool { return available("PNG") != 0 }) {
 		return "", false, nil
 	}
 	if !openClipboard(0) {
@@ -789,14 +781,31 @@ func ReadText() (text string, ok bool, err error) {
 		return "", false, nil
 	}
 	size, _, _ := procGlobalSize.Call(h)
+	if size < 2 {
+		return "", false, nil
+	}
 	p, _, _ := procGlobalLock.Call(h)
-	if p == 0 || size < 2 {
+	if p == 0 {
 		return "", false, nil
 	}
 	defer procGlobalUnlock.Call(h)
 	buf := make([]uint16, size/2)
 	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&buf[0])), p, size/2*2)
 	return syscall.UTF16ToString(buf), true, nil
+}
+
+func clipboardHasFormat(format uintptr) bool {
+	available, _, _ := procIsClipboardFormatAvailable.Call(format)
+	return available != 0
+}
+
+func clipboardHasDirectText(hasFormat func(uintptr) bool, hasPNG func() bool) bool {
+	for _, f := range []uintptr{cfHDrop, cfBitmap, cfDIB, cfDIBV5} {
+		if hasFormat(f) {
+			return false
+		}
+	}
+	return !hasPNG() && hasFormat(cfUnicodeText)
 }
 
 // openClipboard opens the clipboard, retrying briefly: another program may hold it for an instant.

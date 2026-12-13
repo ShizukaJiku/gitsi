@@ -412,3 +412,33 @@ func TestTrayInstallationAndIconReplacementWithoutShellNotifications(t *testing.
 		}
 	})
 }
+
+func TestDirectClipboardTextDefersToFilesAndImages(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		rich               uintptr
+		png, unicode, want bool
+	}{
+		{name: "files", rich: cfHDrop, unicode: true},
+		{name: "bitmap", rich: cfBitmap, unicode: true},
+		{name: "DIB", rich: cfDIB, unicode: true},
+		{name: "DIBV5", rich: cfDIBV5, unicode: true},
+		{name: "PNG", png: true, unicode: true},
+		{name: "empty"},
+		{name: "Unicode text", unicode: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clipboardHasDirectText(func(format uintptr) bool {
+				return format == tc.rich || format == cfUnicodeText && tc.unicode
+			}, func() bool {
+				if tc.rich != 0 {
+					t.Error("registered PNG format checked after a richer format was found")
+				}
+				return tc.png
+			})
+			if got != tc.want {
+				t.Fatalf("direct text = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
