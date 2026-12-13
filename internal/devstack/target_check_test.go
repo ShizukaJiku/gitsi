@@ -161,6 +161,24 @@ func TestTargetCheckFailuresSayWhy(t *testing.T) {
 	}
 }
 
+func TestProviderTargetChecksUseOnlyAConfiguredLoopbackProvider(t *testing.T) {
+	target := Target{Protocol: "fixture provider", AddressVar: "EDGE_ADDR", Provider: "fixture"}
+	e := Engine{EdgeValues: map[string]string{"EDGE_ADDR": "127.0.0.1:4321"}}
+	called := ""
+	e.Provider = func(name string) error { called = name; return nil }
+	if err := e.CheckTarget(t.Context(), target); err != nil || called != "fixture" {
+		t.Fatalf("provider preflight = %v, called %q", err, called)
+	}
+	e.Provider = nil // on the hub no local provider executable is expected
+	if err := e.CheckTarget(t.Context(), target); err != nil {
+		t.Fatalf("hub-side provider preflight: %v", err)
+	}
+	e.EdgeValues["EDGE_ADDR"] = "example.invalid:4321"
+	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "loopback address") {
+		t.Fatalf("non-loopback provider address: %v", err)
+	}
+}
+
 func TestCheckAsDataSendsAndExpects(t *testing.T) {
 	var c TargetCheck
 	if err := json.Unmarshal([]byte(`{"send":"HELLO\\r\\n","expect":"+OK"}`), &c); err != nil || c.validate() != nil {
