@@ -311,3 +311,42 @@ func TestClipboardPrivacyMarkers(t *testing.T) {
 		})
 	}
 }
+
+func TestHiddenDesktopDispatchesNotificationsAndRejectsInvalidText(t *testing.T) {
+	events := make(chan string, 4)
+	d, err := Start(Options{
+		OnHotkey:    func() { events <- "hotkey" },
+		OnClipboard: func() { events <- "clipboard" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, msg := range []struct{ message, id uintptr }{
+		{wmHotkey, hotkeyID + 1},
+		{wmHotkey, hotkeyID},
+		{wmClipboardUpdate, 0},
+	} {
+		if ok, _, err := procPostMessageW.Call(d.hwnd, msg.message, msg.id, 0); ok == 0 {
+			t.Fatalf("post message %#x: %v", msg.message, err)
+		}
+	}
+	if err := d.WriteText("invalid\x00text"); err == nil {
+		t.Fatal("the desktop loop accepted invalid text")
+	}
+	for _, want := range []string{"hotkey", "clipboard"} {
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("event %q, want %q", got, want)
+			}
+		default:
+			t.Fatalf("missing event %q", want)
+		}
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("unexpected event %q", event)
+	default:
+	}
+}
