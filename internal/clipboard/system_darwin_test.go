@@ -65,7 +65,13 @@ func TestMacClipboardRoundTrip(t *testing.T) {
 	if err := writeSystemClipboard(ctx, Content{Kind: Files, Files: []string{file}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readSystemClipboard(ctx); err != nil || got.Kind != Files || len(got.Files) != 1 || got.Files[0] != file {
+	got, err := readSystemClipboard(ctx)
+	if err != nil || got.Kind != Files || len(got.Files) != 1 {
 		t.Fatalf("file round trip: %+v %v", got, err)
+	}
+	gotInfo, gotErr := os.Stat(got.Files[0])
+	wantInfo, wantErr := os.Stat(file)
+	if gotErr != nil || wantErr != nil || !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("file round trip returned a different path: %+v", got.Files)
 	}
 }

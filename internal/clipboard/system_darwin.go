@@ -13,24 +13,17 @@ import (
 	"strings"
 )
 
-const inspectPasteboard = `use framework "Foundation"
-on run argv
+const inspectPasteboard = `on run argv
   try
     if (clipboard info for «class furl») is not {} then
       set fileItems to the clipboard as «class furl»
       set output to "files" & linefeed
       if class of fileItems is list then
         repeat with fileItem in fileItems
-          set rawPath to POSIX path of (contents of fileItem)
-          set filePath to current application's NSString's stringWithString:rawPath
-          set normalizedPath to filePath's precomposedStringWithCanonicalMapping()
-          set output to output & (normalizedPath as text) & linefeed
+          set output to output & POSIX path of (contents of fileItem) & linefeed
         end repeat
       else
-        set rawPath to POSIX path of fileItems
-        set filePath to current application's NSString's stringWithString:rawPath
-        set normalizedPath to filePath's precomposedStringWithCanonicalMapping()
-        set output to output & (normalizedPath as text) & linefeed
+        set output to output & POSIX path of fileItems & linefeed
       end if
       return output
     end if
