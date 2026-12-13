@@ -180,7 +180,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	if _, err := os.Stat(path); err != nil {
 		return err
 	}
-	run, dockerContext := devstack.Runner(devstack.Exec), "default"
+	run, dockerContext := devstack.ExecOn(string(env.Config.Role)), "default"
 	if (verb == "up" || verb == "plan" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
 		if _, err := run(ctx, filepath.Dir(path), nil, nil, "docker", "compose", "version"); err != nil {
 			run, dockerContext, err = prepareDocker(ctx, env)

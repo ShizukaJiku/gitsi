@@ -60,8 +60,7 @@ func TestReadRealClipboard(t *testing.T) {
 	}
 }
 
-// Reading the real clipboard does NOT modify it: this test always runs (on Windows) and checks that the PowerShell script still
-// returns something Parse understands, whatever the clipboard holds right now.
+// Reading the real clipboard leaves its contents intact.
 func TestReadRealClipboardIsParseable(t *testing.T) {
 	if runtime.GOOS != "windows" || testing.Short() {
 		t.Skip("Windows clipboard")
@@ -74,7 +73,7 @@ func TestReadRealClipboardIsParseable(t *testing.T) {
 		}
 	case errors.Is(err, ErrEmpty):
 	case strings.Contains(err.Error(), "unexpected answer"):
-		t.Fatalf("the script returned something Parse does not understand: %v", err)
+		t.Fatalf("unexpected clipboard data: %v", err)
 	default:
 		t.Skipf("no clipboard available in this session: %v", err)
 	}

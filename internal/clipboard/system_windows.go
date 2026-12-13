@@ -1,0 +1,360 @@
+package clipboard
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
+	"image/png"
+	"runtime"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+var (
+	user32            = syscall.NewLazyDLL("user32.dll")
+	kernel32          = syscall.NewLazyDLL("kernel32.dll")
+	gdi32             = syscall.NewLazyDLL("gdi32.dll")
+	dragQueryFile     = syscall.NewLazyDLL("shell32.dll").NewProc("DragQueryFileW")
+	openClip          = user32.NewProc("OpenClipboard")
+	closeClip         = user32.NewProc("CloseClipboard")
+	emptyClip         = user32.NewProc("EmptyClipboard")
+	getClip           = user32.NewProc("GetClipboardData")
+	setClip           = user32.NewProc("SetClipboardData")
+	registerClip      = user32.NewProc("RegisterClipboardFormatW")
+	createClipWindow  = user32.NewProc("CreateWindowExW")
+	destroyClipWindow = user32.NewProc("DestroyWindow")
+	globalAlloc       = kernel32.NewProc("GlobalAlloc")
+	globalFree        = kernel32.NewProc("GlobalFree")
+	globalSize        = kernel32.NewProc("GlobalSize")
+	globalLock        = kernel32.NewProc("GlobalLock")
+	globalUnlock      = kernel32.NewProc("GlobalUnlock")
+	copyMemory        = kernel32.NewProc("RtlMoveMemory")
+	getDC             = user32.NewProc("GetDC")
+	releaseDC         = user32.NewProc("ReleaseDC")
+	getDIBits         = gdi32.NewProc("GetDIBits")
+)
+
+const (
+	cfBitmap        = 2
+	cfUnicodeText   = 13
+	cfHDrop         = 15
+	cfDIBV5         = 17
+	maxBitmapPixels = 64 << 20
+)
+
+func winClipboard(ctx context.Context, write bool, action func() error) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var window uintptr
+	if write {
+		class, _ := syscall.UTF16PtrFromString("STATIC")
+		var err error
+		window, _, err = createClipWindow.Call(0, uintptr(unsafe.Pointer(class)), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+		if window == 0 {
+			return fmt.Errorf("create clipboard owner: %w", err)
+		}
+		defer destroyClipWindow.Call(window)
+	}
+	for attempts := 0; ; attempts++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ok, _, err := openClip.Call(window)
+		if ok != 0 {
+			break
+		}
+		if attempts == 19 {
+			return fmt.Errorf("open clipboard: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	defer closeClip.Call()
+	return action()
+}
+
+func pngFormat() uintptr {
+	name, _ := syscall.UTF16PtrFromString("PNG")
+	format, _, _ := registerClip.Call(uintptr(unsafe.Pointer(name)))
+	return format
+}
+
+func clipBytes(format uintptr) ([]byte, error) {
+	handle, _, _ := getClip.Call(format)
+	if handle == 0 {
+		return nil, nil
+	}
+	n, _, _ := globalSize.Call(handle)
+	if n == 0 || n > 256<<20 {
+		return nil, fmt.Errorf("unsupported clipboard data size: %d", n)
+	}
+	ptr, _, err := globalLock.Call(handle)
+	if ptr == 0 {
+		return nil, fmt.Errorf("read clipboard format %d: %w", format, err)
+	}
+	defer globalUnlock.Call(handle)
+	data := make([]byte, n)
+	copyMemory.Call(uintptr(unsafe.Pointer(&data[0])), ptr, n)
+	return data, nil
+}
+
+func readSystemClipboard(ctx context.Context) (c Content, err error) {
+	err = winClipboard(ctx, false, func() error {
+		if files := clipboardFiles(); len(files) != 0 {
+			c = Content{Kind: Files, Files: files}
+			return nil
+		}
+		if format := pngFormat(); format != 0 {
+			raw, err := clipBytes(format)
+			if err != nil {
+				return err
+			}
+			if data := clipboardPNG(raw); data != nil {
+				c = Content{Kind: Image, PNG: data}
+				return nil
+			}
+		}
+		if h, _, _ := getClip.Call(cfBitmap); h != 0 {
+			data, err := bitmapPNG(h)
+			c = Content{Kind: Image, PNG: data}
+			return err
+		}
+		text, err := clipBytes(cfUnicodeText)
+		if err != nil {
+			return err
+		}
+		if value := utf16Clipboard(text); value != "" {
+			c = Content{Kind: Text, Text: value}
+			return nil
+		}
+		return ErrEmpty
+	})
+	return c, err
+}
+
+func clipboardFiles() []string {
+	handle, _, _ := getClip.Call(cfHDrop)
+	if handle == 0 {
+		return nil
+	}
+	count, _, _ := dragQueryFile.Call(handle, 0xffffffff, 0, 0)
+	var paths []string
+	for i := uintptr(0); i < count; i++ {
+		size, _, _ := dragQueryFile.Call(handle, i, 0, 0)
+		if size == 0 || size >= 32768 {
+			continue
+		}
+		path := make([]uint16, size+1)
+		if n, _, _ := dragQueryFile.Call(handle, i, uintptr(unsafe.Pointer(&path[0])), size+1); n != 0 {
+			paths = append(paths, syscall.UTF16ToString(path))
+		}
+	}
+	return paths
+}
+
+func clipboardPNG(raw []byte) []byte {
+	if _, err := png.DecodeConfig(bytes.NewReader(raw)); err != nil {
+		return nil
+	}
+	// GlobalSize includes heap padding. Stop at the PNG end marker.
+	for i := 8; len(raw)-i >= 12; {
+		size := int(binary.BigEndian.Uint32(raw[i:]))
+		if size < 0 || size > len(raw)-i-12 {
+			break
+		}
+		end := i + size + 12
+		if size == 0 && string(raw[i+4:i+8]) == "IEND" {
+			return raw[:end]
+		}
+		i = end
+	}
+	return nil
+}
+
+func utf16Clipboard(data []byte) string {
+	words := make([]uint16, 0, len(data)/2)
+	for i := 0; i+1 < len(data); i += 2 {
+		word := binary.LittleEndian.Uint16(data[i:])
+		if word == 0 {
+			break
+		}
+		words = append(words, word)
+	}
+	return syscall.UTF16ToString(words)
+}
+
+func appendClipboardString(dst []byte, value string) ([]byte, error) {
+	text, err := syscall.UTF16FromString(value)
+	if err != nil {
+		return nil, err
+	}
+	for _, word := range text {
+		dst = binary.LittleEndian.AppendUint16(dst, word)
+	}
+	return dst, nil
+}
+
+func writeSystemClipboard(ctx context.Context, c Content) error {
+	type formatData struct {
+		format uintptr
+		data   []byte
+	}
+	var items []formatData
+	if c.Text != "" || (c.Kind == Text && len(c.PNG) == 0 && len(c.Files) == 0) {
+		data, err := appendClipboardString(nil, c.Text)
+		if err != nil {
+			return err
+		}
+		items = append(items, formatData{cfUnicodeText, data})
+	}
+	if len(c.PNG) > 0 {
+		dib, data, err := encodeBitmap(c.PNG)
+		if err != nil {
+			return err
+		}
+		if format := pngFormat(); format != 0 {
+			items = append(items, formatData{format, data})
+		}
+		items = append(items, formatData{cfDIBV5, dib})
+	}
+	if len(c.Files) > 0 {
+		data := make([]byte, 20)
+		binary.LittleEndian.PutUint32(data, 20)
+		binary.LittleEndian.PutUint32(data[16:], 1)
+		for _, path := range c.Files {
+			if path == "" {
+				return fmt.Errorf("empty clipboard file path")
+			}
+			var err error
+			data, err = appendClipboardString(data, path)
+			if err != nil {
+				return err
+			}
+		}
+		items = append(items, formatData{cfHDrop, append(data, 0, 0)})
+	}
+	if len(items) == 0 {
+		return ErrEmpty
+	}
+	return winClipboard(ctx, true, func() error {
+		if ok, _, err := emptyClip.Call(); ok == 0 {
+			return fmt.Errorf("empty clipboard: %w", err)
+		}
+		for _, item := range items {
+			if err := setClipboardBytes(item.format, item.data); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func setClipboardBytes(format uintptr, data []byte) error {
+	size := uintptr(len(data))
+	const moveable = 2
+	h, _, err := globalAlloc.Call(moveable, size)
+	if h == 0 {
+		return fmt.Errorf("allocate clipboard memory: %w", err)
+	}
+	p, _, err := globalLock.Call(h)
+	if p != 0 {
+		copyMemory.Call(p, uintptr(unsafe.Pointer(&data[0])), size)
+		globalUnlock.Call(h)
+		if ok, _, setErr := setClip.Call(format, h); ok != 0 {
+			return nil
+		} else {
+			err = setErr
+		}
+	}
+	globalFree.Call(h)
+	return fmt.Errorf("write clipboard format %d: %w", format, err)
+}
+
+func encodeBitmap(raw []byte) ([]byte, []byte, error) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, nil, err
+	}
+	if !clipboardImageFits(cfg.Width, cfg.Height) {
+		return nil, nil, fmt.Errorf("unsupported clipboard image dimensions: %dx%d", cfg.Width, cfg.Height)
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, nil, err
+	}
+	const v5Size = 124
+	dib := make([]byte, v5Size+4*cfg.Width*cfg.Height)
+	bitmapHeader(dib, v5Size, cfg.Width, -cfg.Height)
+	binary.LittleEndian.PutUint32(dib[16:], 3) // BI_BITFIELDS
+	for i, value := range []uint32{0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000, 0x73524742} {
+		binary.LittleEndian.PutUint32(dib[40+4*i:], value)
+	}
+	for y := 0; y < cfg.Height; y++ {
+		for x := 0; x < cfg.Width; x++ {
+			c := color.NRGBAModel.Convert(img.At(img.Bounds().Min.X+x, img.Bounds().Min.Y+y)).(color.NRGBA)
+			i := v5Size + 4*(y*cfg.Width+x)
+			dib[i], dib[i+1], dib[i+2], dib[i+3] = c.B, c.G, c.R, c.A
+		}
+	}
+	if format != "png" {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			return nil, nil, err
+		}
+		raw = buf.Bytes()
+	}
+	return dib, raw, nil
+}
+
+func clipboardImageFits(w, h int) bool {
+	return w > 0 && h > 0 && w <= maxBitmapPixels/h
+}
+
+func bitmapHeader(b []byte, size, w, h int) {
+	binary.LittleEndian.PutUint32(b, uint32(size))
+	binary.LittleEndian.PutUint32(b[4:], uint32(w))
+	binary.LittleEndian.PutUint32(b[8:], uint32(h))
+	binary.LittleEndian.PutUint16(b[12:], 1)
+	binary.LittleEndian.PutUint16(b[14:], 32)
+}
+
+func bitmapPNG(bitmap uintptr) ([]byte, error) {
+	dc, _, err := getDC.Call(0)
+	if dc == 0 {
+		return nil, fmt.Errorf("open clipboard bitmap display context: %w", err)
+	}
+	defer releaseDC.Call(0, dc)
+	var info [40]byte
+	binary.LittleEndian.PutUint32(info[:], uint32(len(info)))
+	if ok, _, err := getDIBits.Call(dc, bitmap, 0, 0, 0, uintptr(unsafe.Pointer(&info[0])), 0); ok == 0 {
+		return nil, fmt.Errorf("query clipboard bitmap: %w", err)
+	}
+	w := int(int32(binary.LittleEndian.Uint32(info[4:])))
+	h := int(int32(binary.LittleEndian.Uint32(info[8:])))
+	if !clipboardImageFits(w, h) {
+		return nil, fmt.Errorf("unsupported clipboard bitmap dimensions: %dx%d", w, h)
+	}
+	clear(info[:])
+	bitmapHeader(info[:], len(info), w, -h)
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	rows, _, err := getDIBits.Call(dc, bitmap, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&info[0])), 0)
+	runtime.KeepAlive(img)
+	if rows != uintptr(h) {
+		return nil, fmt.Errorf("read clipboard bitmap: %w", err)
+	}
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
+	}
+	var buf bytes.Buffer
+	err = png.Encode(&buf, img)
+	return buf.Bytes(), err
+}

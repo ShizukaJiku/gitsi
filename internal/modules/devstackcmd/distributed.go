@@ -396,7 +396,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		info.Source = devstack.SourceState(work)
 		return info, nil
 	}
-	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.Exec, DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,
+	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	if r.Verb == "up" {
 		// Forward the Apply stage lifecycle so the edge can render Compose-style phase rows, like a local up.

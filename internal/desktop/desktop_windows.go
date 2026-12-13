@@ -725,7 +725,7 @@ func (d *Desktop) WriteText(s string) error {
 func writeText(hwnd uintptr, s string) error {
 	u, err := syscall.UTF16FromString(s)
 	if err != nil {
-		return err // a NUL inside: the caller falls back to PowerShell
+		return err
 	}
 	if !openClipboard(hwnd) {
 		return errors.New("another program has the clipboard open")
@@ -752,7 +752,7 @@ func writeText(hwnd uintptr, s string) error {
 }
 
 // ReadText returns the clipboard's text directly when text is what it holds. ok is false when it holds files or an image (they
-// take precedence, as in the full reader) or nothing readable: then the full reader (PowerShell) decides.
+// take precedence, as in the full reader) or nothing readable: then the full clipboard reader decides.
 func ReadText() (text string, ok bool, err error) {
 	for _, f := range []uintptr{cfHDrop, cfBitmap, cfDIB, cfDIBV5} {
 		if r, _, _ := procIsClipboardFormatAvailable.Call(f); r != 0 {

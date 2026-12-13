@@ -58,7 +58,7 @@ internal/
   transport          Transport interface + SSHExec (ssh.exe/scp.exe): Run, Stream, Forward (-L only); optional
                      capabilities by type assertion: Executor (live output), Fetcher (download), *Diagnostics (stderr)
   gitx               git.exe wrapper (injectable Runner)
-  clipboard          reading and writing the Windows clipboard (PowerShell -STA, through winps)
+  clipboard          reading and writing the desktop clipboard (Win32 on Windows)
   desktop            the user's desktop through the Windows API (syscall): hotkey, clipboard listener and counter, direct
                      text, tray icon, glyphs and the executable's icon resource (drawn in code), menu with submenus and dialogs,
                      single-instance lock, the hub's logon entry

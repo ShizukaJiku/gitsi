@@ -625,13 +625,34 @@ func (e Engine) ValidateTargets(p Plan) error {
 
 var errCommand = errors.New("command failed")
 
+// ExecOn labels tool requirements for a command running on the edge or hub.
+func ExecOn(role string) Runner {
+	return func(ctx context.Context, dir string, env map[string]string, stdin io.Reader, args ...string) ([]byte, error) {
+		return execOn(ctx, role, dir, env, stdin, args...)
+	}
+}
+
 // Exec runs a tool without forwarding its output, which can contain private values. A failure carries the end of the
 // tool's error output, with the values passed to it hidden.
 func Exec(ctx context.Context, dir string, env map[string]string, stdin io.Reader, args ...string) ([]byte, error) {
+	return execOn(ctx, "local machine", dir, env, stdin, args...)
+}
+
+func execOn(ctx context.Context, role, dir string, env map[string]string, stdin io.Reader, args ...string) ([]byte, error) {
 	if len(args) == 0 || args[0] == "" {
 		return nil, errors.New("missing executable")
 	}
 	cmd := procx.Background(exec.CommandContext(ctx, args[0], args[1:]...))
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
+	compose := name == "docker" && (len(args) > 1 && args[1] == "compose" || len(args) > 3 && args[1] == "--context" && args[3] == "compose")
+	if cmd.Err != nil {
+		switch {
+		case compose:
+			return nil, fmt.Errorf("Docker Compose is required on the %s (check docker compose version): %w", role, cmd.Err)
+		case name == "git":
+			return nil, fmt.Errorf("Git is required on the %s (check git --version): %w", role, cmd.Err)
+		}
+	}
 	cmd.Dir, cmd.Stdin = dir, stdin
 	cmd.Env = os.Environ()
 	if strings.EqualFold(filepath.Base(args[0]), "powershell.exe") {
@@ -661,6 +682,12 @@ func Exec(ctx context.Context, dir string, env map[string]string, stdin io.Reade
 		failure := fmt.Errorf("%s: %w (%v)", filepath.Base(args[0]), errCommand, err)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
+			if compose {
+				message := strings.ToLower(string(exit.Stderr))
+				if strings.Contains(message, "'compose' is not a docker command") || strings.Contains(message, "unknown command: docker compose") {
+					return nil, fmt.Errorf("Docker Compose is required on the %s (check docker compose version): %w", role, errCommand)
+				}
+			}
 			if cause := failureCause(exit.Stderr, env); cause != "" {
 				failure = fmt.Errorf("%w: %s", failure, cause)
 			}

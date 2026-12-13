@@ -34,7 +34,17 @@ jobs:
           if (Select-String -Path go.mod -Pattern '^\s*require' -Quiet) { throw "go.mod must not require third-party modules" }
       - name: Vet, test and build
         shell: pwsh
-        run: ./scripts/build.ps1
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE) { throw "vet failed" }
+          go test -count=1 -covermode=atomic '-coverpkg=./...' '-coverprofile=windows.out' ./...
+          if ($LASTEXITCODE) { throw "tests failed" }
+          ./scripts/build.ps1 -SkipTests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-coverage
+          path: windows.out
+          if-no-files-found: error
 
   linux-race:
     name: Linux (race detector)
@@ -45,7 +55,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: go test -race, shuffled so no test depends on the order of the others
-        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+        run: go test -race -shuffle=on -count=1 -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Report coverage
         run: |
           go tool cover -func=coverage.out > coverage-summary.txt
@@ -67,7 +77,94 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test -count=1 ./...
+      - name: Test with the native macOS pasteboard
+        env:
+          GITSI_MAC_CLIPBOARD_TEST: '1'
+        run: go test -count=1 -covermode=atomic -coverpkg=./... -coverprofile=macos.out ./...
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-coverage
+          path: macos.out
+          if-no-files-found: error
+
+  lab:
+    name: CLI contracts (OpenSSH and Devstack)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Run isolated lab scenarios
+        run: |
+          go build -cover -covermode=atomic -o gitsi-covered ./cmd/gitsi
+          mkdir cli-counters
+          export GITSI_LAB_BINARY="$PWD/gitsi-covered"
+          export GITSI_LAB_SSHD=/usr/sbin/sshd
+          export GITSI_LAB_REPORT="$PWD/lab.json"
+          export GITSI_LAB_DEVSTACK_BINARY="$PWD/gitsi-covered"
+          export GITSI_LAB_COUNTERS="$PWD/cli-counters"
+          export GOCOVERDIR="$PWD/cli-counters"
+          go test -v -count=1 -covermode=atomic -coverprofile=lab.out ./cmd/gitsi-lab
+          go tool covdata textfmt -i=cli-counters -o=devstack.out
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lab-coverage
+          path: |
+            lab.json
+            lab.out
+            devstack.out
+          if-no-files-found: error
+
+  project-coverage:
+    name: Project statement coverage (95%)
+    needs: [windows, linux-race, macos, lab]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: '*-coverage'
+          path: profiles
+      - shell: bash
+        run: |
+          go run ./scripts/coverage profiles/linux-coverage/coverage.out \
+            profiles/windows-coverage/windows.out profiles/macos-coverage/macos.out \
+            profiles/lab-coverage/{lab,devstack}.out | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: project-coverage
+          path: project-coverage.out
+          if-no-files-found: error
+
+  native-smoke:
+    name: Native binary smoke test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Build and invoke the CLI
+        shell: bash
+        run: |
+          binary=gitsi
+          if [[ "$RUNNER_OS" == Windows ]]; then binary=gitsi.exe; fi
+          go build -trimpath -o "$binary" ./cmd/gitsi
+          "./$binary" version
+          "./$binary" help
 
   cross:
     name: Cross-compile (every target)

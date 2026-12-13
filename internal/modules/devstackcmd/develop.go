@@ -235,7 +235,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	if err != nil {
 		return err
 	}
-	e := devstack.Engine{Work: chosen.project.work, Run: devstack.Exec, DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos)}
+	e := devstack.Engine{Work: chosen.project.work, Run: devstack.ExecOn("hub"), DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos)}
 	if (action == "debug" || action == "follow") && !noProxy {
 		if e.Proxy, err = hubProxy(via); err != nil {
 			return err

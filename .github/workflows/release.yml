@@ -6,15 +6,15 @@ on:
   workflow_dispatch: # started by Version and tag, with the tag as ref
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # the full CI on the tagged commit: a release never ships with a red check (1.8.0 did, on its own run of the tests)
   ci:
     uses: ./.github/workflows/ci.yml
 
-  release:
-    name: Build and publish the release
+  package:
+    name: Build six release archives
     needs: ci
     runs-on: windows-latest
     steps:
@@ -36,9 +36,81 @@ jobs:
           $m = Select-String -Path internal/version/version.go -Pattern 'Version = "([^"]+)"' | Select-Object -First 1
           $code = $m.Matches[0].Groups[1].Value
           if ($tag -ne $code) { throw "tag v$tag does not match internal/version/version.go ($code)" }
-      - name: Package
+      - name: Package all supported platforms
         shell: pwsh
-        run: ./scripts/build.ps1 -Dist -SkipTests
+        run: ./scripts/build.ps1 -Dist -SkipTests -DistDir dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/*
+          if-no-files-found: error
+
+  verify-packages:
+    name: Install archive smoke (${{ matrix.os }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4.3.0
+        with:
+          name: release-dist
+          path: dist
+      - name: Verify Windows archives and run native install
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          foreach ($line in Get-Content dist/SHA256SUMS.txt) {
+            $parts = $line -split '\s+', 2
+            if ((Get-FileHash "dist/$($parts[1])" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $parts[0]) { throw "SHA256 mismatch: $($parts[1])" }
+          }
+          $arch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -eq 'Arm64') { 'arm64' } else { 'amd64' }
+          $version = $env:RELEASE_VERSION.TrimStart('v')
+          $archive = "dist/gitsi-$version-windows-$arch.zip"
+          $install = Join-Path $env:RUNNER_TEMP 'gitsi-install-smoke'
+          Expand-Archive $archive -DestinationPath $install
+          $output = & (Join-Path $install 'gitsi.exe') version
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch "^gitsi $([regex]::Escape($version)) \(") { throw "Windows archive did not run with expected version: $output" }
+      - name: Verify Unix archives and run native install
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then hash_cmd=shasum; os=darwin; else hash_cmd=sha256sum; os=linux; fi
+          "$hash_cmd" -a 256 -c dist/SHA256SUMS.txt
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            arm64|aarch64) arch=arm64 ;;
+            *) echo "Unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          version="${RELEASE_VERSION#v}"
+          archive="dist/gitsi-$version-$os-$arch.tar.gz"
+          install="$RUNNER_TEMP/gitsi-install-smoke"
+          mkdir -p "$install"
+          tar -xzf "$archive" -C "$install"
+          test -x "$install/gitsi"
+          output=$("$install/gitsi" version)
+          [[ "$output" == "gitsi $version ("* ]] || { echo "Unexpected installed version: $output" >&2; exit 1; }
+
+  release:
+    name: Publish the release
+    needs: [ci, verify-packages]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v4.3.0
+        with:
+          name: release-dist
+          path: dist
       - name: Publish the GitHub release
         shell: pwsh
         env:

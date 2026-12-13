@@ -116,7 +116,7 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 	return nil
 }
 
-// maxClip caps the text or image copied as data to the clipboard (PowerShell passes them through memory). Files and folders have
+// maxClip caps the text or image copied as data to the clipboard (these payloads are held in memory). Files and folders have
 // no limit: their path goes to the clipboard, as when copied in Explorer.
 const maxClip = 64 << 20
 
