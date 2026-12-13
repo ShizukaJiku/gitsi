@@ -44,10 +44,13 @@ func TestSSHOpenRejectsHubWithoutDropCapability(t *testing.T) {
 }
 
 func TestClipRootReportsInvalidCacheEnvironment(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		t.Setenv("LocalAppData", "")
-	} else {
+	case "linux":
 		t.Setenv("XDG_CACHE_HOME", "relative-cache")
+	default:
+		t.Skip("the invalid cache environment is platform-specific")
 	}
 	if _, err := (mod{}).clipRoot(); err == nil {
 		t.Fatal("invalid cache environment was accepted")

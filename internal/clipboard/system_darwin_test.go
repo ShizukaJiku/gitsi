@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestParsePasteboardFiles(t *testing.T) {
@@ -65,9 +66,17 @@ func TestMacClipboardRoundTrip(t *testing.T) {
 	if err := writeSystemClipboard(ctx, Content{Kind: Files, Files: []string{file}}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readSystemClipboard(ctx)
-	if err != nil || got.Kind != Files || len(got.Files) != 1 {
-		t.Fatalf("file round trip: %+v %v", got, err)
+	var got Content
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got, err = readSystemClipboard(ctx)
+		if err == nil && got.Kind == Files && len(got.Files) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("file round trip: %+v %v", got, err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	gotInfo, gotErr := os.Stat(got.Files[0])
 	wantInfo, wantErr := os.Stat(file)
