@@ -24,4 +24,18 @@ func TestCheckoutAndDevelopValidateArgumentsBeforeIO(t *testing.T) {
 	if err := develop(context.Background(), env, "test", []string{"--unknown"}); err == nil {
 		t.Fatal("unknown develop option accepted")
 	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "usage: gitsi devstack config"},
+		{[]string{"unknown"}, "usage: gitsi devstack config"},
+		{[]string{"list", "--file", "input.json"}, "use --file with config import"},
+		{[]string{"list", "--out", "template.json"}, "use --file with config import and --out with config template"},
+		{[]string{"list", "--format", "env"}, "--format applies to config template"},
+	} {
+		if err := configValues(context.Background(), env, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("configValues(%v) = %v, want %q", tc.args, err, tc.want)
+		}
+	}
 }

@@ -3,6 +3,9 @@ package devstackcmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -90,5 +93,35 @@ func TestRoutesOutputAndMissingAppliedRoutes(t *testing.T) {
 	}
 	if _, err := liveRoutes(context.Background(), devstack.Engine{}); err == nil || !strings.Contains(err.Error(), "nothing is applied") {
 		t.Fatalf("missing live routes error = %v", err)
+	}
+}
+
+func TestLiveRoutesValidatesAppliedProfileAndReadsAppliedSource(t *testing.T) {
+	work := t.TempDir()
+	e := devstack.Engine{Work: work, Env: "local", Source: work, Manifest: devstack.Manifest{
+		Environments: map[string]devstack.Environment{"local": {}},
+	}}
+	writeState := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(work, "state.json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeState(`{"applied":{"environment":"other"}}`)
+	if _, err := liveRoutes(context.Background(), e); err == nil || !strings.Contains(err.Error(), "nothing is applied") {
+		t.Fatalf("another profile's routes = %v", err)
+	}
+	writeState(`{"source":"missing-applied-source","applied":{"environment":"local"}}`)
+	if _, err := liveRoutes(context.Background(), e); err == nil {
+		t.Fatal("unreadable applied manifest accepted")
+	}
+	state, err := json.Marshal(devstack.State{Applied: &devstack.Plan{Project: "shop", Environment: "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeState(string(state))
+	reply, err := liveRoutes(context.Background(), e)
+	if err != nil || len(reply.Rows) != 0 || len(reply.InStack) != 0 || len(reply.Listeners) != 0 {
+		t.Fatalf("empty applied route set = %+v, %v", reply, err)
 	}
 }
