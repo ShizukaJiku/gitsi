@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"hash/crc32"
+	"image"
 	"image/color"
 	"image/png"
 	"testing"
@@ -241,5 +243,24 @@ func TestClipboardImageFitLimit(t *testing.T) {
 		if got := clipboardImageFits(tc.w, tc.h); got != tc.want {
 			t.Errorf("clipboardImageFits(%d, %d) = %v, want %v", tc.w, tc.h, got, tc.want)
 		}
+	}
+}
+
+func TestEncodeBitmapRejectsOversizedAndTruncatedImages(t *testing.T) {
+	var valid bytes.Buffer
+	if err := png.Encode(&valid, image.NewNRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	oversized := bytes.Clone(valid.Bytes())
+	binary.BigEndian.PutUint32(oversized[16:20], uint32(maxBitmapPixels+1))
+	binary.BigEndian.PutUint32(oversized[29:33], crc32.ChecksumIEEE(oversized[12:29]))
+	if _, _, err := encodeBitmap(oversized); err == nil {
+		t.Fatal("oversized image dimensions were accepted")
+	}
+
+	// DecodeConfig can read the PNG header even when image data is truncated.
+	truncated := valid.Bytes()[:33]
+	if _, _, err := encodeBitmap(truncated); err == nil {
+		t.Fatal("image with a valid header and truncated pixels was accepted")
 	}
 }

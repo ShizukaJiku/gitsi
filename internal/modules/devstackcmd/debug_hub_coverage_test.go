@@ -2,6 +2,7 @@ package devstackcmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,6 +36,39 @@ func TestReadPatchVerifiesTheMailboxItem(t *testing.T) {
 	}
 	if _, err := readPatch(store, wrong.ID); err == nil || !strings.Contains(err.Error(), "not a devstack patch") {
 		t.Fatalf("wrong item type accepted: %v", err)
+	}
+
+	wrongName, err := store.Add(mailbox.Inbox, mailbox.File, "other.diff", strings.NewReader("diff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPatch(store, wrongName.ID); err == nil || !strings.Contains(err.Error(), "not a devstack patch") {
+		t.Fatalf("wrong item name accepted: %v", err)
+	}
+
+	encoded, err := store.AddEnc(mailbox.Inbox, mailbox.File, mailbox.EncGzip, patchName, strings.NewReader("compressed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPatch(store, encoded.ID); err == nil || !strings.Contains(err.Error(), "not a devstack patch") {
+		t.Fatalf("encoded patch accepted: %v", err)
+	}
+
+	oversized, err := store.Add(mailbox.Inbox, mailbox.File, patchName, strings.NewReader("small"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oversized.Size = 33 << 20
+	meta, err := json.Marshal(oversized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(store.Root, string(mailbox.Inbox), oversized.ID, "meta.json")
+	if err := os.WriteFile(metaPath, meta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPatch(store, oversized.ID); err == nil || !strings.Contains(err.Error(), "limit is 32 MiB") {
+		t.Fatalf("oversized patch accepted: %v", err)
 	}
 
 	corrupt := &mailbox.Store{Root: t.TempDir()}

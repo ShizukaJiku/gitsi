@@ -769,29 +769,65 @@ func (d *Desktop) WriteText(s string) error {
 }
 
 func writeText(hwnd uintptr, s string) error {
+	return writeTextWith(hwnd, s, writeTextCalls)
+}
+
+type writeTextOperations struct {
+	open   func(uintptr) bool
+	close  func()
+	empty  func()
+	alloc  func(uintptr) (uintptr, error)
+	lock   func(uintptr) uintptr
+	free   func(uintptr)
+	copy   func(uintptr, []uint16)
+	unlock func(uintptr)
+	set    func(uintptr, uintptr) (uintptr, error)
+}
+
+var writeTextCalls = writeTextOperations{
+	open:  openClipboard,
+	close: func() { procCloseClipboard.Call() },
+	empty: func() { procEmptyClipboard.Call() },
+	alloc: func(size uintptr) (uintptr, error) {
+		h, _, err := procGlobalAlloc.Call(gmemMoveable, size)
+		return h, err
+	},
+	lock: func(h uintptr) uintptr { p, _, _ := procGlobalLock.Call(h); return p },
+	free: func(h uintptr) { procGlobalFree.Call(h) },
+	copy: func(dst uintptr, src []uint16) {
+		procRtlMoveMemory.Call(dst, uintptr(unsafe.Pointer(&src[0])), uintptr(len(src)*2))
+	},
+	unlock: func(h uintptr) { procGlobalUnlock.Call(h) },
+	set: func(format, h uintptr) (uintptr, error) {
+		r, _, err := procSetClipboardData.Call(format, h)
+		return r, err
+	},
+}
+
+func writeTextWith(hwnd uintptr, s string, ops writeTextOperations) error {
 	u, err := syscall.UTF16FromString(s)
 	if err != nil {
 		return err
 	}
-	if !openClipboard(hwnd) {
+	if !ops.open(hwnd) {
 		return errors.New("another program has the clipboard open")
 	}
-	defer procCloseClipboard.Call()
-	procEmptyClipboard.Call()
+	defer ops.close()
+	ops.empty()
 	size := uintptr(len(u) * 2)
-	h, _, aerr := procGlobalAlloc.Call(gmemMoveable, size)
+	h, aerr := ops.alloc(size)
 	if h == 0 {
 		return fmt.Errorf("could not allocate the clipboard text: %v", aerr)
 	}
-	p, _, _ := procGlobalLock.Call(h)
+	p := ops.lock(h)
 	if p == 0 {
-		procGlobalFree.Call(h)
+		ops.free(h)
 		return errors.New("could not lock the clipboard text")
 	}
-	procRtlMoveMemory.Call(p, uintptr(unsafe.Pointer(&u[0])), size)
-	procGlobalUnlock.Call(h)
-	if r, _, serr := procSetClipboardData.Call(cfUnicodeText, h); r == 0 {
-		procGlobalFree.Call(h) // on success the system owns the memory; on failure it is still ours
+	ops.copy(p, u)
+	ops.unlock(h)
+	if r, serr := ops.set(cfUnicodeText, h); r == 0 {
+		ops.free(h) // on success the system owns the memory; on failure it is still ours
 		return fmt.Errorf("could not set the clipboard text: %v", serr)
 	}
 	return nil
@@ -800,28 +836,58 @@ func writeText(hwnd uintptr, s string) error {
 // ReadText returns the clipboard's text directly when text is what it holds. ok is false when it holds files or an image (they
 // take precedence, as in the full reader) or nothing readable: then the full clipboard reader decides.
 func ReadText() (text string, ok bool, err error) {
-	if !clipboardHasDirectText(clipboardHasFormat, func() bool { return available("PNG") != 0 }) {
+	return readTextWith(readTextCalls)
+}
+
+type readTextOperations struct {
+	hasDirectText func() bool
+	open          func() bool
+	close         func()
+	get           func(uintptr) uintptr
+	size          func(uintptr) uintptr
+	lock          func(uintptr) uintptr
+	unlock        func(uintptr)
+	copy          func([]uint16, uintptr, uintptr)
+}
+
+var readTextCalls = readTextOperations{
+	hasDirectText: func() bool {
+		return clipboardHasDirectText(clipboardHasFormat, func() bool { return available("PNG") != 0 })
+	},
+	open:   func() bool { return openClipboard(0) },
+	close:  func() { procCloseClipboard.Call() },
+	get:    func(format uintptr) uintptr { h, _, _ := procGetClipboardData.Call(format); return h },
+	size:   func(h uintptr) uintptr { n, _, _ := procGlobalSize.Call(h); return n },
+	lock:   func(h uintptr) uintptr { p, _, _ := procGlobalLock.Call(h); return p },
+	unlock: func(h uintptr) { procGlobalUnlock.Call(h) },
+	copy: func(dst []uint16, src, size uintptr) {
+		procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&dst[0])), src, size)
+	},
+}
+
+func readTextWith(ops readTextOperations) (text string, ok bool, err error) {
+	if !ops.hasDirectText() {
 		return "", false, nil
 	}
-	if !openClipboard(0) {
+	if !ops.open() {
 		return "", false, nil
 	}
-	defer procCloseClipboard.Call()
-	h, _, _ := procGetClipboardData.Call(cfUnicodeText)
+	defer ops.close()
+	h := ops.get(cfUnicodeText)
 	if h == 0 {
 		return "", false, nil
 	}
-	size, _, _ := procGlobalSize.Call(h)
+	size := ops.size(h)
 	if size < 2 {
 		return "", false, nil
 	}
-	p, _, _ := procGlobalLock.Call(h)
+	p := ops.lock(h)
 	if p == 0 {
 		return "", false, nil
 	}
-	defer procGlobalUnlock.Call(h)
+	defer ops.unlock(h)
 	buf := make([]uint16, size/2)
-	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&buf[0])), p, size/2*2)
+	ops.copy(buf, p, size/2*2)
 	return syscall.UTF16ToString(buf), true, nil
 }
 
@@ -841,10 +907,12 @@ func clipboardHasDirectText(hasFormat func(uintptr) bool, hasPNG func() bool) bo
 
 // openClipboard opens the clipboard, retrying briefly: another program may hold it for an instant.
 func openClipboard(hwnd uintptr) bool {
-	return openClipboardWith(hwnd, func(hwnd uintptr) bool {
-		ok, _, _ := procOpenClipboard.Call(hwnd)
-		return ok != 0
-	}, func() { time.Sleep(10 * time.Millisecond) })
+	return openClipboardWith(hwnd, openClipboardNative, func() { time.Sleep(10 * time.Millisecond) })
+}
+
+var openClipboardNative = func(hwnd uintptr) bool {
+	ok, _, _ := procOpenClipboard.Call(hwnd)
+	return ok != 0
 }
 
 func openClipboardWith(hwnd uintptr, open func(uintptr) bool, wait func()) bool {
@@ -859,6 +927,10 @@ func openClipboardWith(hwnd uintptr, open func(uintptr) bool, wait func()) bool 
 
 // Seq returns the clipboard's change counter: it grows with every change, whoever makes it.
 func Seq() uint32 {
+	return clipboardSequenceNumber()
+}
+
+var clipboardSequenceNumber = func() uint32 {
 	r, _, _ := procGetClipboardSequenceNumber.Call()
 	return uint32(r)
 }
