@@ -51,6 +51,60 @@ func TestDialogActionsUsePrivateHeadlessSeams(t *testing.T) {
 	}
 }
 
+func TestClipboardFormatAndPrivacyPolicies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		formats map[uintptr]bool
+		png     bool
+		want    bool
+	}{
+		{name: "Unicode text", formats: map[uintptr]bool{cfUnicodeText: true}, want: true},
+		{name: "files take precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfHDrop: true}},
+		{name: "bitmap takes precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfBitmap: true}},
+		{name: "DIB takes precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfDIB: true}},
+		{name: "version 5 DIB takes precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfDIBV5: true}},
+		{name: "PNG takes precedence", formats: map[uintptr]bool{cfUnicodeText: true}, png: true},
+		{name: "no text", formats: map[uintptr]bool{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clipboardHasDirectText(func(f uintptr) bool { return tc.formats[f] }, func() bool { return tc.png })
+			if got != tc.want {
+				t.Fatalf("clipboardHasDirectText = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name      string
+		available map[string]uintptr
+		values    map[uintptr]uint32
+		want      bool
+	}{
+		{name: "no markers", available: map[string]uintptr{}, values: map[uintptr]uint32{}},
+		{name: "exclude monitoring", available: map[string]uintptr{"ExcludeClipboardContentFromMonitorProcessing": 1}, want: true},
+		{name: "exclude history", available: map[string]uintptr{"CanIncludeInClipboardHistory": 2}, values: map[uintptr]uint32{2: 0}, want: true},
+		{name: "exclude cloud", available: map[string]uintptr{"CanUploadToCloudClipboard": 3}, values: map[uintptr]uint32{3: 0}, want: true},
+		{name: "history allowed", available: map[string]uintptr{"CanIncludeInClipboardHistory": 2}, values: map[uintptr]uint32{2: 1}},
+	} {
+		t.Run("privacy/"+tc.name, func(t *testing.T) {
+			got := clipboardPrivate(func(name string) uintptr { return tc.available[name] }, func(f uintptr) (uint32, bool) {
+				value, ok := tc.values[f]
+				return value, ok
+			})
+			if got != tc.want {
+				t.Fatalf("clipboardPrivate = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEmptyPopupAndDoneChannel(t *testing.T) {
+	d := &Desktop{}
+	d.popup() // an empty menu must return before using any window or menu handles
+	if d.Done() != nil {
+		t.Fatal("unstarted desktop should not have a completion channel")
+	}
+}
+
 // The structs passed to Windows must have its exact layout: a wrong size makes Shell_NotifyIcon fail (or read garbage).
 func TestStructLayouts(t *testing.T) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {

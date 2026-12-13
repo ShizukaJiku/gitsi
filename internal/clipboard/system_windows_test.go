@@ -71,8 +71,46 @@ func TestWindowsClipboardConvertsJPEGAndRejectsTruncatedPNG(t *testing.T) {
 	if got := clipboardPNG(data[:len(data)-1]); got != nil {
 		t.Fatal("a PNG missing the complete IEND chunk was accepted")
 	}
+	badChunk := bytes.Clone(data)
+	binary.BigEndian.PutUint32(badChunk[8:12], ^uint32(0))
+	if got := clipboardPNG(badChunk); got != nil {
+		t.Fatal("a PNG chunk length outside the clipboard payload was accepted")
+	}
+	if got := clipboardPNG([]byte("not an image")); got != nil {
+		t.Fatal("non-PNG clipboard bytes were accepted")
+	}
 	if _, _, err := encodeBitmap([]byte("invalid bitmap")); err == nil {
 		t.Fatal("unsupported image data was accepted")
+	}
+}
+
+func TestClipboardFileDropEncoderHandlesEmptyList(t *testing.T) {
+	data, err := encodeClipboardFiles(nil)
+	if err != nil || len(data) != 22 || binary.LittleEndian.Uint32(data) != 20 ||
+		!bytes.Equal(data[20:], []byte{0, 0}) {
+		t.Fatalf("empty DROPFILES payload = %x, %v", data, err)
+	}
+}
+
+func TestBitmapPixelsBecomeOpaquePng(t *testing.T) {
+	data, err := bitmapPNGFromPixels(1, 1, []byte{33, 22, 11, 44}) // BGRA from GetDIBits
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := color.NRGBAModel.Convert(decoded.At(0, 0)).(color.NRGBA); got != (color.NRGBA{R: 11, G: 22, B: 33, A: 255}) {
+		t.Fatalf("decoded bitmap pixel = %+v", got)
+	}
+	for _, tc := range []struct {
+		w, h int
+		pix  []byte
+	}{{0, 1, nil}, {1, 1, []byte{1, 2, 3}}} {
+		if _, err := bitmapPNGFromPixels(tc.w, tc.h, tc.pix); err == nil {
+			t.Errorf("invalid bitmap %dx%d with %d bytes accepted", tc.w, tc.h, len(tc.pix))
+		}
 	}
 }
 

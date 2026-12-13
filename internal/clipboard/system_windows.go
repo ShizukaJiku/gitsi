@@ -374,10 +374,20 @@ func bitmapPNG(bitmap uintptr) ([]byte, error) {
 	if rows != uintptr(h) {
 		return nil, fmt.Errorf("read clipboard bitmap: %w", err)
 	}
+	return bitmapPNGFromPixels(w, h, img.Pix)
+}
+
+// bitmapPNGFromPixels converts the BGRA bytes GetDIBits returns into the opaque RGBA image PNG encodes.
+func bitmapPNGFromPixels(w, h int, bgra []byte) ([]byte, error) {
+	if !clipboardImageFits(w, h) || len(bgra) != 4*w*h {
+		return nil, fmt.Errorf("unsupported clipboard bitmap pixels: %dx%d (%d bytes)", w, h, len(bgra))
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	copy(img.Pix, bgra)
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
 	}
 	var buf bytes.Buffer
-	err = png.Encode(&buf, img)
+	err := png.Encode(&buf, img)
 	return buf.Bytes(), err
 }

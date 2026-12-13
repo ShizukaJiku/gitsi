@@ -34,6 +34,27 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseFileListsAndEmptyPayloads(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte(" C:\\one.txt \n\nD:\\two.txt\n"))
+	got, err := Parse("FIL:" + encoded)
+	if err != nil || got.Kind != Files || strings.Join(got.Files, "|") != `C:\one.txt|D:\two.txt` {
+		t.Fatalf("file list = %+v, %v", got, err)
+	}
+	for _, input := range []string{
+		"FIL:!!!",
+		"FIL:" + base64.StdEncoding.EncodeToString([]byte(" \n\t")),
+		"TXT:" + base64.StdEncoding.EncodeToString(nil),
+		"IMG:" + base64.StdEncoding.EncodeToString(nil),
+	} {
+		if _, err := Parse(input); err == nil {
+			t.Errorf("Parse(%q) accepted an empty or malformed payload", input)
+		}
+	}
+	if _, err := Parse("FIL:" + base64.StdEncoding.EncodeToString(nil)); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("empty file list error = %v", err)
+	}
+}
+
 // Real test against the Windows clipboard: it OVERWRITES the session's clipboard (copies an image and a text), so it only runs
 // on request: GITSI_REAL_CLIPBOARD=1 go test ./internal/clipboard
 func TestReadRealClipboard(t *testing.T) {
