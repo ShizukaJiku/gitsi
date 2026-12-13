@@ -90,6 +90,9 @@ func TestWindowsClipboardWriteRejectsInvalidContentBeforeOpeningClipboard(t *tes
 	if err := writeSystemClipboard(t.Context(), Content{}); !errors.Is(err, ErrEmpty) {
 		t.Fatalf("empty clipboard content returned %v", err)
 	}
+	if err := Write(t.Context(), Content{Kind: Text, Text: "invalid\x00text"}); err == nil {
+		t.Fatal("public clipboard writer accepted invalid text")
+	}
 }
 
 func TestClipboardFileDropUsesWidePathsAndDoubleTerminator(t *testing.T) {
