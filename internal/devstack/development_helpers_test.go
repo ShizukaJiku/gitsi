@@ -275,3 +275,57 @@ func TestDevelopRejectsMissingApplicationAndStaleServices(t *testing.T) {
 		}
 	})
 }
+
+func TestScopesGeneratedAndRouteRows(t *testing.T) {
+	m := Manifest{Components: map[string]Component{"api": {Group: "app", Service: "api", Required: []string{"SHARED", "HUB_ONLY"}}}, Compose: map[string]Group{"app": {}}, Environments: map[string]Environment{"edge": {Required: map[string][]string{"api": {"ENV_REQUIRED"}}, Targets: map[string]Target{"db": {AddressVar: "DB_ADDR", Help: map[string]string{"DB_USER": "database user"}, Check: &TargetCheck{TLSNameVar: "SHARED", PathVar: "DB_PATH"}, Bindings: map[string]Binding{"api": {Env: map[string]string{"DB_ADDR": "gateway:5432", "DB_USER": "reader"}, Volumes: []string{"/run/db.sock"}}}}}}}, Routing: &Routing{Routes: map[string]Route{"db": {TLSNameVar: "SHARED"}}}}
+	scopes := m.KeyScope("edge")
+	for key, want := range map[string]Scope{"DB_ADDR": ScopeEdge, "DB_PATH": ScopeEdge, "SHARED": ScopeBoth, "HUB_ONLY": ScopeHub, "ENV_REQUIRED": ScopeHub} {
+		if scopes[key] != want {
+			t.Errorf("scope %s=%s want %s", key, scopes[key], want)
+		}
+	}
+	if help := m.KeyHelp("edge"); help["DB_USER"] != "database user" {
+		t.Fatalf("help=%v", help)
+	}
+	e := Engine{Manifest: m, Env: "edge", Private: map[string]string{"HUB_ONLY": " yes ", "DB_ADDR": "secret"}}
+	keys := e.HubKeys(Plan{Components: []Planned{{Name: "api", Values: []string{"required:HUB_ONLY", "required:SHARED", "required:ENV_REQUIRED", "required:UNKNOWN"}}}})
+	if !keys["HUB_ONLY"] || keys["SHARED"] || keys["ENV_REQUIRED"] || keys["UNKNOWN"] {
+		t.Fatalf("hub keys=%v", keys)
+	}
+	generated := e.Generated()["app"]
+	var parsed struct {
+		Services map[string]struct {
+			Environment map[string]string `json:"environment"`
+			Volumes     []string          `json:"volumes"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal([]byte(generated), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	api := parsed.Services["api"]
+	if api.Environment["DB_ADDR"] != "gateway:5432" || api.Environment["DB_USER"] != "reader" || len(api.Volumes) != 1 {
+		t.Fatalf("generated override=%s", generated)
+	}
+	selected := DestinationRow{Destination: "db", ServedBy: "database", Selected: true}
+	if !strings.Contains(selected.String(), "selected") {
+		t.Fatal(selected.String())
+	}
+	notSelected := DestinationRow{Destination: "db", ServedBy: "database"}
+	if !strings.Contains(notSelected.String(), "NOT selected") {
+		t.Fatal(notSelected.String())
+	}
+	route := RouteRow{Destination: "db", Consumer: "api", Name: "db.internal", Resolves: "100.64.0.1"}
+	if got := route.String(); !strings.Contains(got, "db <- api") || !strings.Contains(got, "100.64.0.1") {
+		t.Fatal(got)
+	}
+}
+
+func TestBlockingFinding(t *testing.T) {
+	finding := BlockingFinding("hub", errors.New("missing docker"))
+	if finding.Level != "blocking" || finding.Side != "hub" || !strings.Contains(finding.Message, "missing docker") {
+		t.Fatalf("finding=%#v", finding)
+	}
+	if !Blocks([]Finding{finding}) || Blocks([]Finding{{Level: "warning"}}) {
+		t.Fatal("Blocks did not classify findings")
+	}
+}
