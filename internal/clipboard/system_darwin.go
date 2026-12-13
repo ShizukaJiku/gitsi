@@ -73,7 +73,8 @@ function run() {
   const pasteboard = $.NSPasteboard.generalPasteboard;
   const filePaths = pasteboard.propertyListForType('NSFilenamesPboardType');
   const paths = ObjC.deepUnwrap(filePaths);
-  if (!paths || paths.length === 0) return '';
+  if (!Array.isArray(paths) || paths.length === 0) return '';
+  if (!paths.every(function (path) { return typeof path === 'string' && path.startsWith('/'); })) return '';
   return paths.join('\n') + '\n';
 }`
 
