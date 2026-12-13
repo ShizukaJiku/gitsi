@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +62,15 @@ func TestLoadRoutingValues(t *testing.T) {
 	if err := e.loadRoutingValues("effective-two"); err == nil {
 		t.Fatal("malformed routing snapshot accepted")
 	}
+	if err := os.Remove(filepath.Join(dir, "routing-values.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "routing-values.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.loadRoutingValues("effective-two"); err == nil {
+		t.Fatal("directory used as routing snapshot accepted")
+	}
 }
 
 func TestWatchRequiresMirrorAndStopsOnCanceledContext(t *testing.T) {
@@ -77,5 +87,29 @@ func TestWatchRequiresMirrorAndStopsOnCanceledContext(t *testing.T) {
 	}
 	if out.Len() == 0 {
 		t.Fatal("watch should report the profile it checked")
+	}
+}
+
+func TestPatchedTreeRequiresAnAppliedSelection(t *testing.T) {
+	e := fixture(t)
+	e.Manifest.Mode = "hub"
+	e.Manifest.Repositories = map[string]Repository{"app": {Branch: "main"}}
+	e.Bridge = t.TempDir()
+	if _, err := e.PatchedTree(context.Background(), "edge", "app", strings.Repeat("a", 40), nil); err == nil {
+		t.Fatal("patched tree accepted before a selection was applied")
+	}
+}
+
+func TestStopWithoutSelectionAndWrongEnvironment(t *testing.T) {
+	e := fixture(t)
+	if _, err := e.Stop(context.Background(), nil); err != nil {
+		t.Fatalf("stopping an empty workspace: %v", err)
+	}
+	s := State{Applied: &Plan{Environment: "other"}}
+	if err := e.save(&s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Stop(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "active environment is other") {
+		t.Fatalf("stopping another environment = %v", err)
 	}
 }

@@ -634,13 +634,16 @@ func (d *Desktop) SetIcon(st IconState) {
 // Confirm asks a yes/no question in a dialog of its own and waits for the answer. No is the default button, so a stray Enter does
 // not agree. It blocks: call it from a menu action, never from the loop.
 func (d *Desktop) Confirm(title, text string) bool {
-	return messageBox(title, text, mbYesNo|mbIconQuestion|mbDefButton2) == idYes
+	return showMessageBox(title, text, mbYesNo|mbIconQuestion|mbDefButton2) == idYes
 }
 
 // Message shows a text in a dialog of its own and waits until it is closed. Like Confirm, it blocks.
 func (d *Desktop) Message(title, text string) {
-	messageBox(title, text, mbOK|mbIconInformation)
+	showMessageBox(title, text, mbOK|mbIconInformation)
 }
+
+// showMessageBox is the private seam for the synchronous Win32 dialog calls.
+var showMessageBox = messageBox
 
 func messageBox(title, text string, flags uintptr) uintptr {
 	runtime.LockOSThread() // the dialog runs its own message loop on this thread
@@ -654,6 +657,11 @@ func messageBox(title, text string, flags uintptr) uintptr {
 // PickFolder asks for a folder in the system's dialog and waits for it. ok is false when the user cancels. Like Confirm, it
 // blocks: call it from a menu action.
 func (d *Desktop) PickFolder(title string) (string, bool) {
+	return pickFolderDialog(title)
+}
+
+// pickFolderDialog keeps the COM and shell dialog interaction behind a seam so the Desktop surface can be tested headlessly.
+var pickFolderDialog = func(title string) (string, bool) {
 	runtime.LockOSThread() // the dialog and COM belong to this thread
 	defer runtime.UnlockOSThread()
 	if r, _, _ := procCoInitializeEx.Call(0, coinitApartment); int32(r) >= 0 {

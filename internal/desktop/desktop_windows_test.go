@@ -17,6 +17,40 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
+func TestDialogActionsUsePrivateHeadlessSeams(t *testing.T) {
+	oldMessage, oldFolder := showMessageBox, pickFolderDialog
+	t.Cleanup(func() { showMessageBox, pickFolderDialog = oldMessage, oldFolder })
+	var calls []struct {
+		title, text string
+		flags       uintptr
+	}
+	showMessageBox = func(title, text string, flags uintptr) uintptr {
+		calls = append(calls, struct {
+			title, text string
+			flags       uintptr
+		}{title, text, flags})
+		return idYes
+	}
+	d := &Desktop{}
+	if !d.Confirm("confirm", "continue?") {
+		t.Fatal("yes response was not returned")
+	}
+	d.Message("notice", "finished")
+	if len(calls) != 2 || calls[0].title != "confirm" || calls[0].text != "continue?" ||
+		calls[0].flags != mbYesNo|mbIconQuestion|mbDefButton2 || calls[1].flags != mbOK|mbIconInformation {
+		t.Fatalf("dialog calls = %+v", calls)
+	}
+	pickFolderDialog = func(title string) (string, bool) {
+		if title != "choose project" {
+			t.Errorf("folder title = %q", title)
+		}
+		return `C:\projects`, true
+	}
+	if path, ok := d.PickFolder("choose project"); !ok || path != `C:\projects` {
+		t.Fatalf("PickFolder = %q, %v", path, ok)
+	}
+}
+
 // The structs passed to Windows must have its exact layout: a wrong size makes Shell_NotifyIcon fail (or read garbage).
 func TestStructLayouts(t *testing.T) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
