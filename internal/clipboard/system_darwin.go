@@ -52,31 +52,17 @@ const writePasteboardImage = `on run argv
   set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)
 end run`
 
-const writePasteboardFiles = `ObjC.import('AppKit');
-ObjC.import('Foundation');
-function run(argv) {
-  const pasteboard = $.NSPasteboard.generalPasteboard;
-  const filePaths = $.NSMutableArray.alloc.init;
-  argv.forEach(function (path) {
-    filePaths.addObject($(path));
-  });
-  pasteboard.clearContents;
-  if (!pasteboard.setPropertyListForType(filePaths, 'NSFilenamesPboardType')) {
-    throw new Error('macOS rejected the file list');
-  }
-  return 'files';
-}`
-
-const readPasteboardFiles = `ObjC.import('AppKit');
-ObjC.import('Foundation');
-function run() {
-  const pasteboard = $.NSPasteboard.generalPasteboard;
-  const filePaths = pasteboard.propertyListForType('NSFilenamesPboardType');
-  const paths = ObjC.deepUnwrap(filePaths);
-  if (!Array.isArray(paths) || paths.length === 0) return '';
-  if (!paths.every(function (path) { return typeof path === 'string' && path.startsWith('/'); })) return '';
-  return paths.join('\n') + '\n';
-}`
+const writePasteboardFiles = `on run argv
+  set fileItems to {}
+  repeat with filePath in argv
+    set end of fileItems to ((POSIX file (contents of filePath)) as «class furl»)
+  end repeat
+  if (count of fileItems) is 1 then
+    set the clipboard to item 1 of fileItems
+  else
+    set the clipboard to (fileItems as «class furl»)
+  end if
+end run`
 
 func runAppleScript(ctx context.Context, script string, args ...string) ([]byte, error) {
 	commandArgs := append([]string{"-e", script}, args...)
@@ -93,30 +79,7 @@ func runAppleScript(ctx context.Context, script string, args ...string) ([]byte,
 	return out, nil
 }
 
-func runJavaScript(ctx context.Context, script string, args ...string) ([]byte, error) {
-	commandArgs := append([]string{"-l", "JavaScript", "-e", script}, args...)
-	cmd := exec.CommandContext(ctx, "osascript", commandArgs...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		if detail := strings.TrimSpace(stderr.String()); detail != "" {
-			return nil, fmt.Errorf("osascript: %s: %w", detail, err)
-		}
-		return nil, fmt.Errorf("osascript: %w", err)
-	}
-	return out, nil
-}
-
 func readSystemClipboard(ctx context.Context) (Content, error) {
-	fileList, err := runJavaScript(ctx, readPasteboardFiles)
-	if err != nil {
-		return Content{}, err
-	}
-	if strings.TrimSpace(string(fileList)) != "" {
-		return parsePasteboardFiles(string(fileList))
-	}
-
 	imageFile, err := os.CreateTemp("", "gitsi-clipboard-*.png")
 	if err != nil {
 		return Content{}, fmt.Errorf("create temporary clipboard image: %w", err)
@@ -199,7 +162,7 @@ func writeSystemClipboard(ctx context.Context, c Content) error {
 				return errors.New("clipboard file paths must be absolute and cannot contain line breaks")
 			}
 		}
-		_, err := runJavaScript(ctx, writePasteboardFiles, c.Files...)
+		_, err := runAppleScript(ctx, writePasteboardFiles, c.Files...)
 		return err
 	case c.Kind == Text || c.Text != "":
 		cmd := exec.CommandContext(ctx, "pbcopy")
