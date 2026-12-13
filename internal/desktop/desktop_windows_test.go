@@ -257,3 +257,24 @@ func TestRealDesktopLoop(t *testing.T) {
 	}
 	again.Close()
 }
+
+// This lifecycle test creates only a hidden window. Clipboard listening and tray integration stay disabled, so it never reads or changes user clipboard data.
+func TestDesktopLoopWithoutClipboardOrTray(t *testing.T) {
+	d, err := Start(Options{Tooltip: "gitsi test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Start(Options{}); err == nil {
+		t.Fatal("second desktop loop was accepted")
+	}
+	d.SetTooltip("updated")
+	d.SetIcon(IconConnected)
+	d.SetMenu([]MenuItem{{Label: "Quit"}})
+	d.Notify("test", "notification", false)
+	d.Close()
+	select {
+	case <-d.Done():
+	default:
+		t.Fatal("desktop loop did not stop")
+	}
+}
