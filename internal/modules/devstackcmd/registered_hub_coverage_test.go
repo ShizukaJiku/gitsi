@@ -156,3 +156,53 @@ func TestEdgeCachesOnlyTheVerifiedRegisteredRevision(t *testing.T) {
 		t.Fatalf("stale source warning absent: %q", stderr)
 	}
 }
+
+func TestRegisterCommandKeepsRevisionForIdenticalProject(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GITSI_DEVSTACK_HOME", filepath.Join(root, "registered"))
+	source := filepath.Join(root, "devstack.yml")
+	const content = `{"x-devstack":{"version":1,"project":"shop","mode":"hub","environments":{"dev":{}},"components":{"api":{"kind":"virtual"}},"selections":{"default":["api"]}}}`
+	if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Role = config.RoleHub
+	var output strings.Builder
+	env := &module.Env{Config: cfg, Stdout: &output, Stderr: &output, JSON: true}
+	var digest string
+	for _, unchanged := range []bool{false, true} {
+		output.Reset()
+		if err := registerProject(t.Context(), env, []string{"--manifest", source}); err != nil {
+			t.Fatal(err)
+		}
+		var reply struct {
+			Project   string
+			SHA256    string
+			Unchanged bool
+		}
+		if err := json.Unmarshal([]byte(output.String()), &reply); err != nil ||
+			reply.Project != "shop" || len(reply.SHA256) != 64 || reply.Unchanged != unchanged {
+			t.Fatalf("registered reply %q, error %v", output.String(), err)
+		}
+		if unchanged && reply.SHA256 != digest {
+			t.Fatalf("digest changed from %s to %s", digest, reply.SHA256)
+		}
+		digest = reply.SHA256
+	}
+	path, pinned, err := selectManifest(t.Context(), env, "", "shop")
+	if err != nil || pinned != digest {
+		t.Fatalf("selected manifest %q at %s, error %v", path, pinned, err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != content {
+		t.Fatalf("selected the wrong manifest: %q, %v", raw, err)
+	}
+	if err := os.WriteFile(source, []byte(strings.Replace(content, `"mode":"hub"`, `"mode":"local"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := registerProject(t.Context(), env, []string{"--manifest", source}); err == nil || !strings.Contains(err.Error(), "mode: hub") {
+		t.Fatalf("registering a local project returned %v", err)
+	}
+	if _, pinned, err := selectManifest(t.Context(), env, "", "shop"); err != nil || pinned != digest {
+		t.Fatalf("the refused registration changed revision to %s: %v", pinned, err)
+	}
+}
