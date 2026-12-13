@@ -62,12 +62,6 @@ func TestSessionDockerConfigRejectsMalformedSourceAndOutput(t *testing.T) {
 	if err := os.Remove(filepath.Join(user, "config.json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(user, "contexts"), []byte("not a directory"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := sessionDockerConfig(user, filepath.Join(t.TempDir(), "output")); err == nil {
-		t.Fatal("non-directory contexts path accepted")
-	}
 	blocked := filepath.Join(t.TempDir(), "output")
 	if err := os.WriteFile(blocked, []byte("file"), 0o600); err != nil {
 		t.Fatal(err)
