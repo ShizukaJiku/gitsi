@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,4 +138,54 @@ func TestHubAdminValidatesListenerTrustBeforeActivation(t *testing.T) {
 	fail(Command{Verb: "edge", Action: "show", Name: "laptop"}, "unknown edge")
 	run(Command{Verb: "listener", Action: "remove", Name: "api"})
 	run(validate)
+}
+
+func TestGatewayCheckUsesSelectedProfileWithoutPublishing(t *testing.T) {
+	socket, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
+	address := socket.Addr().String()
+	hubConfig := empty()
+	hubConfig.Listeners["api"] = listener{
+		Active: "edge", Consumer: "web",
+		Local:  endpoint{Address: address},
+		Remote: endpoint{Edge: "laptop", Target: "api", Revision: 2},
+	}
+	edgeConfig := empty()
+	edgeConfig.Targets["api"] = target{Address: address, Consumer: "web"}
+	for _, tc := range []struct {
+		name           string
+		edge, disabled bool
+		config         configuration
+		cmd            Command
+		wantError      string
+	}{
+		{name: "hub local profile", config: hubConfig, cmd: Command{Verb: "check", Name: "api", Profile: "local"}},
+		{name: "hub active edge unavailable", config: hubConfig, cmd: Command{Verb: "check", Name: "api"}, wantError: "tcp check failed"},
+		{name: "hub missing listener", config: hubConfig, cmd: Command{Verb: "check", Name: "unknown"}, wantError: "choose an active listener"},
+		{name: "edge target", edge: true, config: edgeConfig, cmd: Command{Verb: "check", Name: "api"}},
+		{name: "edge unknown target", edge: true, config: edgeConfig, cmd: Command{Verb: "check", Name: "unknown"}, wantError: "unknown gateway destination"},
+		{name: "edge policy disabled", edge: true, disabled: true, config: edgeConfig, cmd: Command{Verb: "check", Name: "api"}, wantError: "gateway policy is disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &runtime{
+				ctx:   t.Context(),
+				opts:  Options{Edge: tc.edge, Allowed: func() bool { return !tc.disabled }},
+				state: state{}.publish(tc.config),
+			}
+			data, err := r.execute(tc.cmd)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("check returned %v, want %q", err, tc.wantError)
+				}
+			} else if err != nil || string(data) != `{"tcp":"reachable"}` {
+				t.Fatalf("check returned %s, %v", data, err)
+			}
+			if r.state.Current != 1 || r.state.Draft != nil {
+				t.Fatalf("check altered the active configuration: %+v", r.state)
+			}
+		})
+	}
 }

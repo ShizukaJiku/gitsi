@@ -177,3 +177,49 @@ func TestDevelopUndoRestoresThePreviousImageAndComposeModel(t *testing.T) {
 		t.Fatalf("persisted state %+v, error %v", saved, err)
 	}
 }
+
+func TestHoldCarriesAppliedComposeConfigOrAddsJVMMapping(t *testing.T) {
+	e := fixture(t)
+	e.Work = t.TempDir()
+	component := e.Manifest.Components["api"]
+	current := filepath.Join(e.Work, "effective-new")
+	previous := filepath.Join(e.Work, "effective-old")
+	for dir, data := range map[string]string{
+		current:  `{"services":{"api":{"image":"api:new"},"db":{"image":"db:new"}}}`,
+		previous: `{"services":{"api":{"image":"api:held"}}}`,
+	} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, component.Group+".json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := Plan{Components: []Planned{{Name: "api"}}, Services: map[string]ServiceVersion{"api": {Hold: true}}}
+	if err := e.keepHeldConfigs(&plan, current, filepath.Base(previous), e); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := e.readServiceModel(component, filepath.Base(current))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cfg.Services["api"]), "api:held") || !strings.Contains(string(cfg.Declared["api"]), "api:new") ||
+		!strings.Contains(string(cfg.Services["db"]), "db:new") {
+		t.Fatalf("held model %+v, declaration %s", cfg.Services, cfg.Declared["api"])
+	}
+	plan.Services["api"] = ServiceVersion{Hold: true, DebugPort: 5006}
+	if err := e.keepHeldConfigs(&plan, current, "", e); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = e.readServiceModel(component, filepath.Base(current))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cfg.Services["api"]), jdwpOption) || !strings.Contains(string(cfg.Services["api"]), "5006") ||
+		!strings.Contains(string(cfg.Declared["api"]), "api:new") {
+		t.Fatalf("debug override %s, original %s", cfg.Services["api"], cfg.Declared["api"])
+	}
+	if err := e.keepHeldConfigs(&plan, current, "effective-missing", e); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing applied model returned %v", err)
+	}
+}
