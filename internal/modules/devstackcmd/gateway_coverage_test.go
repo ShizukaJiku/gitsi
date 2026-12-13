@@ -11,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -107,5 +108,31 @@ func TestContainerGateway(t *testing.T) {
 	}
 	if _, err := run("ok", nil, gateway.Command{Verb: "edge", Action: "trust", Name: "edge", PublicKey: "ssh-ed25519 abc"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHubRunWithoutRegisteredSource(t *testing.T) {
+	t.Setenv("GITSI_DEVSTACK_HOME", t.TempDir())
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	cfg := config.Default()
+	cfg.Role = config.RoleHub
+	env := &module.Env{Config: cfg}
+	raw, _ := json.Marshal(request{Project: "sample", Environment: "local"})
+	got, err := hubRun(t.Context(), env, "status", raw, func(hubop.Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.(devstack.State); !ok {
+		t.Fatalf("status reply type %T", got)
+	}
+	got, err = hubRun(t.Context(), env, "stop", raw, func(hubop.Event) {})
+	if err != nil {
+		t.Fatalf("stop with nothing applied: %v", err)
+	}
+	if _, ok := got.(devstack.State); !ok {
+		t.Fatalf("stop reply type %T", got)
+	}
+	if _, err := hubRun(t.Context(), env, "routes", raw, func(hubop.Event) {}); err == nil || !strings.Contains(err.Error(), "nothing is applied") {
+		t.Fatalf("routes error=%v", err)
 	}
 }
