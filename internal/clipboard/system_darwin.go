@@ -52,16 +52,37 @@ const writePasteboardImage = `on run argv
   set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)
 end run`
 
-const writePasteboardFiles = `on run argv
-  set fileItems to {}
-  repeat with filePath in argv
-    set end of fileItems to ((POSIX file (contents of filePath)) as «class furl»)
-  end repeat
-  set the clipboard to {«class furl»:fileItems}
-end run`
+const writePasteboardFiles = `ObjC.import('AppKit');
+ObjC.import('Foundation');
+function run(argv) {
+  const pasteboard = $.NSPasteboard.generalPasteboard;
+  const fileURLs = $.NSMutableArray.alloc.init;
+  argv.forEach(function (path) {
+    fileURLs.addObject($.NSURL.fileURLWithPath($(path)));
+  });
+  if (!pasteboard.writeObjects(fileURLs)) {
+    throw new Error('macOS rejected the file URLs');
+  }
+  return 'files';
+}`
 
 func runAppleScript(ctx context.Context, script string, args ...string) ([]byte, error) {
 	commandArgs := append([]string{"-e", script}, args...)
+	cmd := exec.CommandContext(ctx, "osascript", commandArgs...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+			return nil, fmt.Errorf("osascript: %s: %w", detail, err)
+		}
+		return nil, fmt.Errorf("osascript: %w", err)
+	}
+	return out, nil
+}
+
+func runJavaScript(ctx context.Context, script string, args ...string) ([]byte, error) {
+	commandArgs := append([]string{"-l", "JavaScript", "-e", script}, args...)
 	cmd := exec.CommandContext(ctx, "osascript", commandArgs...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -158,7 +179,7 @@ func writeSystemClipboard(ctx context.Context, c Content) error {
 				return errors.New("clipboard file paths must be absolute and cannot contain line breaks")
 			}
 		}
-		_, err := runAppleScript(ctx, writePasteboardFiles, c.Files...)
+		_, err := runJavaScript(ctx, writePasteboardFiles, c.Files...)
 		return err
 	case c.Kind == Text || c.Text != "":
 		cmd := exec.CommandContext(ctx, "pbcopy")
