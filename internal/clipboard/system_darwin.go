@@ -21,11 +21,11 @@ on run argv
       set output to "files" & linefeed
       if class of fileItems is list then
         repeat with fileItem in fileItems
-          set filePath to current application's NSString's stringWithString:(POSIX path of (contents of fileItem))
+          set filePath to current application's NSString's stringWithString_(POSIX path of (contents of fileItem))
           set output to output & (filePath's precomposedStringWithCanonicalMapping() as text) & linefeed
         end repeat
       else
-        set filePath to current application's NSString's stringWithString:(POSIX path of fileItems)
+        set filePath to current application's NSString's stringWithString_(POSIX path of fileItems)
         set output to output & (filePath's precomposedStringWithCanonicalMapping() as text) & linefeed
       end if
       return output
@@ -60,7 +60,7 @@ const writePasteboardFiles = `on run argv
   repeat with filePath in argv
     set end of fileItems to ((POSIX file (contents of filePath)) as «class furl»)
   end repeat
-  if (count of fileItems) is 1 then
+  if (count of fileItems) = 1 then
     set the clipboard to item 1 of fileItems
   else
     set the clipboard to (fileItems as «class furl»)
