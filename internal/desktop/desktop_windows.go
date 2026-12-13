@@ -867,8 +867,13 @@ func Seq() uint32 {
 // (ExcludeClipboardContentFromMonitorProcessing, or CanIncludeInClipboardHistory / CanUploadToCloudClipboard set to 0), which
 // Windows' own clipboard history honors.
 func Private() bool {
-	return clipboardPrivate(available, dwordFormat)
+	return clipboardPrivate(privateFormatAvailable, privateDWORDFormat)
 }
+
+var (
+	privateFormatAvailable = available
+	privateDWORDFormat     = dwordFormat
+)
 
 func clipboardPrivate(format func(string) uintptr, readDWORD func(uintptr) (uint32, bool)) bool {
 	if format("ExcludeClipboardContentFromMonitorProcessing") != 0 {
@@ -904,23 +909,40 @@ func availableWith(name string, register func(string) uintptr, isAvailable func(
 }
 
 // dwordFormat reads a format that holds a DWORD. Another program may have the clipboard open for an instant: it retries briefly.
+var (
+	openDWORDClipboard    = func() bool { return openClipboard(0) }
+	closeDWORDClipboard   = func() { procCloseClipboard.Call() }
+	getDWORDClipboardData = func(format uintptr) uintptr {
+		h, _, _ := procGetClipboardData.Call(format)
+		return h
+	}
+	lockDWORDClipboardMemory = func(handle uintptr) uintptr {
+		p, _, _ := procGlobalLock.Call(handle)
+		return p
+	}
+	unlockDWORDClipboardMemory = func(handle uintptr) { procGlobalUnlock.Call(handle) }
+	readDWORDClipboardValue    = func(p uintptr) uint32 {
+		var v uint32
+		procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&v)), p, 4)
+		return v
+	}
+)
+
 func dwordFormat(f uintptr) (uint32, bool) {
-	if !openClipboard(0) {
+	if !openDWORDClipboard() {
 		return 0, false
 	}
-	defer procCloseClipboard.Call()
-	h, _, _ := procGetClipboardData.Call(f)
+	defer closeDWORDClipboard()
+	h := getDWORDClipboardData(f)
 	if h == 0 {
 		return 0, false
 	}
-	p, _, _ := procGlobalLock.Call(h)
+	p := lockDWORDClipboardMemory(h)
 	if p == 0 {
 		return 0, false
 	}
-	defer procGlobalUnlock.Call(h)
-	var v uint32
-	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&v)), p, 4)
-	return v, true
+	defer unlockDWORDClipboardMemory(h)
+	return readDWORDClipboardValue(p), true
 }
 
 // Lock takes a named lock for the user's session (a mutex named Local\<name>) so a second instance can tell one is running. It
