@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 type proxySessionTransport struct {
@@ -92,28 +93,39 @@ func TestBuildProxyRegistersSharedDestinationsAndHidesCredentialsFromListings(t 
 	if !proxyURL.MatchString(address) || !strings.Contains(stderr.String(), "1 destinations") {
 		t.Fatalf("unexpected proxy address or diagnostic %q", stderr.String())
 	}
+	edge, user := watch.LocalIdentity()
+	proxyPath := filepath.Join(root, "proxy", user+"@"+edge+".json")
 	deadline := time.Now().Add(3 * time.Second)
+	var data []byte
 	for {
-		registered, err := hubProxy(localEdge())
-		if err == nil && registered == address {
+		data, err = os.ReadFile(proxyPath)
+		if err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("hub did not report the shared proxy: %v", err)
+			t.Fatalf("shared proxy was not registered: %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	var registered gateway.ProxyInfo
+	if err := json.Unmarshal(data, &registered); err != nil || registered.Edge != localEdge() || registered.URL != address ||
+		len(registered.Hosts) != 1 || registered.Hosts[0] != "repo.test:443" {
+		t.Fatalf("invalid shared proxy registration: %+v, %v", registered, err)
+	}
 	env.JSON = true
+	oldListBuildProxies := listBuildProxies
+	listBuildProxies = func(string) ([]gateway.ProxyInfo, error) { return []gateway.ProxyInfo{registered}, nil }
+	t.Cleanup(func() { listBuildProxies = oldListBuildProxies })
 	if err := proxies(t.Context(), env, nil); err != nil {
 		t.Fatal(err)
 	}
 	var list []gateway.ProxyInfo
 	if err := json.Unmarshal(stdout.Bytes(), &list); err != nil || len(list) != 1 ||
 		len(list[0].Hosts) != 1 || list[0].Hosts[0] != "repo.test:443" || list[0].URL != "" {
-		t.Fatalf("proxy listing has wrong destinations or exposed credentials: %v", err)
+		t.Fatalf("proxy listing has wrong destinations or exposed credentials: list=%+v output=%q error=%v", list, stdout.String(), err)
 	}
 	stopAndWait()
-	if _, err := hubProxy(localEdge()); err == nil {
-		t.Fatal("the closed shared proxy remains available")
+	if _, err := os.Stat(proxyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("closed proxy registry remains at %s: %v", proxyPath, err)
 	}
 }
