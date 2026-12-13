@@ -2,12 +2,17 @@ package devstackcmd
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -55,5 +60,48 @@ func TestConfigCommandsImportWithoutDisplayingPrivateValues(t *testing.T) {
 	}
 	if err := run("list", "--env", "missing"); err == nil || !strings.Contains(err.Error(), "unknown environment") {
 		t.Fatalf("missing environment returned %v", err)
+	}
+}
+
+func TestEdgeConfigImportSplitsValuesByConsumer(t *testing.T) {
+	work := t.TempDir()
+	e := devstack.Engine{Work: work, Env: "dev", Manifest: devstack.Manifest{
+		Project: "shop", Mode: "hub",
+		Environments: map[string]devstack.Environment{"dev": {
+			Required: map[string][]string{"api": {"APP_TOKEN", "TLS_NAME"}},
+			Targets: map[string]devstack.Target{"db": {
+				AddressVar: "DB_ADDR",
+				Check:      &devstack.TargetCheck{Kind: "redis-tls", TLSNameVar: "TLS_NAME"},
+			}},
+		}},
+	}}
+	var sent request
+	hub := &hubFake{ops: map[string]hubop.Handler{
+		"devstack.setvalues": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			if err := json.Unmarshal(raw, &sent); err != nil {
+				return nil, err
+			}
+			return map[string]int{"stored": len(sent.Values)}, nil
+		},
+	}}
+	env, out, stderr := edgeEnv(hub)
+	env.Config.Policy.Audit = false
+	env.JSON = true
+	env.Stdin = strings.NewReader("APP_TOKEN=test-token\nTLS_NAME=db.test\nDB_ADDR=127.0.0.1:1234\n")
+	if err := importConfig(t.Context(), env, e, true, "shop", ""); err != nil {
+		t.Fatal(err)
+	}
+	if sent.Project != "shop" || sent.Environment != "dev" ||
+		!maps.Equal(sent.Values, map[string]string{"APP_TOKEN": "test-token", "TLS_NAME": "db.test"}) {
+		t.Fatal("the hub received an incorrect set of values")
+	}
+	if err := e.LoadEdgeValues(); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(e.EdgeValues, map[string]string{"DB_ADDR": "127.0.0.1:1234", "TLS_NAME": "db.test"}) {
+		t.Fatal("the edge stored an incorrect set of values")
+	}
+	if !strings.Contains(out.String(), `"imported": 3`) || strings.Contains(out.String()+stderr.String(), "test-token") {
+		t.Fatal("import output did not report the count safely")
 	}
 }
