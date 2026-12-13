@@ -165,7 +165,7 @@ func parsePasteboardFiles(output string) (Content, error) {
 	for _, path := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
 		path = strings.TrimSuffix(path, "\r")
 		if path == "" || !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
-			return Content{}, errors.New("expected absolute local paths in the macOS clipboard file list")
+			return Content{}, fmt.Errorf("expected absolute local paths in the macOS clipboard file list, got %q", path)
 		}
 		files = append(files, path)
 	}
