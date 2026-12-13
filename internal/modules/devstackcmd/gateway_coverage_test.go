@@ -136,3 +136,52 @@ func TestHubRunWithoutRegisteredSource(t *testing.T) {
 		t.Fatalf("routes error=%v", err)
 	}
 }
+
+func TestGatewayControlSupervisionAndObservation(t *testing.T) {
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	release, err := edgeSelectionLock("sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	unlock, err := waitEdgeSelectionLock(t.Context(), "sample")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	env := &module.Env{Quiet: true}
+	if err := supervise(ctx, env, "sample", edgeGateway{}); err != nil {
+		t.Fatalf("supervise canceled: %v", err)
+	}
+	stdout := new(strings.Builder)
+	bad := &module.Env{Stdin: strings.NewReader("{}"), Stdout: stdout}
+	if err := gatewayControl(t.Context(), bad, nil); err == nil {
+		t.Fatal("unsupported gateway command accepted")
+	}
+	good := &module.Env{Stdin: strings.NewReader(`{"verb":"devstack-listeners"}`), Stdout: stdout}
+	if err := gatewayControl(t.Context(), good, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), "Failure") {
+		t.Fatalf("gateway call failure missing from response: %s", stdout.String())
+	}
+	e := devstack.Engine{Manifest: devstack.Manifest{Routing: &devstack.Routing{Gateway: "container"}}, Run: func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+		return []byte("ok"), nil
+	}}
+	if got, err := hubGateway(t.Context(), e, gateway.Command{Verb: "status"}); err != nil || string(got) != "ok" {
+		t.Fatalf("container hub gateway=%s,%v", got, err)
+	}
+	if _, err := hubGateway(t.Context(), devstack.Engine{}, gateway.Command{Verb: "status"}); err == nil {
+		t.Fatal("missing local gateway unexpectedly responded")
+	}
+	source := t.TempDir()
+	e = devstack.Engine{Source: source, Manifest: devstack.Manifest{}, Run: func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+		return nil, errors.New("unused")
+	}}
+	observed := observeGateway(t.Context(), e, devstack.State{Applied: &devstack.Plan{Components: []devstack.Planned{{Name: "db", Kind: "remote"}}}})
+	if observed["db"] != "hub gateway unavailable" {
+		t.Fatalf("observation=%v", observed)
+	}
+}
