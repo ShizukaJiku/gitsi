@@ -112,4 +112,10 @@ func TestStopWithoutSelectionAndWrongEnvironment(t *testing.T) {
 	if _, err := e.Stop(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "active environment is other") {
 		t.Fatalf("stopping another environment = %v", err)
 	}
+	if err := e.save(&State{Pending: &Plan{Environment: "local"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Stop(context.Background(), []string{"api"}); err == nil || !strings.Contains(err.Error(), "selection has not been applied") {
+		t.Fatalf("stopping a pending selection by service = %v", err)
+	}
 }
