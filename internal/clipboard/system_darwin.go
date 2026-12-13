@@ -56,14 +56,24 @@ const writePasteboardFiles = `ObjC.import('AppKit');
 ObjC.import('Foundation');
 function run(argv) {
   const pasteboard = $.NSPasteboard.generalPasteboard;
-  const fileURLs = $.NSMutableArray.alloc.init;
+  const filePaths = $.NSMutableArray.alloc.init;
   argv.forEach(function (path) {
-    fileURLs.addObject($.NSURL.fileURLWithPath($(path)));
+    filePaths.addObject($(path));
   });
-  if (!pasteboard.writeObjects(fileURLs)) {
-    throw new Error('macOS rejected the file URLs');
+  pasteboard.clearContents;
+  if (!pasteboard.setPropertyList_forType(filePaths, 'NSFilenamesPboardType')) {
+    throw new Error('macOS rejected the file list');
   }
   return 'files';
+}`
+
+const readPasteboardFiles = `ObjC.import('AppKit');
+ObjC.import('Foundation');
+function run() {
+  const pasteboard = $.NSPasteboard.generalPasteboard;
+  const filePaths = pasteboard.propertyListForType('NSFilenamesPboardType');
+  if (!filePaths) return '';
+  return ObjC.deepUnwrap(filePaths).join('\n') + '\n';
 }`
 
 func runAppleScript(ctx context.Context, script string, args ...string) ([]byte, error) {
@@ -97,6 +107,14 @@ func runJavaScript(ctx context.Context, script string, args ...string) ([]byte, 
 }
 
 func readSystemClipboard(ctx context.Context) (Content, error) {
+	fileList, err := runJavaScript(ctx, readPasteboardFiles)
+	if err != nil {
+		return Content{}, err
+	}
+	if len(fileList) > 0 {
+		return parsePasteboardFiles(string(fileList))
+	}
+
 	imageFile, err := os.CreateTemp("", "gitsi-clipboard-*.png")
 	if err != nil {
 		return Content{}, fmt.Errorf("create temporary clipboard image: %w", err)
