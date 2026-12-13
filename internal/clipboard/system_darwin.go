@@ -72,8 +72,9 @@ ObjC.import('Foundation');
 function run() {
   const pasteboard = $.NSPasteboard.generalPasteboard;
   const filePaths = pasteboard.propertyListForType('NSFilenamesPboardType');
-  if (!filePaths) return '';
-  return ObjC.deepUnwrap(filePaths).join('\n') + '\n';
+  const paths = ObjC.deepUnwrap(filePaths);
+  if (!paths || paths.length === 0) return '';
+  return paths.join('\n') + '\n';
 }`
 
 func runAppleScript(ctx context.Context, script string, args ...string) ([]byte, error) {
