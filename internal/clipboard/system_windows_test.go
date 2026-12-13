@@ -2,6 +2,7 @@ package clipboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -130,6 +131,37 @@ func TestWindowsClipboardWriteRejectsInvalidContentBeforeOpeningClipboard(t *tes
 	}
 	if err := Write(t.Context(), Content{Kind: Text, Text: "invalid\x00text"}); err == nil {
 		t.Fatal("public clipboard writer accepted invalid text")
+	}
+}
+
+func TestWindowsClipboardValidWritesHonorCanceledContextBeforeOpeningClipboard(t *testing.T) {
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewNRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []Content{
+		{Kind: Text, Text: "clipboard text"},
+		{PNG: pngData.Bytes()},
+		{Files: []string{`C:\clipboard.txt`}},
+	} {
+		t.Run(contentKindName(content), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := writeSystemClipboard(ctx, content); !errors.Is(err, context.Canceled) {
+				t.Fatalf("write with canceled context returned %v", err)
+			}
+		})
+	}
+}
+
+func contentKindName(c Content) string {
+	switch {
+	case len(c.PNG) > 0:
+		return "image"
+	case len(c.Files) > 0:
+		return "files"
+	default:
+		return "text"
 	}
 }
 

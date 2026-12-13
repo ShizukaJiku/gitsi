@@ -3,6 +3,7 @@ package provision
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +99,29 @@ func TestSetupEdgeWithoutHostKeyOnlyShowsFingerprint(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".ssh", "known_hosts")); err == nil {
 		t.Error("without -hostkey nothing is pinned")
+	}
+}
+
+func TestSetupEdgeContinuesWhenFingerprintCannotBeScannedWithoutAnExpectation(t *testing.T) {
+	env, out, home := edgeEnv(t)
+	key := filepath.Join(home, ".ssh", "gitsi_ed25519")
+	if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, []byte("test private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withScanner(t, scanner("", errors.New("ssh-keyscan unavailable")))
+
+	err := initCmd(context.Background(), env, []string{"-host", "127.0.0.1", "-port", "1", "-user", "u"})
+	if fe, ok := fault.As(err); !ok || fe.Kind != fault.Unreachable {
+		t.Fatalf("scanner failure without an expected fingerprint should proceed to the connection check: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gitsi", "config.json")); err != nil {
+		t.Fatalf("configuration should be saved after the optional scan fails: %v", err)
+	}
+	if strings.Contains(out.String(), "Hub fingerprint:") || strings.Contains(out.String(), "key still has to be registered") {
+		t.Fatalf("an unavailable scanner must not fabricate a fingerprint or report a pairing failure:\n%s", out)
 	}
 }
 
