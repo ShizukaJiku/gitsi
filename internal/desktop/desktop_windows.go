@@ -442,6 +442,12 @@ func (d *Desktop) apply() {
 	if !d.trayAdded {
 		return
 	}
+	d.applyTray(tip, notes, st, func(n *notifyIconData) {
+		procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(n)))
+	})
+}
+
+func (d *Desktop) applyTray(tip string, notes [][2]string, st IconState, emit func(*notifyIconData)) {
 	n := d.iconData()
 	n.flags = nifTip
 	copyUTF16(n.tip[:], tip)
@@ -449,7 +455,7 @@ func (d *Desktop) apply() {
 		n.flags |= nifIcon
 		n.icon = d.setIconHandle(st)
 	}
-	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
+	emit(&n)
 	for _, note := range notes {
 		n := d.iconData()
 		n.flags = nifInfo
@@ -459,7 +465,7 @@ func (d *Desktop) apply() {
 		}
 		copyUTF16(n.infoTitle[:], note[0])
 		copyUTF16(n.info[:], note[1])
-		procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
+		emit(&n)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -348,5 +349,38 @@ func TestHiddenDesktopDispatchesNotificationsAndRejectsInvalidText(t *testing.T)
 	case event := <-events:
 		t.Fatalf("unexpected event %q", event)
 	default:
+	}
+}
+
+func TestTrayUpdateEncodesTooltipsAndNotificationPriority(t *testing.T) {
+	d := &Desktop{hwnd: 37, icon: 1, iconShown: IconConnected}
+	var updates []notifyIconData
+	tip := strings.Repeat("x", 200)
+	d.applyTray(tip, [][2]string{{"!Warning", "database unavailable"}, {"Information", "connected"}}, IconConnected,
+		func(update *notifyIconData) { updates = append(updates, *update) })
+	if len(updates) != 3 {
+		t.Fatalf("got %d tray updates", len(updates))
+	}
+	if got := syscall.UTF16ToString(updates[0].tip[:]); got != strings.Repeat("x", len(updates[0].tip)-1) ||
+		updates[0].tip[len(updates[0].tip)-1] != 0 || updates[0].flags != nifTip || updates[0].wnd != d.hwnd {
+		t.Fatalf("invalid tooltip update: %q, flags %x", got, updates[0].flags)
+	}
+	for index, want := range []struct {
+		flag        uint32
+		title, text string
+	}{
+		{niifWarning, "Warning", "database unavailable"},
+		{niifInfo, "Information", "connected"},
+	} {
+		update := updates[index+1]
+		if update.flags != nifInfo || update.infoFlags != want.flag ||
+			syscall.UTF16ToString(update.infoTitle[:]) != want.title || syscall.UTF16ToString(update.info[:]) != want.text {
+			t.Fatalf("incorrect notification %d: flags %x, priority %x", index, update.flags, update.infoFlags)
+		}
+	}
+	var invalid [8]uint16
+	copyUTF16(invalid[:], "bad\x00text")
+	if invalid[0] != 0 {
+		t.Fatal("invalid Win32 text was not cleared")
 	}
 }
