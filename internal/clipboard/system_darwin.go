@@ -21,12 +21,16 @@ on run argv
       set output to "files" & linefeed
       if class of fileItems is list then
         repeat with fileItem in fileItems
-          set filePath to current application's NSString's stringWithString_(POSIX path of (contents of fileItem))
-          set output to output & (filePath's precomposedStringWithCanonicalMapping() as text) & linefeed
+          set rawPath to POSIX path of (contents of fileItem)
+          set filePath to current application's NSString's stringWithString:rawPath
+          set normalizedPath to filePath's precomposedStringWithCanonicalMapping()
+          set output to output & (normalizedPath as text) & linefeed
         end repeat
       else
-        set filePath to current application's NSString's stringWithString_(POSIX path of fileItems)
-        set output to output & (filePath's precomposedStringWithCanonicalMapping() as text) & linefeed
+        set rawPath to POSIX path of fileItems
+        set filePath to current application's NSString's stringWithString:rawPath
+        set normalizedPath to filePath's precomposedStringWithCanonicalMapping()
+        set output to output & (normalizedPath as text) & linefeed
       end if
       return output
     end if
