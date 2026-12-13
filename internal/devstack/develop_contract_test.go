@@ -223,3 +223,92 @@ func TestHoldCarriesAppliedComposeConfigOrAddsJVMMapping(t *testing.T) {
 		t.Fatalf("missing applied model returned %v", err)
 	}
 }
+
+func TestDevelopFollowReleasesHeldConfigAndBuildsMirrorRevision(t *testing.T) {
+	e := fixture(t)
+	e.Work, e.Bridge = t.TempDir(), t.TempDir()
+	const current = "effective-current"
+	const image = "fixture/api"
+	const oldImage = "sha256:old"
+	const newImage = "sha256:new"
+	commit := strings.Repeat("b", 40)
+	component := e.Manifest.Components["api"]
+	component.Repo, component.Image, component.Build = "app", image, &Build{Command: []string{"fixture-build"}}
+	e.Manifest.Components["api"] = component
+	e.Manifest.Repositories = map[string]Repository{"app": {Branch: "main"}}
+	input, err := hashInputs(e.Source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(e.Work, current)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	model := `{"services":{"api":{"image":"fixture/api","environment":{"SOURCE":"working"}}},"x-gitsi-declared-services":{"api":{"image":"fixture/api","environment":{"SOURCE":"declared"}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "sample.json"), []byte(model), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := json.Marshal(appliedBuildSources{Manifest: e.Manifest, Inputs: map[string]string{"api": input}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, buildSourcesFile), baseline, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := Planned{Name: "api", Kind: "service", Repo: "app", Compose: "sample/api", Image: image, Action: "build image and start"}
+	state := State{
+		Source: e.Source, effective: current,
+		Applied: &Plan{Project: e.Manifest.Project, Environment: e.Env, Components: []Planned{item},
+			Services: map[string]ServiceVersion{"api": {Commit: "working", Hold: true}}},
+	}
+	if err := e.save(&state); err != nil {
+		t.Fatal(err)
+	}
+	built, started := false, false
+	e.Run = func(_ context.Context, _ string, env map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+		switch {
+		case args[0] == "fixture-build":
+			if env["GITSI_DEVSTACK_COMMIT"] != commit || env["GITSI_DEVSTACK_BRANCH"] != "main" {
+				t.Fatal("build did not use the pinned mirror branch and revision")
+			}
+			built = true
+		case args[0] == "git":
+			if slices.Contains(args, "rev-parse") {
+				return []byte(commit + "\n"), nil
+			}
+			if !slices.Contains(args, "reset") && !slices.Contains(args, "clean") {
+				t.Fatalf("unexpected Git command %v", args)
+			}
+		case args[1] == "ps":
+			return []byte("container\n"), nil
+		case args[1] == "inspect":
+			return []byte("api " + image + " " + oldImage + " container\n"), nil
+		case args[1] == "image" && args[2] == "inspect":
+			if built {
+				return []byte(newImage), nil
+			}
+			return []byte(oldImage), nil
+		case args[1] == "image" && (args[2] == "tag" || args[2] == "rm"):
+		case args[1] == "compose" && slices.Contains(args, "up"):
+			if !built {
+				t.Fatal("service started before the mirror build")
+			}
+			data, err := os.ReadFile(args[slices.Index(args, "-f")+1])
+			if err != nil || !strings.Contains(string(data), `"SOURCE":"declared"`) || strings.Contains(string(data), declaredServices) {
+				t.Fatalf("Compose did not receive the released service model: %s, %v", data, err)
+			}
+			started = true
+		default:
+			t.Fatalf("unexpected command %v", args)
+		}
+		return nil, nil
+	}
+	result, err := e.Develop(t.Context(), Development{Action: "follow", Service: "api", Repository: "app"})
+	if err != nil || !built || !started {
+		t.Fatalf("follow returned %v, built=%v started=%v", err, built, started)
+	}
+	version := result.Applied.Services["api"]
+	if result.InProgress || version.Hold || version.Commit != commit || version.Branch != "main" {
+		t.Fatalf("follow left version %+v, in progress %v", version, result.InProgress)
+	}
+}
