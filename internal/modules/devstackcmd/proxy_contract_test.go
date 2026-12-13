@@ -3,6 +3,8 @@ package devstackcmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,8 +16,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
-	"github.com/ShizukaJiku/gitsi/internal/module"
-	"github.com/ShizukaJiku/gitsi/internal/modules/gatewaycmd"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -35,6 +35,21 @@ func (f proxySessionTransport) Stream(ctx context.Context, _ string) (transport.
 	return client, nil
 }
 
+type proxyTestHandler string
+
+func (proxyTestHandler) TakesOver(kind proto.Kind) bool { return kind == proto.KindGateway }
+
+func (proxyTestHandler) Handle(context.Context, proto.Frame, io.Writer) error {
+	return errors.New("expected a proxy session")
+}
+
+func (h proxyTestHandler) HandleSession(ctx context.Context, frame proto.Frame, in io.Reader, out io.Writer) error {
+	if !gateway.IsProxyRequest(frame) {
+		return errors.New("expected a build proxy request")
+	}
+	return gateway.ServeBuildProxy(ctx, frame, in, out, string(h))
+}
+
 func TestBuildProxyRegistersSharedDestinationsAndHidesCredentialsFromListings(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
@@ -52,15 +67,11 @@ func TestBuildProxyRegistersSharedDestinationsAndHidesCredentialsFromListings(t 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	hubCfg := config.Default()
-	hubCfg.Role = config.RoleHub
-	previous := gateway.ProxyEnded
-	t.Cleanup(func() { gateway.ProxyEnded = previous })
-	handler, caps := gatewaycmd.HubHandler(&module.Env{Config: hubCfg})
+
 	fake := &hubFake{}
 	env, stdout, stderr := edgeEnv(fake)
 	env.Config = cfg
-	tr := proxySessionTransport{hubFake: fake, config: hub.Config{Agent: "proxy-test", Caps: caps, Handler: handler}, result: make(chan error, 1)}
+	tr := proxySessionTransport{hubFake: fake, config: hub.Config{Agent: "proxy-test", Caps: []string{gateway.ProxyCapability}, Handler: proxyTestHandler(root)}, result: make(chan error, 1)}
 	env.Transport = tr
 	address, stop, err := buildProxy(t.Context(), env, true, nil)
 	if err != nil {
