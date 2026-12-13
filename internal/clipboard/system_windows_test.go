@@ -90,3 +90,31 @@ func TestWindowsClipboardWriteRejectsInvalidContentBeforeOpeningClipboard(t *tes
 		t.Fatalf("empty clipboard content returned %v", err)
 	}
 }
+
+func TestClipboardFileDropUsesWidePathsAndDoubleTerminator(t *testing.T) {
+	paths := []string{`C:\test folder\note.txt`, "C:\\pictures\\caf\u00e9-\U0001f4cb.png"}
+	data, err := encodeClipboardFiles(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offset := binary.LittleEndian.Uint32(data); offset != 20 {
+		t.Fatalf("path list begins at %d", offset)
+	}
+	if wide := binary.LittleEndian.Uint32(data[16:]); wide != 1 {
+		t.Fatalf("wide path flag %d", wide)
+	}
+	payload := data[20:]
+	for _, want := range paths {
+		if got := utf16Clipboard(payload); got != want {
+			t.Fatalf("decoded path %q, expected %q", got, want)
+		}
+		terminated, err := appendClipboardString(nil, want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload = payload[len(terminated):]
+	}
+	if !bytes.Equal(payload, []byte{0, 0}) {
+		t.Fatalf("missing list terminator: %x", payload)
+	}
+}

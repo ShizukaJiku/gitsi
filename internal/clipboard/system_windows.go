@@ -227,20 +227,11 @@ func writeSystemClipboard(ctx context.Context, c Content) error {
 		items = append(items, formatData{cfDIBV5, dib})
 	}
 	if len(c.Files) > 0 {
-		data := make([]byte, 20)
-		binary.LittleEndian.PutUint32(data, 20)
-		binary.LittleEndian.PutUint32(data[16:], 1)
-		for _, path := range c.Files {
-			if path == "" {
-				return fmt.Errorf("empty clipboard file path")
-			}
-			var err error
-			data, err = appendClipboardString(data, path)
-			if err != nil {
-				return err
-			}
+		data, err := encodeClipboardFiles(c.Files)
+		if err != nil {
+			return err
 		}
-		items = append(items, formatData{cfHDrop, append(data, 0, 0)})
+		items = append(items, formatData{cfHDrop, data})
 	}
 	if len(items) == 0 {
 		return ErrEmpty
@@ -258,6 +249,23 @@ func writeSystemClipboard(ctx context.Context, c Content) error {
 	})
 }
 
+func encodeClipboardFiles(paths []string) ([]byte, error) {
+	const headerSize = 20
+	data := make([]byte, headerSize)
+	binary.LittleEndian.PutUint32(data, headerSize)
+	binary.LittleEndian.PutUint32(data[16:], 1) // DROPFILES.fWide
+	for _, path := range paths {
+		if path == "" {
+			return nil, fmt.Errorf("empty clipboard file path")
+		}
+		var err error
+		data, err = appendClipboardString(data, path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return append(data, 0, 0), nil
+}
 func setClipboardBytes(format uintptr, data []byte) error {
 	size := uintptr(len(data))
 	const moveable = 2
