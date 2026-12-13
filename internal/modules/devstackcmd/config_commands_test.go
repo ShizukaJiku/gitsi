@@ -135,3 +135,51 @@ func TestEdgeConfigImportReportsPartialFailureIfLocalStoreCannotBeWritten(t *tes
 		t.Fatalf("failed import replaced workspace blocker: %v", err)
 	}
 }
+
+func TestEdgeDoctorImportsOnlyMissingValuesAndRechecks(t *testing.T) {
+	work := t.TempDir()
+	from := filepath.Join(work, "repair.env")
+	if err := os.WriteFile(from, []byte("APP_TOKEN=fixture-value\nUNRELATED=leave-alone\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := devstack.Engine{Work: work, Env: "dev", Manifest: devstack.Manifest{Project: "shop", Mode: "hub",
+		Environments: map[string]devstack.Environment{"dev": {Required: map[string][]string{"api": {"APP_TOKEN"}}}},
+	}}
+	fixed := false
+	hub := &hubFake{ops: map[string]hubop.Handler{
+		"devstack.doctor": func(context.Context, json.RawMessage, func(hubop.Event)) (any, error) {
+			if fixed {
+				return map[string][]devstack.Finding{"findings": nil}, nil
+			}
+			return map[string][]devstack.Finding{"findings": {
+				{Side: "hub", Level: "blocking", Subject: "api", Key: "APP_TOKEN", Message: "required"},
+			}}, nil
+		},
+		"devstack.setvalues": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			var req request
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			fixed = len(req.Values) == 1 && req.Values["APP_TOKEN"] == "fixture-value"
+			if !fixed {
+				t.Fatal("doctor submitted an incorrect set of values")
+			}
+			return map[string]int{"stored": 1}, nil
+		},
+	}}
+	env, _, stderr := edgeEnv(hub)
+	env.Config.Policy.Audit = false
+	env.Stdin = strings.NewReader("")
+	const revision = "0123456789abcdef"
+	req := request{Project: "shop", Environment: "dev", Revision: revision}
+	findings, err := checkEdge(t.Context(), env, &e, devstack.Plan{}, req, revision, fixMode{file: from})
+	if err != nil || len(findings) != 0 || !fixed {
+		t.Fatalf("doctor recheck returned %+v, error %v", findings, err)
+	}
+	if !slices.Equal(hub.calls, []string{"devstack.doctor", "devstack.setvalues", "devstack.doctor"}) {
+		t.Fatalf("operation sequence %v", hub.calls)
+	}
+	if !strings.Contains(stderr.String(), "1 of 1 value(s)") || strings.Contains(stderr.String(), "fixture-value") {
+		t.Fatalf("doctor diagnostics %q", stderr.String())
+	}
+}
