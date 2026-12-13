@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -13,7 +15,12 @@ func TestLocalOptionsResolvesDefaultsAndEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(o.Directory, `.gitsi\gateway`) || o.Control != "127.0.0.1:9182" || o.Networks != "networks.json" {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDirectory := filepath.Join(home, ".gitsi", "gateway")
+	if o.Directory != wantDirectory || o.Control != "127.0.0.1:9182" || o.Networks != "networks.json" {
 		t.Fatalf("default options = %+v", o)
 	}
 	t.Setenv("GITSI_GATEWAY_DIR", "custom-gateway")

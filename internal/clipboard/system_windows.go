@@ -157,24 +157,72 @@ func readClipboardFormats(files func() []string, pngBytes, bitmap, text func() (
 }
 
 func clipboardFiles() []string {
-	handle, _, _ := getClip.Call(cfHDrop)
+	handle := getClipboardHandle(cfHDrop)
 	if handle == 0 {
 		return nil
 	}
-	count, _, _ := dragQueryFile.Call(handle, 0xffffffff, 0, 0)
+	count := queryDroppedFile(handle, 0xffffffff, nil)
 	var paths []string
 	for i := uintptr(0); i < count; i++ {
-		size, _, _ := dragQueryFile.Call(handle, i, 0, 0)
+		size := queryDroppedFile(handle, i, nil)
 		if size == 0 || size >= 32768 {
 			continue
 		}
 		path := make([]uint16, size+1)
-		if n, _, _ := dragQueryFile.Call(handle, i, uintptr(unsafe.Pointer(&path[0])), size+1); n != 0 {
+		if n := queryDroppedFile(handle, i, path); n != 0 {
 			paths = append(paths, syscall.UTF16ToString(path))
 		}
 	}
 	return paths
 }
+
+var (
+	getClipboardHandle = func(format uintptr) uintptr {
+		handle, _, _ := getClip.Call(format)
+		return handle
+	}
+	queryDroppedFile = func(handle, index uintptr, path []uint16) uintptr {
+		var dst uintptr
+		if len(path) > 0 {
+			dst = uintptr(unsafe.Pointer(&path[0]))
+		}
+		count, _, _ := dragQueryFile.Call(handle, index, dst, uintptr(len(path)))
+		return count
+	}
+	allocateGlobal = func(flags, size uintptr) (uintptr, error) {
+		h, _, err := globalAlloc.Call(flags, size)
+		return h, err
+	}
+	lockGlobal = func(handle uintptr) (uintptr, error) {
+		p, _, err := globalLock.Call(handle)
+		return p, err
+	}
+	unlockGlobal = func(handle uintptr) { globalUnlock.Call(handle) }
+	freeGlobal   = func(handle uintptr) { globalFree.Call(handle) }
+	moveMemory   = func(dst uintptr, data []byte) {
+		copyMemory.Call(dst, uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)))
+	}
+	writeClip = func(format, handle uintptr) (uintptr, error) {
+		ok, _, err := setClip.Call(format, handle)
+		return ok, err
+	}
+	getDisplayContext = func(window uintptr) (uintptr, error) {
+		dc, _, err := getDC.Call(window)
+		return dc, err
+	}
+	releaseDisplayContext = func(window, dc uintptr) { releaseDC.Call(window, dc) }
+	readDIBits            = func(dc, bitmap, start, rows uintptr, pixels, info []byte, usage uintptr) (uintptr, error) {
+		var pixelsPtr, infoPtr uintptr
+		if len(pixels) > 0 {
+			pixelsPtr = uintptr(unsafe.Pointer(&pixels[0]))
+		}
+		if len(info) > 0 {
+			infoPtr = uintptr(unsafe.Pointer(&info[0]))
+		}
+		got, _, err := getDIBits.Call(dc, bitmap, start, rows, pixelsPtr, infoPtr, usage)
+		return got, err
+	}
+)
 
 func clipboardPNG(raw []byte) []byte {
 	if _, err := png.DecodeConfig(bytes.NewReader(raw)); err != nil {
@@ -284,21 +332,21 @@ func encodeClipboardFiles(paths []string) ([]byte, error) {
 func setClipboardBytes(format uintptr, data []byte) error {
 	size := uintptr(len(data))
 	const moveable = 2
-	h, _, err := globalAlloc.Call(moveable, size)
+	h, err := allocateGlobal(moveable, size)
 	if h == 0 {
 		return fmt.Errorf("allocate clipboard memory: %w", err)
 	}
-	p, _, err := globalLock.Call(h)
+	p, err := lockGlobal(h)
 	if p != 0 {
-		copyMemory.Call(p, uintptr(unsafe.Pointer(&data[0])), size)
-		globalUnlock.Call(h)
-		if ok, _, setErr := setClip.Call(format, h); ok != 0 {
+		moveMemory(p, data)
+		unlockGlobal(h)
+		if ok, setErr := writeClip(format, h); ok != 0 {
 			return nil
 		} else {
 			err = setErr
 		}
 	}
-	globalFree.Call(h)
+	freeGlobal(h)
 	return fmt.Errorf("write clipboard format %d: %w", format, err)
 }
 
@@ -351,14 +399,14 @@ func bitmapHeader(b []byte, size, w, h int) {
 }
 
 func bitmapPNG(bitmap uintptr) ([]byte, error) {
-	dc, _, err := getDC.Call(0)
+	dc, err := getDisplayContext(0)
 	if dc == 0 {
 		return nil, fmt.Errorf("open clipboard bitmap display context: %w", err)
 	}
-	defer releaseDC.Call(0, dc)
+	defer releaseDisplayContext(0, dc)
 	var info [40]byte
 	binary.LittleEndian.PutUint32(info[:], uint32(len(info)))
-	if ok, _, err := getDIBits.Call(dc, bitmap, 0, 0, 0, uintptr(unsafe.Pointer(&info[0])), 0); ok == 0 {
+	if ok, err := readDIBits(dc, bitmap, 0, 0, nil, info[:], 0); ok == 0 {
 		return nil, fmt.Errorf("query clipboard bitmap: %w", err)
 	}
 	w := int(int32(binary.LittleEndian.Uint32(info[4:])))
@@ -369,7 +417,7 @@ func bitmapPNG(bitmap uintptr) ([]byte, error) {
 	clear(info[:])
 	bitmapHeader(info[:], len(info), w, -h)
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	rows, _, err := getDIBits.Call(dc, bitmap, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&info[0])), 0)
+	rows, err := readDIBits(dc, bitmap, 0, uintptr(h), img.Pix, info[:], 0)
 	runtime.KeepAlive(img)
 	if rows != uintptr(h) {
 		return nil, fmt.Errorf("read clipboard bitmap: %w", err)

@@ -492,25 +492,43 @@ func (d *Desktop) popup() {
 	d.mu.Lock()
 	st := d.iconState
 	d.mu.Unlock()
-	b := newMenuBuild(st, lightTheme()) // ids start at 1: 0 is "nothing chosen"
-	menu := b.build(items)
-	defer b.free() // fonts, brushes and bitmaps outlive the menu's window, not the menu
+	b, menu := buildPopupMenu(st, items) // ids start at 1: 0 is "nothing chosen"
+	defer b.free()                       // fonts, brushes and bitmaps outlive the menu's window, not the menu
 	d.drawing = b
 	defer func() { d.drawing = nil }()
 	if menu == 0 {
 		return
 	}
-	defer procDestroyMenu.Call(menu) // it destroys the submenus attached to it too
-	actions := b.actions
-	var p point
-	procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-	// Without the foreground the menu does not close when the user clicks elsewhere (a documented quirk of tray menus).
-	procSetForegroundWindow.Call(d.hwnd)
-	id, _, _ := procTrackPopupMenu.Call(menu, tpmRightButton|tpmReturnCmd|tpmNoNotify, uintptr(p.x), uintptr(p.y), 0, d.hwnd, 0)
-	procPostMessageW.Call(d.hwnd, wmNull, 0, 0)
-	if id > 0 && int(id) < len(actions) && actions[id] != nil {
-		go actions[id]() // never on the loop's thread: an action may wait for the network or a dialog
+	defer destroyPopupMenu(menu) // it destroys the submenus attached to it too
+	id := trackPopupMenu(d.hwnd, menu, b.actions)
+	if action := popupAction(id, b.actions); action != nil {
+		go action() // never on the loop's thread: an action may wait for the network or a dialog
 	}
+}
+
+// These seams keep popup decisions testable without showing a native menu in the user's desktop session.
+var (
+	buildPopupMenu = func(st IconState, items []MenuItem) (*menuBuild, uintptr) {
+		b := newMenuBuild(st, lightTheme())
+		return b, b.build(items)
+	}
+	destroyPopupMenu = func(menu uintptr) { procDestroyMenu.Call(menu) }
+	trackPopupMenu   = func(hwnd, menu uintptr, actions []func()) uintptr {
+		var p point
+		procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+		// Without the foreground the menu does not close when the user clicks elsewhere (a documented quirk of tray menus).
+		procSetForegroundWindow.Call(hwnd)
+		id, _, _ := procTrackPopupMenu.Call(menu, tpmRightButton|tpmReturnCmd|tpmNoNotify, uintptr(p.x), uintptr(p.y), 0, hwnd, 0)
+		procPostMessageW.Call(hwnd, wmNull, 0, 0)
+		return id
+	}
+)
+
+func popupAction(id uintptr, actions []func()) func() {
+	if id > 0 && int(id) < len(actions) {
+		return actions[id]
+	}
+	return nil
 }
 
 // lightTheme reports whether applications use the light theme (the menu's glyphs then go dark). Unknown means dark: the menu
@@ -522,13 +540,18 @@ func lightTheme() bool {
 		return false
 	}
 	defer syscall.RegCloseKey(k)
-	name, _ := syscall.UTF16PtrFromString("AppsUseLightTheme")
-	var v, typ uint32
-	n := uint32(4)
-	if syscall.RegQueryValueEx(k, name, nil, &typ, (*byte)(unsafe.Pointer(&v)), &n) != nil {
-		return false
-	}
-	return v != 0
+	return lightThemeValue(func() (uint32, error) {
+		name, _ := syscall.UTF16PtrFromString("AppsUseLightTheme")
+		var v, typ uint32
+		n := uint32(4)
+		err := syscall.RegQueryValueEx(k, name, nil, &typ, (*byte)(unsafe.Pointer(&v)), &n)
+		return v, err
+	})
+}
+
+func lightThemeValue(read func() (uint32, error)) bool {
+	v, err := read()
+	return err == nil && v != 0
 }
 
 // setIconHandle makes the icon for a state at the size the tray uses and keeps it as the one shown; the previous one is destroyed
@@ -818,11 +841,18 @@ func clipboardHasDirectText(hasFormat func(uintptr) bool, hasPNG func() bool) bo
 
 // openClipboard opens the clipboard, retrying briefly: another program may hold it for an instant.
 func openClipboard(hwnd uintptr) bool {
+	return openClipboardWith(hwnd, func(hwnd uintptr) bool {
+		ok, _, _ := procOpenClipboard.Call(hwnd)
+		return ok != 0
+	}, func() { time.Sleep(10 * time.Millisecond) })
+}
+
+func openClipboardWith(hwnd uintptr, open func(uintptr) bool, wait func()) bool {
 	for i := 0; i < 20; i++ {
-		if ok, _, _ := procOpenClipboard.Call(hwnd); ok != 0 {
+		if open(hwnd) {
 			return true
 		}
-		time.Sleep(10 * time.Millisecond)
+		wait()
 	}
 	return false
 }
@@ -856,12 +886,18 @@ func clipboardPrivate(format func(string) uintptr, readDWORD func(uintptr) (uint
 
 // available returns the format's id when the clipboard holds it, 0 otherwise.
 func available(name string) uintptr {
+	return availableWith(name, registerClipboardFormat, clipboardHasFormat)
+}
+
+func registerClipboardFormat(name string) uintptr {
 	p, _ := syscall.UTF16PtrFromString(name)
 	f, _, _ := procRegisterClipboardFormatW.Call(uintptr(unsafe.Pointer(p)))
-	if f == 0 {
-		return 0
-	}
-	if ok, _, _ := procIsClipboardFormatAvailable.Call(f); ok == 0 {
+	return f
+}
+
+func availableWith(name string, register func(string) uintptr, isAvailable func(uintptr) bool) uintptr {
+	f := register(name)
+	if f == 0 || !isAvailable(f) {
 		return 0
 	}
 	return f

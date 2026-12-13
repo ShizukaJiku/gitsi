@@ -19,7 +19,7 @@ func TestMirrorHeadUsesAppliedMirrorAndReportsUnavailableBranch(t *testing.T) {
 	plan := Plan{
 		Project: e.Manifest.Project, Environment: e.Env,
 		Components: []Planned{{Name: "api", Kind: "service", Repo: "app"}},
-		Revisions: map[string]string{"app": commit},
+		Revisions:  map[string]string{"app": commit},
 	}
 	state := State{Applied: &plan, Source: e.Source, effective: effective}
 	writeBaseline := func() {
