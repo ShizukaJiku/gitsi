@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -114,7 +115,11 @@ func TestGatewayImage(t *testing.T) {
 		t.Fatal("space image accepted")
 	}
 	built := false
-	got, err = call(map[string]string{"SOURCE": "C:/checkout"}, func(args ...string) ([]byte, error) {
+	source, err := filepath.Abs(filepath.Join(t.TempDir(), "checkout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = call(map[string]string{"SOURCE": source}, func(args ...string) ([]byte, error) {
 		if strings.Contains(strings.Join(args, " "), "build") {
 			built = true
 			return nil, nil
