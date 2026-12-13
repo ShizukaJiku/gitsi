@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,5 +104,34 @@ func TestEdgeConfigImportSplitsValuesByConsumer(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"imported": 3`) || strings.Contains(out.String()+stderr.String(), "test-token") {
 		t.Fatal("import output did not report the count safely")
+	}
+}
+
+func TestEdgeConfigImportReportsPartialFailureIfLocalStoreCannotBeWritten(t *testing.T) {
+	blocked := filepath.Join(t.TempDir(), "workspace")
+	if err := os.WriteFile(blocked, []byte("existing file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := devstack.Engine{Work: blocked, Env: "dev", Manifest: devstack.Manifest{
+		Project: "shop", Mode: "hub",
+		Environments: map[string]devstack.Environment{"dev": {
+			Targets: map[string]devstack.Target{"db": {AddressVar: "DB_ADDR"}},
+		}},
+	}}
+	hub := &hubFake{ops: map[string]hubop.Handler{
+		"devstack.setvalues": answer(map[string]int{"stored": 1}),
+	}}
+	env, out, _ := edgeEnv(hub)
+	env.Config.Policy.Audit = false
+	env.Stdin = strings.NewReader("APP_TOKEN=fixture-token\nDB_ADDR=127.0.0.1:1234\n")
+	if err := importConfig(t.Context(), env, e, true, "shop", ""); err == nil ||
+		!strings.Contains(err.Error(), "the hub's values were stored but this machine's were not") {
+		t.Fatalf("import returned %v", err)
+	}
+	if !slices.Equal(hub.calls, []string{"devstack.setvalues"}) || out.Len() != 0 {
+		t.Fatalf("hub calls %v, stdout %q", hub.calls, out.String())
+	}
+	if raw, err := os.ReadFile(blocked); err != nil || string(raw) != "existing file" {
+		t.Fatalf("failed import replaced workspace blocker: %v", err)
 	}
 }
