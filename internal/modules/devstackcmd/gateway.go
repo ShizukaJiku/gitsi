@@ -195,25 +195,30 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 		}
 	}
 	session.call = edge
+	session.candidates, err = prepareGatewayTargets(setup, edge, hub, watch, id, targets)
+	return session, err
+}
+
+func prepareGatewayTargets(setup context.Context, edge, hub control, watch <-chan error, id string, targets []destination) (map[string]*gateway.DevstackListener, error) {
 	addresses := make(map[string]string, len(targets))
 	for _, t := range targets {
 		addresses[t.name] = t.address
 	}
 	if _, err := edge(setup, gateway.Command{Verb: "devstack-targets", Targets: addresses}); err != nil {
-		return session, err
+		return nil, err
 	}
-	session.candidates = make(map[string]*gateway.DevstackListener, len(targets))
+	candidates := make(map[string]*gateway.DevstackListener, len(targets))
 	for _, t := range targets {
 		raw, err := edge(setup, gateway.Command{Verb: "target", Action: "show", Name: t.name})
 		if err != nil {
-			return session, err
+			return candidates, err
 		}
 		var status targetStatus
 		if err := json.Unmarshal(raw, &status); err != nil || status.Revision == 0 ||
 			status.Target.Consumer != t.name || status.Target.Address != t.address {
-			return session, fmt.Errorf("%s: candidate changed while preparing it", t.component)
+			return candidates, fmt.Errorf("%s: candidate changed while preparing it", t.component)
 		}
-		session.candidates[t.name] = &gateway.DevstackListener{Port: t.spec.Port, Network: t.spec.Network, Edge: id, Revision: status.Revision}
+		candidates[t.name] = &gateway.DevstackListener{Port: t.spec.Port, Network: t.spec.Network, Edge: id, Revision: status.Revision}
 	}
 	if err := waitGateway(setup, watch, func(ctx context.Context) error {
 		raw, err := hub(ctx, gateway.Command{Verb: "edge", Action: "show", Name: id})
@@ -225,21 +230,21 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 			return errors.New("paired SSH gateway identity has not connected")
 		}
 		for _, t := range targets {
-			if !slices.Contains(status.Targets[t.name].Revisions, session.candidates[t.name].Revision) {
+			if !slices.Contains(status.Targets[t.name].Revisions, candidates[t.name].Revision) {
 				return fmt.Errorf("%s: private target revision is not offered", t.component)
 			}
 		}
 		return nil
 	}); err != nil {
-		return session, err
+		return candidates, err
 	}
 	for _, t := range targets {
-		binding := session.candidates[t.name]
+		binding := candidates[t.name]
 		if _, err := hub(setup, gateway.Command{Verb: "devstack-probe", Name: t.name, Edge: binding.Edge, Revision: binding.Revision}); err != nil {
-			return session, fmt.Errorf("%s: private %s gateway check failed: %w", t.component, t.spec.Protocol, err)
+			return candidates, fmt.Errorf("%s: private %s gateway check failed: %w", t.component, t.spec.Protocol, err)
 		}
 	}
-	return session, nil
+	return candidates, nil
 }
 
 func waitGateway(ctx context.Context, done <-chan error, check func(context.Context) error) error {
