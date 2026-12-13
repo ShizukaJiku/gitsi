@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 )
 
 // edgeRepo makes a repository with two commits and returns its directory, the first commit and the git helper.
@@ -170,5 +172,55 @@ func TestEdgeUndoNeedsNoRepository(t *testing.T) {
 	}
 	if seen.Action != "undo" || seen.Project != "shop" || len(seen.Repos) != 0 || seen.Resolve {
 		t.Fatalf("request: %+v", seen)
+	}
+}
+
+func TestEdgeDebugUploadsPatchAndReadsStateWhenDeploymentReplyIsLost(t *testing.T) {
+	dir, first, _ := edgeRepo(t)
+	t.Chdir(dir)
+	store := &mailbox.Store{Root: t.TempDir()}
+	selection := debugResult{Project: "shop", Service: "api", Environment: "dev", Branch: "main", Mirror: first}
+	applyCalls := 0
+	hub := &hubFake{ops: map[string]hubop.Handler{
+		"devstack.develop": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			var req debugArgs
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			if req.Resolve {
+				return selection, nil
+			}
+			applyCalls++
+			if req.Project != selection.Project || req.Service != selection.Service || req.Base != first || req.Patch == "" {
+				t.Fatalf("invalid apply request %+v", req)
+			}
+			patch, err := readPatch(store, req.Patch)
+			if err != nil || !strings.Contains(string(patch), "diff --git") {
+				t.Fatalf("uploaded patch was not readable: %v", err)
+			}
+			return nil, errDropped
+		},
+		"devstack.status": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			var req request
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			if req.Project != selection.Project || req.Environment != selection.Environment {
+				t.Fatalf("invalid status request %+v", req)
+			}
+			return devstack.State{Stage: "debug build", InProgress: true}, nil
+		},
+	}}
+	env, out, stderr := edgeEnv(hub)
+	env.Config.Policy.AllowSend = true
+	env.Config.Policy.Audit = false
+	env.Transport = bundleTransport{hubFake: hub, store: store}
+	err := edgeDevelop(t.Context(), env, "debug", developOptions{project: "shop", service: "api", noTunnel: true})
+	if err == nil || !strings.Contains(err.Error(), "got no answer") || !strings.Contains(out.String(), "Stage: debug build") ||
+		!strings.Contains(stderr.String(), "Sending") {
+		t.Fatalf("result %v, stdout %q, stderr %q", err, out, stderr)
+	}
+	if applyCalls != 1 || !slices.Equal(hub.calls, []string{"devstack.develop", "devstack.develop", "devstack.status"}) {
+		t.Fatalf("the edge repeated an uncertain deployment: applied %d times, calls %v", applyCalls, hub.calls)
 	}
 }
