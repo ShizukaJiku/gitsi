@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -65,5 +66,33 @@ func TestRunEdgeCompletesNegotiationAndReceivesHello(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "listening to the hub (gitsi test)") || !strings.Contains(out.String(), "watch stopped") {
 		t.Fatalf("successful watch session output = %q", out.String())
+	}
+}
+
+func TestRunEdgeReportsMissingClipboardCapability(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfg := config.Default()
+	cfg.Policy.Audit = false
+	cfg.Policy.AllowClip = true
+	out := &syncBuffer{}
+	env := &module.Env{Stdout: out, Stderr: io.Discard, Config: cfg, Transport: liveWatchTransport{}}
+	fake := &fakeUI{done: make(chan struct{})}
+	oldStartUI := startUI
+	startUI = func(desktop.Options) (ui, error, error) { return fake, nil, nil }
+	t.Cleanup(func() { startUI = oldStartUI })
+	s, err := newSession(env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := s.runEdge(ctx); err != nil {
+		t.Fatalf("runEdge: %v", err)
+	}
+	s.close()
+	if !strings.Contains(out.String(), "does not offer the shared clipboard") {
+		t.Fatalf("missing clipboard capability warning in %q", out.String())
 	}
 }

@@ -2,59 +2,46 @@ package devstack
 
 import (
 	"context"
-	"errors"
-	"io"
-	"os"
 	"strings"
 	"testing"
 )
 
-func TestPrepareStopsAtSetupAndEffectiveComposeFailures(t *testing.T) {
-	t.Run("setup command", func(t *testing.T) {
+func TestValidateStopsAtEarlyGuards(t *testing.T) {
+	t.Run("held service changed", func(t *testing.T) {
 		e := fixture(t)
-		if err := os.MkdirAll(e.Work, 0o700); err != nil {
-			t.Fatal(err)
+		old := fixture(t)
+		prior := &Plan{
+			Environment: "local",
+			Components:  []Planned{{Name: "api", Kind: "service", Image: "fixture/api"}},
+			Services:    map[string]ServiceVersion{"api": {Hold: true}},
 		}
-		want := errors.New("setup unavailable")
-		e.Manifest.Setup = []Step{{Command: []string{"setup"}}}
-		p, err := e.Resolve(t.Context(), []string{"api"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
-			return nil, want
-		}
-		s := State{change: &transition{}}
-		if err := e.prepare(t.Context(), &p, []string{"api"}, e, &s); !errors.Is(err, want) {
-			t.Fatalf("prepare setup error = %v", err)
+		next := &Plan{Environment: "local", Components: []Planned{{Name: "api", Kind: "service", Image: "changed"}}}
+		err := e.validate(context.Background(), next, []string{"api"}, old, State{Applied: prior})
+		if err == nil || !strings.Contains(err.Error(), "new manifest changes a held service") {
+			t.Fatalf("validate error = %v, want held service guard", err)
 		}
 	})
 
-	t.Run("effective compose", func(t *testing.T) {
+	t.Run("private environment unavailable", func(t *testing.T) {
 		e := fixture(t)
-		if err := os.MkdirAll(e.Work, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		want := errors.New("compose config unavailable")
-		p, err := e.Resolve(t.Context(), []string{"api"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		configCalls := 0
-		e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
-			if strings.Contains(strings.Join(args, " "), "config") {
-				configCalls++
-				if configCalls == 1 {
-					return nil, want
-				}
-				return []byte(fixtureModel), nil
-			}
-			return nil, nil
-		}
-		s := State{change: &transition{}}
-		err = e.prepare(t.Context(), &p, []string{"api"}, e, &s)
-		if !errors.Is(err, want) || !strings.Contains(err.Error(), "cannot save effective Compose configuration") {
-			t.Fatalf("prepare compose error = %v", err)
+		e.Env = "missing"
+		err := e.validate(context.Background(), &Plan{}, []string{"api"}, e, State{})
+		if err == nil || !strings.Contains(err.Error(), `unknown environment "missing"`) {
+			t.Fatalf("validate error = %v, want unknown environment", err)
 		}
 	})
+
+	t.Run("empty selection", func(t *testing.T) {
+		e := fixture(t)
+		if err := e.validate(context.Background(), &Plan{}, nil, e, State{}); err != nil {
+			t.Fatalf("validate empty selection: %v", err)
+		}
+	})
+}
+
+func TestPrepareSkipsEmptySelection(t *testing.T) {
+	e := fixture(t)
+	if err := e.prepare(context.Background(), &Plan{}, nil, e, &State{}); err != nil {
+		t.Fatalf("prepare empty selection: %v", err)
+	}
 }

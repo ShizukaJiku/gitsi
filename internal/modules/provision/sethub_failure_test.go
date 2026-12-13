@@ -14,9 +14,15 @@ type failingHubSystem struct {
 	readFailure  string
 	writeFailure string
 	cause        error
+	configWrites int
+	failRestore  bool
+	failStart    bool
 }
 
 func (f failingHubSystem) PowerShell(ctx context.Context, script string) (string, error) {
+	if f.failStart && strings.TrimSpace(script) == "Start-Service sshd" {
+		return "", f.cause
+	}
 	if f.shellFailure != "" && strings.Contains(script, f.shellFailure) {
 		return "", f.cause
 	}
@@ -30,11 +36,45 @@ func (f failingHubSystem) ReadFile(path string) ([]byte, error) {
 	return f.fakeSystem.ReadFile(path)
 }
 
-func (f failingHubSystem) WriteFile(path string, data []byte) error {
+func (f *failingHubSystem) WriteFile(path string, data []byte) error {
+	if f.failRestore && strings.HasSuffix(path, "sshd_config") {
+		f.configWrites++
+		if f.configWrites == 2 {
+			return f.cause
+		}
+	}
 	if path == f.writeFailure {
 		return f.cause
 	}
 	return f.fakeSystem.WriteFile(path, data)
+}
+
+func TestSetupHubJoinsSSHDAndRestoreFailures(t *testing.T) {
+	options := opts()
+	options.ProgramData = t.TempDir()
+	configPath := filepath.Join(options.ProgramData, "ssh", "sshd_config")
+	cause := errors.New("fixture restore failure")
+	sys := &failingHubSystem{
+		fakeSystem: &fakeSystem{files: map[string]string{configPath: stockSSHD}, sshdErr: errors.New("invalid config")},
+		cause:      cause, failRestore: true,
+	}
+	err := SetupHub(t.Context(), sys, options)
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "invalid sshd_config") || !strings.Contains(err.Error(), "restore previous sshd_config") {
+		t.Fatalf("SetupHub error = %v, want joined validation and restore errors", err)
+	}
+}
+
+func TestSetupHubReportsServiceStartFailure(t *testing.T) {
+	options := opts()
+	options.ProgramData = t.TempDir()
+	cause := errors.New("service start failed")
+	sys := &failingHubSystem{
+		fakeSystem: &fakeSystem{files: map[string]string{filepath.Join(options.ProgramData, "ssh", "sshd_config"): stockSSHD}},
+		cause:      cause, failStart: true,
+	}
+	if err := SetupHub(t.Context(), sys, options); !errors.Is(err, cause) {
+		t.Fatalf("SetupHub error = %v, want start failure", err)
+	}
 }
 
 func TestSetupHubStopsBeforeStartingSSHDWhenProvisioningFails(t *testing.T) {
@@ -61,7 +101,7 @@ func TestSetupHubStopsBeforeStartingSSHDWhenProvisioningFails(t *testing.T) {
 		{name: "firewall", shell: "New-NetFirewallRule", want: "fixture I/O failure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sys := failingHubSystem{
+			sys := &failingHubSystem{
 				fakeSystem:   &fakeSystem{files: map[string]string{configPath: stockSSHD}},
 				shellFailure: tc.shell, readFailure: tc.read, writeFailure: tc.write, cause: cause,
 			}
