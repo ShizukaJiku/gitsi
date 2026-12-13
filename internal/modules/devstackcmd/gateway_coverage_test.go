@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -183,5 +185,44 @@ func TestGatewayControlSupervisionAndObservation(t *testing.T) {
 	observed := observeGateway(t.Context(), e, devstack.State{Applied: &devstack.Plan{Components: []devstack.Planned{{Name: "db", Kind: "remote"}}}})
 	if observed["db"] != "hub gateway unavailable" {
 		t.Fatalf("observation=%v", observed)
+	}
+}
+
+func TestConnectGatewayRejectsInvalidProviderAndIdentityBeforeDialing(t *testing.T) {
+	ctx := t.Context()
+	env := &module.Env{Config: config.Default()}
+	e := devstack.Engine{Env: "local", Manifest: devstack.Manifest{
+		Project: "shop",
+		Environments: map[string]devstack.Environment{"local": {Targets: map[string]devstack.Target{
+			"database": {AddressVar: "DB_ADDR", Provider: "fixture"},
+		}}},
+	}}
+	p := devstack.Plan{Components: []devstack.Planned{{Name: "database", Kind: "remote"}}}
+	if _, err := connectGateway(ctx, ctx, env, e, p, request{}); err == nil || !strings.Contains(err.Error(), "no provider") {
+		t.Fatalf("unconfigured provider = %v", err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.Config.Providers = map[string][]string{"fixture": {executable}}
+	e.EdgeValues = map[string]string{"DB_ADDR": "bad-address"}
+	if _, err := connectGateway(ctx, ctx, env, e, p, request{}); err == nil || !strings.Contains(err.Error(), "valid host:port") {
+		t.Fatalf("invalid provider address = %v", err)
+	}
+	e.EdgeValues["DB_ADDR"] = "127.0.0.1:5432"
+	if _, err := connectGateway(ctx, ctx, env, e, p, request{}); err == nil || !strings.Contains(err.Error(), "paired SSH identity file") {
+		t.Fatalf("missing identity = %v", err)
+	}
+	identity := filepath.Join(t.TempDir(), "id_ed25519")
+	env.Config.Hub.KeyFile = identity
+	if _, err := connectGateway(ctx, ctx, env, e, p, request{}); err == nil || !strings.Contains(err.Error(), "public key file is unavailable") {
+		t.Fatalf("missing public key = %v", err)
+	}
+	if err := os.WriteFile(identity+".pub", []byte("ssh-ed25519"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := connectGateway(ctx, ctx, env, e, p, request{}); err == nil || !strings.Contains(err.Error(), "invalid paired SSH public key") {
+		t.Fatalf("malformed public key = %v", err)
 	}
 }

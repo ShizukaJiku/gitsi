@@ -3,6 +3,7 @@ package devstackcmd
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -37,5 +38,29 @@ func TestCheckoutAndDevelopValidateArgumentsBeforeIO(t *testing.T) {
 		if err := configValues(context.Background(), env, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("configValues(%v) = %v, want %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+func TestWorkspaceUsesConfiguredAndRoleSpecificHomes(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("GITSI_DEVSTACK_HOME", root)
+	got, err := workspace(&module.Env{}, "shop", true)
+	want, _ := filepath.Abs(filepath.Join(root, "shop"))
+	if err != nil || got != want {
+		t.Fatalf("configured workspace = %q, %v; want %q", got, err, want)
+	}
+	t.Setenv("GITSI_DEVSTACK_HOME", "")
+	hub := &module.Env{Config: &config.Config{Role: config.RoleHub}}
+	got, err = workspace(hub, "shop", true)
+	if err != nil || !strings.HasSuffix(filepath.ToSlash(got), "/devstack/shop") {
+		t.Fatalf("hub workspace = %q, %v", got, err)
+	}
+	edge := &module.Env{Config: &config.Config{Role: config.RoleEdge}}
+	if _, err := workspace(edge, "shop", true); err == nil {
+		t.Fatal("hub workspace was resolved for an unconfigured edge")
+	}
+	got, err = workspace(&module.Env{}, "shop", false)
+	if err != nil || !strings.HasSuffix(filepath.ToSlash(got), "/.gitsi/devstack/shop") {
+		t.Fatalf("edge-local workspace = %q, %v", got, err)
 	}
 }
