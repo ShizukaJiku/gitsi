@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/workdirs"
 )
@@ -585,5 +586,26 @@ func TestRepoStatus(t *testing.T) {
 func TestMenuText(t *testing.T) {
 	if got := menuText("a&b\tc\x07d", 60); got != "a&&b?c?d" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestTrayClipboardPolicyShowsFailureAndRequiresAWatchRestart(t *testing.T) {
+	env := edgeEnv(t)
+	const command = "policy set clip on"
+	g := &fakeGitsi{fail: map[string]string{command: "could not save configuration"}}
+	s, u := trayMenu(t, env, g)
+	u.set(true, "")
+	if s.enableFeature(s.ctx, policy.Clip) || g.called(command) != 1 {
+		t.Fatal("a failed policy command was reported as enabled")
+	}
+	if got := u.noted(); !strings.Contains(got, "could not save configuration") || strings.Contains(got, "starts with watch") {
+		t.Fatalf("failure notifications %q", got)
+	}
+	g.set(func() { delete(g.fail, command) })
+	if !s.enableFeature(s.ctx, policy.Clip) || g.called(command) != 2 {
+		t.Fatal("the policy retry did not succeed")
+	}
+	if got := u.noted(); !strings.Contains(got, "shared clipboard starts with watch") {
+		t.Fatalf("restart notice missing: %q", got)
 	}
 }
