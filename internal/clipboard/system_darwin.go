@@ -61,7 +61,7 @@ function run(argv) {
     filePaths.addObject($(path));
   });
   pasteboard.clearContents;
-  if (!pasteboard.setPropertyList_forType(filePaths, 'NSFilenamesPboardType')) {
+  if (!pasteboard.setPropertyListForType(filePaths, 'NSFilenamesPboardType')) {
     throw new Error('macOS rejected the file list');
   }
   return 'files';
