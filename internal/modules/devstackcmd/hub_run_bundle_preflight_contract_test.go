@@ -2,10 +2,13 @@ package devstackcmd
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -49,5 +52,34 @@ func TestHubRunRegisteredReportsMissingProject(t *testing.T) {
 	_, err = hubRun(t.Context(), &module.Env{Config: cfg}, "registered", raw, func(hubop.Event) {})
 	if err == nil || !strings.Contains(err.Error(), "registered project shop") {
 		t.Fatalf("hubRun registered for an absent project = %v", err)
+	}
+}
+
+func TestHubRunRejectsAnUnknownVerbAfterLoadingRegisteredSource(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "shop")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GITSI_DEVSTACK_HOME", root)
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	manifest := devstack.Manifest{
+		Version: 1, Project: "shop", Mode: "hub", Compose: checkoutCompose(), Environments: map[string]devstack.Environment{"dev": {}},
+		Components: map[string]devstack.Component{"api": {Kind: "service", Group: "g", Service: "api"}},
+	}
+	path := writeCheckoutManifest(t, manifest)
+	registration, err := devstack.RegisterProject(work, path, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Role = config.RoleHub
+	raw, err := json.Marshal(request{Project: "shop", Environment: "dev", Revision: registration.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = hubRun(t.Context(), &module.Env{Config: cfg}, "unknown", raw, func(hubop.Event) {})
+	if err == nil || !strings.Contains(err.Error(), "unknown hub devstack operation") {
+		t.Fatalf("hubRun unknown verb = %v", err)
 	}
 }
