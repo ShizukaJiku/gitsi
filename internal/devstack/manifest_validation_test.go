@@ -82,3 +82,41 @@ func TestManifestValidationRejectsInvalidRuntimeAndSelectionContracts(t *testing
 		})
 	}
 }
+
+func TestManifestValidationChecksRoutingAndGatewayContracts(t *testing.T) {
+	cases := []struct {
+		name    string
+		routing Routing
+		want    string
+	}{
+		{name: "invalid gateway hostname", routing: Routing{Address: "not a hostname"}, want: "invalid routing gateway hostname"},
+		{name: "gateway compose replaces step", routing: Routing{Gateway: "gateway", GatewayStep: &Step{}, GatewayCompose: &GatewayCompose{}}, want: "replaces gateway_step"},
+		{name: "gateway compose needs name", routing: Routing{GatewayCompose: &GatewayCompose{}}, want: "named gateway"},
+		{name: "gateway compose needs private network", routing: Routing{Gateway: "gateway", GatewayCompose: &GatewayCompose{
+			File: "gateway.yml", Project: "gateway", Service: "proxy", Image: "proxy:latest", ImageVar: "PROXY_IMAGE", Network: DockerNetwork{Name: "proxy"},
+		}}, want: "private Docker network"},
+		{name: "invalid connect network", routing: Routing{ConnectNetwork: "bad network"}, want: "connect_network must name"},
+		{name: "connect network replaces step", routing: Routing{ConnectNetwork: "private", Connect: &Step{}}, want: "connect_network must name"},
+		{name: "unknown route component", routing: Routing{Routes: map[string]Route{"api": {Remote: "missing", Listen: 8000}}}, want: "invalid stream route"},
+		{name: "invalid local endpoint", routing: Routing{Routes: map[string]Route{"api": {Remote: "api", Local: "invalid", Listen: 8000}}}, want: "invalid stream route"},
+		{name: "invalid tls name variable", routing: Routing{Routes: map[string]Route{"api": {Remote: "api", TLSNameVar: "bad key", Listen: 8000}}}, want: "invalid stream route"},
+		{name: "invalid listen port", routing: Routing{Routes: map[string]Route{"api": {Remote: "api", Listen: 65536}}}, want: "invalid stream route"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := minimalManifest()
+			m.Components["proxy"] = Component{Kind: "infra", Group: "app", Service: "proxy"}
+			tc.routing.Proxy = "proxy"
+			m.Routing = &tc.routing
+			if err := m.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("validation returned %v, want %q", err, tc.want)
+			}
+		})
+	}
+	valid := minimalManifest()
+	valid.Components["proxy"] = Component{Kind: "infra", Group: "app", Service: "proxy"}
+	valid.Routing = &Routing{Proxy: "proxy", Routes: map[string]Route{"api": {Remote: "api", Local: "127.0.0.1:8080", Listen: 8443}}}
+	if err := valid.validate(); err != nil {
+		t.Fatalf("valid local route rejected: %v", err)
+	}
+}
