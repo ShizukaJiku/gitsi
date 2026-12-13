@@ -55,7 +55,7 @@ end run`
 const writePasteboardFiles = `on run argv
   set fileItems to {}
   repeat with filePath in argv
-    set end of fileItems to (POSIX file (contents of filePath))
+    set end of fileItems to ((POSIX file (contents of filePath)) as «class furl»)
   end repeat
   set the clipboard to fileItems
 end run`
