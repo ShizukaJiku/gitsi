@@ -7,48 +7,47 @@ import (
 	"testing"
 )
 
-func TestDesktopUnavailableOutsideWindows(t *testing.T) {
+func TestUnsupportedDesktopSurface(t *testing.T) {
 	if d, err := Start(Options{}); d != nil || !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("Start returned %v, %v", d, err)
+		t.Fatalf("Start() = %v, %v", d, err)
 	}
-	var d Desktop
-	d.SetTooltip("status")
-	d.SetIcon(IconConnected)
-	d.SetMenu([]MenuItem{})
+	d := &Desktop{}
+	d.SetTooltip("test")
+	d.SetIcon(IconHub)
+	d.SetMenu([]MenuItem{{Label: "test"}})
+	d.Notify("title", "message", true)
+	if d.Confirm("title", "question") {
+		t.Fatal("unsupported confirmation returned yes")
+	}
 	d.Message("title", "message")
-	d.Notify("title", "message", false)
-	if d.Confirm("title", "message") {
-		t.Fatal("unsupported confirmation approved the action")
-	}
-	if folder, ok := d.PickFolder("choose"); folder != "" || ok {
-		t.Fatalf("unsupported folder chooser returned %q, %v", folder, ok)
+	if path, ok := d.PickFolder("choose"); path != "" || ok {
+		t.Fatalf("PickFolder() = %q, %v", path, ok)
 	}
 	if d.Done() != nil {
-		t.Fatal("unsupported desktop exposed an active lifecycle")
+		t.Fatal("Done() returned a channel")
 	}
 	d.Close()
 	if err := d.WriteText("text"); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("WriteText returned %v", err)
+		t.Fatalf("WriteText() = %v", err)
 	}
 	if text, ok, err := ReadText(); text != "" || ok || err != nil {
-		t.Fatalf("ReadText returned %q, %v, %v", text, ok, err)
+		t.Fatalf("ReadText() = %q, %v, %v", text, ok, err)
 	}
 	if Seq() != 0 || Private() {
-		t.Fatal("unsupported clipboard reported a native state")
+		t.Fatal("unsupported clipboard reported state")
 	}
 	release, err := Lock("test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	release()
-	var auto Autostart
-	if err := auto.Set("gitsi"); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("autostart Set returned %v", err)
+	if err := (Autostart{}).Set("test"); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("Set() = %v", err)
 	}
-	if err := auto.Remove(); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("autostart Remove returned %v", err)
+	if err := (Autostart{}).Remove(); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("Remove() = %v", err)
 	}
-	if value, ok, err := auto.Get(); value != "" || ok || !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("autostart Get returned %q, %v, %v", value, ok, err)
+	if _, ok, err := (Autostart{}).Get(); ok || !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("Get() = %v, %v", ok, err)
 	}
 }

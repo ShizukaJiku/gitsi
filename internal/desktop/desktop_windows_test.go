@@ -442,3 +442,18 @@ func TestDirectClipboardTextDefersToFilesAndImages(t *testing.T) {
 		})
 	}
 }
+
+func TestDesktopApplyCompletesQueuedWritesWithoutTray(t *testing.T) {
+	done := make(chan error, 1)
+	d := &Desktop{
+		writes: []textWrite{{text: "invalid\x00text", done: done}},
+		notes:  [][2]string{{"notice", "text"}},
+	}
+	d.apply()
+	if err := <-done; err == nil {
+		t.Fatal("an invalid clipboard write succeeded")
+	}
+	if len(d.writes) != 0 || len(d.notes) != 0 {
+		t.Fatalf("queued work remains: %d writes, %d notices", len(d.writes), len(d.notes))
+	}
+}
