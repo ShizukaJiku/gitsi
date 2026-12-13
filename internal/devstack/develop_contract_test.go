@@ -2,8 +2,12 @@ package devstack
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -79,5 +83,97 @@ func TestValidateHeldImagesRequiresTheRecordedImage(t *testing.T) {
 				t.Fatalf("inspect calls = %d", calls)
 			}
 		})
+	}
+}
+
+func TestDevelopUndoRestoresThePreviousImageAndComposeModel(t *testing.T) {
+	e := fixture(t)
+	const current = "effective-current"
+	const previous = "effective-previous"
+	const olderImage = "sha256:previous"
+	const currentImage = "sha256:current"
+	const imageRef = "fixture/api"
+	e.Manifest.Components["api"] = Component{Group: "sample", Service: "api", Build: &Build{}}
+	e.Manifest.Repositories = map[string]Repository{"app": {Branch: "main"}}
+	for snapshot, image := range map[string]string{current: "current", previous: "previous"} {
+		dir := filepath.Join(e.Work, snapshot)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		model := `{"services":{"api":{"image":"fixture/api","environment":{"DEPLOYMENT":"` + image + `"}}}}`
+		if err := os.WriteFile(filepath.Join(dir, "sample.json"), []byte(model), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseline, err := json.Marshal(appliedBuildSources{Manifest: e.Manifest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.Work, current, buildSourcesFile), baseline, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := Planned{Name: "api", Repo: "app", Compose: "sample/api", Kind: "service", Image: imageRef}
+	state := State{
+		Applied:   &Plan{Project: e.Manifest.Project, Environment: e.Env, Components: []Planned{item}},
+		Source:    e.Source,
+		effective: current,
+		previous: map[string]previousDeployment{
+			"api": {
+				Effective: previous,
+				Image:     runningImage{ID: olderImage, Reference: imageRef},
+				Version:   ServiceVersion{Commit: "previous-commit", Branch: "main"},
+				Tag:       "gitsi-devstack-history:previous",
+			},
+		},
+	}
+	if err := e.save(&state); err != nil {
+		t.Fatal(err)
+	}
+	var operations []string
+	e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+		switch {
+		case args[1] == "ps":
+			return []byte("container-id\n"), nil
+		case args[1] == "inspect":
+			return []byte("api " + imageRef + " " + currentImage + " container-id\n"), nil
+		case args[1] == "image" && args[2] == "tag":
+			operations = append(operations, "tag "+args[3]+" "+args[4])
+		case args[1] == "image" && args[2] == "inspect" && args[len(args)-1] == olderImage:
+			operations = append(operations, "verify "+olderImage)
+			return []byte(olderImage + "\n"), nil
+		case args[1] == "compose" && slices.Contains(args, "up"):
+			operations = append(operations, "up")
+			path := args[slices.Index(args, "-f")+1]
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			var cfg struct {
+				Services map[string]struct{ Environment map[string]string }
+			}
+			if err := json.Unmarshal(data, &cfg); err != nil || cfg.Services["api"].Environment["DEPLOYMENT"] != "previous" {
+				t.Fatalf("Compose did not receive the previous service model: %s, %v", data, err)
+			}
+		case args[1] == "image" && args[2] == "rm":
+		default:
+			t.Fatalf("unexpected command %v", args)
+		}
+		return nil, nil
+	}
+	got, err := e.Develop(t.Context(), Development{Action: "undo", Service: "api", Repository: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(operations) != 4 || !strings.HasPrefix(operations[0], "tag "+currentImage+" gitsi-devstack-history:") ||
+		!slices.Equal(operations[1:], []string{"verify " + olderImage, "tag " + olderImage + " " + imageRef, "up"}) {
+		t.Fatalf("undo operations %v", operations)
+	}
+	version := got.Applied.Services["api"]
+	if got.InProgress || got.Pending != nil || !version.Hold || version.Commit != "previous-commit" {
+		t.Fatalf("unexpected final state %+v, version %+v", got, version)
+	}
+	saved, err := e.Status()
+	if err != nil || saved.Applied.Services["api"].Commit != version.Commit || saved.effective != got.effective {
+		t.Fatalf("persisted state %+v, error %v", saved, err)
 	}
 }
