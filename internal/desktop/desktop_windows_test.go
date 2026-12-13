@@ -278,3 +278,36 @@ func TestDesktopLoopWithoutClipboardOrTray(t *testing.T) {
 		t.Fatal("desktop loop did not stop")
 	}
 }
+
+func TestClipboardPrivacyMarkers(t *testing.T) {
+	const exclude = "ExcludeClipboardContentFromMonitorProcessing"
+	const history = "CanIncludeInClipboardHistory"
+	const cloud = "CanUploadToCloudClipboard"
+	for _, tc := range []struct {
+		name    string
+		formats map[string]uintptr
+		values  map[uintptr]uint32
+		private bool
+	}{
+		{name: "ordinary copy"},
+		{name: "explicit exclusion", formats: map[string]uintptr{exclude: 1}, private: true},
+		{name: "history disabled", formats: map[string]uintptr{history: 2}, values: map[uintptr]uint32{2: 0}, private: true},
+		{name: "cloud disabled", formats: map[string]uintptr{history: 2, cloud: 3}, values: map[uintptr]uint32{2: 1, 3: 0}, private: true},
+		{name: "marker unreadable", formats: map[string]uintptr{history: 2}},
+		{name: "history and cloud allowed", formats: map[string]uintptr{history: 2, cloud: 3}, values: map[uintptr]uint32{2: 1, 3: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clipboardPrivate(func(name string) uintptr { return tc.formats[name] },
+				func(id uintptr) (uint32, bool) {
+					if id == tc.formats[exclude] {
+						t.Fatal("the exclusion flag is checked by presence")
+					}
+					value, ok := tc.values[id]
+					return value, ok
+				})
+			if got != tc.private {
+				t.Fatalf("private = %v, want %v", got, tc.private)
+			}
+		})
+	}
+}

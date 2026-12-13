@@ -805,12 +805,16 @@ func Seq() uint32 {
 // (ExcludeClipboardContentFromMonitorProcessing, or CanIncludeInClipboardHistory / CanUploadToCloudClipboard set to 0), which
 // Windows' own clipboard history honors.
 func Private() bool {
-	if available("ExcludeClipboardContentFromMonitorProcessing") != 0 {
+	return clipboardPrivate(available, dwordFormat)
+}
+
+func clipboardPrivate(format func(string) uintptr, readDWORD func(uintptr) (uint32, bool)) bool {
+	if format("ExcludeClipboardContentFromMonitorProcessing") != 0 {
 		return true
 	}
 	for _, name := range []string{"CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"} {
-		if f := available(name); f != 0 {
-			if v, ok := dwordFormat(f); ok && v == 0 {
+		if f := format(name); f != 0 {
+			if v, ok := readDWORD(f); ok && v == 0 {
 				return true
 			}
 		}
