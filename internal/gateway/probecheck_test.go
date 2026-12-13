@@ -1,11 +1,17 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net"
 	"testing"
 	"time"
 )
+
+type probeStream struct{ *bytes.Buffer }
+
+func (probeStream) Close() error { return nil }
 
 func TestRunProbeCheck(t *testing.T) {
 	// The reply starts with one of the expected prefixes: the check passes.
@@ -35,5 +41,21 @@ func TestRunProbeCheck(t *testing.T) {
 	_ = server.Close()
 	if err == nil || err.Error() != "protocol check timed out: the path opened but did not answer" {
 		t.Fatalf("a silent path must time out: %v", err)
+	}
+}
+
+func TestProbeConnAdaptsStreamsWithoutAddressesOrDeadlines(t *testing.T) {
+	conn := probeConn{ReadWriteCloser: probeStream{bytes.NewBufferString("reply")}}
+	if conn.LocalAddr() != nil || conn.RemoteAddr() != nil {
+		t.Fatal("a mux stream reported socket addresses")
+	}
+	for _, err := range []error{conn.SetDeadline(time.Now()), conn.SetReadDeadline(time.Now()), conn.SetWriteDeadline(time.Now())} {
+		if err != nil {
+			t.Fatalf("a mux stream deadline returned %v", err)
+		}
+	}
+	data, err := io.ReadAll(conn)
+	if err != nil || string(data) != "reply" {
+		t.Fatalf("stream read %q, %v", data, err)
 	}
 }
