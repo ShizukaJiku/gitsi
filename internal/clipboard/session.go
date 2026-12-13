@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -20,12 +19,6 @@ import (
 func desktopCommand(ctx context.Context, write bool, mime string) *exec.Cmd {
 	command := func(name string, args ...string) *exec.Cmd {
 		return procx.Background(exec.CommandContext(ctx, name, args...))
-	}
-	if runtime.GOOS == "darwin" {
-		if write {
-			return command("pbcopy")
-		}
-		return command("pbpaste")
 	}
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
 		if write {
@@ -47,27 +40,25 @@ func desktopCommand(ctx context.Context, write bool, mime string) *exec.Cmd {
 
 func readDesktop(ctx context.Context) (Content, error) {
 	mime := "text/plain"
-	if runtime.GOOS != "darwin" {
-		types, err := desktopCommand(ctx, false, "").Output()
-		if err != nil {
-			return Content{}, fmt.Errorf("query clipboard formats: %w", err)
-		}
-		mime = ""
-		formats := strings.Fields(string(types))
-		for _, want := range []string{"text/uri-list", "image/png", "text/plain;charset=utf-8", "UTF8_STRING", "text/plain"} {
-			for _, f := range formats {
-				if strings.EqualFold(want, f) {
-					mime = f
-					break
-				}
-			}
-			if mime != "" {
+	types, err := desktopCommand(ctx, false, "").Output()
+	if err != nil {
+		return Content{}, fmt.Errorf("query clipboard formats: %w", err)
+	}
+	mime = ""
+	formats := strings.Fields(string(types))
+	for _, want := range []string{"text/uri-list", "image/png", "text/plain;charset=utf-8", "UTF8_STRING", "text/plain"} {
+		for _, f := range formats {
+			if strings.EqualFold(want, f) {
+				mime = f
 				break
 			}
 		}
-		if mime == "" {
-			return Content{}, ErrEmpty
+		if mime != "" {
+			break
 		}
+	}
+	if mime == "" {
+		return Content{}, ErrEmpty
 	}
 	data, err := desktopCommand(ctx, false, mime).Output()
 	if err != nil {
@@ -102,9 +93,6 @@ func writeDesktop(ctx context.Context, c Content) error {
 		data = []byte(paths.String())
 	case c.Kind != Text && len(data) == 0:
 		return ErrEmpty
-	}
-	if runtime.GOOS == "darwin" && mime != "text/plain;charset=utf-8" {
-		return errors.New("macOS clipboard supports text only")
 	}
 	cmd := desktopCommand(ctx, true, mime)
 	cmd.Stdin = bytes.NewReader(data)

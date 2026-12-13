@@ -50,7 +50,7 @@ func (e Engine) ensureNetwork(ctx context.Context, n DockerNetwork) error {
 			}
 		}
 		if json.Unmarshal(raw, &actual) != nil || actual.Driver != "bridge" || actual.Internal != n.Internal {
-			return fmt.Errorf("Docker network %s has incompatible settings", n.Name)
+			return fmt.Errorf("docker network %s has incompatible settings", n.Name)
 		}
 		if n.Subnet == "" {
 			return nil
@@ -60,7 +60,7 @@ func (e Engine) ensureNetwork(ctx context.Context, n DockerNetwork) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("Docker network %s has incompatible IPAM settings", n.Name)
+		return fmt.Errorf("docker network %s has incompatible IPAM settings", n.Name)
 	}
 	args := append(e.docker(), "network", "create", "--driver", "bridge")
 	if n.Internal {

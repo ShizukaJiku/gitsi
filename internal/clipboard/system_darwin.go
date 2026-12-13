@@ -57,7 +57,7 @@ const writePasteboardFiles = `on run argv
   repeat with filePath in argv
     set end of fileItems to ((POSIX file (contents of filePath)) as «class furl»)
   end repeat
-  set the clipboard to fileItems
+  set the clipboard to {«class furl»:fileItems}
 end run`
 
 func runAppleScript(ctx context.Context, script string, args ...string) ([]byte, error) {

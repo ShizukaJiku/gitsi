@@ -308,10 +308,10 @@ func (e Engine) composeEnvironment(ctx context.Context, c Component) (map[string
 
 func (e Engine) preflight(ctx context.Context, p Plan) error {
 	if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "version", "--format", "{{.Server.Version}}")...); err != nil {
-		return fmt.Errorf("Docker engine is unavailable: %w", err)
+		return fmt.Errorf("docker engine is unavailable: %w", err)
 	}
 	if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "compose", "version")...); err != nil {
-		return fmt.Errorf("Docker Compose is unavailable: %w", err)
+		return fmt.Errorf("docker compose is unavailable: %w", err)
 	}
 	if err := e.validateTools(ctx, p); err != nil {
 		return err
@@ -486,7 +486,7 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 			e.report(fmt.Sprintf("Build %d/%d: %s (Docker Compose)", i+1, len(builds), item.Name))
 			args := append(append([]string{"build"}, e.proxyBuildArgs()...), c.Service)
 			if _, err := e.compose(ctx, c, args...); err != nil {
-				return componentFailure(item.Name, fmt.Errorf("Compose build: %w", err))
+				return componentFailure(item.Name, fmt.Errorf("compose build: %w", err))
 			}
 			continue
 		}

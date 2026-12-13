@@ -281,11 +281,11 @@ func (e Engine) composeModels(ctx context.Context) (map[string]composeModel, err
 		args := append(e.composeArgs(c.Group, true), "config", "--no-interpolate", "--no-env-resolution", "--no-consistency", "--format", "json")
 		out, err := e.Run(ctx, e.Source, nil, nil, args...)
 		if err != nil {
-			return nil, fmt.Errorf("Compose group %s: %w", c.Group, err)
+			return nil, fmt.Errorf("compose group %s: %w", c.Group, err)
 		}
 		var model composeModel
 		if err := json.Unmarshal(out, &model); err != nil {
-			return nil, fmt.Errorf("Compose group %s: %w", c.Group, err)
+			return nil, fmt.Errorf("compose group %s: %w", c.Group, err)
 		}
 		models[c.Group] = model
 	}
@@ -648,9 +648,9 @@ func execOn(ctx context.Context, role, dir string, env map[string]string, stdin 
 	if cmd.Err != nil {
 		switch {
 		case compose:
-			return nil, fmt.Errorf("Docker Compose is required on the %s (check docker compose version): %w", role, cmd.Err)
+			return nil, fmt.Errorf("docker compose is required on the %s (check docker compose version): %w", role, cmd.Err)
 		case name == "git":
-			return nil, fmt.Errorf("Git is required on the %s (check git --version): %w", role, cmd.Err)
+			return nil, fmt.Errorf("git is required on the %s (check git --version): %w", role, cmd.Err)
 		}
 	}
 	cmd.Dir, cmd.Stdin = dir, stdin
@@ -685,7 +685,7 @@ func execOn(ctx context.Context, role, dir string, env map[string]string, stdin 
 			if compose {
 				message := strings.ToLower(string(exit.Stderr))
 				if strings.Contains(message, "'compose' is not a docker command") || strings.Contains(message, "unknown command: docker compose") {
-					return nil, fmt.Errorf("Docker Compose is required on the %s (check docker compose version): %w", role, errCommand)
+					return nil, fmt.Errorf("docker compose is required on the %s (check docker compose version): %w", role, errCommand)
 				}
 			}
 			if cause := failureCause(exit.Stderr, env); cause != "" {

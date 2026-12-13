@@ -209,7 +209,7 @@ func (e Engine) checkSelectionOwnership(ctx context.Context, next Plan, old Engi
 	for _, item := range newServices.Components {
 		identity := e.identity(item)
 		if image, exists := images[identity]; exists && !slices.Equal(image.Containers, prior.stopped[identity]) {
-			return componentFailure(item.Name, fmt.Errorf("Compose service %s already has a container outside this devstack workspace; retire the previous deployment before applying", identity))
+			return componentFailure(item.Name, fmt.Errorf("compose service %s already has a container outside this devstack workspace; retire the previous deployment before applying", identity))
 		}
 	}
 	return nil
