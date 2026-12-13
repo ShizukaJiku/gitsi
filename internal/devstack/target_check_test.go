@@ -3,6 +3,7 @@ package devstack
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,34 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestTargetCheckFailureReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		err        error
+		class      func(error) string
+	}{
+		{"connection refused", "connection refused", errors.New("dial tcp: connection refused"), dialReason},
+		{"timeout", "timed out", errors.New("i/o timeout"), dialReason},
+		{"lookup", "does not resolve", errors.New("lookup secret.example: no such host"), dialReason},
+		{"unreachable", "not reachable", errors.New("network unreachable"), dialReason},
+		{"certificate name", "not valid for the TLS name", errors.New("certificate is not valid for requested name"), tlsReason},
+		{"authority", "not trusted", errors.New("x509: unknown authority"), tlsReason},
+		{"expired", "expired", errors.New("certificate expired"), tlsReason},
+		{"not tls", "does not speak TLS", errors.New("first record does not look like a TLS handshake"), tlsReason},
+		{"other tls", "handshake failed", errors.New("handshake failed"), tlsReason},
+		{"http status", "HTTP status 503", statusError(503), protocolReason},
+		{"eof", "closed the connection", io.EOF, protocolReason},
+		{"unexpected", "does not recognise", errUnexpected, protocolReason},
+		{"other protocol", "no valid answer", errors.New("read failed"), protocolReason},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.class(tc.err); !strings.Contains(got, tc.want) {
+				t.Fatalf("reason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestTargetProtocolChecks(t *testing.T) {
 	for _, tc := range []struct {
