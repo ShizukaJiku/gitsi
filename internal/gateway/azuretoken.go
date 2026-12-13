@@ -21,6 +21,10 @@ const TokenHeader = "gitsi"
 
 var tokenResource = regexp.MustCompile(`^https://[A-Za-z0-9.-]+/?$`)
 
+var runAzd = func(ctx context.Context, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "azd", args...).Output()
+}
+
 // TokenSource returns an access token for scope and when it expires.
 type TokenSource func(ctx context.Context, scope string) (token string, expires time.Time, err error)
 
@@ -32,7 +36,7 @@ func AzdToken(ctx context.Context, scope string) (string, time.Time, error) {
 	if scope != "" {
 		args = append(args, "--scope", scope)
 	}
-	out, err := exec.CommandContext(ctx, "azd", args...).Output()
+	out, err := runAzd(ctx, args...)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("azd auth token failed (run `azd auth login`): %w", err)
 	}
