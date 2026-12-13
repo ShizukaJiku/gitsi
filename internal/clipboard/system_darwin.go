@@ -113,7 +113,7 @@ func readSystemClipboard(ctx context.Context) (Content, error) {
 	if err != nil {
 		return Content{}, err
 	}
-	if len(fileList) > 0 {
+	if strings.TrimSpace(string(fileList)) != "" {
 		return parsePasteboardFiles(string(fileList))
 	}
 
