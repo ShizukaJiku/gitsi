@@ -177,7 +177,11 @@ func TestValidateToolsReportsMavenThatIsPresentButCannotRun(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, maven), nil, 0o600); err != nil {
+	mavenMode := os.FileMode(0o600)
+	if runtime.GOOS != "windows" {
+		mavenMode = 0o700
+	}
+	if err := os.WriteFile(filepath.Join(bin, maven), nil, mavenMode); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
