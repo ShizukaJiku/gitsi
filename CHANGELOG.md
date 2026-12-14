@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-13
+
+### Added
+- CI unions native Windows, Linux and macOS statement coverage with the instrumented CLI lab and enforces an 85% project coverage gate.
+
 ## [3.1.0] - 2026-12-12
 
 ### Added
