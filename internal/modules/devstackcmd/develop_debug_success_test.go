@@ -30,7 +30,7 @@ func TestDevelopDebugWritesIntelliJAttachForCurrentRepository(t *testing.T) {
 	old := runDevelopment
 	t.Cleanup(func() { runDevelopment = old })
 	runDevelopment = func(_ context.Context, engine devstack.Engine, request devstack.Development) (devstack.State, error) {
-		if engine.Work != work || request.Action != "debug" || request.Repository != "orders" || request.Worktree != serviceRepo {
+		if !sameDirectory(engine.Work, work) || request.Action != "debug" || request.Repository != "orders" || !sameDirectory(request.Worktree, serviceRepo) {
 			t.Fatalf("debug request engine=%+v request=%+v", engine, request)
 		}
 		return devstack.State{Applied: &devstack.Plan{
@@ -51,6 +51,12 @@ func TestDevelopDebugWritesIntelliJAttachForCurrentRepository(t *testing.T) {
 			t.Errorf("debug output %q does not contain %q", stdout.String(), want)
 		}
 	}
+}
+
+func sameDirectory(a, b string) bool {
+	left, leftErr := os.Stat(a)
+	right, rightErr := os.Stat(b)
+	return leftErr == nil && rightErr == nil && os.SameFile(left, right)
 }
 
 func gitInDir(t *testing.T, dir string, args ...string) {

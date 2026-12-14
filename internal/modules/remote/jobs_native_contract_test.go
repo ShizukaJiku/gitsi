@@ -237,6 +237,7 @@ func TestNativeStartRejectsRootAndReturnsExistingJob(t *testing.T) {
 }
 
 func TestNativeStartRunsAndRecordsJob(t *testing.T) {
+	allowRunnerJobNesting(t)
 	root := t.TempDir()
 	command := "printf hello; exit 7"
 	if runtime.GOOS == "windows" {
@@ -265,6 +266,7 @@ func TestNativeStartRunsAndRecordsJob(t *testing.T) {
 }
 
 func TestNativeStartedJobCanBeStopped(t *testing.T) {
+	allowRunnerJobNesting(t)
 	root := t.TempDir()
 	command := "sleep 30"
 	if runtime.GOOS == "windows" {
@@ -284,4 +286,14 @@ func TestNativeStartedJobCanBeStopped(t *testing.T) {
 	if err != nil || job.State != "exited" {
 		t.Fatalf("stopped job = %#v, %v", job, err)
 	}
+}
+
+func allowRunnerJobNesting(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	old := detachWorker
+	detachWorker = configureTestWorker
+	t.Cleanup(func() { detachWorker = old })
 }

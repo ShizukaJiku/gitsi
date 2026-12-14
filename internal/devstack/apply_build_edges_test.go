@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -164,13 +165,19 @@ func TestValidateToolsReportsMavenThatIsPresentButCannotRun(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(jdk, "bin"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(jdk, "bin", "javac.exe"), nil, 0o600); err != nil {
+	javac := "javac"
+	maven := "mvn"
+	if runtime.GOOS == "windows" {
+		javac += ".exe"
+		maven += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(jdk, "bin", javac), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "mvn.exe"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, maven), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
