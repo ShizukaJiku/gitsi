@@ -2,12 +2,10 @@ package remote
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf16"
 )
 
 const maxCommandLen = 6000 // the command travels inside ssh's command line
@@ -20,16 +18,6 @@ func newJobID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
-}
-
-// encodePS encodes a script for `powershell -EncodedCommand` (UTF-16LE in base64).
-func encodePS(script string) string {
-	u := utf16.Encode([]rune(script))
-	b := make([]byte, 0, len(u)*2)
-	for _, c := range u {
-		b = append(b, byte(c), byte(c>>8))
-	}
-	return base64.StdEncoding.EncodeToString(b)
 }
 
 // exeName takes the command's first token, reduced to harmless characters, to show it in `job ls`.
