@@ -24,10 +24,24 @@ func TestPreflightReportsDockerAndComposeFailures(t *testing.T) {
 				}
 				return []byte("ok"), nil
 			}
-			err := e.preflight(t.Context(), Plan{})
+			err := e.preflight(t.Context(), Plan{Components: []Planned{{Name: "api", Compose: "default"}}})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("preflight = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestPreflightDoesNotRequireDockerForVirtualComponents(t *testing.T) {
+	e := Engine{Env: "local", Source: t.TempDir(), Manifest: Manifest{
+		Project: "fixture", Environments: map[string]Environment{"local": {}},
+		Components: map[string]Component{"destination": {Kind: "virtual"}},
+	}}
+	e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+		t.Fatal("preflight called Docker for a virtual-only plan")
+		return nil, nil
+	}
+	if err := e.preflight(t.Context(), Plan{Components: []Planned{{Name: "destination", Kind: "virtual"}}}); err != nil {
+		t.Fatalf("virtual-only preflight: %v", err)
 	}
 }
