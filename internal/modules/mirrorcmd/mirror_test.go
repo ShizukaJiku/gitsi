@@ -243,6 +243,16 @@ func TestDevstackSyncSelectsOnlyRequestedRefs(t *testing.T) {
 		}
 	}
 	assertSync()
+	r.out.Reset()
+	assertSync()
+	if !strings.Contains(r.out.String(), "1 repo(s) verified, 0 repo(s) synchronized") {
+		t.Fatal(r.out.String())
+	}
+	for _, args := range r.gitArgs {
+		if slices.Contains(args, "fetch") || slices.Contains(args, "push") {
+			t.Fatalf("an unchanged selection transferred objects: %v", args)
+		}
+	}
 	run(t, work, "push", "-q", "-f", bare, "unrelated:refs/gitsi/mirror/development")
 	assertSync()
 	if got := r.bridgeRef("app", "refs/gitsi/mirror/development"); got != tip {

@@ -338,14 +338,29 @@ skips it. The file goes away when the session closes, and records whose port no 
 
 If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
 
-### Up after a restart
+### Incremental up
 
-The hub records a fingerprint of what the applied selection was deployed from: manifest, Compose files, build inputs, the
-repositories' commits, values and the Gitsi build. When `up` finds the same fingerprint, no unfinished stage and no debug
-deployment, it skips validation, builds and the rollout: it runs `compose up --no-recreate --wait` for each applied service
-(which starts only what is stopped), activates the listeners for this session's edge and checks them. Restarting the hub and the
-edge therefore costs the repository sync and the edge gateway, not a rebuild. Any difference, or a failure in these steps, runs
-the full `up`.
+On the edge, `up` compares each selected origin branch with its mirror on the hub. Matching tips are reported as up to date
+and require no object transfer. A changed mirror branch is confirmed again after synchronization.
+
+The hub records build inputs and the Docker image ID for each completed build, even if deployment later fails. When the
+inputs and image match, the hub skips the build. After a rollback, it can reuse a completed image that Docker still has by ID.
+The console reports reused and built image counts, elapsed times, and a reason for each rebuild.
+
+For native recipes, Gitsi tracks the selected repository commit or worktree, the recipe, its Dockerfile and named assets,
+and relevant tool settings. List other files or directories that affect the artifact in `build.inputs`. List any additional
+environment variables read by the builder in `build.env` to include their effective values in the fingerprint. For Compose
+builds, Gitsi tracks the resolved build settings and a local context. Compose builds with external contexts or opaque inputs
+always go through Compose. Mutable image tags and unpinned external package dependencies should be pinned or represented by
+a declared build input when a refresh must invalidate reuse.
+
+Keep runtime-only Compose files and variables out of native build inputs. For example, if a Java recipe lists a shared
+Compose file and the Dockerfile, remove the Compose entry once you have verified that the recipe uses it only for runtime.
+The native Maven and Docker recipes already track their Dockerfiles.
+
+When the applied selection and its builds match, Gitsi asks Compose to reconcile and check service health without building.
+Compose keeps healthy containers whose configuration and image are unchanged. Gitsi also activates and verifies the
+listeners for the current edge. Changes to the deployment go through the full rollout, where valid images are still reused.
 
 ### One operation per project
 

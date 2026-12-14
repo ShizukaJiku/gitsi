@@ -305,7 +305,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if verb == "up" {
 			steps := env.Progress().Steps()
 			stop = steps.Close
-			e.Progress = steps.Detail
+			e.Progress = func(message string) { upProgress(steps, message) }
 			e.Stage = stageProgress(steps)
 		} else {
 			var report func(string)

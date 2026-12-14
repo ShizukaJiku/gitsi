@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -39,6 +40,15 @@ func stageProgress(steps *progress.Steps) func(string) func(*error) {
 			}
 		}
 	}
+}
+
+func upProgress(steps *progress.Steps, message string) {
+	if strings.HasPrefix(message, "Build ") || strings.HasPrefix(message, "Built ") || strings.HasPrefix(message, "Images: ") ||
+		strings.HasPrefix(message, "Apply completed in ") || strings.HasPrefix(message, "Resolve completed in ") {
+		steps.Note(message)
+		return
+	}
+	steps.Detail(message)
 }
 
 // printApplied writes what a deployment holds, grouped like Compose groups its output: what each piece is, the revision it

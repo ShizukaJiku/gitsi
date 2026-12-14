@@ -78,6 +78,7 @@ type Build struct {
 	Command []string     `json:"command"`
 	Inputs  []string     `json:"inputs"`
 	Tools   []string     `json:"tools"`
+	Env     []string     `json:"env,omitempty"` // environment names that affect the artifact
 	Maven   *MavenImage  `json:"maven,omitempty"`
 	Docker  *DockerImage `json:"docker,omitempty"`
 }
@@ -351,6 +352,11 @@ func (m Manifest) validate() error {
 			}
 			if err := filesOK(b.projectInputs()); err != nil {
 				return err
+			}
+			for _, key := range b.Env {
+				if !variablePattern.MatchString(key) {
+					return fmt.Errorf("%s: invalid build environment variable %q", name, key)
+				}
 			}
 			if b.Maven != nil && (b.Maven.Dockerfile == "" || !javaVersion(b.Maven.Java)) {
 				return fmt.Errorf("%s: Maven build needs a Dockerfile and Java major version", name)

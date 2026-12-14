@@ -40,6 +40,7 @@ type composeService struct {
 	IPC         string          `json:"ipc"`
 	PID         string          `json:"pid"`
 	Image       string          `json:"image"`
+	Platform    string          `json:"platform"`
 	Build       json.RawMessage `json:"build"`
 }
 
@@ -77,19 +78,24 @@ func (e Engine) report(message string) {
 	}
 }
 
+func (e Engine) reportElapsed(phase string, started time.Time) {
+	e.report(fmt.Sprintf("%s completed in %s", phase, time.Since(started).Round(time.Millisecond)))
+}
+
 // Plan is the ordered selection, with no addresses, credentials or rendered Compose values.
 type Plan struct {
-	Project      string                     `json:"project"`
-	Environment  string                     `json:"environment"`
-	Requested    []string                   `json:"requested"`
-	Components   []Planned                  `json:"components"`
-	Revisions    map[string]string          `json:"revisions,omitempty"`
-	Worktrees    map[string]WorktreeVersion `json:"worktrees,omitempty"`
-	Services     map[string]ServiceVersion  `json:"service_versions,omitempty"`
-	Errors       []string                   `json:"errors,omitempty"`
-	buildInputs  map[string]string
-	worktreeRefs map[string]MirrorRef
-	fingerprint  string
+	Project         string                     `json:"project"`
+	Environment     string                     `json:"environment"`
+	Requested       []string                   `json:"requested"`
+	Components      []Planned                  `json:"components"`
+	Revisions       map[string]string          `json:"revisions,omitempty"`
+	Worktrees       map[string]WorktreeVersion `json:"worktrees,omitempty"`
+	Services        map[string]ServiceVersion  `json:"service_versions,omitempty"`
+	Errors          []string                   `json:"errors,omitempty"`
+	effectiveGroups map[string]effectiveGroup
+	buildInputs     map[string]string
+	worktreeRefs    map[string]MirrorRef
+	fingerprint     string
 }
 
 // Report records each diagnostic separately so the plan can still be inspected.

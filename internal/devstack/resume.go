@@ -2,8 +2,11 @@ package devstack
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/version"
 )
@@ -24,9 +27,10 @@ func (e Engine) selectionFingerprint(p Plan) string {
 		return ""
 	}
 	builds := map[string]string{}
+	inputHashes := map[string]string{}
 	for _, item := range p.Components {
 		if c := e.Manifest.Components[item.Name]; c.Build != nil {
-			if builds[item.Name], err = hashInputs(e.Source, c.Build.projectInputs()); err != nil {
+			if builds[item.Name], err = e.buildInputHash(c.Build, inputHashes); err != nil {
 				return ""
 			}
 		}
@@ -38,10 +42,58 @@ func (e Engine) selectionFingerprint(p Plan) string {
 	return fingerprint([]any{version.Version, e.Manifest, composeHash, builds, p, values, e.generatedAll()})
 }
 
-// resume re-attaches a selection that is already applied and unchanged: it starts whatever is not running, without building or
-// recreating anything, and points the listeners at this session's edge. It reports false, having changed nothing that matters,
-// when the selection differs, was not finished or holds a debug deployment, so Apply goes on with the full rollout.
-func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State) bool {
+type effectiveGroup struct {
+	model  composeModel
+	digest string
+}
+
+func readEffectiveGroup(out []byte) effectiveGroup {
+	var group effectiveGroup
+	if json.Unmarshal(out, &group.model) == nil {
+		group.digest = fingerprint(json.RawMessage(out))
+	}
+	return group
+}
+
+// deployedFingerprint also covers interpolation from the hub environment and service env files.
+func (e Engine) deployedFingerprint(ctx context.Context, p *Plan) string {
+	base := e.selectionFingerprint(*p)
+	if base == "" {
+		return ""
+	}
+	groups := map[string][]string{}
+	for _, item := range p.Components {
+		if item.Compose != "" {
+			c := e.Manifest.Components[item.Name]
+			groups[c.Group] = append(groups[c.Group], c.Service)
+		}
+	}
+	if p.effectiveGroups == nil {
+		p.effectiveGroups = map[string]effectiveGroup{}
+	}
+	digests := map[string]string{}
+	for _, group := range sortedKeys(groups) {
+		effective, ok := p.effectiveGroups[group]
+		if !ok {
+			args := append([]string{"config", "--format", "json"}, groups[group]...)
+			out, err := e.compose(ctx, Component{Group: group}, args...)
+			if err != nil {
+				return ""
+			}
+			effective = readEffectiveGroup(out)
+			p.effectiveGroups[group] = effective
+		}
+		if effective.digest == "" {
+			return ""
+		}
+		digests[group] = effective.digest
+	}
+	return fingerprint([]any{base, digests})
+}
+
+// resume re-attaches a selection that is already applied and unchanged: it checks the services with Compose and
+// reattaches listeners to the current edge. A changed or unfinished selection falls through to the full rollout.
+func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resolveStarted time.Time) bool {
 	if s.Applied == nil || s.Fingerprint == "" || s.Pending != nil || s.Stage != "" || s.change != nil || s.Applied.Environment != e.Env {
 		return false
 	}
@@ -50,9 +102,16 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State) bool 
 			return false
 		}
 	}
-	if e.LoadPrivate() != nil || e.ResolveVersions(ctx, p) != nil || len(p.Worktrees) != 0 || e.selectionFingerprint(*p) != s.Fingerprint {
+	if e.LoadPrivate() != nil || e.ResolveVersions(ctx, p) != nil || e.deployedFingerprint(ctx, p) != s.Fingerprint {
 		return false
 	}
+	resolved := time.Since(resolveStarted)
+	if err := e.buildImages(ctx, *p, s, true); err != nil {
+		return false
+	}
+	e.report(fmt.Sprintf("Resolve completed in %s", resolved.Round(time.Millisecond)))
+	applyStarted := time.Now()
+	defer e.reportElapsed("Apply", applyStarted)
 	e.report("The applied selection is unchanged: checking that it runs")
 	for _, item := range p.Components {
 		if item.Compose != "" && item.Kind != "job" {

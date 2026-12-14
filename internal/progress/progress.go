@@ -305,6 +305,20 @@ func (s *Steps) Detail(text string) {
 	s.redraw()
 }
 
+// Note emits a durable detail without ending the current phase.
+func (s *Steps) Note(message string) {
+	if s.r == nil || s.r.opt.Quiet {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.r.mu.Lock()
+	s.r.endLive()
+	s.r.write("  "+message, true)
+	s.r.mu.Unlock()
+	s.redraw()
+}
+
 // Fail marks the active row as failed: it is stamped "failed" instead of its state word.
 func (s *Steps) Fail() {
 	if s.r == nil || s.r.opt.Quiet {

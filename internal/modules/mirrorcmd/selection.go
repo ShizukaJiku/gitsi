@@ -24,6 +24,7 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 			return nil, fmt.Errorf("%s: a devstack repository needs exactly one selected branch", repo.Name)
 		}
 	}
+	started := time.Now()
 	cfg := env.Config
 	release, err := lock()
 	if err != nil {
@@ -74,13 +75,16 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	st := loadState()
 	results := make([]repoResult, len(want))
 	tips := make([]string, len(want))
-	started := time.Now()
 	syncErr := par.Each(ctx, syncParallel, len(want), func(ctx context.Context, n int) error {
 		begin := time.Now()
 		var err error
 		results[n], tips[n], err = syncSelected(ctx, &out, lay.Repos, want[n])
 		if err == nil {
-			fmt.Fprintf(out.Stdout, "%-20s on the hub (%s)\n", want[n].Name, time.Since(begin).Round(time.Second))
+			status := "up to date"
+			if results[n].Branches[0].Changed {
+				status = "synchronized"
+			}
+			fmt.Fprintf(out.Stdout, "%-20s %s (%s)\n", want[n].Name, status, time.Since(begin).Round(time.Millisecond))
 		}
 		return err
 	})
@@ -97,11 +101,17 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	if syncErr != nil {
 		return nil, syncErr
 	}
-	fmt.Fprintf(env.Stdout, "%d repo(s) synchronized in %s\n", len(want), time.Since(started).Round(time.Second))
 	if err := st.save(); err != nil {
 		return nil, err
 	}
 	_ = report(ctx, env, st, now())
+	updated := 0
+	for _, result := range results {
+		if result.Branches[0].Changed {
+			updated++
+		}
+	}
+	fmt.Fprintf(env.Stdout, "%d repo(s) verified, %d repo(s) synchronized in %s (%d up to date)\n", len(want), updated, time.Since(started).Round(time.Millisecond), len(want)-updated)
 	return commits, nil
 }
 
@@ -129,6 +139,16 @@ func syncSelected(ctx context.Context, env *module.Env, reposDir string, repo co
 	}
 	if err == nil {
 		fields := strings.Fields(remote)
+		if len(fields) == 2 && fields[1] == bridgeRef(branch) {
+			originRef := "refs/heads/" + branch
+			args := append(slices.Clone(originConfig), "ls-remote", "--exit-code", "--refs", repo.URL, originRef)
+			origin, originErr := g.Out(check, args...)
+			tip := strings.Fields(origin)
+			if originErr == nil && len(tip) == 2 && tip[1] == originRef && tip[0] == fields[0] {
+				result := repoResult{Name: repo.Name, Branches: []branchResult{{Branch: branch, Tip: tip[0]}}}
+				return result, tip[0], nil
+			}
+		}
 		switch {
 		case len(fields) == 0:
 			// A rebuilt hub or a removed ref invalidates the edge's old push record.
