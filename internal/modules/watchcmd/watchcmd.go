@@ -272,8 +272,16 @@ func (s *session) runEdge(ctx context.Context) error {
 		return err
 	}
 	s.startRelay(ctx, env)
-	go r.mirrorLoop(ctx) // its own connections: it goes on while the watch session reconnects
-	return runWatchClient(ctx, c)
+	mirrorCtx, stopMirror := context.WithCancel(ctx)
+	mirrorDone := make(chan struct{})
+	go func() {
+		defer close(mirrorDone)
+		r.mirrorLoop(mirrorCtx) // its own connections: it goes on while the watch session reconnects
+	}()
+	err = runWatchClient(ctx, c)
+	stopMirror()
+	<-mirrorDone
+	return err
 }
 
 // fatal: errors that retrying does not fix (configuration, key, host key, hub's gitsi without watch). The network and a powered-off hub do get fixed.
