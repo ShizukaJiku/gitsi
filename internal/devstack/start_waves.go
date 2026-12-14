@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,8 +96,16 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 				failure := fmt.Errorf("services %s failed to start or become healthy: %w", label, err)
 				for _, item := range group.items {
 					service := e.Manifest.Components[item.Name].Service
-					if strings.Contains(err.Error(), service) {
+					if len(group.items) == 1 || failedContainer(err.Error(), service) {
 						return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, service)))
+					}
+				}
+				// the failed container can be a dependency outside this wave: blame it, not whoever was waiting for it
+				if found := unhealthyContainer.FindStringSubmatch(err.Error()); found != nil {
+					for _, item := range e.Manifest.Components {
+						if item.Group == group.compose && item.Service != "" && failedContainer(err.Error(), item.Service) {
+							return fmt.Errorf("%w\n--- %s ---%s", failure, found[1], e.serviceLogs(compose, item.Service))
+						}
 					}
 				}
 				return failure
@@ -115,6 +124,19 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 		})
 	}
 	return nil
+}
+
+// unhealthyContainer is how Compose names the container that made a wait fail; its "Waiting" lines name every other one.
+var unhealthyContainer = regexp.MustCompile(`container (\S+) (?:is unhealthy|exited)`)
+
+func failedContainer(output, service string) bool {
+	name := regexp.MustCompile(`[-_]` + regexp.QuoteMeta(service) + `[-_]\d+$`)
+	for _, found := range unhealthyContainer.FindAllStringSubmatch(output, -1) {
+		if name.MatchString(found[1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // onlyUnhealthy avoids another Compose up/wait for services that are already running and healthy on an unchanged resume.

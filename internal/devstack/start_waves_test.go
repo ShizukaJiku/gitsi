@@ -74,3 +74,10 @@ func TestStartWavesSkipsHealthyServicesOnResume(t *testing.T) {
 		t.Fatalf("start calls = %v, want only unhealthy worker", starts)
 	}
 }
+
+func TestFailedContainerIgnoresWaitingLines(t *testing.T) {
+	output := " Container ds-x-local-notifier-1 Waiting\n Container ds-x-local-countries-1 Waiting\ncontainer ds-x-local-countries-1 is unhealthy"
+	if failedContainer(output, "notifier") || !failedContainer(output, "countries") {
+		t.Fatal("only the container Compose reports as unhealthy has failed")
+	}
+}
