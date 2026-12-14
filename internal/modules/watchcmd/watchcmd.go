@@ -73,6 +73,9 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 // loadConfig reads the configuration again (a variable in tests).
 var loadConfig = config.Load
 
+// runWatchClient is the session loop (replaceable in tests that exercise the edge wiring).
+var runWatchClient = func(ctx context.Context, c *watch.Client) error { return c.Run(ctx) }
+
 // livePolicy reports whether the clip policy is on, reading the configuration again at most once a second: a watch session
 // lasts days and the policy may change meanwhile, while the slot is checked every 100 ms. When the file cannot be read, the last
 // known value stands.
@@ -140,7 +143,7 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 	s.cancel = cancel
 	var replaced atomic.Bool
 	if self, serr := os.Executable(); serr == nil {
-		go watchBinary(ctx, self, binaryCheckEvery, func() { replaced.Store(true); cancel() })
+		go runWatchBinary(ctx, self, binaryCheckEvery, func() { replaced.Store(true); cancel() })
 	}
 	if env.Config.Role == config.RoleHub {
 		err = s.runHub(ctx)
@@ -195,6 +198,9 @@ func watchBinary(ctx context.Context, path string, every time.Duration, changed 
 		}
 	}
 }
+
+// runWatchBinary is the executable watcher used by watchCmd (replaceable in tests for the restart lifecycle).
+var runWatchBinary = watchBinary
 
 // runEdge listens to the hub's notices and, when enabled, shares the clipboard inside the same session.
 func (s *session) runEdge(ctx context.Context) error {
@@ -266,8 +272,16 @@ func (s *session) runEdge(ctx context.Context) error {
 		return err
 	}
 	s.startRelay(ctx, env)
-	go r.mirrorLoop(ctx) // its own connections: it goes on while the watch session reconnects
-	return c.Run(ctx)
+	mirrorCtx, stopMirror := context.WithCancel(ctx)
+	mirrorDone := make(chan struct{})
+	go func() {
+		defer close(mirrorDone)
+		r.mirrorLoop(mirrorCtx) // its own connections: it goes on while the watch session reconnects
+	}()
+	err = runWatchClient(ctx, c)
+	stopMirror()
+	<-mirrorDone
+	return err
 }
 
 // fatal: errors that retrying does not fix (configuration, key, host key, hub's gitsi without watch). The network and a powered-off hub do get fixed.

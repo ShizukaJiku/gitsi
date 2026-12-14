@@ -124,7 +124,7 @@ func newSession(env *module.Env, tray bool) (*session, error) {
 	return s, nil
 }
 
-// read reads the clipboard: a text directly (milliseconds), anything else through PowerShell (most of a second).
+// read uses the desktop text fast path and falls back to the full clipboard reader.
 func (s *session) read(ctx context.Context) (clipboard.Content, error) {
 	if t, ok, err := readText(); err == nil && ok {
 		if t == "" {

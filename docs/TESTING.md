@@ -100,6 +100,18 @@ storage, input parsing, remote destination validation, publication and local mai
 network connections. The percentage
 from this command measures only the selected tests against the Devstack package.
 
+## CI coverage
+
+On pull requests, pushes to main and release checks, ci.yml requires **85% statement coverage across the Go
+project**. Each native runner instruments all packages in ./... on Windows, Linux and macOS. The Linux lab adds
+the lab test profile and counters from the instrumented CLI used by the SSH and Devstack scenarios. The optional
+Tailscale matrix runs separately via lab.yml.
+
+The calculator in scripts/coverage counts each source range once, weighted by its statement count. A hit on any
+runner covers that range. Platform-specific files and zero-hit blocks remain in the denominator. Missing profiles
+fail the job. The gate compares exact counts before rounding and publishes project-coverage.out even below target.
+Scenario completion per SSH pair is a separate metric.
+
 ## Activate the optional Tailscale matrix
 
 1. Use a dedicated test tailnet. Define `tag:gitsi-lab` owned by administrators and grant connections only between
@@ -149,3 +161,10 @@ before enabling scheduled runs.
 
 Container workloads that require Linux need an engine reporting `linux`. A local engine in Docker Desktop and a
 remote Linux engine represent separate acceptance cases.
+
+## Release archives
+
+Run `pwsh -File scripts/build.ps1 -Dist -SkipTests` with PowerShell 7.4 or later to build the six release archives.
+The two Windows ZIP names stay the same. Linux and macOS archives have an executable `gitsi` entry and use
+`tar.gz`. `SHA256SUMS.txt` covers the archives built by that invocation. Use `-DistDir` for an isolated output
+directory and `-Platform` to package selected systems. Packaging and platform acceptance are separate steps.

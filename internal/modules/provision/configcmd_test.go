@@ -45,6 +45,22 @@ func TestConfigShowGetPath(t *testing.T) {
 	}
 }
 
+func TestConfigCommandUsageAndHubOnlyGet(t *testing.T) {
+	env, out, _ := cfgEnv(t, config.RoleEdge)
+	for _, args := range [][]string{{"get"}, {"set"}, {"set", "remote_name"}, {"unknown"}} {
+		if err := configCmd(context.Background(), env, args); err == nil || !strings.Contains(err.Error(), "usage:") {
+			t.Errorf("config %v error = %v, want usage", args, err)
+		}
+	}
+	out.Reset()
+	if err := configCmd(context.Background(), env, []string{"get", "home"}); err != nil || !strings.Contains(out.String(), "decided by the hub") {
+		t.Fatalf("hub-only setting on edge = %q, %v", out, err)
+	}
+	if got := completeConfig(context.Background(), env, []string{"unknown", "anything"}); got != nil {
+		t.Fatalf("unexpected completion for an unrelated command: %v", got)
+	}
+}
+
 func TestConfigSetValidatesAndPersists(t *testing.T) {
 	env, _, _ := cfgEnv(t, config.RoleEdge)
 	ctx := context.Background()
@@ -143,6 +159,51 @@ func TestWatchSettings(t *testing.T) {
 	configCmd(context.Background(), env, []string{"set", "watch.auto_take", "off"})
 	if env.Config.Watch.AutoTake != "" {
 		t.Fatal("off turns it off")
+	}
+}
+
+func TestConfigSetClipboardAndRemainingWatchSettings(t *testing.T) {
+	env, out, _ := cfgEnv(t, config.RoleEdge)
+	for _, tc := range []struct {
+		key, value string
+	}{
+		{"watch.auto_fetch", "on"},
+		{"watch.notify", "on"},
+		{"clip.auto", "on"},
+		{"clip.max_size_mb", "12"},
+	} {
+		if err := setSetting(env, tc.key, tc.value); err != nil {
+			t.Fatalf("set %s: %v", tc.key, err)
+		}
+	}
+	if !env.Config.Watch.AutoFetch || !env.Config.Watch.Notify || !env.Config.Clip.Auto || env.Config.Clip.MaxSizeMB != 12 {
+		t.Fatalf("values were not applied: watch=%+v clip=%+v", env.Config.Watch, env.Config.Clip)
+	}
+	if !strings.Contains(out.String(), "tray notifications") {
+		t.Fatalf("enabling watch.notify should explain the effect: %s", out)
+	}
+
+	if err := setSetting(env, "clip.hotkey", " CTRL + SHIFT + ALT + X "); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.Config.Clip.Hotkey; got != "ctrl+shift+alt+x" {
+		t.Fatalf("normalized hotkey = %q", got)
+	}
+	if err := setSetting(env, "clip.hotkey", config.DefaultClipHotkey); err != nil {
+		t.Fatal(err)
+	}
+	if env.Config.Clip.Hotkey != "" {
+		t.Fatalf("default hotkey should be stored as empty, got %q", env.Config.Clip.Hotkey)
+	}
+	for _, tc := range []struct{ key, value string }{
+		{"clip.hotkey", "not-a-hotkey"},
+		{"clip.max_size_mb", "0"},
+		{"clip.max_size_mb", "abc"},
+		{"clip.max_size_mb", "999999"},
+	} {
+		if err := setSetting(env, tc.key, tc.value); err == nil {
+			t.Errorf("%s=%q should be rejected", tc.key, tc.value)
+		}
 	}
 }
 

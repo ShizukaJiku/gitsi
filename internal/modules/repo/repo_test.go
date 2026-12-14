@@ -199,3 +199,29 @@ func TestHubGetAndListUseTheLocalBridge(t *testing.T) {
 		t.Fatalf("%v %q", err, out)
 	}
 }
+
+func TestHubCloneAcceptsAnEmptyBridgeWithoutCreatingACommit(t *testing.T) {
+	gitEnv(t)
+	root := t.TempDir()
+	bridge := filepath.Join(root, "bridge")
+	gitCmd(t, root, "init", "-q", "--bare", "-b", "main", filepath.Join(bridge, "empty.git"))
+	env, out := newEnv("")
+	env.Config.Role = config.RoleHub
+	env.Config.ReposDir = bridge
+	dst := filepath.Join(root, "checkout")
+	if err := clone(t.Context(), env, []string{"empty.git", "-dest", dst}); err != nil {
+		t.Fatalf("clone returned %v, output %q", err, out)
+	}
+	if !strings.Contains(out.String(), "The repo is empty") || !strings.Contains(out.String(), "Cloned in") {
+		t.Fatalf("clone output %q", out)
+	}
+	if got := gitCmd(t, dst, "symbolic-ref", "--short", "HEAD"); got != "main" {
+		t.Fatalf("unexpected initial branch %q", got)
+	}
+	if got := gitCmd(t, dst, "rev-list", "--all", "--count"); got != "0" {
+		t.Fatalf("empty clone has %s commits", got)
+	}
+	if got := gitCmd(t, dst, "config", "--get-all", "remote.origin.fetch"); !strings.Contains(got, mirrorRefspec) {
+		t.Fatalf("mirror refspec was not set: %q", got)
+	}
+}

@@ -46,7 +46,7 @@ func checkout(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	e := devstack.Engine{Manifest: manifest, Work: work, Bridge: filepath.FromSlash(lay.Repos), Run: devstack.Exec}
+	e := devstack.Engine{Manifest: manifest, Work: work, Bridge: filepath.FromSlash(lay.Repos), Run: devstack.ExecOn("hub")}
 	result, err := e.CheckoutEditable(ctx, c.Repo, *dest)
 	if err != nil {
 		return err

@@ -190,7 +190,7 @@ func latestJar(dir string) (string, error) {
 		}
 	}
 	if latest == "" {
-		return "", errors.New("Maven did not produce an application JAR")
+		return "", errors.New("maven did not produce an application JAR")
 	}
 	return filepath.Join(dir, latest), nil
 }

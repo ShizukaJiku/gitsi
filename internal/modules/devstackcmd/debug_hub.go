@@ -125,7 +125,7 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 			_ = watch.PostNotice(watch.NoticeDir(lay.Home), n)
 		}()
 	}
-	e := devstack.Engine{Work: chosen.project.work, Run: devstack.Exec, DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos),
+	e := devstack.Engine{Work: chosen.project.work, Run: devstack.ExecOn("hub"), DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos),
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	branch, mirror, err := e.MirrorHead(ctx, chosen.item.Repo)
 	if err != nil {

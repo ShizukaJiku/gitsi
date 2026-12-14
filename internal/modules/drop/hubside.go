@@ -251,7 +251,7 @@ func showItem(env *module.Env, it mailbox.Item, fetch fetchFunc) error {
 // discard discards items without receiving them. It first resolves every id: if any is missing, it removes none.
 func discard(env *module.Env, items []mailbox.Item, ids []string, del func(mailbox.Item) error) error {
 	if len(ids) == 0 {
-		return errors.New("usage: gitsi take -rm <n|id>...")
+		return errors.New("usage: gitsi take -rm <n|id>; provide one or more message ids")
 	}
 	got, err := pick(items, ids)
 	if err != nil {

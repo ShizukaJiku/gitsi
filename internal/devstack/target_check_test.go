@@ -3,6 +3,7 @@ package devstack
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,34 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestTargetCheckFailureReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		err        error
+		class      func(error) string
+	}{
+		{"connection refused", "connection refused", errors.New("dial tcp: connection refused"), dialReason},
+		{"timeout", "timed out", errors.New("i/o timeout"), dialReason},
+		{"lookup", "does not resolve", errors.New("lookup secret.example: no such host"), dialReason},
+		{"unreachable", "not reachable", errors.New("network unreachable"), dialReason},
+		{"certificate name", "not valid for the TLS name", errors.New("certificate is not valid for requested name"), tlsReason},
+		{"authority", "not trusted", errors.New("x509: unknown authority"), tlsReason},
+		{"expired", "expired", errors.New("certificate expired"), tlsReason},
+		{"not tls", "does not speak TLS", errors.New("first record does not look like a TLS handshake"), tlsReason},
+		{"other tls", "handshake failed", errors.New("handshake failed"), tlsReason},
+		{"http status", "HTTP status 503", statusError(503), protocolReason},
+		{"eof", "closed the connection", io.EOF, protocolReason},
+		{"unexpected", "does not recognise", errUnexpected, protocolReason},
+		{"other protocol", "no valid answer", errors.New("read failed"), protocolReason},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.class(tc.err); !strings.Contains(got, tc.want) {
+				t.Fatalf("reason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestTargetProtocolChecks(t *testing.T) {
 	for _, tc := range []struct {
@@ -129,6 +158,24 @@ func TestTargetCheckFailuresSayWhy(t *testing.T) {
 	e.EdgeValues["ADDR"] = addr
 	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
 		t.Fatalf("a refused connection must be named without the address: %v", err)
+	}
+}
+
+func TestProviderTargetChecksUseOnlyAConfiguredLoopbackProvider(t *testing.T) {
+	target := Target{Protocol: "fixture provider", AddressVar: "EDGE_ADDR", Provider: "fixture"}
+	e := Engine{EdgeValues: map[string]string{"EDGE_ADDR": "127.0.0.1:4321"}}
+	called := ""
+	e.Provider = func(name string) error { called = name; return nil }
+	if err := e.CheckTarget(t.Context(), target); err != nil || called != "fixture" {
+		t.Fatalf("provider preflight = %v, called %q", err, called)
+	}
+	e.Provider = nil // on the hub no local provider executable is expected
+	if err := e.CheckTarget(t.Context(), target); err != nil {
+		t.Fatalf("hub-side provider preflight: %v", err)
+	}
+	e.EdgeValues["EDGE_ADDR"] = "example.invalid:4321"
+	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "loopback address") {
+		t.Fatalf("non-loopback provider address: %v", err)
 	}
 }
 

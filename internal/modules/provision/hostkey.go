@@ -57,6 +57,10 @@ func NormalizeFingerprint(s string) string {
 // Scanner gets the public key a hub presents (ssh-keyscan). It is injected to test without a network.
 type Scanner func(ctx context.Context, host string, port int) (string, error)
 
+var runKeyscan = func(ctx context.Context, args ...string) ([]byte, error) {
+	return procx.Background(exec.CommandContext(ctx, "ssh-keyscan", args...)).Output()
+}
+
 // SystemScanner uses the system's ssh-keyscan, without authentication and with a deadline.
 func SystemScanner(ctx context.Context, host string, port int) (string, error) {
 	args := []string{"-t", "ed25519", "-T", "8"}
@@ -70,18 +74,18 @@ func SystemScanner(ctx context.Context, host string, port int) (string, error) {
 	if scan.Err != nil {
 		return "", fmt.Errorf("OpenSSH ssh-keyscan is required on the edge: %w", scan.Err)
 	}
-	out, err := procx.Background(scan).Output() // stdout: the key; stderr: comments
+	out, err := runKeyscan(cctx, args...) // stdout: the key; stderr: comments
 	// Win32-OpenSSH #2140: some versions advertise a KEX they cannot use.
 	// Git for Windows ships another OpenSSH. Keep the same timeout, key type and pin check.
 	if runtime.GOOS == "windows" && len(out) == 0 && unsupportedKEX(err) {
 		base := os.Getenv("ProgramFiles")
 		alt := filepath.Join(base, "Git", "usr", "bin", "ssh-keyscan.exe")
 		if !filepath.IsAbs(base) {
-			return "", fmt.Errorf("Windows ssh-keyscan cannot negotiate with this hub: %w", err)
+			return "", fmt.Errorf("windows ssh-keyscan cannot negotiate with this hub: %w", err)
 		}
 		out, err = procx.Background(exec.CommandContext(cctx, alt, args...)).Output()
 		if err != nil && len(out) == 0 {
-			return "", fmt.Errorf("Windows ssh-keyscan could not negotiate with the hub and Git for Windows ssh-keyscan failed: %w", err)
+			return "", fmt.Errorf("windows ssh-keyscan could not negotiate with the hub and git for windows ssh-keyscan failed: %w", err)
 		}
 	}
 	if err != nil && len(out) == 0 {

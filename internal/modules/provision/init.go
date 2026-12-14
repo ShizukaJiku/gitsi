@@ -103,7 +103,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 4. Test the connection
 	t := &transport.SSHExec{Host: *host, User: *user, Port: *port, KeyFile: keyFile}
-	res, err := t.Run(ctx, "echo gitsi-ok")
+	res, err := initConnectionCheck(ctx, t)
 	if err == nil && strings.Contains(res.Stdout, "gitsi-ok") {
 		fmt.Fprintln(env.Stdout, "Connection to the hub: OK")
 		// The folder layout is decided by the hub: it is asked and cached (no foreign paths in this configuration).
@@ -151,6 +151,11 @@ func exists(p string) bool {
 
 // hostScanner gets the key the hub presents; a variable so tests can replace it.
 var hostScanner Scanner = SystemScanner
+
+// initConnectionCheck keeps setup's final connection check replaceable in tests.
+var initConnectionCheck = func(ctx context.Context, t *transport.SSHExec) (transport.Result, error) {
+	return t.Run(ctx, "echo gitsi-ok")
+}
 
 // localIPToward returns the IP this machine uses toward the hub (the one the hub will see), to give the complete command. It
 // sends nothing: connecting a UDP socket only consults the routing table.

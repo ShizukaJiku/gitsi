@@ -17,9 +17,17 @@ import (
 // Runner runs git with arguments in a directory and returns stdout, stderr and the error.
 type Runner func(ctx context.Context, dir string, args ...string) (stdout, stderr string, err error)
 
+func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	if cmd.Err != nil {
+		cmd.Err = fmt.Errorf("Git is required on this machine for repository operations: %w", cmd.Err)
+	}
+	return cmd
+}
+
 // ExecRunner is the real Runner: it runs git.exe.
 func ExecRunner(ctx context.Context, dir string, args ...string) (string, string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitCommand(ctx, args...)
 	cmd.Dir = dir
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -31,7 +39,7 @@ func ExecRunner(ctx context.Context, dir string, args ...string) (string, string
 // index).
 func EnvRunner(vars ...string) Runner {
 	return func(ctx context.Context, dir string, args ...string) (string, string, error) {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := gitCommand(ctx, args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), vars...)
 		var out, errb bytes.Buffer
@@ -64,7 +72,7 @@ func (g *Git) Out(ctx context.Context, args ...string) (string, error) {
 
 // Passthrough runs git showing its output live (for push/clone with progress).
 func (g *Git) Passthrough(ctx context.Context, stdout, stderr io.Writer, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitCommand(ctx, args...)
 	cmd.Dir = g.Dir
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := procx.Background(cmd).Run(); err != nil {

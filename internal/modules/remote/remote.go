@@ -68,11 +68,6 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	return runWith(ctx, env, args, m.take)
 }
 
-// run is `gitsi run` without the -get option (there is nothing to bring from the outbox with).
-func run(ctx context.Context, env *module.Env, args []string) error {
-	return runWith(ctx, env, args, nil)
-}
-
 func runWith(ctx context.Context, env *module.Env, args []string, take Taker) error {
 	fs := module.NewFlagSet("run", env.Stderr)
 	cwd := fs.String("cwd", "", "working folder on the hub")

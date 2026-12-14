@@ -3,6 +3,16 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] - 2026-12-13
+
+### Added
+- Native desktop clipboard adapters across Windows, Linux and macOS, including macOS PNG images and Finder file lists.
+- Release archives for Windows, Linux and macOS on amd64 and arm64, with native archive smoke checks before publishing.
+- Git and Docker Compose availability diagnostics that identify whether the edge or hub needs the missing tool.
+
+### Changed
+- CI combines native platform and instrumented CLI coverage profiles and enforces an 85% project statement coverage target.
+
 ## [3.1.0] - 2026-12-12
 
 ### Added

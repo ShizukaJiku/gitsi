@@ -7,7 +7,8 @@ import (
 	"syscall"
 )
 
-func detachWorker(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+var detachWorker = func(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
 func startGroup(c *exec.Cmd) (func() error, error) {
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return c.Wait, c.Start()

@@ -10,15 +10,17 @@ What the CI proves, and what only a person on real machines can prove. Run the m
 | Linux | the tests with the race detector, in random order (`-shuffle=on`) |
 | macOS | `go vet` and the tests |
 | Cross-compile | every target builds: windows, linux and darwin, amd64 and arm64 |
+| Package smoke | each native runner verifies all six archive checksums, extracts its platform archive and runs the installed native binary |
 | End-to-end (Windows) | the real binary against a real `sshd` started for the run: every command family, `watch` and the session it shares, and compatibility with the previous release (an edge of that release updates from this hub; this edge stops clearly against that hub) |
 | Fuzz | the parsers that read foreign bytes (frames, the base64 channel, the `__hub` envelope) survive 20 s of random input |
 | govulncheck | no known vulnerability in the standard library in use |
 | staticcheck | no dead code, deprecated calls or suspicious constructs, for Windows, Linux and macOS (`staticcheck.conf`) |
 | CodeQL | GitHub's security queries over the Go code, on each PR and weekly |
-| Coverage | informative only |
+| Coverage | required: 85% of project Go statements, unioned from native Windows, Linux and macOS tests and the instrumented CLI lab |
 
 ## What the CI cannot prove: do it by hand
 
+The package smoke extracts the archive in a temporary directory and runs `gitsi version`; it does not prove the update lifecycle.
 On the real hub and the real edge, with the release candidate on both (`gitsi update -publish` on the hub, `gitsi update` on the edge):
 
 - [ ] `gitsi -v check` on the edge: reaches the hub, versions equal, no warning.

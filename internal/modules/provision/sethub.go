@@ -27,8 +27,9 @@ import (
 )
 
 var (
-	pubKeyRe  = regexp.MustCompile(`^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+)\s+\S+`)
-	privateRe = regexp.MustCompile(`PRIVATE KEY`)
+	pubKeyRe       = regexp.MustCompile(`^(ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+)\s+\S+`)
+	privateRe      = regexp.MustCompile(`PRIVATE KEY`)
+	publishHubSelf = install.PublishSelf
 )
 
 // System abstracts what setup hub does to the machine, to test it and to offer -dry-run.
@@ -315,6 +316,12 @@ func setupUserHub(env *module.Env, home, repos string, dry bool) error {
 }
 
 func setupHubForOS(ctx context.Context, env *module.Env, args []string, platform string) error {
+	return setupHubForOSWith(ctx, env, args, platform, IsAdmin, nil)
+}
+
+// setupHubForOSWith supplies the two machine-specific decisions so the successful Windows completion path can be tested
+// without elevating or changing the host.
+func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, platform string, isAdmin func() bool, machine System) error {
 	fs := module.NewFlagSet("setup hub", env.Stderr)
 	edgeIP := fs.String("edge-ip", "", "edge IP (or CIDR), the only one with firewall access")
 	pub := fs.String("public-key", "", "the edge's public key (line 'ssh-ed25519 ...')")
@@ -382,8 +389,10 @@ func setupHubForOS(ctx context.Context, env *module.Env, args []string, platform
 			sshdConfig:  filepath.Join(opts.ProgramData, "ssh", "sshd_config"),
 			sshdDefault: filepath.Join(filepath.Dir(opts.SSHDBinary), "sshd_config_default"),
 		}
-	} else if !IsAdmin() {
+	} else if !isAdmin() {
 		return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
+	} else if machine != nil {
+		sys = machine
 	}
 
 	if err := SetupHub(ctx, sys, opts); err != nil {
@@ -415,7 +424,7 @@ func setupHubForOS(ctx context.Context, env *module.Env, args []string, platform
 	// The hub publishes itself in its Home: without this step the edge could neither start `serve` nor download updates.
 	published := ""
 	if self, serr := os.Executable(); serr == nil {
-		if sum, perr := install.PublishSelf(self, filepath.FromSlash(lay.Binary)); perr == nil {
+		if sum, perr := publishHubSelf(self, filepath.FromSlash(lay.Binary)); perr == nil {
 			published = sum
 		} else {
 			fmt.Fprintf(env.Stdout, "Warning: could not publish gitsi in %s: %v (run 'gitsi update -publish')\n", lay.Binary, perr)

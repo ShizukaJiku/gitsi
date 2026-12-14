@@ -9,8 +9,8 @@
      reproducible; the date is the commit's, not today's, for the same reason. The symbol table is kept on purpose: it makes
      the binary more transparent to security tooling (see docs/SECURITY-REVIEW.md).
   3) -Publish runs 'gitsi update -publish' (on the HUB) so the edge can download it with 'gitsi update'.
-  4) -Dist builds the release archives instead: dist\gitsi-<version>-windows-<arch>.zip (gitsi.exe, README.md, LICENSE)
-     for amd64 and arm64, plus dist\SHA256SUMS.txt.
+  4) -Dist builds amd64 and arm64 archives for Windows (.zip), Linux and macOS (.tar.gz) with SHA256SUMS.txt.
+     Use -Platform to package only selected systems and -DistDir to choose the output directory.
 
 .EXAMPLE
   .\scripts\build.ps1                 # checks and builds bin\gitsi.exe
@@ -25,7 +25,10 @@ param(
   [switch]$SkipTests,
   [switch]$Fast,
   [string]$Version = "",
-  [string]$Go = ""
+  [string]$Go = "",
+  [ValidateSet("windows", "linux", "darwin")]
+  [string[]]$Platform = @("windows", "linux", "darwin"),
+  [string]$DistDir = "dist"
 )
 
 $ErrorActionPreference = "Stop"
@@ -83,46 +86,74 @@ $ld = "-X $pkg.Version=$Version -X $pkg.Date=$date"
 if ($commit) { $ld += " -X $pkg.Commit=$commit" }
 
 function Build-Gitsi {
-  param([string]$Arch, [string]$Out)
+  param([string]$OS, [string]$Arch, [string]$Out)
   $prevOS, $prevArch, $prevCgo = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
   try {
-    $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = "windows", $Arch, "0"
+    $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $OS, $Arch, "0"
     & $go build -trimpath -ldflags $ld -o $Out .\cmd\gitsi
-    if ($LASTEXITCODE -ne 0) { throw "go build failed ($Arch)" }
+    if ($LASTEXITCODE -ne 0) { throw "go build failed ($OS/$Arch)" }
   } finally {
     $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $prevOS, $prevArch, $prevCgo
   }
 }
 
+function Write-TarGzip {
+  param([string]$Stage, [string]$Archive, [string]$Binary)
+  $file = [IO.File]::Create($Archive)
+  try {
+    $gzip = [IO.Compression.GZipStream]::new($file, [IO.Compression.CompressionLevel]::Optimal, $true)
+    try {
+      $tar = [System.Formats.Tar.TarWriter]::new($gzip, $true)
+      try {
+        foreach ($name in @($Binary, "README.md", "LICENSE")) {
+          $entry = [System.Formats.Tar.PaxTarEntry]::new([System.Formats.Tar.TarEntryType]::RegularFile, $name)
+          $entry.Mode = [IO.UnixFileMode]0x1a4 # 0644
+          if ($name -eq $Binary) { $entry.Mode = [IO.UnixFileMode]0x1ed } # 0755
+          $entry.DataStream = [IO.File]::OpenRead((Join-Path $Stage $name))
+          try { $tar.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
+        }
+      } finally { $tar.Dispose() }
+    } finally { $gzip.Dispose() }
+  } finally { $file.Dispose() }
+}
+
 if ($Dist) {
-  $distDir = Join-Path $root "dist"
-  if (Test-Path $distDir) { Remove-Item -Recurse -Force $distDir }
-  New-Item -ItemType Directory -Force $distDir | Out-Null
+  $output = (New-Item -ItemType Directory -Force -Path $DistDir).FullName
   $sums = @()
-  foreach ($arch in @("amd64", "arm64")) {
-    $name = "gitsi-$Version-windows-$arch"
-    $stage = Join-Path $distDir $name
-    New-Item -ItemType Directory -Force $stage | Out-Null
-    Write-Host "== go build windows/$arch ($Version, $date, commit '$commit')"
-    Build-Gitsi $arch (Join-Path $stage "gitsi.exe")
-    Copy-Item README.md, LICENSE $stage
-    $zip = Join-Path $distDir "$name.zip"
-    Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
-    Remove-Item -Recurse -Force $stage
-    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-    $sums += "$hash  $name.zip"
-    Write-Host "Packaged:  dist\$name.zip  $hash"
+  foreach ($os in $Platform) {
+    foreach ($arch in @("amd64", "arm64")) {
+      $name = "gitsi-$Version-$os-$arch"
+      $stage = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("gitsi-release-" + [guid]::NewGuid()))).FullName
+      try {
+        $binary = "gitsi"
+        if ($os -eq "windows") { $binary = "gitsi.exe" }
+        Write-Host "== go build $os/$arch ($Version, $date, commit '$commit')"
+        Build-Gitsi $os $arch (Join-Path $stage $binary)
+        Copy-Item README.md, LICENSE $stage
+        if ($os -eq "windows") {
+          $archive = "$name.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $output $archive) -Force
+        } else {
+          $archive = "$name.tar.gz"
+          Write-TarGzip $stage (Join-Path $output $archive) $binary
+        }
+        $hash = (Get-FileHash (Join-Path $output $archive) -Algorithm SHA256).Hash.ToLowerInvariant()
+        $sums += "$hash  $archive"
+        Write-Host "Packaged: $archive  $hash"
+      } finally {
+        Remove-Item -LiteralPath (Join-Path $stage $binary), (Join-Path $stage "README.md"), (Join-Path $stage "LICENSE") -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $stage
+      }
+    }
   }
-  # LF line endings and no BOM, as sha256sum -c expects
-  [IO.File]::WriteAllText((Join-Path $distDir "SHA256SUMS.txt"), (($sums -join "`n") + "`n"))
-  Write-Host "Checksums: dist\SHA256SUMS.txt"
+  [IO.File]::WriteAllText((Join-Path $output "SHA256SUMS.txt"), (($sums -join "`n") + "`n"))
   return
 }
 
 New-Item -ItemType Directory -Force bin | Out-Null
 Write-Host "== go build ($Version, $date, commit '$commit')"
 $arch = (& $go env GOARCH)
-Build-Gitsi $arch "bin\gitsi.exe"
+Build-Gitsi "windows" $arch "bin\gitsi.exe"
 
 $hash = (Get-FileHash bin\gitsi.exe -Algorithm SHA256).Hash
 Write-Host ("Built:     bin\gitsi.exe  " + (& .\bin\gitsi.exe version))

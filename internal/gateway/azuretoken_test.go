@@ -57,6 +57,43 @@ func TestTokenEndpointOnlyListensOnLoopback(t *testing.T) {
 	}
 }
 
+func TestAzdTokenParsesRepliesAndReportsCommandErrors(t *testing.T) {
+	original := runAzd
+	t.Cleanup(func() { runAzd = original })
+	var gotArgs []string
+	runAzd = func(ctx context.Context, args ...string) ([]byte, error) {
+		gotArgs = append([]string(nil), args...)
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 31*time.Second {
+			t.Fatalf("azd command is not bounded: %v, %v", deadline, ok)
+		}
+		return []byte(`{"token":"access","expiresOn":"2030-01-02T03:04:05Z"}`), nil
+	}
+	token, expires, err := AzdToken(t.Context(), "https://resource.example")
+	if err != nil || token != "access" || !expires.Equal(time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)) {
+		t.Fatalf("AzdToken = %q, %v, %v", token, expires, err)
+	}
+	if strings.Join(gotArgs, " ") != "auth token --output json --scope https://resource.example" {
+		t.Fatalf("azd arguments = %q", gotArgs)
+	}
+	for _, reply := range []string{"not json", `{"expiresOn":"2030-01-02T03:04:05Z"}`, `{"token":"x","expiresOn":"bad"}`} {
+		runAzd = func(context.Context, ...string) ([]byte, error) { return []byte(reply), nil }
+		got, expiry, err := AzdToken(t.Context(), "")
+		if err != nil {
+			if got != "" || !expiry.IsZero() {
+				t.Fatalf("invalid reply leaked partial result: %q %v %v", got, expiry, err)
+			}
+			continue
+		}
+		if got != "x" || time.Until(expiry) < 29*time.Minute || time.Until(expiry) > 31*time.Minute {
+			t.Fatalf("unknown expiry fallback = %q, %v", got, expiry)
+		}
+	}
+	runAzd = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("azd missing") }
+	if _, _, err := AzdToken(t.Context(), ""); err == nil || !strings.Contains(err.Error(), "azd auth login") {
+		t.Fatalf("command error = %v", err)
+	}
+}
+
 func TestCommandHandlerReturnsStdoutWithoutAShell(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {

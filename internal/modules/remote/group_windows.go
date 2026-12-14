@@ -2,10 +2,12 @@ package remote
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os/exec"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/ShizukaJiku/gitsi/internal/winps"
@@ -18,6 +20,15 @@ var (
 	assignJob    = jobKernel.NewProc("AssignProcessToJobObject")
 	queryJobInfo = jobKernel.NewProc("QueryInformationJobObject")
 )
+
+func encodePS(script string) string {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, 0, len(u)*2)
+	for _, c := range u {
+		b = append(b, byte(c), byte(c>>8))
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
 
 const (
 	breakAwayFromJob         = 0x01000000
@@ -41,7 +52,7 @@ type jobLimits struct {
 	processMemory, jobMemory, peakProcessMemory, peakJobMemory uintptr
 }
 
-func detachWorker(c *exec.Cmd) {
+var detachWorker = func(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: breakAwayFromJob | createNoWindow}
 }
 
