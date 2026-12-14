@@ -20,11 +20,13 @@ func TestDistributedUpHonorsHubPreflight(t *testing.T) {
 		name       string
 		blocked    bool
 		checkFails bool
+		applyFails bool
 		wantCalls  []string
 	}{
 		{name: "applies after check", wantCalls: []string{"devstack.recover", "devstack.doctor", "devstack.check", "devstack.up"}},
 		{name: "doctor blocks", blocked: true, wantCalls: []string{"devstack.recover", "devstack.doctor"}},
 		{name: "check fails", checkFails: true, wantCalls: []string{"devstack.recover", "devstack.doctor", "devstack.check"}},
+		{name: "hub answers with apply failure", applyFails: true, wantCalls: []string{"devstack.recover", "devstack.doctor", "devstack.check", "devstack.up"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			engine := devstack.Engine{Env: "local", Manifest: devstack.Manifest{
@@ -67,6 +69,9 @@ func TestDistributedUpHonorsHubPreflight(t *testing.T) {
 					if !slices.Equal(req.Roots, []string{"api"}) || req.Item != "" || req.Proxy != "" {
 						t.Fatalf("unexpected apply request %+v", req)
 					}
+					if tc.applyFails {
+						return nil, errors.New("hub rejected apply")
+					}
 					return devstack.State{Stage: "ready"}, nil
 				},
 			}}
@@ -82,6 +87,10 @@ func TestDistributedUpHonorsHubPreflight(t *testing.T) {
 			case tc.checkFails:
 				if err == nil || !strings.Contains(err.Error(), "workspace unavailable") {
 					t.Fatalf("expected hub check error, got %v", err)
+				}
+			case tc.applyFails:
+				if err == nil || !strings.Contains(err.Error(), "hub rejected apply") {
+					t.Fatalf("expected answered hub apply error, got %v", err)
 				}
 			default:
 				if err != nil || !strings.Contains(stdout.String(), "Stage: ready") {

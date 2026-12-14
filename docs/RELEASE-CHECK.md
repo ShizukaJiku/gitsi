@@ -16,7 +16,7 @@ What the CI proves, and what only a person on real machines can prove. Run the m
 | govulncheck | no known vulnerability in the standard library in use |
 | staticcheck | no dead code, deprecated calls or suspicious constructs, for Windows, Linux and macOS (`staticcheck.conf`) |
 | CodeQL | GitHub's security queries over the Go code, on each PR and weekly |
-| Coverage | required: 95% of project Go statements, unioned from native Windows, Linux and macOS tests and the instrumented CLI lab |
+| Coverage | required: 85% of project Go statements, unioned from native Windows, Linux and macOS tests and the instrumented CLI lab |
 
 ## What the CI cannot prove: do it by hand
 

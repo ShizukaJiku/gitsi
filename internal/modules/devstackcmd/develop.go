@@ -162,6 +162,10 @@ type serviceMatch struct {
 	item    devstack.Planned
 }
 
+var runDevelopment = func(ctx context.Context, engine devstack.Engine, request devstack.Development) (devstack.State, error) {
+	return engine.Develop(ctx, request)
+}
+
 // matchServices lists the applied services (of project and named service when given) built from one of the repository names.
 func matchServices(projects []appliedProject, project, service string, repos map[string]bool, fromRepo bool) []serviceMatch {
 	var matches []serviceMatch
@@ -249,7 +253,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	e.Progress = report
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	s, err := e.Develop(bound, devstack.Development{
+	s, err := runDevelopment(bound, e, devstack.Development{
 		Action: action, Service: chosen.item.Name, Repository: chosen.item.Repo, Worktree: dir, Port: port,
 	})
 	stop()
@@ -319,8 +323,12 @@ func chooseService(env *module.Env, matches []serviceMatch) (serviceMatch, error
 
 // chooseOne asks the user to pick one of the labels (a terminal is needed); without one it lists them and asks for the options.
 func chooseOne(env *module.Env, labels []string) (int, error) {
+	return chooseOneWithTerminalCheck(env, labels, func(in *os.File) bool { return progress.IsTerminal(in) })
+}
+
+func chooseOneWithTerminalCheck(env *module.Env, labels []string, isTerminal func(*os.File) bool) (int, error) {
 	in, interactive := env.Stdin.(*os.File)
-	if !interactive || !progress.IsTerminal(in) || env.JSON {
+	if !interactive || !isTerminal(in) || env.JSON {
 		return 0, fmt.Errorf("select --project and --service: %s", strings.Join(labels, ", "))
 	}
 	for i, label := range labels {

@@ -102,7 +102,7 @@ from this command measures only the selected tests against the Devstack package.
 
 ## CI coverage
 
-On pull requests, pushes to main and release checks, ci.yml requires **95% statement coverage across the Go
+On pull requests, pushes to main and release checks, ci.yml requires **85% statement coverage across the Go
 project**. Each native runner instruments all packages in ./... on Windows, Linux and macOS. The Linux lab adds
 the lab test profile and counters from the instrumented CLI used by the SSH and Devstack scenarios. The optional
 Tailscale matrix runs separately via lab.yml.

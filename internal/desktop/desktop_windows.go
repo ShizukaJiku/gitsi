@@ -335,14 +335,17 @@ func (d *Desktop) loop(ready chan<- error) {
 	}
 	ready <- nil
 
+	runMessagePump(func(m *msg) int32 {
+		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(m)), 0, 0, 0)
+		return int32(r)
+	}, func(m *msg) { procTranslateMessage.Call(uintptr(unsafe.Pointer(m))) }, func(m *msg) { procDispatchMessageW.Call(uintptr(unsafe.Pointer(m))) })
+}
+
+func runMessagePump(get func(*msg) int32, translate, dispatch func(*msg)) {
 	var m msg
-	for {
-		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-		if int32(r) <= 0 { // 0: WM_QUIT; -1: error
-			return
-		}
-		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
-		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	for get(&m) > 0 { // 0: WM_QUIT; -1: error
+		translate(&m)
+		dispatch(&m)
 	}
 }
 
@@ -354,6 +357,16 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		r, _, _ := procDefWindowProcW.Call(hwnd, message, wParam, lParam)
 		return r
 	}
+	return dispatchWindowMessage(d, message, wParam, lParam,
+		func() uintptr { r, _, _ := procDefWindowProcW.Call(hwnd, message, wParam, lParam); return r },
+		func() { procDestroyWindow.Call(hwnd) },
+		func() { procPostQuitMessage.Call(0) },
+		func() error { return d.addTray() })
+}
+
+// dispatchWindowMessage contains the per-window decisions separately from the Win32 callback so they can be exercised without
+// creating a native window. The callbacks are the handful of OS effects that dispatch itself performs.
+func dispatchWindowMessage(d *Desktop, message, wParam, lParam uintptr, defaultProc func() uintptr, destroy func(), quit func(), addTray func() error) uintptr {
 	switch uint32(message) {
 	case wmHotkey:
 		if wParam == hotkeyID && d.opt.OnHotkey != nil {
@@ -386,18 +399,17 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		}
 	case wmClose:
 		d.teardown()
-		procDestroyWindow.Call(hwnd)
+		destroy()
 		return 0
 	case wmDestroy:
-		procPostQuitMessage.Call(0)
+		quit()
 		return 0
 	}
 	if d.taskbarCreated != 0 && uint32(message) == d.taskbarCreated && d.opt.Tray {
-		_ = d.addTray() // Explorer restarted: the icon must be added again
+		_ = addTray() // Explorer restarted: the icon must be added again
 		return 0
 	}
-	r, _, _ := procDefWindowProcW.Call(hwnd, message, wParam, lParam)
-	return r
+	return defaultProc()
 }
 
 func (d *Desktop) iconData() notifyIconData {
@@ -410,11 +422,18 @@ func (d *Desktop) iconData() notifyIconData {
 
 func (d *Desktop) addTray() error {
 	return d.installTray(func(n *notifyIconData) error {
-		if ok, _, err := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(n))); ok == 0 {
+		if err := shellNotifyIcon(nimAdd, n); err != nil {
 			return fmt.Errorf("could not add the tray icon: %v", err)
 		}
 		return nil
 	})
+}
+
+var shellNotifyIcon = func(command uintptr, n *notifyIconData) error {
+	if ok, _, err := procShellNotifyIconW.Call(command, uintptr(unsafe.Pointer(n))); ok == 0 {
+		return err
+	}
+	return nil
 }
 
 func (d *Desktop) installTray(add func(*notifyIconData) error) error {
@@ -452,7 +471,7 @@ func (d *Desktop) apply() {
 		return
 	}
 	d.applyTray(tip, notes, st, func(n *notifyIconData) {
-		procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(n)))
+		_ = shellNotifyIcon(nimModify, n)
 	})
 }
 
@@ -558,15 +577,21 @@ func lightThemeValue(read func() (uint32, error)) bool {
 // (the caller hands the new one to Shell_NotifyIcon right away). When drawing fails, the system's application icon stands in.
 func (d *Desktop) setIconHandle(st IconState) uintptr {
 	d.iconShown = st
-	h := makeIcon(st)
+	h := makeTrayIcon(st)
 	if h == 0 {
-		h, _, _ = procLoadIconW.Call(0, idiApplication)
-		return h
+		return applicationIcon()
 	}
 	if d.icon != 0 {
 		procDestroyIcon.Call(d.icon)
 	}
 	d.icon = h
+	return h
+}
+
+var makeTrayIcon = makeIcon
+
+var applicationIcon = func() uintptr {
+	h, _, _ := procLoadIconW.Call(0, idiApplication)
 	return h
 }
 
@@ -601,22 +626,35 @@ func makeIcon(st IconState) uintptr {
 // exports 135 (SetPreferredAppMode) and 136 (FlushMenuThemes), stable since Windows 10 1903 (build 18362); on older builds those
 // numbers are other functions, so nothing is called there and the menu stays light.
 func allowDarkMenus() {
-	vi := osVersionInfo{}
-	vi.size = uint32(unsafe.Sizeof(vi))
-	if r, _, _ := procRtlGetVersion.Call(uintptr(unsafe.Pointer(&vi))); r != 0 || vi.major < 10 || (vi.major == 10 && vi.build < 18362) {
+	allowDarkMenusWith(func() (uintptr, osVersionInfo) {
+		vi := osVersionInfo{size: uint32(unsafe.Sizeof(osVersionInfo{}))}
+		r, _, _ := procRtlGetVersion.Call(uintptr(unsafe.Pointer(&vi)))
+		return r, vi
+	}, func(name *uint16) uintptr {
+		h, _, _ := procLoadLibraryW.Call(uintptr(unsafe.Pointer(name)))
+		return h
+	}, func(h, ordinal uintptr) uintptr {
+		p, _, _ := procGetProcAddress.Call(h, ordinal)
+		return p
+	}, func(p uintptr, args ...uintptr) { syscall.SyscallN(p, args...) })
+}
+
+func allowDarkMenusWith(version func() (uintptr, osVersionInfo), load func(*uint16) uintptr, getProc func(uintptr, uintptr) uintptr, call func(uintptr, ...uintptr)) {
+	r, vi := version()
+	if r != 0 || vi.major < 10 || (vi.major == 10 && vi.build < 18362) {
 		return
 	}
 	name, _ := syscall.UTF16PtrFromString("uxtheme.dll")
-	h, _, _ := procLoadLibraryW.Call(uintptr(unsafe.Pointer(name)))
+	h := load(name)
 	if h == 0 {
 		return
 	}
 	const allowDark = 1
-	if p, _, _ := procGetProcAddress.Call(h, 135); p != 0 {
-		syscall.SyscallN(p, allowDark)
+	if p := getProc(h, 135); p != 0 {
+		call(p, allowDark)
 	}
-	if p, _, _ := procGetProcAddress.Call(h, 136); p != 0 {
-		syscall.SyscallN(p)
+	if p := getProc(h, 136); p != 0 {
+		call(p)
 	}
 }
 
@@ -668,13 +706,21 @@ func (d *Desktop) Message(title, text string) {
 // showMessageBox is the private seam for the synchronous Win32 dialog calls.
 var showMessageBox = messageBox
 
+var messageBoxNativeCall = func(title, text *uint16, flags uintptr) uintptr {
+	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), flags)
+	return r
+}
+
 func messageBox(title, text string, flags uintptr) uintptr {
 	runtime.LockOSThread() // the dialog runs its own message loop on this thread
 	defer runtime.UnlockOSThread()
+	return messageBoxWith(title, text, flags, messageBoxNativeCall)
+}
+
+func messageBoxWith(title, text string, flags uintptr, call func(title, text *uint16, flags uintptr) uintptr) uintptr {
 	t, _ := syscall.UTF16PtrFromString(title)
 	m, _ := syscall.UTF16PtrFromString(text)
-	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), flags|mbSetForeground|mbTopmost)
-	return r
+	return call(t, m, flags|mbSetForeground|mbTopmost)
 }
 
 // PickFolder asks for a folder in the system's dialog and waits for it. ok is false when the user cancels. Like Confirm, it

@@ -4,6 +4,7 @@ package clipboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
@@ -13,21 +14,137 @@ import (
 	"testing"
 )
 
+func TestWinClipboardCreatesOwnerRetriesAndCleansUp(t *testing.T) {
+	restoreWindowsClipboardCalls(t)
+	var createdClass bool
+	var destroyed, closed, actions, opens int
+	createClipboardWindow = func(class *uint16) (uintptr, error) {
+		createdClass = class != nil
+		return 7, nil
+	}
+	destroyClipboardWindow = func(window uintptr) {
+		if window == 7 {
+			destroyed++
+		}
+	}
+	openClipboard = func(window uintptr) (uintptr, error) {
+		if window != 7 {
+			t.Fatalf("clipboard owner = %d", window)
+		}
+		opens++
+		if opens < 3 {
+			return 0, errors.New("busy")
+		}
+		return 1, nil
+	}
+	closeClipboard = func() { closed++ }
+	err := winClipboard(context.Background(), true, func() error { actions++; return nil })
+	if err != nil || !createdClass || opens != 3 || actions != 1 || destroyed != 1 || closed != 1 {
+		t.Fatalf("err=%v class=%v opens=%d actions=%d destroyed=%d closed=%d", err, createdClass, opens, actions, destroyed, closed)
+	}
+}
+
+func TestWinClipboardReportsOwnerAndOpenFailures(t *testing.T) {
+	winErr := errors.New("native failure")
+	t.Run("owner", func(t *testing.T) {
+		restoreWindowsClipboardCalls(t)
+		createClipboardWindow = func(*uint16) (uintptr, error) { return 0, winErr }
+		if err := winClipboard(context.Background(), true, func() error { t.Fatal("action ran"); return nil }); !errors.Is(err, winErr) {
+			t.Fatalf("owner error = %v", err)
+		}
+	})
+	t.Run("open retries exhausted", func(t *testing.T) {
+		restoreWindowsClipboardCalls(t)
+		openClipboard = func(uintptr) (uintptr, error) { return 0, winErr }
+		if err := winClipboard(context.Background(), false, func() error { t.Fatal("action ran"); return nil }); !errors.Is(err, winErr) {
+			t.Fatalf("open error = %v", err)
+		}
+	})
+	t.Run("cancel while waiting", func(t *testing.T) {
+		restoreWindowsClipboardCalls(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		openClipboard = func(uintptr) (uintptr, error) { cancel(); return 0, winErr }
+		if err := winClipboard(ctx, false, func() error { t.Fatal("action ran"); return nil }); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel error = %v", err)
+		}
+	})
+}
+
+func TestWriteSystemClipboardUsesNativeCallSeams(t *testing.T) {
+	restoreWindowsClipboardCalls(t)
+	var emptyCalls, writeCalls, closed, destroyed int
+	createClipboardWindow = func(*uint16) (uintptr, error) { return 3, nil }
+	destroyClipboardWindow = func(uintptr) { destroyed++ }
+	openClipboard = func(uintptr) (uintptr, error) { return 1, nil }
+	closeClipboard = func() { closed++ }
+	emptyClipboard = func() (uintptr, error) { emptyCalls++; return 1, nil }
+	allocateGlobal = func(_, size uintptr) (uintptr, error) { return 4, nil }
+	lockGlobal = func(uintptr) (uintptr, error) { return 5, nil }
+	moveMemory = func(_ uintptr, data []byte) {
+		if got := utf16Clipboard(data); got != "note" && got != "failed" {
+			t.Fatalf("clipboard text = %q", got)
+		}
+	}
+	unlockGlobal = func(uintptr) {}
+	writeClip = func(format, _ uintptr) (uintptr, error) {
+		if format != cfUnicodeText {
+			t.Fatalf("clipboard format = %d", format)
+		}
+		writeCalls++
+		return 1, nil
+	}
+	if err := writeSystemClipboard(context.Background(), Content{Kind: Text, Text: "note"}); err != nil {
+		t.Fatal(err)
+	}
+	if emptyCalls != 1 || writeCalls != 1 || closed != 1 || destroyed != 1 {
+		t.Fatalf("empty=%d writes=%d closed=%d destroyed=%d", emptyCalls, writeCalls, closed, destroyed)
+	}
+	emptyClipboard = func() (uintptr, error) { return 0, errors.New("empty failed") }
+	if err := writeSystemClipboard(context.Background(), Content{Kind: Text, Text: "again"}); err == nil {
+		t.Fatal("EmptyClipboard failure was ignored")
+	}
+
+	// A failed SetClipboardData must stop later format writes and still release
+	// the clipboard and its owner window. All native calls remain stubbed here.
+	var attempted []uintptr
+	closedBefore, destroyedBefore := closed, destroyed
+	emptyClipboard = func() (uintptr, error) { return 1, nil }
+	writeClip = func(format, _ uintptr) (uintptr, error) {
+		attempted = append(attempted, format)
+		return 0, errors.New("write failed")
+	}
+	freeGlobal = func(uintptr) {}
+	if err := writeSystemClipboard(context.Background(), Content{Kind: Text, Text: "failed"}); err == nil {
+		t.Fatal("SetClipboardData failure was ignored")
+	}
+	if len(attempted) != 1 || attempted[0] != cfUnicodeText {
+		t.Fatalf("writes after failure = %v", attempted)
+	}
+	if closed != closedBefore+1 || destroyed != destroyedBefore+1 {
+		t.Fatalf("cleanup after failed write: closed=%d destroyed=%d", closed, destroyed)
+	}
+}
+
 func restoreWindowsClipboardCalls(t *testing.T) {
 	t.Helper()
-	old := []any{getClipboardHandle, queryDroppedFile, allocateGlobal, lockGlobal, unlockGlobal, freeGlobal, moveMemory, writeClip, getDisplayContext, releaseDisplayContext, readDIBits}
+	old := []any{createClipboardWindow, destroyClipboardWindow, openClipboard, closeClipboard, emptyClipboard, getClipboardHandle, queryDroppedFile, allocateGlobal, lockGlobal, unlockGlobal, freeGlobal, moveMemory, writeClip, getDisplayContext, releaseDisplayContext, readDIBits}
 	t.Cleanup(func() {
-		getClipboardHandle = old[0].(func(uintptr) uintptr)
-		queryDroppedFile = old[1].(func(uintptr, uintptr, []uint16) uintptr)
-		allocateGlobal = old[2].(func(uintptr, uintptr) (uintptr, error))
-		lockGlobal = old[3].(func(uintptr) (uintptr, error))
-		unlockGlobal = old[4].(func(uintptr))
-		freeGlobal = old[5].(func(uintptr))
-		moveMemory = old[6].(func(uintptr, []byte))
-		writeClip = old[7].(func(uintptr, uintptr) (uintptr, error))
-		getDisplayContext = old[8].(func(uintptr) (uintptr, error))
-		releaseDisplayContext = old[9].(func(uintptr, uintptr))
-		readDIBits = old[10].(func(uintptr, uintptr, uintptr, uintptr, []byte, []byte, uintptr) (uintptr, error))
+		createClipboardWindow = old[0].(func(*uint16) (uintptr, error))
+		destroyClipboardWindow = old[1].(func(uintptr))
+		openClipboard = old[2].(func(uintptr) (uintptr, error))
+		closeClipboard = old[3].(func())
+		emptyClipboard = old[4].(func() (uintptr, error))
+		getClipboardHandle = old[5].(func(uintptr) uintptr)
+		queryDroppedFile = old[6].(func(uintptr, uintptr, []uint16) uintptr)
+		allocateGlobal = old[7].(func(uintptr, uintptr) (uintptr, error))
+		lockGlobal = old[8].(func(uintptr) (uintptr, error))
+		unlockGlobal = old[9].(func(uintptr))
+		freeGlobal = old[10].(func(uintptr))
+		moveMemory = old[11].(func(uintptr, []byte))
+		writeClip = old[12].(func(uintptr, uintptr) (uintptr, error))
+		getDisplayContext = old[13].(func(uintptr) (uintptr, error))
+		releaseDisplayContext = old[14].(func(uintptr, uintptr))
+		readDIBits = old[15].(func(uintptr, uintptr, uintptr, uintptr, []byte, []byte, uintptr) (uintptr, error))
 	})
 }
 

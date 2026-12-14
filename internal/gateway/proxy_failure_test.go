@@ -1,0 +1,89 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/proto"
+)
+
+func TestBuildProxyRejectsInvalidRequestsAndSetupFailures(t *testing.T) {
+	for name, payload := range map[string][]byte{
+		"malformed": []byte("{"),
+		"bad host":  mustJSON(t, message{Type: "proxy", Hosts: []string{"not a host"}}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ServeBuildProxy(context.Background(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, nil, nil, t.TempDir())
+			if err == nil {
+				t.Fatal("invalid request was accepted")
+			}
+		})
+	}
+
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	payload := mustJSON(t, message{Type: "proxy"})
+	if err := ServeBuildProxy(context.Background(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, nil, nil, filepath.Join(file, "child")); err == nil {
+		t.Fatal("setup failure was ignored")
+	}
+}
+
+func TestOfferBuildHostsRejectsHubGreeting(t *testing.T) {
+	client, peer := net.Pipe()
+	defer client.Close()
+	go func() {
+		defer peer.Close()
+		var request message
+		_ = readFrameMessage(peer, &request)
+		_ = write(peer, message{Type: "unexpected"})
+	}()
+	if _, _, err := OfferBuildHosts(context.Background(), client, func() { client.Close() }, t.TempDir(), "", nil, func() bool { return true }); err == nil {
+		t.Fatal("unexpected hub greeting was accepted")
+	}
+}
+
+func TestBuildProxyDialAndTunnelReportUnreachableTargets(t *testing.T) {
+	p := &buildProxy{ctx: context.Background(), directory: t.TempDir()}
+	if _, _, err := p.dial(context.Background(), "invalid"); err == nil {
+		t.Fatal("invalid target was accepted")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest("CONNECT", "http://"+address, nil)
+	p.tunnel(response, request)
+	if response.Code != 502 {
+		t.Fatalf("unreachable target status = %d, want 502", response.Code)
+	}
+
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func readFrameMessage(r io.Reader, target *message) error {
+	frame, err := proto.ReadFrame(r)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(frame.Payload, target)
+}

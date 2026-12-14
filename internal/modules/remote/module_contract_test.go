@@ -1,6 +1,8 @@
 package remote
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -22,6 +24,27 @@ func TestModuleHubOperationsContract(t *testing.T) {
 		if _, ok := module.IndexHubOps(ops)[name]; !ok {
 			t.Errorf("hub operation %q is missing", name)
 		}
+	}
+}
+
+func TestRegisteredRunCommandUsesLiveExecutor(t *testing.T) {
+	transport := &fakeEx{}
+	env, out := env(t, transport)
+	var run module.Command
+	for _, command := range New(nil).Commands() {
+		if command.Name == "run" && command.Group == "" {
+			run = command
+			break
+		}
+	}
+	if run.Run == nil {
+		t.Fatal("run command has no handler")
+	}
+	if err := run.Run(context.Background(), env, []string{"echo", "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(transport.cmd, "echo ready") || !strings.Contains(out.String(), "live output") {
+		t.Fatalf("registered handler did not execute and stream output: command=%q output=%q", transport.cmd, out.String())
 	}
 }
 

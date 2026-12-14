@@ -88,6 +88,16 @@ func TestSendBundleReturnsWhenHubCannotOpenDropSession(t *testing.T) {
 	}
 }
 
+func TestDistributedPlanStopsWhenProjectBundleCannotBeBuilt(t *testing.T) {
+	h := &hubFake{}
+	env, _, _ := edgeEnv(h)
+	err := (mod{}).distributed(t.Context(), env, "plan", filepath.Join(t.TempDir(), "missing-devstack.yml"), "",
+		devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{})
+	if err == nil || len(h.calls) != 0 {
+		t.Fatalf("plan with an unreadable source = %v, hub calls %v", err, h.calls)
+	}
+}
+
 type rejectedWriter struct{}
 
 func (rejectedWriter) Write([]byte) (int, error) { return 0, errors.New("output rejected") }

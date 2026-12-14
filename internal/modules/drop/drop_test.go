@@ -605,6 +605,48 @@ func TestInboxShowDisplaysTextAndKeepsIt(t *testing.T) {
 	}
 }
 
+func TestHubShowRejectsCorruptStoredTextAndKeepsIt(t *testing.T) {
+	r := newRig(t)
+	if err := r.m.send(context.Background(), r.edge, []string{"-text", "original text"}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store(r.hubEnv.Config).List(mailbox.Inbox)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("inbox items: %+v, %v", items, err)
+	}
+	dataPath := filepath.Join(store(r.hubEnv.Config).Root, string(mailbox.Inbox), items[0].ID, "data")
+	if err := os.WriteFile(dataPath, []byte("tampered text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.hOut.Reset()
+	if err := r.m.take(context.Background(), r.hubEnv, []string{"-show", items[0].ID}); err == nil || !strings.Contains(err.Error(), "does not match its hash") {
+		t.Fatalf("corrupt text must be rejected: %v", err)
+	}
+	if r.hOut.Len() != 0 {
+		t.Fatalf("unverified text must not be shown: %q", r.hOut.String())
+	}
+	if left, err := store(r.hubEnv.Config).List(mailbox.Inbox); err != nil || len(left) != 1 {
+		t.Fatalf("show must leave the item for inspection: %+v, %v", left, err)
+	}
+}
+
+func TestHubTakeDestinationFailureKeepsInboxItem(t *testing.T) {
+	r := newRig(t)
+	if err := r.m.send(context.Background(), r.edge, []string{r.file("payload.txt", "payload")}); err != nil {
+		t.Fatal(err)
+	}
+	destBlocker := filepath.Join(r.home, "not-a-directory")
+	if err := os.WriteFile(destBlocker, []byte("blocker"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.take(context.Background(), r.hubEnv, []string{"-dir", destBlocker}); err == nil {
+		t.Fatal("receiving into a file as the destination directory must fail")
+	}
+	if left, err := store(r.hubEnv.Config).List(mailbox.Inbox); err != nil || len(left) != 1 || left[0].Name != "payload.txt" {
+		t.Fatalf("a failed receive must keep the item in the inbox: %+v, %v", left, err)
+	}
+}
+
 // putOutbox leaves items in the hub's outbox, spaced in time (so -last is clear).
 func (r *rig) putOutbox(kind mailbox.Kind, name, content string) mailbox.Item {
 	r.t.Helper()

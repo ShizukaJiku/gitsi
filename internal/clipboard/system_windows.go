@@ -55,17 +55,17 @@ func winClipboard(ctx context.Context, write bool, action func() error) error {
 	if write {
 		class, _ := syscall.UTF16PtrFromString("STATIC")
 		var err error
-		window, _, err = createClipWindow.Call(0, uintptr(unsafe.Pointer(class)), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+		window, err = createClipboardWindow(class)
 		if window == 0 {
 			return fmt.Errorf("create clipboard owner: %w", err)
 		}
-		defer destroyClipWindow.Call(window)
+		defer destroyClipboardWindow(window)
 	}
 	for attempts := 0; ; attempts++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ok, _, err := openClip.Call(window)
+		ok, err := openClipboard(window)
 		if ok != 0 {
 			break
 		}
@@ -78,7 +78,7 @@ func winClipboard(ctx context.Context, write bool, action func() error) error {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	defer closeClip.Call()
+	defer closeClipboard()
 	return action()
 }
 
@@ -177,6 +177,20 @@ func clipboardFiles() []string {
 }
 
 var (
+	createClipboardWindow = func(class *uint16) (uintptr, error) {
+		window, _, err := createClipWindow.Call(0, uintptr(unsafe.Pointer(class)), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+		return window, err
+	}
+	destroyClipboardWindow = func(window uintptr) { destroyClipWindow.Call(window) }
+	openClipboard          = func(window uintptr) (uintptr, error) {
+		ok, _, err := openClip.Call(window)
+		return ok, err
+	}
+	closeClipboard = func() { closeClip.Call() }
+	emptyClipboard = func() (uintptr, error) {
+		ok, _, err := emptyClip.Call()
+		return ok, err
+	}
 	getClipboardHandle = func(format uintptr) uintptr {
 		handle, _, _ := getClip.Call(format)
 		return handle
@@ -300,7 +314,7 @@ func writeSystemClipboard(ctx context.Context, c Content) error {
 		return ErrEmpty
 	}
 	return winClipboard(ctx, true, func() error {
-		if ok, _, err := emptyClip.Call(); ok == 0 {
+		if ok, err := emptyClipboard(); ok == 0 {
 			return fmt.Errorf("empty clipboard: %w", err)
 		}
 		for _, item := range items {

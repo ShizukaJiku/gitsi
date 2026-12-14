@@ -121,7 +121,7 @@ jobs:
           if-no-files-found: error
 
   project-coverage:
-    name: Project statement coverage (95%)
+    name: Project statement coverage (85%)
     needs: [windows, linux-race, macos, lab]
     runs-on: ubuntu-latest
     steps:

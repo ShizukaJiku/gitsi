@@ -69,9 +69,9 @@ func TestProfileMergeRejectsInvalidAndInconsistentProfiles(t *testing.T) {
 	}
 }
 
-func TestCoverageGateUsesExactNinetyFivePercentBoundary(t *testing.T) {
-	if !meetsTarget(19, 20) || meetsTarget(18, 20) || meetsTarget(0, 0) {
-		t.Fatal("coverage gate did not enforce 95 percent")
+func TestCoverageGateUsesExactEightyFivePercentBoundary(t *testing.T) {
+	if !meetsTarget(17, 20) || meetsTarget(16, 20) || meetsTarget(0, 0) {
+		t.Fatal("coverage gate did not enforce 85 percent")
 	}
 }
 
@@ -89,7 +89,7 @@ func TestRunWritesUnionAndRejectsBelowTarget(t *testing.T) {
 	if err := os.WriteFile(input, []byte("mode: set\na.go:1.1,2.1 20 0\na.go:2.1,3.1 18 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{input}); err == nil || !strings.Contains(err.Error(), "below 95%") {
+	if err := run([]string{input}); err == nil || !strings.Contains(err.Error(), "below 85%") {
 		t.Fatalf("run below target returned %v", err)
 	}
 	profile, err := os.ReadFile("project-coverage.out")

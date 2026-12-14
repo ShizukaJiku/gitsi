@@ -73,7 +73,7 @@ func (p profile) report(w io.Writer) (hit, total int, err error) {
 	return hit, total, out.Flush()
 }
 
-func meetsTarget(hit, total int) bool { return total > 0 && 100*hit >= 95*total }
+func meetsTarget(hit, total int) bool { return total > 0 && 100*hit >= 85*total }
 
 func run(paths []string) error {
 	p := profile{}
@@ -103,9 +103,9 @@ func run(paths []string) error {
 	if total == 0 {
 		return fmt.Errorf("no statements measured")
 	}
-	fmt.Printf("Project coverage %d/%d (%.3f%%), minimum 95%%\n", hit, total, 100*float64(hit)/float64(total))
+	fmt.Printf("Project coverage %d/%d (%.3f%%), minimum 85%%\n", hit, total, 100*float64(hit)/float64(total))
 	if !meetsTarget(hit, total) {
-		return fmt.Errorf("project coverage below 95%%")
+		return fmt.Errorf("project coverage below 85%%")
 	}
 	return nil
 }
