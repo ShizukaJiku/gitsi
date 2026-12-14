@@ -146,14 +146,19 @@ func TestPreflightCompletesWhenDockerAndSelectionAreReady(t *testing.T) {
 	var calls [][]string
 	e := Engine{Env: "local", Source: t.TempDir(), Manifest: Manifest{
 		Project: "fixture", Environments: map[string]Environment{"local": {}},
+		Compose:    map[string]Group{"default": {Files: []string{"compose.yml"}}},
+		Components: map[string]Component{"api": {Service: "api", Group: "default"}},
 	}, Run: func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
 		calls = append(calls, slices.Clone(args))
+		if slices.Contains(args, "config") {
+			return []byte(`{"services":{"api":{}}}`), nil
+		}
 		return []byte("ready"), nil
 	}}
-	if err := e.preflight(t.Context(), Plan{}); err != nil {
+	if err := e.preflight(t.Context(), Plan{Components: []Planned{{Name: "api", Compose: "default"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 2 || !slices.Contains(calls[0], "version") || !slices.Contains(calls[1], "compose") {
+	if len(calls) != 3 || !slices.Contains(calls[0], "version") || !slices.Contains(calls[1], "compose") || !slices.Contains(calls[2], "config") {
 		t.Fatalf("preflight Docker checks = %v", calls)
 	}
 }

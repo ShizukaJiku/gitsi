@@ -30,7 +30,7 @@ func TestPreflightStopsAtTheFirstDockerFailure(t *testing.T) {
 				}
 				return nil, nil
 			}}
-			err := e.preflight(t.Context(), Plan{})
+			err := e.preflight(t.Context(), Plan{Components: []Planned{{Name: "api", Compose: "default"}}})
 			if err == nil || !strings.Contains(err.Error(), "unavailable") || calls != failAt {
 				t.Fatalf("preflight err=%v calls=%d, want failure at call %d", err, calls, failAt)
 			}

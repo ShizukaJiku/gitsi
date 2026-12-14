@@ -307,11 +307,14 @@ func (e Engine) composeEnvironment(ctx context.Context, c Component) (map[string
 }
 
 func (e Engine) preflight(ctx context.Context, p Plan) error {
-	if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "version", "--format", "{{.Server.Version}}")...); err != nil {
-		return fmt.Errorf("docker engine is unavailable: %w", err)
-	}
-	if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "compose", "version")...); err != nil {
-		return fmt.Errorf("docker compose is unavailable: %w", err)
+	needsDocker := slices.ContainsFunc(p.Components, func(item Planned) bool { return item.Compose != "" })
+	if needsDocker {
+		if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "version", "--format", "{{.Server.Version}}")...); err != nil {
+			return fmt.Errorf("docker engine is unavailable: %w", err)
+		}
+		if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "compose", "version")...); err != nil {
+			return fmt.Errorf("docker compose is unavailable: %w", err)
+		}
 	}
 	if err := e.validateTools(ctx, p); err != nil {
 		return err
