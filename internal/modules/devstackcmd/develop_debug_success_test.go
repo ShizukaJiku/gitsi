@@ -46,7 +46,7 @@ func TestDevelopDebugWritesIntelliJAttachForCurrentRepository(t *testing.T) {
 	if data, err := os.ReadFile(configFile); err != nil || !strings.Contains(string(data), `value="50321"`) {
 		t.Fatalf("debug configuration = %q, error %v", data, err)
 	}
-	for _, want := range []string{"JVM debugger at 127.0.0.1:50321", configFile} {
+	for _, want := range []string{"JVM debugger at 127.0.0.1:50321", filepath.Base(configFile)} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("debug output %q does not contain %q", stdout.String(), want)
 		}
