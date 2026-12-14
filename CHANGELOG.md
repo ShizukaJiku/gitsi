@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.1] - 2026-12-14
+
+### Fixed
+- Release archive verification now checks checksum paths from the artifact directory and uses the correct checksum command on Linux and macOS.
+
 ## [3.3.0] - 2026-12-13
 
 ### Added

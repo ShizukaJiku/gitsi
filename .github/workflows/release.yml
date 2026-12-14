@@ -81,8 +81,13 @@ jobs:
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
         run: |
-          if [[ "$RUNNER_OS" == "macOS" ]]; then hash_cmd=shasum; os=darwin; else hash_cmd=sha256sum; os=linux; fi
-          "$hash_cmd" -a 256 -c dist/SHA256SUMS.txt
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+            os=darwin
+          else
+            (cd dist && sha256sum -c SHA256SUMS.txt)
+            os=linux
+          fi
           case "$(uname -m)" in
             x86_64) arch=amd64 ;;
             arm64|aarch64) arch=arm64 ;;
