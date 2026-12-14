@@ -29,6 +29,17 @@ func requested() devstack.Plan {
 	return p
 }
 
+func TestLastAttempt(t *testing.T) {
+	ok, failed := applied(), applied()
+	failed.Revisions = map[string]string{"api": "cafe"}
+	if got := lastAttempt(devstack.State{Applied: ok, Pending: failed}); got != failed {
+		t.Fatal("a failed up must be retried with its own revisions")
+	}
+	if got := lastAttempt(devstack.State{Applied: ok}); got != ok {
+		t.Fatal("without a failed attempt the applied plan is the reference")
+	}
+}
+
 func TestConfigOnlyUp(t *testing.T) {
 	if !configOnlyUp(requested(), applied(), 0) {
 		t.Fatal("a value-only change must take the fast path")

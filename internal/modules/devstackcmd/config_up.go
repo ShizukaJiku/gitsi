@@ -6,6 +6,15 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 )
 
+// lastAttempt is what the last up deployed or tried to deploy. A failed up leaves its plan, with the commits it resolved, in
+// Pending: retrying it with a corrected value is the usual reason to run up again.
+func lastAttempt(s devstack.State) *devstack.Plan {
+	if s.Pending != nil {
+		return s.Pending
+	}
+	return s.Applied
+}
+
 // configOnlyUp reports whether this up changes only runtime values, not the deployed code or the selection, so the applied
 // revisions can be reused instead of resolving branches against origin (the slow mirror/origin check). It compares the freshly
 // resolved plan with what is applied: same environment, same selection, same components, repositories and branches, and no

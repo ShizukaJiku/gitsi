@@ -127,8 +127,8 @@ The devstack operations run the hub's devstack engine with the request validated
 ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
 
 When an `up` changes only runtime values (same selection, components and branches, no `--worktree`), the edge reuses the
-applied commit of each repository instead of resolving branches against origin, which skips the per-repo mirror/origin check
-(the slow part over the VPN). A push to origin is therefore **not** picked up by such an `up`: it redeploys the applied
+commit of each repository from the last `up` (even a failed one) instead of resolving branches against origin, which skips the per-repo mirror/origin check
+(the slow part over the VPN). A push to origin is therefore **not** picked up by such an `up`: it redeploys that
 commit, and Compose recreates only the containers whose configuration changed. Run `devstack up --force` to resolve from
 origin and roll out fully.
 

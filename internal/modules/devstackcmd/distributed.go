@@ -302,9 +302,10 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err := remote(bound, env, req, nil); err != nil {
 		return err
 	}
-	// A config-only up reuses the applied revisions, so it skips both the per-repo branch resolution here and the mirror/origin
+	// A config-only up reuses the revisions of the last attempt, so it skips both the per-repo branch resolution here and the mirror/origin
 	// sync below (the slow part over the VPN). The DEV destination and gateway checks still run: a value change can repoint a host.
-	configOnly := revision == "" && !force && configOnlyUp(p, state.Applied, len(e.Worktrees))
+	previous := lastAttempt(state)
+	configOnly := revision == "" && !force && configOnlyUp(p, previous, len(e.Worktrees))
 	if !configOnly {
 		if err := e.ResolveVersions(bound, &p); err != nil {
 			return err
@@ -340,8 +341,8 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	}
 	req.Candidates = edge.candidates
 	if configOnly {
-		req.Versions = appliedVersions(p, state.Applied)
-		_, stop := env.Progress().Track("Reusing the applied revisions (only values changed; use --force to resolve from origin)")
+		req.Versions = appliedVersions(p, previous)
+		_, stop := env.Progress().Track("Reusing the revisions of the last up (only values changed; use --force to resolve from origin)")
 		stop()
 	} else {
 		var repos []config.MirrorRepo
