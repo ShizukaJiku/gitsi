@@ -397,7 +397,14 @@ func (e Engine) recover(ctx context.Context, s *State) error {
 		if s.Applied != nil {
 			for _, item := range s.Applied.Components {
 				if item.Compose != "" && item.Kind != "job" && change.Touched[old.identity(item)] {
-					err := old.restoreService(ctx, item, s.effective, change.Images[old.identity(item)])
+					image := change.Images[old.identity(item)]
+					err := old.restoreService(ctx, item, s.effective, image)
+					if err == nil && image.ID != "" && image.Reference != "" {
+						if s.restoredTags == nil {
+							s.restoredTags = map[string]string{}
+						}
+						s.restoredTags[image.Reference] = image.ID
+					}
 					result = errors.Join(result, componentFailure(item.Name, err))
 				}
 			}

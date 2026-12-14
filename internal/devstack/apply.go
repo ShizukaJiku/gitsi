@@ -41,6 +41,7 @@ type State struct {
 	PendingSource string               `json:"-"`
 	Builds        map[string]string    `json:"-"`
 	Jobs          map[string]string    `json:"-"`
+	restoredTags  map[string]string
 	effective     string
 	change        *transition
 	mirrorSeen    map[string]MirrorRef
@@ -54,6 +55,7 @@ type diskState struct {
 	PendingSource string                        `json:"pending_source,omitempty"`
 	Builds        map[string]string             `json:"builds,omitempty"`
 	Jobs          map[string]string             `json:"jobs,omitempty"`
+	RestoredTags  map[string]string             `json:"restored_tags,omitempty"`
 	Effective     string                        `json:"effective,omitempty"`
 	Change        *transition                   `json:"transition,omitempty"`
 	MirrorSeen    map[string]MirrorRef          `json:"mirror_seen,omitempty"`
@@ -74,6 +76,7 @@ func (e Engine) Status() (State, error) {
 	disk.State.Source, disk.State.PendingSource, disk.State.Builds, disk.State.Jobs = disk.Source, disk.PendingSource, disk.Builds, disk.Jobs
 	disk.State.effective, disk.State.change = disk.Effective, disk.Change
 	disk.State.mirrorSeen = disk.MirrorSeen
+	disk.State.restoredTags = disk.RestoredTags
 	disk.State.previous = disk.Previous
 	disk.State.stopped = disk.Stopped
 	disk.State.InProgress = disk.Change != nil
@@ -92,7 +95,7 @@ func (e Engine) save(s *State) error {
 	data, err := json.MarshalIndent(diskState{
 		State: *s, Source: s.Source, PendingSource: s.PendingSource, Builds: s.Builds,
 		Jobs: s.Jobs, Effective: s.effective, Change: s.change, MirrorSeen: s.mirrorSeen,
-		Previous: s.previous, Stopped: s.stopped,
+		Previous: s.previous, Stopped: s.stopped, RestoredTags: s.restoredTags,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -242,30 +245,63 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 			problems = append(problems, err)
 		}
 	}
+	type serviceValues struct {
+		Environment map[string]*string
+	}
+	type groupResult struct {
+		model struct {
+			Services map[string]serviceValues
+		}
+		runErr, decodeErr error
+	}
 	values := map[string]map[string]string{}
+	selected := map[string][]string{}
+	for _, item := range p.Components {
+		if item.Compose != "" {
+			c := e.Manifest.Components[item.Name]
+			selected[c.Group] = append(selected[c.Group], c.Service)
+		}
+	}
+	config := func(c Component, services []string) groupResult {
+		out, err := e.compose(ctx, c, append([]string{"config", "--format", "json"}, services...)...)
+		result := groupResult{runErr: err}
+		if err == nil {
+			result.decodeErr = json.Unmarshal(out, &result.model)
+			if p.effectiveGroups != nil && len(services) == len(selected[c.Group]) {
+				p.effectiveGroups[c.Group] = readEffectiveGroup(out)
+			}
+		}
+		return result
+	}
+	groups := map[string]groupResult{}
 	for _, item := range p.Components {
 		if item.Compose == "" {
 			continue
 		}
 		c := e.Manifest.Components[item.Name]
 		sources := strings.Join(item.Values, ", ")
-		out, err := e.compose(ctx, c, "config", "--format", "json", c.Service)
-		if err != nil {
-			problems = append(problems, componentFailure(item.Name, fmt.Errorf("invalid effective Compose configuration (sources: %s): %w", sources, err)))
+		result, ok := groups[c.Group]
+		if !ok {
+			result = config(c, selected[c.Group])
+			groups[c.Group] = result
+		}
+		if result.runErr != nil && len(selected[c.Group]) > 1 {
+			// Preserve the component-specific error on invalid configurations.
+			result = config(c, []string{c.Service})
+		}
+		if result.runErr != nil {
+			problems = append(problems, componentFailure(item.Name, fmt.Errorf("invalid effective Compose configuration (sources: %s): %w", sources, result.runErr)))
 			continue
 		}
 		keys := slices.Concat(c.Required, e.Manifest.Environments[e.Env].Required[item.Name])
 		if len(keys) == 0 {
 			continue
 		}
-		var model struct {
-			Services map[string]struct{ Environment map[string]*string }
-		}
-		if err := json.Unmarshal(out, &model); err != nil {
+		if result.decodeErr != nil {
 			problems = append(problems, componentFailure(item.Name, errors.New("cannot read effective Compose variables")))
 			continue
 		}
-		effective := model.Services[c.Service].Environment
+		effective := result.model.Services[c.Service].Environment
 		for _, key := range keys {
 			value := ""
 			if entry, defined := effective[key]; defined {
@@ -275,6 +311,7 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 			} else {
 				group, ok := values[c.Group]
 				if !ok {
+					var err error
 					group, err = e.composeEnvironment(ctx, c)
 					if err != nil {
 						problems = append(problems, componentFailure(item.Name, fmt.Errorf("could not resolve Compose values (sources: %s): %w", sources, err)))
@@ -425,7 +462,7 @@ func hashInputs(dir string, inputs []string) (string, error) {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(h, "%q:%d:", path, info.Size())
+			fmt.Fprintf(h, "%q:%o:%d:", path, info.Mode().Perm(), info.Size())
 			_, err = io.Copy(h, file)
 			return err
 		})
@@ -450,6 +487,7 @@ type buildJob struct {
 	tree     WorktreeVersion
 	local    bool
 	number   int
+	reason   string
 }
 
 // buildParallel is how many images are built at once on this machine (GITSI_DEVSTACK_PARALLEL).
@@ -461,6 +499,19 @@ func buildParallel() int {
 }
 
 func (e Engine) build(ctx context.Context, p Plan, s *State) error {
+	return e.buildImages(ctx, p, s, false)
+}
+
+var errBuildRequired = errors.New("at least one image needs a build")
+
+func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly bool) error {
+	started := time.Now()
+	var built, reused, held int
+	defer func() {
+		if !checkOnly || built+reused+held > 0 {
+			e.report(fmt.Sprintf("Images: %d reused, %d built, %d held in %s", reused, built, held, time.Since(started).Round(time.Millisecond)))
+		}
+	}()
 	var mu sync.Mutex // the progress lines, and the state while builds run
 	if progress := e.Progress; progress != nil {
 		var out sync.Mutex
@@ -476,24 +527,49 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 			builds = append(builds, item)
 		}
 	}
-	imageID := func(ctx context.Context, image string) (string, error) {
-		out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", image)...)
-		return strings.TrimSpace(string(out)), err
-	}
 	// first, one at a time: what Compose builds itself, and which of the others changed
 	var groups [][]buildJob // builds of one repository share its folder: they go one after another
 	byRepo := map[string]int{}
+	composeModels := map[string]composeModel{}
+	for name, group := range p.effectiveGroups {
+		if group.digest != "" {
+			composeModels[name] = group.model
+		}
+	}
+	inputHashes := map[string]string{}
 	for i, item := range builds {
 		c := e.Manifest.Components[item.Name]
+		if c.Build == nil && p.Services[item.Name].Hold {
+			held++
+			continue
+		}
 		if c.Build == nil {
-			e.report(fmt.Sprintf("Build %d/%d: %s (Docker Compose)", i+1, len(builds), item.Name))
+			image, key := e.composeBuildIdentity(ctx, c, composeModels)
+			reason := "build context cannot be fingerprinted"
+			if key != "" {
+				reason = e.buildReason(ctx, s, item.Name, image, key, checkOnly)
+				if reason == "" {
+					reused++
+					continue
+				}
+			}
+			if checkOnly {
+				return errBuildRequired
+			}
+			e.report(fmt.Sprintf("Build %d/%d: %s (Docker Compose) - %s", i+1, len(builds), item.Name, reason))
 			args := append(append([]string{"build"}, e.proxyBuildArgs()...), c.Service)
 			if _, err := e.compose(ctx, c, args...); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("compose build: %w", err))
 			}
+			built++
+			if key != "" {
+				if err := e.recordBuild(s, item.Name, image, key, e.imageID(ctx, image)); err != nil {
+					return err
+				}
+			}
 			continue
 		}
-		input, err := hashInputs(e.Source, c.Build.projectInputs())
+		input, err := e.buildInputHash(c.Build, inputHashes)
 		if err != nil {
 			return fmt.Errorf("%s: %w", item.Name, err)
 		}
@@ -501,16 +577,25 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 			p.buildInputs[item.Name] = input
 		}
 		if p.Services[item.Name].Hold {
+			held++
 			continue
 		}
 		job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo], number: i + 1}
 		job.tree, job.local = p.Worktrees[c.Repo]
 		job.key = fingerprint([]any{c.Build, c.Image, job.revision, item.Branch, input})
+		if tools := e.buildToolInputs(c.Build); len(tools) != 0 {
+			job.key = fingerprint([]any{job.key, tools})
+		}
 		if job.local {
 			job.key = fingerprint([]any{job.key, job.tree})
 		}
-		if id, err := imageID(ctx, c.Image); err == nil && s.Builds[item.Name] == job.key+":"+id {
+		job.reason = e.buildReason(ctx, s, item.Name, c.Image, job.key, checkOnly)
+		if job.reason == "" {
+			reused++
 			continue
+		}
+		if checkOnly {
+			return errBuildRequired
 		}
 		if n, ok := byRepo[c.Repo]; ok && c.Repo != "" {
 			groups[n] = append(groups[n], job)
@@ -542,10 +627,13 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 		for _, job := range groups[g] {
 			item, c := job.item, job.c
 			tool := "Docker"
+			if len(c.Build.Command) != 0 {
+				tool = "custom command"
+			}
 			if c.Build.Maven != nil {
 				tool = "Maven and Docker"
 			}
-			e.report(fmt.Sprintf("Build %d/%d: %s (%s)", job.number, len(builds), item.Name, tool))
+			e.report(fmt.Sprintf("Build %d/%d: %s (%s) - %s", job.number, len(builds), item.Name, tool, job.reason))
 			begin := time.Now()
 			env := e.runtimeEnv()
 			env["GITSI_DEVSTACK_REPO"], env["GITSI_DEVSTACK_COMPONENT"] = dir, item.Name
@@ -559,14 +647,11 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 			if err := e.runBuild(ctx, c.Build, env); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("build of %s failed: %w", c.Image, err))
 			}
-			id, err := imageID(ctx, c.Image)
-			if err != nil || id == "" {
-				return fmt.Errorf("%s: build did not produce %s", item.Name, c.Image)
-			}
-			e.report(fmt.Sprintf("Built %s in %s", item.Name, time.Since(begin).Round(time.Second)))
+			id := e.imageID(ctx, c.Image)
+			e.report(fmt.Sprintf("Built %s in %s", item.Name, time.Since(begin).Round(time.Millisecond)))
 			mu.Lock()
-			s.Builds[item.Name] = job.key + ":" + id
-			err = e.save(s)
+			built++
+			err := e.recordBuild(s, item.Name, c.Image, job.key, id)
 			mu.Unlock()
 			if err != nil {
 				return err
@@ -603,6 +688,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err := e.recover(ctx, &s); err != nil {
 		return s, err
 	}
+	resolveStarted := time.Now()
 	e.report("Resolving the devstack selection")
 	before := s
 	previousPending, previousSource := before.legacyPending()
@@ -621,14 +707,16 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		err = e.stateStage(&s, "plan", func() error { return resolveErr })
 		return s, err
 	}
-	if len(roots) > 0 && e.resume(ctx, &p, old, &s) {
+	if len(roots) > 0 && e.resume(ctx, &p, old, &s, resolveStarted) {
 		return s, nil
 	}
 	s.Pending, s.PendingSource, s.Restoration = &p, e.Source, ""
+	p.effectiveGroups = map[string]effectiveGroup{}
 	if err := e.stateStage(&s, "validate", func() error { return e.validate(ctx, &p, roots, old, before) }); err != nil {
 		return s, err
 	}
-	p.fingerprint = e.selectionFingerprint(p)
+	p.fingerprint = e.deployedFingerprint(ctx, &p)
+	e.reportElapsed("Resolve", resolveStarted)
 	defer e.rollbackOnError(ctx, &s, &err)
 	p.buildInputs = map[string]string{}
 	if err := e.stateStage(&s, "record previous selection", func() error { return e.begin(ctx, old, &s) }); err != nil {
@@ -637,6 +725,8 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err := e.stateStage(&s, "build", func() error { return e.build(ctx, p, &s) }); err != nil {
 		return s, err
 	}
+	applyStarted := time.Now()
+	defer func() { e.reportElapsed("Apply", applyStarted) }()
 	if err := e.stateStage(&s, "prepare", func() error { return e.prepare(ctx, &p, roots, old, &s) }); err != nil {
 		return s, err
 	}

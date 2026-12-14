@@ -89,6 +89,8 @@ func (e Engine) buildDocker(ctx context.Context, recipe DockerImage, env map[str
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	started := time.Now()
+	defer e.reportBuildTool(env, "Docker", started)
 	_, err := e.Run(ctx, e.Source, env, nil, append(append(args, common...), repo)...)
 	return err
 }
@@ -113,7 +115,10 @@ func (e Engine) buildMaven(ctx context.Context, recipe MavenImage, env map[strin
 			goals = append(goals, "-Djavax.net.ssl.trustStore="+trustStore, "-Djavax.net.ssl.trustStorePassword=changeit")
 		}
 	}
-	if _, err := e.Run(ctx, repo, env, nil, mavenCommand(recipe, env, goals...)...); err != nil {
+	started := time.Now()
+	_, err := e.Run(ctx, repo, env, nil, mavenCommand(recipe, env, goals...)...)
+	e.reportBuildTool(env, "Maven", started)
+	if err != nil {
 		return err
 	}
 	jar, err := latestJar(filepath.Join(repo, "target"))
@@ -133,8 +138,14 @@ func (e Engine) buildMaven(ctx context.Context, recipe MavenImage, env map[strin
 		version = match[1]
 	}
 	args := append(e.docker(), "build", "-f", filepath.Join(e.Source, recipe.Dockerfile), "--build-arg", "JAVA_VERSION="+recipe.Java, "--build-arg", "APP_VERSION="+version)
+	started = time.Now()
+	defer e.reportBuildTool(env, "Docker", started)
 	_, err = e.Run(ctx, e.Source, env, nil, append(append(args, common...), buildContext)...)
 	return err
+}
+
+func (e Engine) reportBuildTool(env map[string]string, tool string, started time.Time) {
+	e.report(fmt.Sprintf("Build tool: %s (%s) took %s", env["GITSI_DEVSTACK_COMPONENT"], tool, time.Since(started).Round(time.Millisecond)))
 }
 
 // resolveJDK selects the recipe's JDK in env (JDK_<version>, falling back to the account's own) and returns its folder, "" if

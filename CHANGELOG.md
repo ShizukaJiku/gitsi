@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0] - 2026-12-14
+
+### Changed
+- DevStack verifies origin and hub tips without transferring unchanged repositories. The output reports verified and synchronized counts.
+- DevStack checks the recorded image ID and build inputs before reusing local images. It can reuse completed builds after a rollout rollback and explains why it rebuilds.
+- DevStack validates selected Compose services together by group and reports elapsed resolution, build and apply times.
+
 ## [3.3.1] - 2026-12-14
 
 ### Fixed

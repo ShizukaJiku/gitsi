@@ -68,7 +68,7 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 			case "stage-fail":
 				steps.Fail()
 			case "progress":
-				steps.Detail(e.Message)
+				upProgress(steps, e.Message)
 			}
 		}
 	default:
