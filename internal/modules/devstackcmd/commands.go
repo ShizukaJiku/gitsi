@@ -172,7 +172,12 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	if verb == "up" || verb == "plan" || verb == "stop" {
 		started := time.Now()
 		report, stop := env.Progress().Track("Loading devstack project and Compose configuration")
-		finishLoading = func() {
+		reported := false
+		finishLoading = func() { // the explicit call after Read times the load; the deferred one only cleans up on an early error
+			if reported {
+				return
+			}
+			reported = true
 			report(fmt.Sprintf("Loaded project and Compose configuration in %s", time.Since(started).Round(time.Millisecond)))
 			stop()
 		}
