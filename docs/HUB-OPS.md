@@ -126,6 +126,12 @@ versions, errors and events are exactly the ones above; only the carrier changes
 The devstack operations run the hub's devstack engine with the request validated (project and environment names, bundle
 ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
 
+When an `up` changes only runtime values (same selection, components and branches, no `--worktree`), the edge reuses the
+applied commit of each repository instead of resolving branches against origin, which skips the per-repo mirror/origin check
+(the slow part over the VPN). A push to origin is therefore **not** picked up by such an `up`: it redeploys the applied
+commit, and Compose recreates only the containers whose configuration changed. Run `devstack up --force` to resolve from
+origin and roll out fully.
+
 The hub derives every folder from its own layout or its own job record, never from the request. `repo.ensure-bare` creates
 the repo in Go. The hub calls Git directly for `run.prepare` and its published gitsi executable for `run.get`.
 

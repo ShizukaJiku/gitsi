@@ -92,7 +92,7 @@ func TestDistributedPlanStopsWhenProjectBundleCannotBeBuilt(t *testing.T) {
 	h := &hubFake{}
 	env, _, _ := edgeEnv(h)
 	err := (mod{}).distributed(t.Context(), env, "plan", filepath.Join(t.TempDir(), "missing-devstack.yml"), "",
-		devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{})
+		devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{}, false)
 	if err == nil || len(h.calls) != 0 {
 		t.Fatalf("plan with an unreadable source = %v, hub calls %v", err, h.calls)
 	}

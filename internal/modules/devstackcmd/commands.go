@@ -72,6 +72,9 @@ func (m mod) Commands() []module.Command {
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
+		if def.name == "up" {
+			flags = append(flags, "-force")
+		}
 		roles := module.Both
 		if def.name == "watch" {
 			roles = module.Hub
@@ -150,6 +153,10 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		fs.BoolVar(&fix.on, "fix", false, "fix each missing or invalid value (from -values-file, then by asking) and check again")
 		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
 		fix.ask = verb == "up"
+	}
+	var force bool
+	if verb == "up" {
+		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out fully, even when only values changed")
 	}
 	jsonOutput := env.JSON
 	if serviceFlag {
@@ -254,7 +261,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force)
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {

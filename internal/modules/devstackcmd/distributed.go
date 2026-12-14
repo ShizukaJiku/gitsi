@@ -193,7 +193,7 @@ func sendBundle(ctx context.Context, env *module.Env, file string, m devstack.Ma
 	return stored.ID, nil
 }
 
-func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode) error {
+func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode, force bool) error {
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	req := request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}
@@ -302,8 +302,13 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err := remote(bound, env, req, nil); err != nil {
 		return err
 	}
-	if err := e.ResolveVersions(bound, &p); err != nil {
-		return err
+	// A config-only up reuses the applied revisions, so it skips both the per-repo branch resolution here and the mirror/origin
+	// sync below (the slow part over the VPN). The DEV destination and gateway checks still run: a value change can repoint a host.
+	configOnly := revision == "" && !force && configOnlyUp(p, state.Applied, len(e.Worktrees))
+	if !configOnly {
+		if err := e.ResolveVersions(bound, &p); err != nil {
+			return err
+		}
 	}
 	var edge edgeGateway
 	watchCtx, stopWatch := context.WithCancel(ctx)
@@ -334,18 +339,24 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		}
 	}
 	req.Candidates = edge.candidates
-	var repos []config.MirrorRepo
-	for name := range p.Revisions {
-		repo := e.Manifest.Repositories[name]
-		repos = append(repos, config.MirrorRepo{Name: name, URL: repo.Origin, Branches: []string{repo.Branch}})
-	}
-	slices.SortFunc(repos, func(a, b config.MirrorRepo) int { return strings.Compare(a.Name, b.Name) })
-	if len(repos) > 0 {
-		mirrorEnv := *env
-		mirrorEnv.Stdout = env.Stderr
-		req.Versions, err = m.sync(bound, &mirrorEnv, repos)
-		if err != nil {
-			return err
+	if configOnly {
+		req.Versions = appliedVersions(p, state.Applied)
+		_, stop := env.Progress().Track("Reusing the applied revisions (only values changed; use --force to resolve from origin)")
+		stop()
+	} else {
+		var repos []config.MirrorRepo
+		for name := range p.Revisions {
+			repo := e.Manifest.Repositories[name]
+			repos = append(repos, config.MirrorRepo{Name: name, URL: repo.Origin, Branches: []string{repo.Branch}})
+		}
+		slices.SortFunc(repos, func(a, b config.MirrorRepo) int { return strings.Compare(a.Name, b.Name) })
+		if len(repos) > 0 {
+			mirrorEnv := *env
+			mirrorEnv.Stdout = env.Stderr
+			req.Versions, err = m.sync(bound, &mirrorEnv, repos)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	req.Verb = "up"
