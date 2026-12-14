@@ -97,6 +97,9 @@ func TestRefreshServicesRoleTrayAndInvalidRows(t *testing.T) {
 func TestServicesMenuEmptyAndFailureSnapshots(t *testing.T) {
 	cfg := config.Default()
 	cfg.Policy.AllowServices = true
+	oldLoadConfig := loadConfig
+	loadConfig = func() (*config.Config, error) { return cfg, nil }
+	t.Cleanup(func() { loadConfig = oldLoadConfig })
 	s := &session{env: &module.Env{Config: cfg}}
 	if got := s.servicesMenu(context.Background()); !strings.Contains(got.Sub[0].Label, "Reading") {
 		t.Fatalf("unread menu = %+v", got)
