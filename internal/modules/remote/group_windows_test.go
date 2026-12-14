@@ -4,6 +4,7 @@ package remote
 
 import (
 	"os/exec"
+	"syscall"
 	"testing"
 )
 
@@ -20,4 +21,8 @@ func TestWindowsWorkerCommandLifecycleConfiguration(t *testing.T) {
 	if !stopGroup(cmd) {
 		t.Fatal("Windows worker groups should be stopped when their owner exits")
 	}
+}
+
+func testDetachWorker(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 }

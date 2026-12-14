@@ -290,10 +290,7 @@ func TestNativeStartedJobCanBeStopped(t *testing.T) {
 
 func allowRunnerJobNesting(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS != "windows" {
-		return
-	}
 	old := detachWorker
-	detachWorker = configureTestWorker
+	detachWorker = testDetachWorker
 	t.Cleanup(func() { detachWorker = old })
 }

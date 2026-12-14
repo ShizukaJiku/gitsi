@@ -19,6 +19,10 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
+func run(ctx context.Context, env *module.Env, args []string) error {
+	return runWith(ctx, env, args, nil)
+}
+
 type fakeEx struct {
 	cmd  string
 	code int
