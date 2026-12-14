@@ -50,3 +50,23 @@ func TestSessionDockerConfigDropsTheCredentialStoreOnly(t *testing.T) {
 		t.Errorf("an account that never configured Docker: %v", err)
 	}
 }
+
+func TestSessionDockerConfigRejectsMalformedSourceAndOutput(t *testing.T) {
+	user := t.TempDir()
+	if err := os.WriteFile(filepath.Join(user, "config.json"), []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionDockerConfig(user, filepath.Join(t.TempDir(), "output")); err == nil {
+		t.Fatal("malformed Docker config accepted")
+	}
+	if err := os.Remove(filepath.Join(user, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(t.TempDir(), "output")
+	if err := os.WriteFile(blocked, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionDockerConfig(t.TempDir(), blocked); err == nil {
+		t.Fatal("file used as output directory accepted")
+	}
+}

@@ -335,14 +335,17 @@ func (d *Desktop) loop(ready chan<- error) {
 	}
 	ready <- nil
 
+	runMessagePump(func(m *msg) int32 {
+		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(m)), 0, 0, 0)
+		return int32(r)
+	}, func(m *msg) { procTranslateMessage.Call(uintptr(unsafe.Pointer(m))) }, func(m *msg) { procDispatchMessageW.Call(uintptr(unsafe.Pointer(m))) })
+}
+
+func runMessagePump(get func(*msg) int32, translate, dispatch func(*msg)) {
 	var m msg
-	for {
-		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-		if int32(r) <= 0 { // 0: WM_QUIT; -1: error
-			return
-		}
-		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
-		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	for get(&m) > 0 { // 0: WM_QUIT; -1: error
+		translate(&m)
+		dispatch(&m)
 	}
 }
 
@@ -354,6 +357,16 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		r, _, _ := procDefWindowProcW.Call(hwnd, message, wParam, lParam)
 		return r
 	}
+	return dispatchWindowMessage(d, message, wParam, lParam,
+		func() uintptr { r, _, _ := procDefWindowProcW.Call(hwnd, message, wParam, lParam); return r },
+		func() { procDestroyWindow.Call(hwnd) },
+		func() { procPostQuitMessage.Call(0) },
+		func() error { return d.addTray() })
+}
+
+// dispatchWindowMessage contains the per-window decisions separately from the Win32 callback so they can be exercised without
+// creating a native window. The callbacks are the handful of OS effects that dispatch itself performs.
+func dispatchWindowMessage(d *Desktop, message, wParam, lParam uintptr, defaultProc func() uintptr, destroy func(), quit func(), addTray func() error) uintptr {
 	switch uint32(message) {
 	case wmHotkey:
 		if wParam == hotkeyID && d.opt.OnHotkey != nil {
@@ -386,18 +399,17 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		}
 	case wmClose:
 		d.teardown()
-		procDestroyWindow.Call(hwnd)
+		destroy()
 		return 0
 	case wmDestroy:
-		procPostQuitMessage.Call(0)
+		quit()
 		return 0
 	}
 	if d.taskbarCreated != 0 && uint32(message) == d.taskbarCreated && d.opt.Tray {
-		_ = d.addTray() // Explorer restarted: the icon must be added again
+		_ = addTray() // Explorer restarted: the icon must be added again
 		return 0
 	}
-	r, _, _ := procDefWindowProcW.Call(hwnd, message, wParam, lParam)
-	return r
+	return defaultProc()
 }
 
 func (d *Desktop) iconData() notifyIconData {
@@ -409,6 +421,22 @@ func (d *Desktop) iconData() notifyIconData {
 }
 
 func (d *Desktop) addTray() error {
+	return d.installTray(func(n *notifyIconData) error {
+		if err := shellNotifyIcon(nimAdd, n); err != nil {
+			return fmt.Errorf("could not add the tray icon: %v", err)
+		}
+		return nil
+	})
+}
+
+var shellNotifyIcon = func(command uintptr, n *notifyIconData) error {
+	if ok, _, err := procShellNotifyIconW.Call(command, uintptr(unsafe.Pointer(n))); ok == 0 {
+		return err
+	}
+	return nil
+}
+
+func (d *Desktop) installTray(add func(*notifyIconData) error) error {
 	n := d.iconData()
 	n.flags = nifMessage | nifIcon | nifTip
 	n.callbackMessage = wmTray
@@ -417,8 +445,8 @@ func (d *Desktop) addTray() error {
 	st := d.iconState
 	d.mu.Unlock()
 	n.icon = d.setIconHandle(st)
-	if ok, _, err := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&n))); ok == 0 {
-		return fmt.Errorf("could not add the tray icon: %v", err)
+	if err := add(&n); err != nil {
+		return err
 	}
 	d.trayAdded = true
 	return nil
@@ -442,6 +470,12 @@ func (d *Desktop) apply() {
 	if !d.trayAdded {
 		return
 	}
+	d.applyTray(tip, notes, st, func(n *notifyIconData) {
+		_ = shellNotifyIcon(nimModify, n)
+	})
+}
+
+func (d *Desktop) applyTray(tip string, notes [][2]string, st IconState, emit func(*notifyIconData)) {
 	n := d.iconData()
 	n.flags = nifTip
 	copyUTF16(n.tip[:], tip)
@@ -449,7 +483,7 @@ func (d *Desktop) apply() {
 		n.flags |= nifIcon
 		n.icon = d.setIconHandle(st)
 	}
-	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
+	emit(&n)
 	for _, note := range notes {
 		n := d.iconData()
 		n.flags = nifInfo
@@ -459,7 +493,7 @@ func (d *Desktop) apply() {
 		}
 		copyUTF16(n.infoTitle[:], note[0])
 		copyUTF16(n.info[:], note[1])
-		procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
+		emit(&n)
 	}
 }
 
@@ -477,25 +511,43 @@ func (d *Desktop) popup() {
 	d.mu.Lock()
 	st := d.iconState
 	d.mu.Unlock()
-	b := newMenuBuild(st, lightTheme()) // ids start at 1: 0 is "nothing chosen"
-	menu := b.build(items)
-	defer b.free() // fonts, brushes and bitmaps outlive the menu's window, not the menu
+	b, menu := buildPopupMenu(st, items) // ids start at 1: 0 is "nothing chosen"
+	defer b.free()                       // fonts, brushes and bitmaps outlive the menu's window, not the menu
 	d.drawing = b
 	defer func() { d.drawing = nil }()
 	if menu == 0 {
 		return
 	}
-	defer procDestroyMenu.Call(menu) // it destroys the submenus attached to it too
-	actions := b.actions
-	var p point
-	procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-	// Without the foreground the menu does not close when the user clicks elsewhere (a documented quirk of tray menus).
-	procSetForegroundWindow.Call(d.hwnd)
-	id, _, _ := procTrackPopupMenu.Call(menu, tpmRightButton|tpmReturnCmd|tpmNoNotify, uintptr(p.x), uintptr(p.y), 0, d.hwnd, 0)
-	procPostMessageW.Call(d.hwnd, wmNull, 0, 0)
-	if id > 0 && int(id) < len(actions) && actions[id] != nil {
-		go actions[id]() // never on the loop's thread: an action may wait for the network or a dialog
+	defer destroyPopupMenu(menu) // it destroys the submenus attached to it too
+	id := trackPopupMenu(d.hwnd, menu, b.actions)
+	if action := popupAction(id, b.actions); action != nil {
+		go action() // never on the loop's thread: an action may wait for the network or a dialog
 	}
+}
+
+// These seams keep popup decisions testable without showing a native menu in the user's desktop session.
+var (
+	buildPopupMenu = func(st IconState, items []MenuItem) (*menuBuild, uintptr) {
+		b := newMenuBuild(st, lightTheme())
+		return b, b.build(items)
+	}
+	destroyPopupMenu = func(menu uintptr) { procDestroyMenu.Call(menu) }
+	trackPopupMenu   = func(hwnd, menu uintptr, actions []func()) uintptr {
+		var p point
+		procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+		// Without the foreground the menu does not close when the user clicks elsewhere (a documented quirk of tray menus).
+		procSetForegroundWindow.Call(hwnd)
+		id, _, _ := procTrackPopupMenu.Call(menu, tpmRightButton|tpmReturnCmd|tpmNoNotify, uintptr(p.x), uintptr(p.y), 0, hwnd, 0)
+		procPostMessageW.Call(hwnd, wmNull, 0, 0)
+		return id
+	}
+)
+
+func popupAction(id uintptr, actions []func()) func() {
+	if id > 0 && int(id) < len(actions) {
+		return actions[id]
+	}
+	return nil
 }
 
 // lightTheme reports whether applications use the light theme (the menu's glyphs then go dark). Unknown means dark: the menu
@@ -507,28 +559,39 @@ func lightTheme() bool {
 		return false
 	}
 	defer syscall.RegCloseKey(k)
-	name, _ := syscall.UTF16PtrFromString("AppsUseLightTheme")
-	var v, typ uint32
-	n := uint32(4)
-	if syscall.RegQueryValueEx(k, name, nil, &typ, (*byte)(unsafe.Pointer(&v)), &n) != nil {
-		return false
-	}
-	return v != 0
+	return lightThemeValue(func() (uint32, error) {
+		name, _ := syscall.UTF16PtrFromString("AppsUseLightTheme")
+		var v, typ uint32
+		n := uint32(4)
+		err := syscall.RegQueryValueEx(k, name, nil, &typ, (*byte)(unsafe.Pointer(&v)), &n)
+		return v, err
+	})
+}
+
+func lightThemeValue(read func() (uint32, error)) bool {
+	v, err := read()
+	return err == nil && v != 0
 }
 
 // setIconHandle makes the icon for a state at the size the tray uses and keeps it as the one shown; the previous one is destroyed
 // (the caller hands the new one to Shell_NotifyIcon right away). When drawing fails, the system's application icon stands in.
 func (d *Desktop) setIconHandle(st IconState) uintptr {
 	d.iconShown = st
-	h := makeIcon(st)
+	h := makeTrayIcon(st)
 	if h == 0 {
-		h, _, _ = procLoadIconW.Call(0, idiApplication)
-		return h
+		return applicationIcon()
 	}
 	if d.icon != 0 {
 		procDestroyIcon.Call(d.icon)
 	}
 	d.icon = h
+	return h
+}
+
+var makeTrayIcon = makeIcon
+
+var applicationIcon = func() uintptr {
+	h, _, _ := procLoadIconW.Call(0, idiApplication)
 	return h
 }
 
@@ -563,22 +626,35 @@ func makeIcon(st IconState) uintptr {
 // exports 135 (SetPreferredAppMode) and 136 (FlushMenuThemes), stable since Windows 10 1903 (build 18362); on older builds those
 // numbers are other functions, so nothing is called there and the menu stays light.
 func allowDarkMenus() {
-	vi := osVersionInfo{}
-	vi.size = uint32(unsafe.Sizeof(vi))
-	if r, _, _ := procRtlGetVersion.Call(uintptr(unsafe.Pointer(&vi))); r != 0 || vi.major < 10 || (vi.major == 10 && vi.build < 18362) {
+	allowDarkMenusWith(func() (uintptr, osVersionInfo) {
+		vi := osVersionInfo{size: uint32(unsafe.Sizeof(osVersionInfo{}))}
+		r, _, _ := procRtlGetVersion.Call(uintptr(unsafe.Pointer(&vi)))
+		return r, vi
+	}, func(name *uint16) uintptr {
+		h, _, _ := procLoadLibraryW.Call(uintptr(unsafe.Pointer(name)))
+		return h
+	}, func(h, ordinal uintptr) uintptr {
+		p, _, _ := procGetProcAddress.Call(h, ordinal)
+		return p
+	}, func(p uintptr, args ...uintptr) { syscall.SyscallN(p, args...) })
+}
+
+func allowDarkMenusWith(version func() (uintptr, osVersionInfo), load func(*uint16) uintptr, getProc func(uintptr, uintptr) uintptr, call func(uintptr, ...uintptr)) {
+	r, vi := version()
+	if r != 0 || vi.major < 10 || (vi.major == 10 && vi.build < 18362) {
 		return
 	}
 	name, _ := syscall.UTF16PtrFromString("uxtheme.dll")
-	h, _, _ := procLoadLibraryW.Call(uintptr(unsafe.Pointer(name)))
+	h := load(name)
 	if h == 0 {
 		return
 	}
 	const allowDark = 1
-	if p, _, _ := procGetProcAddress.Call(h, 135); p != 0 {
-		syscall.SyscallN(p, allowDark)
+	if p := getProc(h, 135); p != 0 {
+		call(p, allowDark)
 	}
-	if p, _, _ := procGetProcAddress.Call(h, 136); p != 0 {
-		syscall.SyscallN(p)
+	if p := getProc(h, 136); p != 0 {
+		call(p)
 	}
 }
 
@@ -619,26 +695,42 @@ func (d *Desktop) SetIcon(st IconState) {
 // Confirm asks a yes/no question in a dialog of its own and waits for the answer. No is the default button, so a stray Enter does
 // not agree. It blocks: call it from a menu action, never from the loop.
 func (d *Desktop) Confirm(title, text string) bool {
-	return messageBox(title, text, mbYesNo|mbIconQuestion|mbDefButton2) == idYes
+	return showMessageBox(title, text, mbYesNo|mbIconQuestion|mbDefButton2) == idYes
 }
 
 // Message shows a text in a dialog of its own and waits until it is closed. Like Confirm, it blocks.
 func (d *Desktop) Message(title, text string) {
-	messageBox(title, text, mbOK|mbIconInformation)
+	showMessageBox(title, text, mbOK|mbIconInformation)
+}
+
+// showMessageBox is the private seam for the synchronous Win32 dialog calls.
+var showMessageBox = messageBox
+
+var messageBoxNativeCall = func(title, text *uint16, flags uintptr) uintptr {
+	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), flags)
+	return r
 }
 
 func messageBox(title, text string, flags uintptr) uintptr {
 	runtime.LockOSThread() // the dialog runs its own message loop on this thread
 	defer runtime.UnlockOSThread()
+	return messageBoxWith(title, text, flags, messageBoxNativeCall)
+}
+
+func messageBoxWith(title, text string, flags uintptr, call func(title, text *uint16, flags uintptr) uintptr) uintptr {
 	t, _ := syscall.UTF16PtrFromString(title)
 	m, _ := syscall.UTF16PtrFromString(text)
-	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), flags|mbSetForeground|mbTopmost)
-	return r
+	return call(t, m, flags|mbSetForeground|mbTopmost)
 }
 
 // PickFolder asks for a folder in the system's dialog and waits for it. ok is false when the user cancels. Like Confirm, it
 // blocks: call it from a menu action.
 func (d *Desktop) PickFolder(title string) (string, bool) {
+	return pickFolderDialog(title)
+}
+
+// pickFolderDialog keeps the COM and shell dialog interaction behind a seam so the Desktop surface can be tested headlessly.
+var pickFolderDialog = func(title string) (string, bool) {
 	runtime.LockOSThread() // the dialog and COM belong to this thread
 	defer runtime.UnlockOSThread()
 	if r, _, _ := procCoInitializeEx.Call(0, coinitApartment); int32(r) >= 0 {
@@ -723,80 +815,168 @@ func (d *Desktop) WriteText(s string) error {
 }
 
 func writeText(hwnd uintptr, s string) error {
+	return writeTextWith(hwnd, s, writeTextCalls)
+}
+
+type writeTextOperations struct {
+	open   func(uintptr) bool
+	close  func()
+	empty  func()
+	alloc  func(uintptr) (uintptr, error)
+	lock   func(uintptr) uintptr
+	free   func(uintptr)
+	copy   func(uintptr, []uint16)
+	unlock func(uintptr)
+	set    func(uintptr, uintptr) (uintptr, error)
+}
+
+var writeTextCalls = writeTextOperations{
+	open:  openClipboard,
+	close: func() { procCloseClipboard.Call() },
+	empty: func() { procEmptyClipboard.Call() },
+	alloc: func(size uintptr) (uintptr, error) {
+		h, _, err := procGlobalAlloc.Call(gmemMoveable, size)
+		return h, err
+	},
+	lock: func(h uintptr) uintptr { p, _, _ := procGlobalLock.Call(h); return p },
+	free: func(h uintptr) { procGlobalFree.Call(h) },
+	copy: func(dst uintptr, src []uint16) {
+		procRtlMoveMemory.Call(dst, uintptr(unsafe.Pointer(&src[0])), uintptr(len(src)*2))
+	},
+	unlock: func(h uintptr) { procGlobalUnlock.Call(h) },
+	set: func(format, h uintptr) (uintptr, error) {
+		r, _, err := procSetClipboardData.Call(format, h)
+		return r, err
+	},
+}
+
+func writeTextWith(hwnd uintptr, s string, ops writeTextOperations) error {
 	u, err := syscall.UTF16FromString(s)
 	if err != nil {
-		return err // a NUL inside: the caller falls back to PowerShell
+		return err
 	}
-	if !openClipboard(hwnd) {
+	if !ops.open(hwnd) {
 		return errors.New("another program has the clipboard open")
 	}
-	defer procCloseClipboard.Call()
-	procEmptyClipboard.Call()
+	defer ops.close()
+	ops.empty()
 	size := uintptr(len(u) * 2)
-	h, _, aerr := procGlobalAlloc.Call(gmemMoveable, size)
+	h, aerr := ops.alloc(size)
 	if h == 0 {
 		return fmt.Errorf("could not allocate the clipboard text: %v", aerr)
 	}
-	p, _, _ := procGlobalLock.Call(h)
+	p := ops.lock(h)
 	if p == 0 {
-		procGlobalFree.Call(h)
+		ops.free(h)
 		return errors.New("could not lock the clipboard text")
 	}
-	procRtlMoveMemory.Call(p, uintptr(unsafe.Pointer(&u[0])), size)
-	procGlobalUnlock.Call(h)
-	if r, _, serr := procSetClipboardData.Call(cfUnicodeText, h); r == 0 {
-		procGlobalFree.Call(h) // on success the system owns the memory; on failure it is still ours
+	ops.copy(p, u)
+	ops.unlock(h)
+	if r, serr := ops.set(cfUnicodeText, h); r == 0 {
+		ops.free(h) // on success the system owns the memory; on failure it is still ours
 		return fmt.Errorf("could not set the clipboard text: %v", serr)
 	}
 	return nil
 }
 
 // ReadText returns the clipboard's text directly when text is what it holds. ok is false when it holds files or an image (they
-// take precedence, as in the full reader) or nothing readable: then the full reader (PowerShell) decides.
+// take precedence, as in the full reader) or nothing readable: then the full clipboard reader decides.
 func ReadText() (text string, ok bool, err error) {
-	for _, f := range []uintptr{cfHDrop, cfBitmap, cfDIB, cfDIBV5} {
-		if r, _, _ := procIsClipboardFormatAvailable.Call(f); r != 0 {
-			return "", false, nil
-		}
-	}
-	if available("PNG") != 0 {
+	return readTextWith(readTextCalls)
+}
+
+type readTextOperations struct {
+	hasDirectText func() bool
+	open          func() bool
+	close         func()
+	get           func(uintptr) uintptr
+	size          func(uintptr) uintptr
+	lock          func(uintptr) uintptr
+	unlock        func(uintptr)
+	copy          func([]uint16, uintptr, uintptr)
+}
+
+var readTextCalls = readTextOperations{
+	hasDirectText: func() bool {
+		return clipboardHasDirectText(clipboardHasFormat, func() bool { return available("PNG") != 0 })
+	},
+	open:   func() bool { return openClipboard(0) },
+	close:  func() { procCloseClipboard.Call() },
+	get:    func(format uintptr) uintptr { h, _, _ := procGetClipboardData.Call(format); return h },
+	size:   func(h uintptr) uintptr { n, _, _ := procGlobalSize.Call(h); return n },
+	lock:   func(h uintptr) uintptr { p, _, _ := procGlobalLock.Call(h); return p },
+	unlock: func(h uintptr) { procGlobalUnlock.Call(h) },
+	copy: func(dst []uint16, src, size uintptr) {
+		procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&dst[0])), src, size)
+	},
+}
+
+func readTextWith(ops readTextOperations) (text string, ok bool, err error) {
+	if !ops.hasDirectText() {
 		return "", false, nil
 	}
-	if r, _, _ := procIsClipboardFormatAvailable.Call(cfUnicodeText); r == 0 {
+	if !ops.open() {
 		return "", false, nil
 	}
-	if !openClipboard(0) {
-		return "", false, nil
-	}
-	defer procCloseClipboard.Call()
-	h, _, _ := procGetClipboardData.Call(cfUnicodeText)
+	defer ops.close()
+	h := ops.get(cfUnicodeText)
 	if h == 0 {
 		return "", false, nil
 	}
-	size, _, _ := procGlobalSize.Call(h)
-	p, _, _ := procGlobalLock.Call(h)
-	if p == 0 || size < 2 {
+	size := ops.size(h)
+	if size < 2 {
 		return "", false, nil
 	}
-	defer procGlobalUnlock.Call(h)
+	p := ops.lock(h)
+	if p == 0 {
+		return "", false, nil
+	}
+	defer ops.unlock(h)
 	buf := make([]uint16, size/2)
-	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&buf[0])), p, size/2*2)
+	ops.copy(buf, p, size/2*2)
 	return syscall.UTF16ToString(buf), true, nil
+}
+
+func clipboardHasFormat(format uintptr) bool {
+	available, _, _ := procIsClipboardFormatAvailable.Call(format)
+	return available != 0
+}
+
+func clipboardHasDirectText(hasFormat func(uintptr) bool, hasPNG func() bool) bool {
+	for _, f := range []uintptr{cfHDrop, cfBitmap, cfDIB, cfDIBV5} {
+		if hasFormat(f) {
+			return false
+		}
+	}
+	return !hasPNG() && hasFormat(cfUnicodeText)
 }
 
 // openClipboard opens the clipboard, retrying briefly: another program may hold it for an instant.
 func openClipboard(hwnd uintptr) bool {
+	return openClipboardWith(hwnd, openClipboardNative, func() { time.Sleep(10 * time.Millisecond) })
+}
+
+var openClipboardNative = func(hwnd uintptr) bool {
+	ok, _, _ := procOpenClipboard.Call(hwnd)
+	return ok != 0
+}
+
+func openClipboardWith(hwnd uintptr, open func(uintptr) bool, wait func()) bool {
 	for i := 0; i < 20; i++ {
-		if ok, _, _ := procOpenClipboard.Call(hwnd); ok != 0 {
+		if open(hwnd) {
 			return true
 		}
-		time.Sleep(10 * time.Millisecond)
+		wait()
 	}
 	return false
 }
 
 // Seq returns the clipboard's change counter: it grows with every change, whoever makes it.
 func Seq() uint32 {
+	return clipboardSequenceNumber()
+}
+
+var clipboardSequenceNumber = func() uint32 {
 	r, _, _ := procGetClipboardSequenceNumber.Call()
 	return uint32(r)
 }
@@ -805,12 +985,21 @@ func Seq() uint32 {
 // (ExcludeClipboardContentFromMonitorProcessing, or CanIncludeInClipboardHistory / CanUploadToCloudClipboard set to 0), which
 // Windows' own clipboard history honors.
 func Private() bool {
-	if available("ExcludeClipboardContentFromMonitorProcessing") != 0 {
+	return clipboardPrivate(privateFormatAvailable, privateDWORDFormat)
+}
+
+var (
+	privateFormatAvailable = available
+	privateDWORDFormat     = dwordFormat
+)
+
+func clipboardPrivate(format func(string) uintptr, readDWORD func(uintptr) (uint32, bool)) bool {
+	if format("ExcludeClipboardContentFromMonitorProcessing") != 0 {
 		return true
 	}
 	for _, name := range []string{"CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"} {
-		if f := available(name); f != 0 {
-			if v, ok := dwordFormat(f); ok && v == 0 {
+		if f := format(name); f != 0 {
+			if v, ok := readDWORD(f); ok && v == 0 {
 				return true
 			}
 		}
@@ -820,35 +1009,58 @@ func Private() bool {
 
 // available returns the format's id when the clipboard holds it, 0 otherwise.
 func available(name string) uintptr {
+	return availableWith(name, registerClipboardFormat, clipboardHasFormat)
+}
+
+func registerClipboardFormat(name string) uintptr {
 	p, _ := syscall.UTF16PtrFromString(name)
 	f, _, _ := procRegisterClipboardFormatW.Call(uintptr(unsafe.Pointer(p)))
-	if f == 0 {
-		return 0
-	}
-	if ok, _, _ := procIsClipboardFormatAvailable.Call(f); ok == 0 {
+	return f
+}
+
+func availableWith(name string, register func(string) uintptr, isAvailable func(uintptr) bool) uintptr {
+	f := register(name)
+	if f == 0 || !isAvailable(f) {
 		return 0
 	}
 	return f
 }
 
 // dwordFormat reads a format that holds a DWORD. Another program may have the clipboard open for an instant: it retries briefly.
+var (
+	openDWORDClipboard    = func() bool { return openClipboard(0) }
+	closeDWORDClipboard   = func() { procCloseClipboard.Call() }
+	getDWORDClipboardData = func(format uintptr) uintptr {
+		h, _, _ := procGetClipboardData.Call(format)
+		return h
+	}
+	lockDWORDClipboardMemory = func(handle uintptr) uintptr {
+		p, _, _ := procGlobalLock.Call(handle)
+		return p
+	}
+	unlockDWORDClipboardMemory = func(handle uintptr) { procGlobalUnlock.Call(handle) }
+	readDWORDClipboardValue    = func(p uintptr) uint32 {
+		var v uint32
+		procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&v)), p, 4)
+		return v
+	}
+)
+
 func dwordFormat(f uintptr) (uint32, bool) {
-	if !openClipboard(0) {
+	if !openDWORDClipboard() {
 		return 0, false
 	}
-	defer procCloseClipboard.Call()
-	h, _, _ := procGetClipboardData.Call(f)
+	defer closeDWORDClipboard()
+	h := getDWORDClipboardData(f)
 	if h == 0 {
 		return 0, false
 	}
-	p, _, _ := procGlobalLock.Call(h)
+	p := lockDWORDClipboardMemory(h)
 	if p == 0 {
 		return 0, false
 	}
-	defer procGlobalUnlock.Call(h)
-	var v uint32
-	procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&v)), p, 4)
-	return v, true
+	defer unlockDWORDClipboardMemory(h)
+	return readDWORDClipboardValue(p), true
 }
 
 // Lock takes a named lock for the user's session (a mutex named Local\<name>) so a second instance can tell one is running. It

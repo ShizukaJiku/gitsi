@@ -140,7 +140,7 @@ func TestStartRecordsStartTimeAndStopStillWorks(t *testing.T) {
 		procx.Background(exec.Command("taskkill.exe", "/PID", strconv.Itoa(pid), "/T", "/F")).Run()
 		// Windows releases the ended process's out.log a moment later: wait before the temporary folder is removed
 		log := filepath.Join(jobs, "eeeeeeee", "out.log")
-		for i := 0; i < 50; i++ {
+		for i := 0; i < 600; i++ {
 			if err := os.Remove(log); err == nil || errors.Is(err, os.ErrNotExist) {
 				break
 			}

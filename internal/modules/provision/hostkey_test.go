@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 )
@@ -18,6 +19,41 @@ func TestUnsupportedKEX(t *testing.T) {
 	}
 	if unsupportedKEX(nil) || unsupportedKEX(context.DeadlineExceeded) || unsupportedKEX(&exec.ExitError{Stderr: []byte("Connection refused")}) {
 		t.Fatal("unrelated error triggered a retry")
+	}
+}
+
+func TestSystemScannerBoundsAndParsesCommandOutput(t *testing.T) {
+	original := runKeyscan
+	t.Cleanup(func() { runKeyscan = original })
+	for _, tc := range []struct {
+		port int
+		want []string
+	}{
+		{0, []string{"-t", "ed25519", "-T", "8", "hub.example"}},
+		{2222, []string{"-t", "ed25519", "-T", "8", "-p", "2222", "hub.example"}},
+	} {
+		runKeyscan = func(ctx context.Context, args ...string) ([]byte, error) {
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 13*time.Second {
+				t.Fatalf("ssh-keyscan is not bounded: %v, %v", deadline, ok)
+			}
+			if strings.Join(args, " ") != strings.Join(tc.want, " ") {
+				t.Fatalf("ssh-keyscan args = %q, want %q", args, tc.want)
+			}
+			fields := strings.Fields(edPub)
+			return []byte("# comment\n" + "hub.example " + strings.Join(fields[:2], " ") + "\n"), nil
+		}
+		line, err := SystemScanner(context.Background(), "hub.example", tc.port)
+		if err != nil || !strings.HasPrefix(line, "hub.example ssh-ed25519 ") {
+			t.Fatalf("SystemScanner = %q, %v", line, err)
+		}
+	}
+	runKeyscan = func(context.Context, ...string) ([]byte, error) { return []byte("# no key\n"), nil }
+	if _, err := SystemScanner(context.Background(), "hub.example", 22); err == nil || !strings.Contains(err.Error(), "no ed25519 key") {
+		t.Fatalf("empty scan = %v", err)
+	}
+	runKeyscan = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("scanner failed") }
+	if _, err := SystemScanner(context.Background(), "hub.example", 22); err == nil || !strings.Contains(err.Error(), "ssh-keyscan") {
+		t.Fatalf("failed scan = %v", err)
 	}
 }
 

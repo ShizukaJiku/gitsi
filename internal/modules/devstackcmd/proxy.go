@@ -91,6 +91,9 @@ func buildProxy(ctx context.Context, env *module.Env, shared bool, closed func()
 }
 
 // proxies lists the build proxies edges keep open on the hub.
+// listBuildProxies isolates the live-loopback probe so command output can be tested without depending on the host firewall.
+var listBuildProxies = gateway.ListProxies
+
 func proxies(_ context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("devstack proxies", env.Stderr)
 	if pos, err := module.ParseInterleaved(fs, args); err != nil || len(pos) != 0 {
@@ -103,7 +106,7 @@ func proxies(_ context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	live, err := gateway.ListProxies(opts.Directory)
+	live, err := listBuildProxies(opts.Directory)
 	if err != nil {
 		return err
 	}

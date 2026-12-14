@@ -34,6 +34,27 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseFileListsAndEmptyPayloads(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte(" C:\\one.txt \n\nD:\\two.txt\n"))
+	got, err := Parse("FIL:" + encoded)
+	if err != nil || got.Kind != Files || strings.Join(got.Files, "|") != `C:\one.txt|D:\two.txt` {
+		t.Fatalf("file list = %+v, %v", got, err)
+	}
+	for _, input := range []string{
+		"FIL:!!!",
+		"FIL:" + base64.StdEncoding.EncodeToString([]byte(" \n\t")),
+		"TXT:" + base64.StdEncoding.EncodeToString(nil),
+		"IMG:" + base64.StdEncoding.EncodeToString(nil),
+	} {
+		if _, err := Parse(input); err == nil {
+			t.Errorf("Parse(%q) accepted an empty or malformed payload", input)
+		}
+	}
+	if _, err := Parse("FIL:" + base64.StdEncoding.EncodeToString(nil)); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("empty file list error = %v", err)
+	}
+}
+
 // Real test against the Windows clipboard: it OVERWRITES the session's clipboard (copies an image and a text), so it only runs
 // on request: GITSI_REAL_CLIPBOARD=1 go test ./internal/clipboard
 func TestReadRealClipboard(t *testing.T) {
@@ -60,8 +81,7 @@ func TestReadRealClipboard(t *testing.T) {
 	}
 }
 
-// Reading the real clipboard does NOT modify it: this test always runs (on Windows) and checks that the PowerShell script still
-// returns something Parse understands, whatever the clipboard holds right now.
+// Reading the real clipboard leaves its contents intact.
 func TestReadRealClipboardIsParseable(t *testing.T) {
 	if runtime.GOOS != "windows" || testing.Short() {
 		t.Skip("Windows clipboard")
@@ -74,7 +94,7 @@ func TestReadRealClipboardIsParseable(t *testing.T) {
 		}
 	case errors.Is(err, ErrEmpty):
 	case strings.Contains(err.Error(), "unexpected answer"):
-		t.Fatalf("the script returned something Parse does not understand: %v", err)
+		t.Fatalf("unexpected clipboard data: %v", err)
 	default:
 		t.Skipf("no clipboard available in this session: %v", err)
 	}

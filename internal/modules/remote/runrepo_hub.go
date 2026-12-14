@@ -29,7 +29,7 @@ func prepareClone(ctx context.Context, bridge, work string) error {
 		}
 		cmd := exec.CommandContext(ctx, "git", args...)
 		if cmd.Err != nil {
-			return fmt.Errorf("Git is required on the hub to prepare a repository: %w", cmd.Err)
+			return fmt.Errorf("git is required on the hub to prepare a repository: %w", cmd.Err)
 		}
 		out, err := procx.Background(cmd).CombinedOutput()
 		if err != nil {

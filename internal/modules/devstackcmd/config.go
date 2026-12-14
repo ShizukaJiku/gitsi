@@ -45,7 +45,7 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	run, dockerContext := devstack.Runner(devstack.Exec), "default"
+	run, dockerContext := devstack.ExecOn(string(env.Config.Role)), "default"
 	if env.Config.Role == config.RoleEdge && env.Transport != nil {
 		if _, err := run(ctx, filepath.Dir(file), nil, nil, "docker", "compose", "version"); err != nil {
 			run, dockerContext, err = prepareDocker(ctx, env)

@@ -75,8 +75,11 @@ a message loop on a hidden window:
 | `OpenClipboard`, `GetClipboardData`, `SetClipboardData` | reading and writing **text** directly, in milliseconds |
 | `Shell_NotifyIcon`, `TrackPopupMenu` | the tray icon, its menu and its notifications |
 
-Images and files go through `internal/clipboard` (PowerShell `-STA`), as `send` and `take` do: starting PowerShell takes most of a
-second, which only text, the common case, avoids.
+Images and files use the native Windows clipboard formats through `internal/clipboard`. The same adapter serves `send` and `take`.
+
+On macOS, `pbcopy` and `pbpaste` handle text; the built-in `osascript` interface reads and writes PNG images and Finder file URL
+lists. The macOS CI runner round-trips text, PNG and a file path through its native pasteboard. That check saves and restores the
+runner's clipboard; it does not access another machine's clipboard.
 
 **Echo**: writing what arrives changes the clipboard and, in auto mode, would send it back forever. After each own write, watch
 saves the change counter; a change with that number is not even read. Besides, the text just received and the files left by the

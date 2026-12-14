@@ -80,6 +80,37 @@ func TestUnpackDoesNotOverwrite(t *testing.T) {
 	}
 }
 
+func TestUnpackPropagatesMalformedTarAndFilesystemErrors(t *testing.T) {
+	if err := Unpack(strings.NewReader("not a tar archive"), t.TempDir(), 0); err == nil {
+		t.Fatal("malformed tar headers must be rejected")
+	}
+
+	// A regular file cannot be used as the parent directory of a later entry.
+	// This exercises the extraction mkdir error on every supported OS without
+	// relying on permission bits (which are often ignored by Windows).
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, h := range []*tar.Header{
+		{Name: "parent", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+		{Name: "parent/child", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+	} {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Size > 0 {
+			if _, err := tw.Write([]byte("x")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Unpack(&buf, t.TempDir(), 0); err == nil {
+		t.Fatal("cannot extract a child beneath a regular file")
+	}
+}
+
 func TestPackRejectsNonDir(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "x")
 	write(t, f, "x")

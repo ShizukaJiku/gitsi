@@ -2,13 +2,16 @@ package drop
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
 func TestPendingSummarizesTheMailboxOfEachSide(t *testing.T) {
@@ -16,6 +19,9 @@ func TestPendingSummarizesTheMailboxOfEachSide(t *testing.T) {
 	ctx := context.Background()
 	if got, err := r.m.pending(ctx, r.edge); err != nil || got != "nothing to receive" {
 		t.Fatalf("%q %v", got, err)
+	}
+	if got, err := Pending(ctx, r.hubEnv); err != nil || got != "nothing to receive" {
+		t.Fatalf("public hub Pending: %q %v", got, err)
 	}
 	r.putOutbox(mailbox.Text, "uno.txt", "1")
 	if got, _ := r.m.pending(ctx, r.edge); got != "1 to receive: uno.txt (gitsi take)" {
@@ -32,6 +38,29 @@ func TestPendingSummarizesTheMailboxOfEachSide(t *testing.T) {
 	left, _ := store(r.hubEnv.Config).List(mailbox.Outbox)
 	if len(left) != 2 {
 		t.Fatal("status only lists: it takes nothing out of the mailbox")
+	}
+}
+
+func TestPublicTakeByIDReportsMissingHubConfiguration(t *testing.T) {
+	cfg := config.Default()
+	cfg.Role = config.RoleEdge
+	env := &module.Env{Config: cfg}
+	dir := filepath.Join(t.TempDir(), "receive")
+	if _, err := TakeByID(context.Background(), env, "0123456789abcdef", dir); err == nil || !strings.Contains(err.Error(), "no hub configured") {
+		t.Fatalf("TakeByID without hub config = %v", err)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Fatalf("destination directory was not prepared before dialing: %v", err)
+	}
+}
+
+func TestPendingPropagatesSessionOpenErrors(t *testing.T) {
+	cfg := config.Default()
+	cfg.Role = config.RoleEdge
+	want := errors.New("session unavailable")
+	m := mod{open: func(context.Context, *module.Env) (*session, error) { return nil, want }}
+	if _, err := m.pending(context.Background(), &module.Env{Config: cfg}); !errors.Is(err, want) {
+		t.Fatalf("pending session error = %v", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -15,6 +16,94 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
+
+func TestDialogActionsUsePrivateHeadlessSeams(t *testing.T) {
+	oldMessage, oldFolder := showMessageBox, pickFolderDialog
+	t.Cleanup(func() { showMessageBox, pickFolderDialog = oldMessage, oldFolder })
+	var calls []struct {
+		title, text string
+		flags       uintptr
+	}
+	showMessageBox = func(title, text string, flags uintptr) uintptr {
+		calls = append(calls, struct {
+			title, text string
+			flags       uintptr
+		}{title, text, flags})
+		return idYes
+	}
+	d := &Desktop{}
+	if !d.Confirm("confirm", "continue?") {
+		t.Fatal("yes response was not returned")
+	}
+	d.Message("notice", "finished")
+	if len(calls) != 2 || calls[0].title != "confirm" || calls[0].text != "continue?" ||
+		calls[0].flags != mbYesNo|mbIconQuestion|mbDefButton2 || calls[1].flags != mbOK|mbIconInformation {
+		t.Fatalf("dialog calls = %+v", calls)
+	}
+	pickFolderDialog = func(title string) (string, bool) {
+		if title != "choose project" {
+			t.Errorf("folder title = %q", title)
+		}
+		return `C:\projects`, true
+	}
+	if path, ok := d.PickFolder("choose project"); !ok || path != `C:\projects` {
+		t.Fatalf("PickFolder = %q, %v", path, ok)
+	}
+}
+
+func TestClipboardFormatAndPrivacyPolicies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		formats map[uintptr]bool
+		png     bool
+		want    bool
+	}{
+		{name: "Unicode text", formats: map[uintptr]bool{cfUnicodeText: true}, want: true},
+		{name: "files take precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfHDrop: true}},
+		{name: "bitmap takes precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfBitmap: true}},
+		{name: "DIB takes precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfDIB: true}},
+		{name: "version 5 DIB takes precedence", formats: map[uintptr]bool{cfUnicodeText: true, cfDIBV5: true}},
+		{name: "PNG takes precedence", formats: map[uintptr]bool{cfUnicodeText: true}, png: true},
+		{name: "no text", formats: map[uintptr]bool{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clipboardHasDirectText(func(f uintptr) bool { return tc.formats[f] }, func() bool { return tc.png })
+			if got != tc.want {
+				t.Fatalf("clipboardHasDirectText = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name      string
+		available map[string]uintptr
+		values    map[uintptr]uint32
+		want      bool
+	}{
+		{name: "no markers", available: map[string]uintptr{}, values: map[uintptr]uint32{}},
+		{name: "exclude monitoring", available: map[string]uintptr{"ExcludeClipboardContentFromMonitorProcessing": 1}, want: true},
+		{name: "exclude history", available: map[string]uintptr{"CanIncludeInClipboardHistory": 2}, values: map[uintptr]uint32{2: 0}, want: true},
+		{name: "exclude cloud", available: map[string]uintptr{"CanUploadToCloudClipboard": 3}, values: map[uintptr]uint32{3: 0}, want: true},
+		{name: "history allowed", available: map[string]uintptr{"CanIncludeInClipboardHistory": 2}, values: map[uintptr]uint32{2: 1}},
+	} {
+		t.Run("privacy/"+tc.name, func(t *testing.T) {
+			got := clipboardPrivate(func(name string) uintptr { return tc.available[name] }, func(f uintptr) (uint32, bool) {
+				value, ok := tc.values[f]
+				return value, ok
+			})
+			if got != tc.want {
+				t.Fatalf("clipboardPrivate = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEmptyPopupAndDoneChannel(t *testing.T) {
+	d := &Desktop{}
+	d.popup() // an empty menu must return before using any window or menu handles
+	if d.Done() != nil {
+		t.Fatal("unstarted desktop should not have a completion channel")
+	}
+}
 
 // The structs passed to Windows must have its exact layout: a wrong size makes Shell_NotifyIcon fail (or read garbage).
 func TestStructLayouts(t *testing.T) {
@@ -256,4 +345,203 @@ func TestRealDesktopLoop(t *testing.T) {
 		t.Fatalf("after Close everything is released (window class, hotkey): %v %v", err, again.HotkeyErr)
 	}
 	again.Close()
+}
+
+// This lifecycle test creates only a hidden window. Clipboard listening and tray integration stay disabled, so it never reads or changes user clipboard data.
+func TestDesktopLoopWithoutClipboardOrTray(t *testing.T) {
+	d, err := Start(Options{Tooltip: "gitsi test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Start(Options{}); err == nil {
+		t.Fatal("second desktop loop was accepted")
+	}
+	d.SetTooltip("updated")
+	d.SetIcon(IconConnected)
+	d.SetMenu([]MenuItem{{Label: "Quit"}})
+	d.Notify("test", "notification", false)
+	d.Close()
+	select {
+	case <-d.Done():
+	default:
+		t.Fatal("desktop loop did not stop")
+	}
+}
+
+func TestClipboardPrivacyMarkers(t *testing.T) {
+	const exclude = "ExcludeClipboardContentFromMonitorProcessing"
+	const history = "CanIncludeInClipboardHistory"
+	const cloud = "CanUploadToCloudClipboard"
+	for _, tc := range []struct {
+		name    string
+		formats map[string]uintptr
+		values  map[uintptr]uint32
+		private bool
+	}{
+		{name: "ordinary copy"},
+		{name: "explicit exclusion", formats: map[string]uintptr{exclude: 1}, private: true},
+		{name: "history disabled", formats: map[string]uintptr{history: 2}, values: map[uintptr]uint32{2: 0}, private: true},
+		{name: "cloud disabled", formats: map[string]uintptr{history: 2, cloud: 3}, values: map[uintptr]uint32{2: 1, 3: 0}, private: true},
+		{name: "marker unreadable", formats: map[string]uintptr{history: 2}},
+		{name: "history and cloud allowed", formats: map[string]uintptr{history: 2, cloud: 3}, values: map[uintptr]uint32{2: 1, 3: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clipboardPrivate(func(name string) uintptr { return tc.formats[name] },
+				func(id uintptr) (uint32, bool) {
+					if id == tc.formats[exclude] {
+						t.Fatal("the exclusion flag is checked by presence")
+					}
+					value, ok := tc.values[id]
+					return value, ok
+				})
+			if got != tc.private {
+				t.Fatalf("private = %v, want %v", got, tc.private)
+			}
+		})
+	}
+}
+
+func TestHiddenDesktopDispatchesNotificationsAndRejectsInvalidText(t *testing.T) {
+	events := make(chan string, 4)
+	d, err := Start(Options{
+		OnHotkey:    func() { events <- "hotkey" },
+		OnClipboard: func() { events <- "clipboard" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, msg := range []struct{ message, id uintptr }{
+		{wmHotkey, hotkeyID + 1},
+		{wmHotkey, hotkeyID},
+		{wmClipboardUpdate, 0},
+	} {
+		if ok, _, err := procPostMessageW.Call(d.hwnd, msg.message, msg.id, 0); ok == 0 {
+			t.Fatalf("post message %#x: %v", msg.message, err)
+		}
+	}
+	if err := d.WriteText("invalid\x00text"); err == nil {
+		t.Fatal("the desktop loop accepted invalid text")
+	}
+	for _, want := range []string{"hotkey", "clipboard"} {
+		select {
+		case got := <-events:
+			if got != want {
+				t.Fatalf("event %q, want %q", got, want)
+			}
+		default:
+			t.Fatalf("missing event %q", want)
+		}
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("unexpected event %q", event)
+	default:
+	}
+}
+
+func TestTrayUpdateEncodesTooltipsAndNotificationPriority(t *testing.T) {
+	d := &Desktop{hwnd: 37, icon: 1, iconShown: IconConnected}
+	var updates []notifyIconData
+	tip := strings.Repeat("x", 200)
+	d.applyTray(tip, [][2]string{{"!Warning", "database unavailable"}, {"Information", "connected"}}, IconConnected,
+		func(update *notifyIconData) { updates = append(updates, *update) })
+	if len(updates) != 3 {
+		t.Fatalf("got %d tray updates", len(updates))
+	}
+	if got := syscall.UTF16ToString(updates[0].tip[:]); got != strings.Repeat("x", len(updates[0].tip)-1) ||
+		updates[0].tip[len(updates[0].tip)-1] != 0 || updates[0].flags != nifTip || updates[0].wnd != d.hwnd {
+		t.Fatalf("invalid tooltip update: %q, flags %x", got, updates[0].flags)
+	}
+	for index, want := range []struct {
+		flag        uint32
+		title, text string
+	}{
+		{niifWarning, "Warning", "database unavailable"},
+		{niifInfo, "Information", "connected"},
+	} {
+		update := updates[index+1]
+		if update.flags != nifInfo || update.infoFlags != want.flag ||
+			syscall.UTF16ToString(update.infoTitle[:]) != want.title || syscall.UTF16ToString(update.info[:]) != want.text {
+			t.Fatalf("incorrect notification %d: flags %x, priority %x", index, update.flags, update.infoFlags)
+		}
+	}
+	var invalid [8]uint16
+	copyUTF16(invalid[:], "bad\x00text")
+	if invalid[0] != 0 {
+		t.Fatal("invalid Win32 text was not cleared")
+	}
+}
+
+func TestTrayInstallationAndIconReplacementWithoutShellNotifications(t *testing.T) {
+	d := &Desktop{hwnd: 37, tooltip: "Waiting for hub", iconState: IconRetrying}
+	defer func() {
+		if d.icon != 0 {
+			procDestroyIcon.Call(d.icon)
+		}
+	}()
+	refused := errors.New("tray unavailable")
+	check := func(n *notifyIconData) {
+		t.Helper()
+		if n.wnd != d.hwnd || n.flags != nifMessage|nifIcon|nifTip || n.callbackMessage != wmTray ||
+			syscall.UTF16ToString(n.tip[:]) != d.tooltip || n.icon == 0 {
+			t.Fatalf("invalid registration flags %x, callback %#x, icon %d", n.flags, n.callbackMessage, n.icon)
+		}
+	}
+	if err := d.installTray(func(n *notifyIconData) error { check(n); return refused }); !errors.Is(err, refused) || d.trayAdded {
+		t.Fatalf("failed tray installation returned %v, added %v", err, d.trayAdded)
+	}
+	if err := d.installTray(func(n *notifyIconData) error { check(n); return nil }); err != nil || !d.trayAdded {
+		t.Fatalf("tray retry returned %v, added %v", err, d.trayAdded)
+	}
+	d.applyTray("Connected", nil, IconConnected, func(n *notifyIconData) {
+		if n.flags != nifTip|nifIcon || n.icon == 0 || d.iconShown != IconConnected {
+			t.Fatalf("replacement emitted flags %x, icon %d, state %v", n.flags, n.icon, d.iconShown)
+		}
+	})
+}
+
+func TestDirectClipboardTextDefersToFilesAndImages(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		rich               uintptr
+		png, unicode, want bool
+	}{
+		{name: "files", rich: cfHDrop, unicode: true},
+		{name: "bitmap", rich: cfBitmap, unicode: true},
+		{name: "DIB", rich: cfDIB, unicode: true},
+		{name: "DIBV5", rich: cfDIBV5, unicode: true},
+		{name: "PNG", png: true, unicode: true},
+		{name: "empty"},
+		{name: "Unicode text", unicode: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := clipboardHasDirectText(func(format uintptr) bool {
+				return format == tc.rich || format == cfUnicodeText && tc.unicode
+			}, func() bool {
+				if tc.rich != 0 {
+					t.Error("registered PNG format checked after a richer format was found")
+				}
+				return tc.png
+			})
+			if got != tc.want {
+				t.Fatalf("direct text = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDesktopApplyCompletesQueuedWritesWithoutTray(t *testing.T) {
+	done := make(chan error, 1)
+	d := &Desktop{
+		writes: []textWrite{{text: "invalid\x00text", done: done}},
+		notes:  [][2]string{{"notice", "text"}},
+	}
+	d.apply()
+	if err := <-done; err == nil {
+		t.Fatal("an invalid clipboard write succeeded")
+	}
+	if len(d.writes) != 0 || len(d.notes) != 0 {
+		t.Fatalf("queued work remains: %d writes, %d notices", len(d.writes), len(d.notes))
+	}
 }

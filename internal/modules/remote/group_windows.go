@@ -41,8 +41,12 @@ type jobLimits struct {
 	processMemory, jobMemory, peakProcessMemory, peakJobMemory uintptr
 }
 
-func detachWorker(c *exec.Cmd) {
+var detachWorker = func(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: breakAwayFromJob | createNoWindow}
+}
+
+func configureTestWorker(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 }
 
 func jobCommand(a startArgs) *exec.Cmd {

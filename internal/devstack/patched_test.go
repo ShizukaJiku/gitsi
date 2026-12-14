@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // patchFixture builds a hub mirror with one commit on the mirrored branch and a clone standing for the edge's working copy.
@@ -110,4 +111,34 @@ func TestPatchedTreeRefusals(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.Work, "patches", "pc@desk", "app")); !os.IsNotExist(err) {
 		t.Fatalf("a failed preparation must leave no tree: %v", err)
 	}
+}
+
+func TestPrunePatchesRemovesOnlyExpiredTreesAndEmptyEdges(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "patches")
+	old := filepath.Join(root, "old-edge", "old-repo")
+	fresh := filepath.Join(root, "fresh-edge", "fresh-repo")
+	for _, dir := range []string{old, fresh, filepath.Join(root, "empty-edge")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldAt := time.Now().Add(-patchRetention - time.Hour)
+	if err := os.Chtimes(old, oldAt, oldAt); err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{Work: filepath.Dir(root)}
+	e.prunePatches()
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("expired tree still exists: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("fresh tree was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "old-edge")); !os.IsNotExist(err) {
+		t.Fatalf("empty old edge directory still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "empty-edge")); !os.IsNotExist(err) {
+		t.Fatalf("empty edge directory still exists: %v", err)
+	}
+	Engine{Work: t.TempDir()}.prunePatches() // missing patch roots are harmless
 }

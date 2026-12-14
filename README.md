@@ -31,7 +31,7 @@ See the [TCP gateway guide](docs/GATEWAY.md) and the [project philosophy](docs/P
 | **bridge** | One bare repo per project on the hub; on the edge it is the `hub` remote. |
 | **origin** | The usual target repo (e.g. GitHub). `publish` pushes to `origin`, never to the bridge. |
 
-## Requirements
+## Windows requirements
 - Windows 10/11 on both machines, with Windows PowerShell 5.1 (included) and the OpenSSH client (included).
 - The hub needs administrator rights once, for `gitsi setup hub` (it installs and hardens OpenSSH Server).
 - [Git for Windows](https://git-scm.com/download/win) on both machines for the repo features.
@@ -39,6 +39,22 @@ See the [TCP gateway guide](docs/GATEWAY.md) and the [project philosophy](docs/P
 - The edge must reach the hub's SSH port (same LAN, VPN or any routed network).
 
 ## Install
+
+### Linux and macOS preview
+
+Build with `go build -o gitsi ./cmd/gitsi`. On a Unix hub, run `./gitsi setup hub -dry-run` to preview the paths,
+then `./gitsi setup hub` as the account that will accept SSH connections. This creates the hub folders and publishes
+`~/.gitsi/gitsi`. Configure SSH, authorized keys and the firewall separately. Windows SSH setup flags are rejected.
+If using a custom `-home`, put the published executable on the non-interactive SSH session's PATH.
+
+On an edge paired with a Unix hub, `run` uses the remote shell and `job start` uses `/bin/sh`. Git must be on the
+hub's PATH for `-repo`. The Linux clipboard adapter uses wl-clipboard on Wayland or xclip on X11 for text, PNG and local
+file lists. macOS uses pbcopy and pbpaste for text, plus the built-in osascript interface for PNG and Finder file lists.
+The tray and shared clipboard watcher still require Windows.
+See the [roadmap](docs/ROADMAP.md) for remaining compatibility work.
+
+### Windows installation
+
 Download `gitsi-<version>-windows-amd64.zip` (or `arm64`) from the [releases](https://github.com/ShizukaJiku/gitsi/releases),
 check it against `SHA256SUMS.txt`, and put `gitsi.exe` in a folder on your PATH:
 
@@ -412,7 +428,7 @@ end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it
 - [`docs/CLIP.md`](docs/CLIP.md) - the shared clipboard between hub and edge (design and behavior)
 - [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md) - what gitsi does on a managed machine, for security reviewers
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) - planned improvements
-- [Testing](docs/TESTING.md) - local OpenSSH and the Tailscale test matrix
+- [`docs/TESTING.md`](docs/TESTING.md) - gitsi-lab, local OpenSSH, coverage gates and the Tailscale test matrix
 - [`CHANGELOG.md`](CHANGELOG.md) - release notes
 
 ## License

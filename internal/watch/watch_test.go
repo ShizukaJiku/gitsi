@@ -122,10 +122,11 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) run(t *testing.T) (stop func()) {
-	ctx, cancel := context.WithCancel(context.Background())
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- w.client.Run(ctx) }()
-	return func() {
+	stop = sync.OnceFunc(func() {
 		cancel()
 		select {
 		case err := <-done:
@@ -133,9 +134,11 @@ func (w *world) run(t *testing.T) (stop func()) {
 				t.Errorf("Run: %v", err)
 			}
 		case <-time.After(3 * time.Second):
-			t.Fatal("Run did not end on cancel")
+			t.Error("Run did not end on cancel")
 		}
-	}
+	})
+	t.Cleanup(stop)
+	return stop
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -372,16 +375,17 @@ func TestReactionsRunOncePerVersionAndRestartStopsRun(t *testing.T) {
 	time.Sleep(80 * time.Millisecond)
 	stop()
 	mu.Lock()
-	if len(got) != stateBefore {
+	unchanged := len(got) == stateBefore
+	mu.Unlock()
+	if !unchanged {
 		t.Fatalf("the same version is not retried on its own: %v", got)
 	}
-	mu.Unlock()
 
 	// a different version is, and when the reaction asks to restart, Run ends with ErrRestart
 	restartOn = "0.5.4"
 	w.src.set(func(s *fakeSource) { s.sha, s.ver = strings.Repeat("c", 64), "0.5.4" })
 	done := make(chan error, 1)
-	go func() { done <- w.client.Run(context.Background()) }()
+	go func() { done <- w.client.Run(t.Context()) }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, ErrRestart) {
