@@ -3,6 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.2] - 2026-12-14
+
+### Changed
+- DevStack starts independent services together and waits for health once per Compose group and dependency wave, rather than serially per service. Resume skips services already running and healthy, then starts or checks only the remaining services.
+- DevStack `up` reports the active check and elapsed time while it checks deployment state, prerequisites, destinations and repositories. It logs each Docker, Compose, Git and build-tool process with its duration, shows how many repositories are being verified at once, and reports the duration of each preflight phase.
+
 ## [3.4.0] - 2026-12-14
 
 ### Changed

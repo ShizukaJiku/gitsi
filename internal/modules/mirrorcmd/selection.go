@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -75,8 +76,12 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	st := loadState()
 	results := make([]repoResult, len(want))
 	tips := make([]string, len(want))
+	var active atomic.Int64
 	syncErr := par.Each(ctx, syncParallel, len(want), func(ctx context.Context, n int) error {
 		begin := time.Now()
+		count := active.Add(1)
+		fmt.Fprintf(out.Stdout, "Checking mirror and origin for %s (active=%d)\n", want[n].Name, count)
+		defer active.Add(-1)
 		var err error
 		results[n], tips[n], err = syncSelected(ctx, &out, lay.Repos, want[n])
 		if err == nil {

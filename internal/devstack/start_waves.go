@@ -1,0 +1,194 @@
+package devstack
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type startGroup struct {
+	compose   string
+	effective string
+	items     []Planned
+}
+
+type composeContainer struct {
+	Service string `json:"Service"`
+	State   string `json:"State"`
+	Health  string `json:"Health"`
+}
+
+// startWaves waits once for each group of services whose dependencies are already ready.
+func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[string]bool, s *State, preserve bool, effectiveFor func(Planned) string) error {
+	remaining := slices.Clone(items)
+	for len(remaining) > 0 {
+		var wave []Planned
+		for _, item := range remaining {
+			if slices.ContainsFunc(item.Requires, func(name string) bool { return !ready[name] }) {
+				continue
+			}
+			wave = append(wave, item)
+		}
+		if len(wave) == 0 {
+			return fmt.Errorf("cannot start services because their dependencies are not ready")
+		}
+		groups := map[string]*startGroup{}
+		for _, item := range wave {
+			component := e.Manifest.Components[item.Name]
+			effective := effectiveFor(item)
+			key := component.Group + "\x00" + effective
+			group := groups[key]
+			if group == nil {
+				group = &startGroup{compose: component.Group, effective: effective}
+				groups[key] = group
+			}
+			group.items = append(group.items, item)
+		}
+		for _, key := range sortedKeys(groups) {
+			group := groups[key]
+			if preserve {
+				count := len(group.items)
+				group.items = e.onlyUnhealthy(ctx, group)
+				if len(group.items) == 0 {
+					e.report(fmt.Sprintf("Skipped %d already healthy services", count))
+					continue
+				}
+			}
+			services := make([]string, 0, len(group.items))
+			for _, item := range group.items {
+				if s.change != nil {
+					if err := e.touch(s, item); err != nil {
+						return err
+					}
+				}
+				services = append(services, e.Manifest.Components[item.Name].Service)
+			}
+			label := strings.Join(services, ", ")
+			args := []string{"up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "600"}
+			if preserve {
+				args = append(args, "--no-recreate")
+			}
+			args = append(args, services...)
+			e.report(fmt.Sprintf("Starting %d services and checking health: %s", len(services), label))
+			begin := time.Now()
+			var err error
+			startCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+			if group.effective != "" {
+				_, err = e.composeEffective(startCtx, Component{Group: group.compose}, group.effective, args...)
+			} else {
+				_, err = e.compose(startCtx, Component{Group: group.compose}, args...)
+			}
+			cancel()
+			e.report(fmt.Sprintf("Started %d services in %s", len(services), time.Since(begin).Round(time.Millisecond)))
+			if err != nil {
+				compose := func(args ...string) ([]byte, error) {
+					if group.effective != "" {
+						return e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
+					}
+					return e.compose(ctx, Component{Group: group.compose}, args...)
+				}
+				failure := fmt.Errorf("services %s failed to start or become healthy: %w", label, err)
+				for _, item := range group.items {
+					service := e.Manifest.Components[item.Name].Service
+					if strings.Contains(err.Error(), service) {
+						return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, service)))
+					}
+				}
+				return failure
+			}
+			for _, item := range group.items {
+				if err := e.checkDebugPort(ctx, item, s, group.effective); err != nil {
+					return err
+				}
+			}
+		}
+		for _, item := range wave {
+			ready[item.Name] = true
+		}
+		remaining = slices.DeleteFunc(remaining, func(item Planned) bool {
+			return ready[item.Name]
+		})
+	}
+	return nil
+}
+
+// onlyUnhealthy avoids another Compose up/wait for services that are already running and healthy on an unchanged resume.
+// If Compose cannot report status, it returns the full group so the normal up path remains authoritative.
+func (e Engine) onlyUnhealthy(ctx context.Context, group *startGroup) []Planned {
+	services := make([]string, 0, len(group.items))
+	wanted := map[string]bool{}
+	for _, item := range group.items {
+		service := e.Manifest.Components[item.Name].Service
+		services = append(services, service)
+		wanted[service] = true
+	}
+	args := append([]string{"ps", "--all", "--format", "json"}, services...)
+	var out []byte
+	var err error
+	if group.effective != "" {
+		out, err = e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
+	} else {
+		out, err = e.compose(ctx, Component{Group: group.compose}, args...)
+	}
+	if err != nil {
+		return group.items
+	}
+	healthy := map[string]bool{}
+	seen := map[string]bool{}
+	decoder := json.NewDecoder(strings.NewReader(string(out)))
+	for {
+		var container composeContainer
+		if err := decoder.Decode(&container); err != nil {
+			break
+		}
+		if wanted[container.Service] {
+			if !seen[container.Service] {
+				healthy[container.Service] = true
+			}
+			seen[container.Service] = true
+			if container.State != "running" || (container.Health != "" && container.Health != "healthy") {
+				healthy[container.Service] = false
+			}
+		}
+	}
+	remaining := make([]Planned, 0, len(group.items))
+	for _, item := range group.items {
+		if !seen[e.Manifest.Components[item.Name].Service] || !healthy[e.Manifest.Components[item.Name].Service] {
+			remaining = append(remaining, item)
+		}
+	}
+	return remaining
+}
+
+func (e Engine) checkDebugPort(ctx context.Context, item Planned, s *State, effective string) error {
+	if item.Kind == "job" || item.Compose == "" || s.Pending == nil {
+		return nil
+	}
+	port := s.Pending.Services[item.Name].DebugPort
+	if port == 0 {
+		return nil
+	}
+	c := e.Manifest.Components[item.Name]
+	var out []byte
+	var err error
+	if effective != "" {
+		out, err = e.composeEffective(ctx, c, effective, "port", c.Service, strconv.Itoa(jdwpPort))
+	} else {
+		out, err = e.compose(ctx, c, "port", c.Service, strconv.Itoa(jdwpPort))
+	}
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if published := strings.Fields(string(out)); err != nil || !slices.Contains(published, address) {
+		seen := "nothing"
+		if len(published) > 0 {
+			seen = fmt.Sprintf("%q", strings.Join(published, " "))
+		}
+		return componentFailure(item.Name, fmt.Errorf("the JVM debugger was not announced on %s: Compose service %s publishes its port %d on %s; check that service's ports in its Compose files",
+			address, c.Service, jdwpPort, seen))
+	}
+	return nil
+}

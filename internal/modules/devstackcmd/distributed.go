@@ -51,6 +51,8 @@ var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up"
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
 	var onEvent func(hubop.Event)
+	var report func(string)
+	started := time.Now()
 	switch {
 	case env.Quiet:
 	case r.Verb == "up":
@@ -73,7 +75,8 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 		}
 	default:
 		if label := remoteLabel(r.Verb); label != "" {
-			report, stop := env.Progress().Track(label)
+			var stop func()
+			report, stop = env.Progress().Track(label)
 			defer stop()
 			onEvent = func(e hubop.Event) {
 				if e.Type == "progress" {
@@ -85,7 +88,16 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 	if result != nil {
 		reflect.ValueOf(result).Elem().SetZero() // a reply omits empty fields: keep none of an earlier one
 	}
-	return env.CallHub(ctx, "devstack."+r.Verb, r, result, onEvent)
+	err := env.CallHub(ctx, "devstack."+r.Verb, r, result, onEvent)
+	if report != nil {
+		label := remoteLabel(r.Verb)
+		state := "completed"
+		if err != nil {
+			state = "failed"
+		}
+		report(fmt.Sprintf("%s %s in %s", label, state, time.Since(started).Round(time.Millisecond)))
+	}
+	return err
 }
 
 // remoteLabel is the single activity line shown while a hub verb other than up runs.
@@ -308,8 +320,14 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if err := policy.Check(env.Config.Policy, policy.Gateway); err != nil {
 			return err
 		}
-		finish := env.Progress().Phase("Checking DEV destinations and preparing the edge gateway")
+		updateGateway, finish := env.Progress().Track("Checking DEV destinations and preparing the edge gateway")
+		gatewayStarted := time.Now()
 		edge, err = connectGateway(watchCtx, bound, env, e, p, req)
+		gatewayState := "ready"
+		if err != nil {
+			gatewayState = "failed"
+		}
+		updateGateway(fmt.Sprintf("DEV destination and edge gateway checks %s in %s", gatewayState, time.Since(gatewayStarted).Round(time.Millisecond)))
 		finish()
 		if err != nil {
 			return err

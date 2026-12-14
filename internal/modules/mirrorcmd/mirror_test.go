@@ -214,6 +214,9 @@ func TestDevstackSyncCarriesSeveralRepositories(t *testing.T) {
 	if !strings.Contains(r.out.String(), "6 repo(s) synchronized in") {
 		t.Error(r.out)
 	}
+	if !strings.Contains(r.out.String(), "Checking mirror and origin for app0 (active=") {
+		t.Error(r.out)
+	}
 }
 
 // The whole cycle: add, sync, ls. The mirror lands in the hidden ref; the bridge's branches (here, a development branch pushed by

@@ -176,15 +176,20 @@ func (e *Engine) LoadPrivate() error {
 
 // Check validates inputs without changing the running selection.
 func (e Engine) Check(ctx context.Context, roots []string) error {
+	e.traceCheck()
 	e.report("Checking devstack configuration and build tools")
 	check := func() error {
+		started := time.Now()
+		e.report("Loading private values for the selected environment")
 		if err := e.LoadPrivate(); err != nil {
 			return err
 		}
+		e.report("Resolving selected components and required dependencies")
 		p, err := e.Resolve(ctx, roots)
 		if err != nil {
 			return err
 		}
+		e.report(fmt.Sprintf("Resolved %d components in %s", len(p.Components), time.Since(started).Round(time.Millisecond)))
 		s, err := e.Status()
 		if err != nil {
 			return err
@@ -193,10 +198,19 @@ func (e Engine) Check(ctx context.Context, roots []string) error {
 		if err != nil {
 			return err
 		}
+		ownershipStarted := time.Now()
+		e.report("Checking selected repositories and deployment ownership")
 		if err := e.checkSelectionOwnership(ctx, p, old, s); err != nil {
 			return err
 		}
-		return e.preflight(ctx, p)
+		e.report(fmt.Sprintf("Repository and deployment checks completed in %s", time.Since(ownershipStarted).Round(time.Millisecond)))
+		preflightStarted := time.Now()
+		e.report("Checking Docker, Compose and build tools")
+		if err := e.preflight(ctx, p); err != nil {
+			return err
+		}
+		e.report(fmt.Sprintf("Prerequisite checks completed in %s", time.Since(preflightStarted).Round(time.Millisecond)))
+		return nil
 	}
 	if err := check(); err != nil {
 		release, lockErr := lock(e.Work)
@@ -676,6 +690,7 @@ func (e Engine) runStep(ctx context.Context, step Step) error {
 
 // Apply deploys a plan and records both the last applied selection and any failed stage.
 func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State, err error) {
+	e.traceApply()
 	release, err := lock(e.Work)
 	if err != nil {
 		return State{}, err

@@ -170,7 +170,12 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	}
 	finishLoading := func() {}
 	if verb == "up" || verb == "plan" || verb == "stop" {
-		finishLoading = env.Progress().Phase("Loading devstack project and Compose configuration")
+		started := time.Now()
+		report, stop := env.Progress().Track("Loading devstack project and Compose configuration")
+		finishLoading = func() {
+			report(fmt.Sprintf("Loaded project and Compose configuration in %s", time.Since(started).Round(time.Millisecond)))
+			stop()
+		}
 		defer finishLoading()
 	}
 	path, revision, err := selectManifest(ctx, env, *filename, *project)

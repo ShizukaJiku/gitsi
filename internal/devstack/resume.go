@@ -113,12 +113,17 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 	applyStarted := time.Now()
 	defer e.reportElapsed("Apply", applyStarted)
 	e.report("The applied selection is unchanged: checking that it runs")
+	var services []Planned
+	ready := map[string]bool{}
 	for _, item := range p.Components {
 		if item.Compose != "" && item.Kind != "job" {
-			if e.start(ctx, item, s, true, "") != nil {
-				return false
-			}
+			services = append(services, item)
+		} else {
+			ready[item.Name] = true
 		}
+	}
+	if e.startWaves(ctx, services, ready, s, true, func(Planned) string { return "" }) != nil {
+		return false
 	}
 	changes, err := e.prepareListeners(ctx, old, s.Applied, p, false)
 	if err != nil || e.changeListeners(ctx, old, changes, "activate") != nil {

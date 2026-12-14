@@ -123,17 +123,16 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		return err
 	}
 	if err := e.stateStage(s, "services", func() error {
+		var services []Planned
+		ready := map[string]bool{}
 		for _, item := range p.Components {
 			if item.Kind == "service" && !early[item.Name] {
-				if err := e.touch(s, item); err != nil {
-					return err
-				}
-				if err := e.start(ctx, item, s, false, runtimeSnapshot(item)); err != nil {
-					return err
-				}
+				services = append(services, item)
+			} else {
+				ready[item.Name] = true
 			}
 		}
-		return nil
+		return e.startWaves(ctx, services, ready, s, false, runtimeSnapshot)
 	}); err != nil {
 		return err
 	}
