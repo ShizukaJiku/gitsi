@@ -69,6 +69,12 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 				}
 				services = append(services, e.Manifest.Components[item.Name].Service)
 			}
+			if s.retry && !preserve {
+				// Compose leaves an unhealthy container as it is when nothing changed: what failed is created again.
+				if err := e.recreate(ctx, group); err != nil {
+					return err
+				}
+			}
 			label := strings.Join(services, ", ")
 			args := []string{"up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "600"}
 			if preserve {
@@ -124,6 +130,24 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 		})
 	}
 	return nil
+}
+
+func (e Engine) recreate(ctx context.Context, group *startGroup) error {
+	args := []string{"up", "-d", "--no-deps", "--no-build", "--force-recreate"}
+	failed := e.onlyUnhealthy(ctx, group)
+	if len(failed) == 0 {
+		return nil
+	}
+	for _, item := range failed {
+		args = append(args, e.Manifest.Components[item.Name].Service)
+	}
+	var err error
+	if group.effective != "" {
+		_, err = e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
+	} else {
+		_, err = e.compose(ctx, Component{Group: group.compose}, args...)
+	}
+	return err
 }
 
 // unhealthyContainer is how Compose names the container that made a wait fail; its "Waiting" lines name every other one.

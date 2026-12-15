@@ -40,6 +40,7 @@ type request struct {
 	Observe     bool                                 `json:"observe,omitempty"`
 	Proxy       string                               `json:"proxy,omitempty"`
 	Values      map[string]string                    `json:"values,omitempty"` // devstack.setvalues only; never logged
+	Keep        bool                                 `json:"keep_on_failure,omitempty"`
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -193,7 +194,7 @@ func sendBundle(ctx context.Context, env *module.Env, file string, m devstack.Ma
 	return stored.ID, nil
 }
 
-func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode, force bool) error {
+func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode, force, keep bool) error {
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	req := request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}
@@ -271,11 +272,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err := remote(bound, env, req, &state); err != nil {
 		return err
 	}
-	if state.Applied != nil && state.Applied.Environment == e.Env {
-		roots = slices.Concat(roots, state.Applied.Requested)
-		slices.Sort(roots)
-		roots = slices.Compact(roots)
-	}
+	roots = state.Roots(e.Env, roots)
 	p, err := e.Resolve(bound, roots)
 	if err != nil {
 		return err
@@ -360,7 +357,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			}
 		}
 	}
-	req.Verb = "up"
+	req.Verb, req.Keep = "up", keep
 	var stopProxy func()
 	req.Proxy, stopProxy, err = buildProxy(bound, env, false, nil)
 	if err != nil {
@@ -429,6 +426,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	if r.Verb == "up" {
+		e.KeepOnFailure = r.Keep
 		// Forward the Apply stage lifecycle so the edge can render Compose-style phase rows, like a local up.
 		e.Stage = func(stage string) func(*error) {
 			emit(hubop.Event{Type: "stage", Message: stage})

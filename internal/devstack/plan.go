@@ -70,6 +70,8 @@ type Engine struct {
 	// its error. It drives the command's grouped, Compose-style progress; nil leaves the plain Progress reports in place.
 	Stage func(stage string) func(err *error)
 	Proxy string // URL of the build proxy on this machine's loopback, if the edge offers one
+	// KeepOnFailure leaves what a failed up already started, instead of rolling back.
+	KeepOnFailure bool
 }
 
 func (e Engine) report(message string) {

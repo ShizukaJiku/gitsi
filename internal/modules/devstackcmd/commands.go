@@ -73,7 +73,7 @@ func (m mod) Commands() []module.Command {
 			flags = append(flags, "-fix", "-values-file")
 		}
 		if def.name == "up" {
-			flags = append(flags, "-force")
+			flags = append(flags, "-force", "-keep-on-failure")
 		}
 		roles := module.Both
 		if def.name == "watch" {
@@ -154,8 +154,9 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
 		fix.ask = verb == "up"
 	}
-	var force bool
+	var force, keep bool
 	if verb == "up" {
+		fs.BoolVar(&keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
 		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out fully, even when only values changed")
 	}
 	jsonOutput := env.JSON
@@ -218,7 +219,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return fmt.Errorf("unknown environment %q", *environment)
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
-		Provider: func(name string) error { _, err := providerHandler(env, name); return err }}
+		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep}
 	if verb == "inspect" {
 		info, err := e.Inspect(ctx, pos[0])
 		if err != nil {
@@ -261,7 +262,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force, keep)
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {
@@ -339,11 +340,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				if err != nil {
 					return err
 				}
-				if prior.Applied != nil && prior.Applied.Environment == e.Env {
-					roots = slices.Concat(roots, prior.Applied.Requested)
-					slices.Sort(roots)
-					roots = slices.Compact(roots)
-				}
+				roots = prior.Roots(e.Env, roots)
 				p, err := e.Resolve(bound, roots)
 				if err != nil {
 					return err
@@ -475,6 +472,9 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 		if s.Failure != "" {
 			fmt.Fprintln(env.Stdout, s.Failure)
 		}
+	}
+	if s.Kept {
+		fmt.Fprintln(env.Stdout, "Kept after a failed up: what started keeps running; run up again to retry, or devstack stop to go back")
 	}
 	if s.Restoration != "" {
 		fmt.Fprintf(env.Stdout, "Restoration: %s\n", s.Restoration)

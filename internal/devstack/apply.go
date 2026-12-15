@@ -34,6 +34,8 @@ type State struct {
 	Component     string               `json:"component,omitempty"`
 	Restoration   string               `json:"restoration,omitempty"`
 	InProgress    bool                 `json:"in_progress,omitempty"`
+	Kept          bool                 `json:"kept,omitempty"` // a failed up left its deployment running: see KeptFor
+	retry         bool                 // this run continues a kept deployment
 	Destinations  map[string]string    `json:"destinations,omitempty"`
 	MirrorNotices map[string]MirrorRef `json:"mirror_notices,omitempty"`
 	Updated       time.Time            `json:"updated,omitzero"`
@@ -700,8 +702,11 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err != nil {
 		return s, err
 	}
-	if err := e.recover(ctx, &s); err != nil {
-		return s, err
+	s.retry = s.KeptFor(e.Env)
+	if !s.retry {
+		if err := e.recover(ctx, &s); err != nil {
+			return s, err
+		}
 	}
 	resolveStarted := time.Now()
 	e.report("Resolving the devstack selection")
@@ -711,10 +716,8 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err != nil {
 		return s, err
 	}
-	if !exact && s.Applied != nil && s.Applied.Environment == e.Env {
-		roots = slices.Concat(roots, s.Applied.Requested)
-		slices.Sort(roots)
-		roots = slices.Compact(roots)
+	if !exact {
+		roots = s.Roots(e.Env, roots)
 	}
 	p, err := e.Resolve(ctx, roots)
 	if err != nil {
@@ -732,9 +735,15 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
 	e.reportElapsed("Resolve", resolveStarted)
+	s.Kept = false // from here on this is an ordinary transaction again: it rolls back unless it is kept once more
 	defer e.rollbackOnError(ctx, &s, &err)
 	p.buildInputs = map[string]string{}
-	if err := e.stateStage(&s, "record previous selection", func() error { return e.begin(ctx, old, &s) }); err != nil {
+	if err := e.stateStage(&s, "record previous selection", func() error {
+		if s.retry {
+			return e.continueKept(ctx, old, &s)
+		}
+		return e.begin(ctx, old, &s)
+	}); err != nil {
 		return s, err
 	}
 	if err := e.stateStage(&s, "build", func() error { return e.build(ctx, p, &s) }); err != nil {
@@ -773,7 +782,7 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 		s.Fingerprint = next.fingerprint // empty for deployments that are not a plain up (debug, stop): no fast path after them
 	}
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
-	s.effective, s.change = effective, nil
+	s.effective, s.change, s.Kept = effective, nil, false
 	s.previous = history
 	if next != nil && len(s.stopped) > 0 {
 		s.stopped = maps.Clone(s.stopped)

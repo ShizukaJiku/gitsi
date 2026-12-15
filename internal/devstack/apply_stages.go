@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 )
 
 // The stages of Apply, one method each so a stage can be read and tested on its own.
@@ -47,6 +48,9 @@ func (e Engine) prepare(ctx context.Context, p *Plan, roots []string, old Engine
 	effective, err := e.saveEffective(ctx, p, s.effective, old)
 	if err != nil {
 		return err
+	}
+	if s.change.Effective != "" && s.change.Effective != s.effective {
+		e.removeEffective(s.change.Effective) // of the kept attempt this one replaces
 	}
 	s.change.Effective = effective
 	if err := e.save(s); err != nil {
@@ -164,9 +168,44 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	return e.commitSelection(ctx, s, p, s.change.Effective)
 }
 
-// rollbackOnError restores the previous state when a stage failed.
+// rollbackOnError restores the previous state when a stage failed. With KeepOnFailure, what already runs stays: the
+// transaction and its rollback data are kept, and the next up continues it.
 func (e Engine) rollbackOnError(ctx context.Context, s *State, err *error) {
-	if *err != nil {
-		*err = errors.Join(*err, e.recover(ctx, s))
+	if *err == nil {
+		return
 	}
+	if e.KeepOnFailure && s.change != nil && len(s.change.Touched) > 0 {
+		s.Kept = true
+		e.report("Keeping what was deployed: run up again to retry what failed, or devstack stop to go back")
+		*err = errors.Join(*err, e.save(s))
+		return
+	}
+	*err = errors.Join(*err, e.recover(ctx, s))
+}
+
+// KeptFor reports whether a failed up left its deployment running in this environment, for the next up to continue.
+func (s State) KeptFor(environment string) bool {
+	return s.Kept && s.change != nil && s.Pending != nil && s.Pending.Environment == environment
+}
+
+// Roots adds to a requested selection what is already deployed, or kept from a failed up, in this environment.
+func (s State) Roots(environment string, roots []string) []string {
+	if s.Applied != nil && s.Applied.Environment == environment {
+		roots = slices.Concat(roots, s.Applied.Requested)
+	}
+	if s.Kept && s.Pending != nil && s.Pending.Environment == environment {
+		roots = slices.Concat(roots, s.Pending.Requested)
+	}
+	roots = slices.Clone(roots)
+	slices.Sort(roots)
+	return slices.Compact(roots)
+}
+
+// continueKept puts the listeners back as they were before the kept attempt, so this one records that same starting point.
+func (e Engine) continueKept(ctx context.Context, old Engine, s *State) error {
+	if err := e.changeListeners(ctx, old, s.change.Listeners, "restore"); err != nil {
+		return err
+	}
+	s.change.Listeners = nil
+	return e.save(s)
 }
