@@ -3,7 +3,7 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.6.0] - 2026-12-15
 
 ### Added
 - **Agent sessions**: `gitsi agent open` on the edge (feature `agentexec`, off by default) lets the hub run commands there while that terminal stays open, and `gitsi agent run` and `gitsi agent ls` on the hub use it. Live output, the command's exit code, `-shell`, `-cwd`, `-timeout` and `--json`; on the edge, every command in sight and in `audit.log`, `-ask` to approve each one, and it closes after an hour without use. See `docs/AGENT.md`, with what to know before opening one. Both machines need this version.

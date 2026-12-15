@@ -22,6 +22,8 @@ Planned improvements, in suggested order. When one is done it leaves this list, 
      Run desktop tests on each OS before declaring parity.
 2. **Several hubs (profiles)** selected per command.
 3. **Folder sync without Git**, started by the edge, based on manifests and without silent conflicts.
+4. **A shell that keeps its state in agent sessions** (folder, variables), if running each command as a new process proves to be
+   too little.
 
 ## Portability inventory
 
