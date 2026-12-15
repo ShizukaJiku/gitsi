@@ -1,6 +1,7 @@
 // Package agentcmd exposes the agent sessions (docs/AGENT.md): `agent open` on the edge lets the hub run commands there, and `agent
-// run` and `agent ls` on the hub use the sessions that are open. The logic lives in internal/agentexec; this wires it to ssh, the
-// config and the CLI.
+// run` and `agent ls` on the hub use the sessions that are open; `agent chat` on the edge runs an agent there that goes out through
+// the hub toward the hosts of `agent host`. The logic lives in internal/agentexec and internal/gateway (Egress); this wires it to
+// ssh, the config and the CLI.
 package agentcmd
 
 import (
@@ -40,12 +41,19 @@ func (mod) Commands() []module.Command {
 			Feature: policy.AgentExec, NeedsHub: true, Run: openCmd, Flags: []string{"-ask", "-idle"}},
 		{Group: "agent", Name: "run", Summary: "Run a command on an edge with an agent session open", Roles: module.Hub,
 			Run: runCmd, Flags: []string{"-cwd", "-edge", "-shell", "-timeout"}},
+		{Group: "agent", Name: "chat", Summary: "Run an agent here that goes out through the hub", Roles: module.Edge,
+			Feature: policy.Egress, NeedsHub: true, Run: chatCmd},
+		{Group: "agent", Name: "host", Summary: "Hosts the hub reaches for an edge's agent: add, ls, rm", Roles: module.Hub,
+			Run: hostCmd, Complete: completeHost},
 		{Group: "agent", Name: "ls", Summary: "List the edges with an agent session open", Roles: module.Hub, Run: lsCmd},
 	}
 }
 
 // Session modes.
-const modeExec = "exec"
+const (
+	modeExec   = "exec"
+	modeEgress = "egress"
+)
 
 // greeting opens an agent session: what the edge offers and who it is.
 type greeting struct {
@@ -59,7 +67,8 @@ type greeting struct {
 
 // welcome is the hub's answer; after it, the session is a gateway.Link.
 type welcome struct {
-	OK bool `json:"ok"`
+	OK    bool     `json:"ok"`
+	Hosts []string `json:"hosts,omitempty"` // modeEgress: the hub's list
 }
 
 // connect opens an agent session with the hub.
@@ -94,7 +103,10 @@ func connect(ctx context.Context, env *module.Env, mode, capability, cwd string)
 }
 
 // handler serves agent sessions inside `gitsi serve --stdio`.
-type handler struct{ dir string }
+type handler struct {
+	dir   string
+	audit func(action, detail string)
+}
 
 // HubHandler is used by `serve --stdio` on the hub.
 func HubHandler(env *module.Env) (hub.Router, []string) {
@@ -102,7 +114,8 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 	if err != nil || env.Config.Role != config.RoleHub {
 		return handler{}, nil
 	}
-	return handler{dir}, []string{agentexec.Capability}
+	audit := func(action, detail string) { _ = policy.Audit(env.Config.Policy, action, detail) }
+	return handler{dir, audit}, []string{agentexec.Capability, gateway.EgressCapability}
 }
 
 func (handler) Handles(k proto.Kind) bool { return k == proto.KindAgent }
@@ -121,13 +134,24 @@ func (h handler) HandleSession(ctx context.Context, first proto.Frame, in io.Rea
 	if h.dir == "" {
 		return errors.New("this machine is not a hub")
 	}
-	if g.Mode != modeExec {
+	if g.Mode != modeExec && g.Mode != modeEgress {
 		return fmt.Errorf("this hub does not know the agent session mode %q", g.Mode)
 	}
 	wire := struct {
 		io.Reader
 		io.Writer
 	}{in, out}
+	if g.Mode == modeEgress {
+		list, err := egressHosts()
+		if err != nil {
+			return err
+		}
+		if err := proto.WriteJSON(out, proto.KindAgent, welcome{OK: true, Hosts: list}); err != nil || len(list) == 0 {
+			return err
+		}
+		h.audit("agent.egress", "edge="+g.Edge)
+		return gateway.ServeEgress(ctx, gateway.NewLink(wire, nil), egressHosts)
+	}
 	if err := proto.WriteJSON(out, proto.KindAgent, welcome{OK: true}); err != nil {
 		return err
 	}

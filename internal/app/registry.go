@@ -21,7 +21,7 @@ var (
 		"svc":      "Hub services through local tunnels (-L)",
 		"gateway":  "Publish private TCP listeners and select local or edge targets",
 		"job":      "Long-running background jobs on the hub",
-		"agent":    "Commands on the edge, through a session it opens",
+		"agent":    "Agents that use the other machine: run on the edge, go out by the hub",
 		"devstack": "Plan and apply a versioned Compose selection",
 		"provider": "Commands the edge offers to a devstack target",
 	}

@@ -52,7 +52,7 @@ func TestOfferBuildHostsRejectsHubGreeting(t *testing.T) {
 }
 
 func TestBuildProxyDialAndTunnelReportUnreachableTargets(t *testing.T) {
-	p := &buildProxy{ctx: context.Background(), directory: t.TempDir()}
+	p := &buildProxy{directory: t.TempDir()}
 	if _, _, err := p.dial(context.Background(), "invalid"); err == nil {
 		t.Fatal("invalid target was accepted")
 	}
@@ -64,7 +64,8 @@ func TestBuildProxyDialAndTunnelReportUnreachableTargets(t *testing.T) {
 	listener.Close()
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest("CONNECT", "http://"+address, nil)
-	p.tunnel(response, request)
+	proxy, _ := newConnectProxy(context.Background(), address, p.dial)
+	proxy.tunnel(response, request)
 	if response.Code != 502 {
 		t.Fatalf("unreachable target status = %d, want 502", response.Code)
 	}

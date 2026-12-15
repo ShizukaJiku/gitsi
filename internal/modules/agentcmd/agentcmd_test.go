@@ -26,7 +26,12 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
-func TestMain(m *testing.M) { testhome.Run(m) }
+func TestMain(m *testing.M) {
+	if os.Getenv(fakeAgent) != "" {
+		runFakeAgent(os.Args[1:])
+	}
+	testhome.Run(m)
+}
 
 // fakeSSH starts the hub's serve loop in this process for each session.
 type fakeSSH struct {

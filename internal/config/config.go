@@ -87,6 +87,7 @@ type Policy struct {
 	AllowClip      bool `json:"allow_clip"`
 	AllowGateway   bool `json:"allow_gateway,omitempty"`
 	AllowAgentExec bool `json:"allow_agent_exec,omitempty"`
+	AllowEgress    bool `json:"allow_egress,omitempty"`
 	Audit          bool `json:"audit"`
 }
 
@@ -113,6 +114,12 @@ type Config struct {
 	// Providers are the edge owner's named commands that a devstack target may ask the edge to serve (gitsi provider add). The
 	// hub never supplies one.
 	Providers map[string][]string `json:"providers,omitempty"`
+	Agent     Agent               `json:"agent,omitzero"`
+}
+
+// Agent holds, on the hub, the hosts it reaches for an agent that runs on an edge (gitsi agent host add).
+type Agent struct {
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // Watch holds the automatic reactions of 'gitsi watch' on the edge (all off by default; docs/WATCH.md).

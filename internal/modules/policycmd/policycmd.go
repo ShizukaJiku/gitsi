@@ -61,7 +61,7 @@ func run(_ context.Context, env *module.Env, args []string) error {
 		return nil
 	}
 	if args[0] != "set" || len(args) < 3 {
-		return errors.New("usage: gitsi policy set <send|take|services|exec|clip|gateway|agentexec> <on|off> [-yes]")
+		return errors.New("usage: gitsi policy set <send|take|services|exec|clip|gateway|agentexec|egress> <on|off> [-yes]")
 	}
 	v, err := policy.Field(p, policy.Feature(args[1]))
 	if err != nil {

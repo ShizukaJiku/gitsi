@@ -135,11 +135,24 @@ func dialBuildHost(ctx context.Context, m *mux, s *stream, request openRequest, 
 }
 
 type buildProxy struct {
-	ctx       context.Context
 	mux       *mux
 	hosts     []string
 	directory string
-	auth      string
+}
+
+// connectProxy is the HTTP proxy itself: it needs a password of its own and dial decides where each connection goes out. dial also
+// returns what to call, with the result, when the connection ends.
+type connectProxy struct {
+	ctx  context.Context
+	auth string
+	dial func(ctx context.Context, address string) (io.ReadWriteCloser, func(string), error)
+}
+
+// newConnectProxy returns a proxy for the listener at address and its URL, password included.
+func newConnectProxy(ctx context.Context, address string, dial func(context.Context, string) (io.ReadWriteCloser, func(string), error)) (*connectProxy, string) {
+	password := rand.Text()
+	return &connectProxy{ctx: ctx, dial: dial, auth: "Basic " + base64.StdEncoding.EncodeToString([]byte("gitsi:"+password))},
+		"http://gitsi:" + password + "@" + address
 }
 
 // ProxyEnded, when set, is told which edge's build proxy session ended (the hub's watch uses it to tell that edge).
@@ -162,18 +175,17 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	password := rand.Text()
-	p := &buildProxy{ctx: ctx, mux: newMux(duplex{in, out}), hosts: request.Hosts, directory: directory,
-		auth: "Basic " + base64.StdEncoding.EncodeToString([]byte("gitsi:"+password))}
-	server := &http.Server{Handler: p, ReadHeaderTimeout: 30 * time.Second}
+	p := &buildProxy{mux: newMux(duplex{in, out}), hosts: request.Hosts, directory: directory}
+	proxy, address := newConnectProxy(ctx, socket.Addr().String(), p.dial)
+	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 30 * time.Second}
 	defer server.Close()
-	if err := p.mux.send(message{Type: "ready", ID: "http://gitsi:" + password + "@" + socket.Addr().String()}); err != nil {
+	if err := p.mux.send(message{Type: "ready", ID: address}); err != nil {
 		socket.Close()
 		return err
 	}
 	go server.Serve(socket)
 	if edgeName.MatchString(request.Edge) {
-		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: "http://gitsi:" + password + "@" + socket.Addr().String(), Since: time.Now(), Hosts: request.Hosts}); err == nil {
+		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: address, Since: time.Now(), Hosts: request.Hosts}); err == nil {
 			defer func() {
 				withdraw()
 				if ProxyEnded != nil {
@@ -221,7 +233,7 @@ func (p *buildProxy) dial(ctx context.Context, address string) (io.ReadWriteClos
 	return conn, finish, nil
 }
 
-func (p *buildProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (p *connectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !equal(p.auth, r.Header.Get("Proxy-Authorization")) {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="gitsi"`)
 		w.WriteHeader(http.StatusProxyAuthRequired)
@@ -256,7 +268,7 @@ func (p *buildProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // tunnel serves CONNECT: bytes pass as they are, so TLS stays between the build tool and the destination.
-func (p *buildProxy) tunnel(w http.ResponseWriter, r *http.Request) {
+func (p *connectProxy) tunnel(w http.ResponseWriter, r *http.Request) {
 	upstream, finish, err := p.dial(r.Context(), r.Host)
 	if err != nil {
 		http.Error(w, "cannot reach the destination", http.StatusBadGateway)

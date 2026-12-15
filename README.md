@@ -128,7 +128,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
-| `agent` | commands the hub runs on an edge, while the edge keeps a session open | `open` (edge) `run` `ls` (hub) |
+| `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` (edge) `run` `ls` `host` (hub) |
 | `devstack` | a versioned Compose selection on the hub | `inspect` `plan` `up` `status` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` (see [the guide](#guide-compose-devstack-devstack)) |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
 
@@ -237,6 +237,13 @@ gitsi agent run -- gh pr list --json title    # HUB: live output and the command
 gitsi agent run -shell powershell "Get-ChildItem | Select-Object -First 5"
 ```
 Files travel by the mailbox: `gitsi agent run -- gitsi send <file>` on the hub and then `gitsi take -dir <folder> <id>`.
+
+The other way around, an agent that runs on the edge can go out through the hub, only toward the hosts the hub lists:
+```powershell
+gitsi agent host add claude                   # HUB: what Claude Code needs (or codex, a host, *.domain)
+gitsi policy set egress on                    # EDGE, once
+gitsi agent chat -- claude                    # EDGE: the agent as always; every other host goes out from the edge itself
+```
 
 ## Guide: the hub's Docker from the edge
 The edge uses the hub's Docker with the **official**, unmodified Docker client: Docker talks over SSH on its own

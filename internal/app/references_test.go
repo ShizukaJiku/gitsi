@@ -19,7 +19,7 @@ var cmdRef = regexp.MustCompile("^gitsi ([a-z]+)(?: ([a-z]+))?([^'\"`;|#]*)")
 var optRef = regexp.MustCompile(`^--?([a-z][a-z-]*)$`)
 
 // passthrough are the commands whose rest, from the first argument on, is another command (its options are not gitsi's).
-var passthrough = map[string]bool{"run": true, "job start": true, "agent run": true}
+var passthrough = map[string]bool{"run": true, "job start": true, "agent run": true, "agent chat": true}
 
 // A message or document that recommends a missing subcommand or option leaves the user stuck: when something is renamed or
 // removed, the texts that name it go stale without anything failing. The texts users see (code, docs and scripts; not the
