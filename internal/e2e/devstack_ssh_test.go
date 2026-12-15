@@ -285,14 +285,16 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 	assertEcho(secondEndpoint)
 	status := func(expected string) {
 		t.Helper()
+		last := ""
 		for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); {
 			var out, diagnostic bytes.Buffer
 			if code := app.Run(ctx, command("status"), strings.NewReader(""), &out, &diagnostic); code == 0 && strings.Contains(out.String(), expected) {
 				return
 			}
+			last = out.String() + diagnostic.String()
 			time.Sleep(250 * time.Millisecond)
 		}
-		t.Fatalf("status did not report %q", expected)
+		t.Fatalf("status did not report %q; last answer: %s", expected, last)
 	}
 	status("edge target available")
 	disconnect()
