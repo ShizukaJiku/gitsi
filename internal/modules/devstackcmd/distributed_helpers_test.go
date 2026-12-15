@@ -29,7 +29,7 @@ func TestDistributedReadAndStopOperations(t *testing.T) {
 				revision = "0123456789abcdef"
 			}
 			if err := (mod{}).distributed(context.Background(), env, runVerb, "", revision,
-				devstack.Engine{Env: "local", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{}); err != nil {
+				devstack.Engine{Env: "local", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{}, false, false); err != nil {
 				t.Fatal(err)
 			}
 			if len(h.calls) != 1 || h.calls[0] != "devstack."+verb {

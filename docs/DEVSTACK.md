@@ -23,9 +23,11 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `files` | Public project assets referenced by Compose, setup commands, or the manifest. Paths are relative to the manifest. A listed directory includes its regular files. |
 | `compose` | Compose groups with ordered `files`, optional interpolation `values` files and an optional stable Compose project `name`. The directory of the first file resolves Compose paths. |
 | `components` | Each runtime entry names a Compose `group` and `service`. `kind` can be `infra`, `job`, `service` (default) or `virtual`. Components can add `requires`, document `uses`, declare `labels` and list required Compose interpolation variables. |
-| `repositories`, `build` | Repositories name an `origin` and `branch`. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile, `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
+| `repositories`, `build` | Repositories name an `origin` and `branch`. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile (`skip_test_compile: true` builds with `-Dmaven.test.skip=true`, so the tests are not even compiled: faster, but it breaks a module whose test jar another one needs), `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
 | `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
 | `always` | Components every selection includes, in addition to what it names. |
+| `parallel`, `components.*.starts_after` | With `parallel: N` (1 to 32) services start without waiting for the services they require, at most N at a time; infrastructure and jobs keep their order. A service that cannot start without one of its `requires` names it in `starts_after`. Without `parallel`, each level of `requires` waits for the one below. |
+| `failure_patterns` | Regular expressions for the log lines that explain why a service of this project failed, best first (for a JVM: `APPLICATION FAILED TO START`, `Caused by:`). Lines with `ERROR`, `FATAL`, `PANIC`, `panic:` or `Exception` are tried after them. |
 | `environments.*.extends`, `local` | An environment starts from another (values, private file, overrides, variables, required keys, targets); what it declares replaces or adds per key. `local` lists targets of the base that are not remote here, so a hybrid profile is `extends: dev` plus `local: [redis-sesion, db-canal]`. Hand-written overrides carry over from the base: put settings that only apply while a dependency is remote in the dependency's `env` instead. |
 | `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, optional `protocol` (a label; defaults to the check kind, or TCP) and optional `consumers` (without it, the components of the selection that require the destination). A target may set `provider` (`azd-token`, or a command defined on the edge with `gitsi provider add`; see GATEWAY.md) so the edge answers it itself instead of dialing `address_var`, which must then be a loopback address. Set `check.kind` to `http`, `https`, `postgres`, `oracle`, `redis-tls`, `sftp`, `mail` or `tcp` (the connection opening is the check; for protocols that stay silent until a valid client speaks, such as IBM MQ). The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. A protocol that has no kind is declared as data: `check: {tls: true, send: "PING\r\n", expect: ["+PONG", "-NOAUTH "]}` (TLS first if `tls`, then `send`, and the reply must start with one `expect`; without `expect` the connection opening is the check). `postgres`, `redis-tls`, `sftp`, `smtp`, `smtps` and `tcp` are shortcuts for those fields, and explicit fields win. The check is built in: a manifest cannot supply a command for the edge to run. |
 | `dependencies` | A remote dependency declared once for every profile: `requires`, `labels`, `served_by`, the gateway route (`local`, `listen`, `tls_name_var`), the shared `check`, `network`, `env`, `env_for`, `volumes`, `keys`, and one profile entry per environment. It is expanded into a virtual component, a `routing.routes` entry and `environments.<env>.targets`; declaring the same name in those places as well is an error. Detailed below. |
@@ -118,6 +120,23 @@ missing and ignoring the rest; what it lacks is asked. On a terminal, `up` offer
 now?", then "File with them, or Enter to type them one by one"), so the first `up` of a project can be the only setup step.
 An empty answer skips that key. What is not a value (an unreachable destination, a check that fails) is only reported.
 
+`doctor` also warns, host by host, about variables of the selected services that point outside the stack: not a service, container
+or alias of the stack, not the gateway or this machine, and not injected by a dependency. It reads the effective Compose model,
+so `env_file` contents are included; it shows host names and variable names, never values. `plan` and `up` print the same
+warnings. When the applied selection has remote destinations and no edge is answering them, `doctor` and `status` say so. On an
+edge it blocks `up` when a destination's check verified a TLS name (`tls_name_var`) that none of the server names injected into
+its consumers matches.
+
+### When a service fails
+
+The error carries the line of the log that explains the failure, the names of the variables each remote dependency injected into
+that service, and the path on the Compose machine of the whole log (`logs/<component>.log` in the project workspace, one per
+component, private values replaced by `***`), written before the rollback replaces the container.
+
+`up --keep-on-failure` does not roll back: what started keeps running and the containers stay available. The next `up` in the
+same environment continues that attempt, includes what it requested and creates again what is unhealthy; if it fails without the
+flag, everything rolls back to the deployment that preceded the first attempt. `stop` also goes back before stopping.
+
 ### Stop
 
 `stop --service X` removes X as a root and stops only what nothing else needs; it then lists what keeps running and why. `stop`
@@ -136,8 +155,9 @@ through the gateway. `--json` prints `rows` and `listeners`.
 
 Each command answers one question and does not repeat another's. `plan` says how the pieces connect and what each needs;
 `doctor` says what is missing or wrong, grouped by machine, one line per key; `up` and `status` say what was applied, grouped
-(Services, Infrastructure, Jobs, Destinations). While `up` runs it shows its progress as phase rows (Resolve, Build, Infra,
-Services), each ending with a state and the time it took; an interactive console rewrites the active row with a live timer, a
+(Services, Infrastructure, Jobs, Destinations, each destination remote or local). While `up` runs it shows its progress as phase
+rows (Mirrors, Resolve, Build, Infra, Services), each ending with a state and the time it took, plus one line per service as it
+becomes ready and, with `--verbose`, one per process started (`processes.log` in the workspace records them always); an interactive console rewrites the active row with a live timer, a
 log writes one line per phase. A remote `up` renders the same rows from the hub's progress. The output is ASCII only (Windows
 PowerShell 5.1 mangles UTF-8), long lists are cut at three with `+N`, and file paths stay out of the screen (they are in
 `--json`).

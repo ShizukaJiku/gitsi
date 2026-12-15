@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -75,17 +76,26 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	st := loadState()
 	results := make([]repoResult, len(want))
 	tips := make([]string, len(want))
+	// one row with a counter; only what was synchronized or failed gets its own line (every repo with --verbose)
+	steps := env.Progress().Steps()
+	defer steps.Close()
+	steps.Begin("Mirrors", "verified")
+	var done atomic.Int64
 	syncErr := par.Each(ctx, syncParallel, len(want), func(ctx context.Context, n int) error {
 		begin := time.Now()
 		var err error
 		results[n], tips[n], err = syncSelected(ctx, &out, lay.Repos, want[n])
+		status := "failed"
 		if err == nil {
-			status := "up to date"
+			status = "up to date"
 			if results[n].Branches[0].Changed {
 				status = "synchronized"
 			}
-			fmt.Fprintf(out.Stdout, "%-20s %s (%s)\n", want[n].Name, status, time.Since(begin).Round(time.Millisecond))
 		}
+		if status != "up to date" || env.Verbose {
+			steps.Note(fmt.Sprintf("%-20s %s (%s)", want[n].Name, status, time.Since(begin).Round(time.Millisecond)))
+		}
+		steps.Detail(fmt.Sprintf("%d/%d %s", done.Add(1), len(want), want[n].Name))
 		return err
 	})
 	// the state and the audit log are written from here only
@@ -99,8 +109,10 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 		}
 	}
 	if syncErr != nil {
+		steps.Fail()
 		return nil, syncErr
 	}
+	steps.Close()
 	if err := st.save(); err != nil {
 		return nil, err
 	}
@@ -184,7 +196,7 @@ func syncSelected(ctx context.Context, env *module.Env, reposDir string, repo co
 }
 
 // syncParallel is how many repos travel at once: below sshd's limit of connections waiting to log in (10).
-const syncParallel = 4
+const syncParallel = 8
 
 type lockedWriter struct {
 	mu sync.Mutex

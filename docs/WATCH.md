@@ -16,7 +16,7 @@ edge is listening and with which version.
 | Principle | How it is honored |
 |---|---|
 | The edge starts every connection | `gitsi watch` opens the SSH session from the edge, like any other command. The hub never connects to the edge. |
-| The hub never makes the edge run anything arbitrary | What travels are **notices** with typed data (a known kind and its fields), never commands. The edge decides what to do with each kind, and can only take fixed actions built into gitsi. An unknown kind is ignored. |
+| The hub never makes the edge run anything arbitrary | What travels are **notices** with typed data (a known kind and its fields), never commands. The edge decides what to do with each kind, and can only take fixed actions built into gitsi. An unknown kind is ignored. Commands travel only in an agent session, a separate one the edge's owner opens by hand (`gitsi agent open`, D43 in `DECISIONS.md`); `watch` never carries or opens it. |
 | Nothing hidden or unattended on the edge | `watch` runs in a terminal, like `svc up`, and closes with Ctrl+C, or in the tray (`watch -tray`) and quits from its menu. It is started by hand: not a service, a scheduled task or a logon entry. |
 | Explicit opt-in | Listening to notices moves no content. Each automatic reaction (pull from the outbox, update, report to the hub) is enabled separately and still requires the existing policy (`take`, `send`). |
 | Record | Connections, notices and actions are written to `audit.log`. |

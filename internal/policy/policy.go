@@ -17,20 +17,22 @@ import (
 type Feature string
 
 const (
-	Send     Feature = "send"
-	Take     Feature = "take"
-	Services Feature = "services"
-	Exec     Feature = "exec"
-	Clip     Feature = "clip"
-	Gateway  Feature = "gateway"
+	Send      Feature = "send"
+	Take      Feature = "take"
+	Services  Feature = "services"
+	Exec      Feature = "exec"
+	Clip      Feature = "clip"
+	Gateway   Feature = "gateway"
+	AgentExec Feature = "agentexec"
+	Egress    Feature = "egress"
 )
 
 // All lists the optional features, in the order they are shown.
-var All = []Feature{Send, Take, Services, Exec, Clip, Gateway}
+var All = []Feature{Send, Take, Services, Exec, Clip, Gateway, AgentExec, Egress}
 
 // Check returns an error when the feature is not enabled in the configuration.
 func Check(p config.Policy, f Feature) error {
-	ok := map[Feature]bool{Send: p.AllowSend, Take: p.AllowTake, Services: p.AllowServices, Exec: p.AllowExec, Clip: p.AllowClip, Gateway: p.AllowGateway}[f]
+	ok := map[Feature]bool{Send: p.AllowSend, Take: p.AllowTake, Services: p.AllowServices, Exec: p.AllowExec, Clip: p.AllowClip, Gateway: p.AllowGateway, AgentExec: p.AllowAgentExec, Egress: p.AllowEgress}[f]
 	if !ok {
 		return fault.New(fault.FeatureOff, fmt.Sprintf("the %q feature is disabled: it is optional and must be enabled explicitly", f),
 			"gitsi policy set "+string(f)+" on")
@@ -99,8 +101,12 @@ func Field(p *config.Policy, f Feature) (*bool, error) {
 		return &p.AllowGateway, nil
 	case Clip:
 		return &p.AllowClip, nil
+	case AgentExec:
+		return &p.AllowAgentExec, nil
+	case Egress:
+		return &p.AllowEgress, nil
 	}
-	return nil, fmt.Errorf("unknown feature %q (send, take, services, exec, clip, gateway)", f)
+	return nil, fmt.Errorf("unknown feature %q (send, take, services, exec, clip, gateway, agentexec, egress)", f)
 }
 
 // Effects describes, in one line, what each optional feature enables: confirming is a conscious act, not a formality.
@@ -110,6 +116,10 @@ var Effects = map[Feature]string{
 	Take:     "lets this machine receive what the hub leaves in its outbox.",
 	Services: "lets this machine open local tunnels (127.0.0.1) to the hub's services.",
 	Exec:     "lets this machine run commands on the hub and start background jobs.",
+	AgentExec: "lets the hub run commands on this machine, with your user's rights and without asking for each one, while a terminal here " +
+		"runs 'gitsi agent open'. Everything that runs is shown there and recorded in audit.log.",
+	Egress: "lets 'gitsi agent chat' run an agent on this machine whose connections to the hosts the hub lists go out through the hub; " +
+		"the rest go out from here.",
 	Clip: "lets 'gitsi watch' share this machine's clipboard with the other one: a hotkey (or every copy, with clip.auto) sends " +
 		"what is copied, and what the other machine sends is put on the clipboard.",
 }

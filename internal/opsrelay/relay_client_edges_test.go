@@ -9,6 +9,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/localauth"
 )
 
 type loopbackConn struct{ net.Conn }
@@ -36,7 +38,7 @@ func relayClient(t *testing.T, r *Relay, nonce string, body []byte, signature st
 			return message{}, false
 		}
 		if signature == "<valid>" {
-			signature = mac(r.key, []byte(nonce), body)
+			signature = localauth.MAC(r.key, []byte(nonce), body)
 		}
 		_, _ = fmt.Fprintf(client, `{"body":%q,"mac":%q}`+"\n", base64.StdEncoding.EncodeToString(body), signature)
 		var got message

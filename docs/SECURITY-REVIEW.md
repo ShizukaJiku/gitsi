@@ -10,7 +10,9 @@ A command-line tool written in Go (a single `gitsi.exe`, with no third-party dep
 to work between two machines of the same user: the managed machine (the "edge") and another machine the user controls (the
 "hub"). It moves Git repos, files and text between them, opens local tunnels to services on the hub and runs commands there.
 
-Design principle: **the edge only makes outbound connections**. Nothing is exposed from the edge.
+Design principle: **the edge only makes outbound connections**. Nothing on the edge listens to the network. The hub can run commands
+on the edge only inside an **agent session**, which comes disabled and which the edge's user opens by hand in a terminal (`gitsi agent open`); while it
+is open, the hub runs commands there with that user's rights.
 
 ## 2. What it does on the edge
 
@@ -19,13 +21,26 @@ Design principle: **the edge only makes outbound connections**. Nothing is expos
   gitsi does not implement SSH itself.
 - A TCP probe of the hub's SSH port (`gitsi check` diagnosis) and a UDP `Dial` that sends no data, to learn the local IP that
   reaches the hub.
-- Listeners: only on `127.0.0.1`, for the services' `-L` tunnels (disabled by default) and a test tunnel in `gitsi check`.
+- Listeners: only on `127.0.0.1`, for the services' `-L` tunnels (disabled by default), a test tunnel in `gitsi check` and, while
+  it runs, the proxy of `gitsi agent chat` (disabled by default).
 - It does **not** run `sshd`, does **not** use `ssh -R` or reverse forwarding, and does **not** open ports reachable from the
   network. `gitsi check` verifies it and warns if anything of gitsi listened outside loopback.
 - `gitsi watch` (optional, opened by the user in a terminal or in the tray) keeps an outbound SSH session over which the hub sends
-  **notices** (new version, item available, job finished). It never receives commands through it. With the `clip` policy on, the
+  **notices** (new version, item available, job finished). `watch` never receives commands; only an agent session does. With the `clip` policy on, the
   same session also carries **clipboard items** both ways (text, image or files the user copied and chose to share: the hotkey, or
   every copy with `clip.auto`).
+- `gitsi agent open` (optional, `agentexec` policy, off by default) keeps an outbound SSH session in a terminal over which **the hub
+  asks for commands that the edge runs with the user's rights**. It has no list of allowed commands: while it is open, the hub's
+  user can do on the edge what the edge's user can. What bounds it: only the user opens it, always in a visible terminal that
+  shows each command and its output; it closes with that terminal, after an hour without use (`-idle`) or when the policy is
+  turned off; closing it ends every process it started; `-ask` asks before each command; and `audit.log` records each command
+  line (up to 500 characters), folder, exit code and duration. There is no way to open it from the hub. See
+  [`AGENT.md`](AGENT.md).
+- `gitsi agent chat -- <program>` (optional, `egress` policy, off by default) starts that program with an HTTP proxy on `127.0.0.1`
+  that needs a password generated for that run. Connections to the hosts **the hub lists** travel through an outbound SSH session and
+  **the hub** dials them, so for those hosts the edge's network sees only SSH toward the hub; every other connection the program
+  asks for is dialed from the edge. TLS stays end to end and gitsi does not read the content. The proxy closes with the program, and
+  `audit.log` records that it was started. See [`AGENT.md`](AGENT.md).
 - `gitsi devstack debug` from an edge (needs `exec` and, to send uncommitted changes, `send`): the edge runs `git` on its own
   repository with a private index (the repository's index is untouched), sends the resulting patch through the mailbox (at most
   32 MiB) and asks the hub's gitsi to build and deploy it. The hub applies it in an isolated clone under the project's workspace
@@ -53,6 +68,8 @@ Design principle: **the edge only makes outbound connections**. Nothing is expos
 | `git.exe fetch` | the `watch.auto_fetch` reaction: update the remote branches of the repo where watch runs when it changes on the hub | only when the user enabled it |
 | `gitsi.exe watch -tray` | the same binary, detached (no console) so it stays in the tray | only when the user runs `gitsi watch -tray` |
 | a command the edge owner defined with `gitsi provider add` (no shell) | answer a devstack target the manifest names with `provider: <name>`; the hub only sends the name, never the command | only while `devstack up` runs, with the `gateway` feature on and the provider defined on this edge |
+| whatever the hub asks for (a program, or a script for `powershell.exe`, `cmd.exe` or Git's `bash.exe`/`sh.exe`), without a console window | `gitsi agent run` on the hub | only while the user keeps `gitsi agent open` running, with the `agentexec` feature on |
+| the program the user writes, in the same terminal | `gitsi agent chat -- <program>` | only with the `egress` feature |
 | `notepad.exe` | open watch's log from the tray menu | only when the user picks it |
 
 Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`, so no console window flashes on the desktop.
@@ -70,6 +87,8 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
 - Docker client (when `gitsi docker` is used): `%LOCALAPPDATA%\gitsi\docker\docker-cli\docker.exe`, plugins in
   `%USERPROFILE%\.docker\cli-plugins`, the `gitsi-hub` context in `%USERPROFILE%\.docker`, and that folder added to the account's
   PATH.
+- Claude Code (when `gitsi agent install claude` is used): `%USERPROFILE%\.local\bin\claude.exe`, the vendor's signed executable copied
+  from the hub over SSH and checked against the SHA256 the hub reports, and that folder added to the account's PATH.
 - Transfer temporaries: `%TEMP%\gitsi-*` and `.gitsi-*.part` in the destination folder; deleted at the end (abandoned partial
   downloads, after 7 days).
 - **Self-update** (`gitsi update`, or `gitsi watch` when the user enabled `watch.auto_update`): downloads the binary published by
@@ -86,8 +105,9 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
 - It does not elevate privileges: it runs as the user and does not need more.
 - It uses no hiding techniques: no code injection, no obfuscation or packing. It is built **with** its symbol table (and without
   the build machine's paths), which makes it easier to inspect.
-- It does not contact the Internet or cloud services: it uses no HTTP; the only destination is the hub address the user
-  configured.
+- It does not contact the Internet or cloud services on its own: its own traffic goes only to the hub address the user configured.
+  Three optional features open other connections, and only where the user points them: `git.exe` toward the origins of
+  `gitsi mirror`, the destinations the user approved for the `gateway` policy, and what the program started by `gitsi agent chat` asks for.
 
 ### But the binary CONTAINS code that does not run on the edge (transparency)
 There is a single `gitsi.exe` for both roles, so the file includes, besides the edge's code, the code of `gitsi setup hub`, which
@@ -116,8 +136,9 @@ Windows API calls, all to the system's own DLLs through Go's standard library (n
 - **Opt-in policy** (section 5): sensitive features come disabled.
 
 ## 5. Feature policy (opt-in)
-**Disabled** by default: `send` (send to the hub), `take` (bring from the hub), `exec` (remote execution and Docker) and `services`
-(tunnels). Only Git works from the start. They are enabled one by one, explicitly (`gitsi policy set <feature> on`, or answering "y"
+**Disabled** by default: `send` (send to the hub), `take` (bring from the hub), `exec` (remote execution and Docker), `services`
+(tunnels), `clip` (shared clipboard), `gateway` (approved TCP destinations), `agentexec` (the hub runs commands on the edge) and
+`egress` (an agent on the edge goes out through the hub). Only Git works from the start. They are enabled one by one, explicitly (`gitsi policy set <feature> on`, or answering "y"
 when gitsi asks at the terminal on first use), and are **audited** in `audit.log` (action, name, size; never content). `gitsi
 watch`'s automatic reactions come disabled and are enabled separately.
 

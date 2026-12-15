@@ -33,7 +33,8 @@ func isConsole(f *os.File) bool {
 // StartTree starts cmd so that stop ends it together with every process it starts: killing a gitsi child alone would leave
 // its ssh.exe running (a tunnel nobody can close). On Windows the child goes into a job object that also ends when this process
 // does. The child is placed in it right after it starts, before it gets to start processes of its own in practice (a gitsi child
-// reads its configuration first). stop is safe to call more than once.
+// reads its configuration first). Elsewhere the child leads its own process group, so a Ctrl+C in the terminal does not reach it and
+// the caller must stop it. stop is safe to call more than once, and after the child ended it ends what the child left running.
 func StartTree(cmd *exec.Cmd) (stop func(), err error) {
 	return startTree(cmd)
 }

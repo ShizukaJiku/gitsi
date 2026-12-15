@@ -18,6 +18,7 @@ You will get an acknowledgement within a few days, and a fix or a mitigation pla
 ## Scope
 
 The design limits are part of the security model and are described in [`docs/PHILOSOPHY.md`](docs/PHILOSOPHY.md): the edge only
-makes outbound connections and never listens outside `127.0.0.1`, the hub never initiates anything toward the edge, and features
+makes outbound connections and never listens outside `127.0.0.1`, the hub never initiates anything toward the edge (it runs commands there only inside an agent session the edge's owner
+opens by hand and keeps open), and features
 that move content or run commands are opt-in and audited. Anything that breaks one of those limits is a vulnerability. What gitsi
 does on a managed machine is described for reviewers in [`docs/SECURITY-REVIEW.md`](docs/SECURITY-REVIEW.md).

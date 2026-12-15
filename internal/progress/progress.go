@@ -252,13 +252,14 @@ func (r *Reporter) Steps() *Steps {
 		return s
 	}
 	s.done, s.stopped = make(chan struct{}), make(chan struct{})
+	done := s.done
 	go func() {
 		defer close(s.stopped)
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
 		for {
 			select {
-			case <-s.done:
+			case <-done:
 				return
 			case <-t.C:
 				s.mu.Lock()
@@ -329,16 +330,18 @@ func (s *Steps) Fail() {
 	s.mu.Unlock()
 }
 
-// Close stamps the active row and stops the live timer.
+// Close stamps the active row and stops the live timer. Safe to call again (an explicit Close plus a deferred one).
 func (s *Steps) Close() {
 	if s.r == nil || s.r.opt.Quiet {
 		return
 	}
 	s.mu.Lock()
 	s.flush()
+	done := s.done
+	s.done = nil
 	s.mu.Unlock()
-	if s.done != nil {
-		close(s.done)
+	if done != nil {
+		close(done)
 		<-s.stopped
 	}
 }
@@ -370,10 +373,10 @@ func (s *Steps) flush() {
 
 // row formats one phase line: label, a middle column (live detail, or the final state), and elapsed time.
 func (s *Steps) row(middle string, final bool) string {
-	if !final && len([]rune(middle)) > 36 {
-		middle = string([]rune(middle)[:33]) + "..." // ASCII only: PowerShell 5.1 mangles UTF-8
+	if !final && len([]rune(middle)) > 52 {
+		middle = string([]rune(middle)[:49]) + "..." // ASCII only: PowerShell 5.1 mangles UTF-8
 	}
-	return fmt.Sprintf(" %-9s %-36s %s", s.label, middle, Duration(s.r.opt.Now().Sub(s.start)))
+	return fmt.Sprintf(" %-9s %-52s %s", s.label, middle, Duration(s.r.opt.Now().Sub(s.start)))
 }
 
 // write writes a line. On a console it leaves it open and replaces it on the next call; final closes it. Called with r.mu held.

@@ -40,6 +40,9 @@ type request struct {
 	Observe     bool                                 `json:"observe,omitempty"`
 	Proxy       string                               `json:"proxy,omitempty"`
 	Values      map[string]string                    `json:"values,omitempty"` // devstack.setvalues only; never logged
+	Keep        bool                                 `json:"keep_on_failure,omitempty"`
+	Verbose     bool                                 `json:"verbose,omitempty"`
+	TLSNames    map[string]string                    `json:"tls_names,omitempty"` // devstack.doctor: what the edge verified
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -51,6 +54,8 @@ var hubVerbs = []string{"registered", "status", "plan", "check", "recover", "up"
 // remote asks the hub's gitsi for devstack.<verb> and shows the operation's progress events as they arrive.
 func remote(ctx context.Context, env *module.Env, r request, result any) error {
 	var onEvent func(hubop.Event)
+	var report func(string)
+	started := time.Now()
 	switch {
 	case env.Quiet:
 	case r.Verb == "up":
@@ -73,7 +78,8 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 		}
 	default:
 		if label := remoteLabel(r.Verb); label != "" {
-			report, stop := env.Progress().Track(label)
+			var stop func()
+			report, stop = env.Progress().Track(label)
 			defer stop()
 			onEvent = func(e hubop.Event) {
 				if e.Type == "progress" {
@@ -85,7 +91,16 @@ func remote(ctx context.Context, env *module.Env, r request, result any) error {
 	if result != nil {
 		reflect.ValueOf(result).Elem().SetZero() // a reply omits empty fields: keep none of an earlier one
 	}
-	return env.CallHub(ctx, "devstack."+r.Verb, r, result, onEvent)
+	err := env.CallHub(ctx, "devstack."+r.Verb, r, result, onEvent)
+	if report != nil {
+		label := remoteLabel(r.Verb)
+		state := "completed"
+		if err != nil {
+			state = "failed"
+		}
+		report(fmt.Sprintf("%s %s in %s", label, state, time.Since(started).Round(time.Millisecond)))
+	}
+	return err
 }
 
 // remoteLabel is the single activity line shown while a hub verb other than up runs.
@@ -181,7 +196,7 @@ func sendBundle(ctx context.Context, env *module.Env, file string, m devstack.Ma
 	return stored.ID, nil
 }
 
-func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode) error {
+func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode, force, keep bool) error {
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	req := request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}
@@ -259,11 +274,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err := remote(bound, env, req, &state); err != nil {
 		return err
 	}
-	if state.Applied != nil && state.Applied.Environment == e.Env {
-		roots = slices.Concat(roots, state.Applied.Requested)
-		slices.Sort(roots)
-		roots = slices.Compact(roots)
-	}
+	roots = state.Roots(e.Env, roots)
 	p, err := e.Resolve(bound, roots)
 	if err != nil {
 		return err
@@ -290,8 +301,14 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err := remote(bound, env, req, nil); err != nil {
 		return err
 	}
-	if err := e.ResolveVersions(bound, &p); err != nil {
-		return err
+	// A config-only up reuses the revisions of the last attempt, so it skips both the per-repo branch resolution here and the mirror/origin
+	// sync below (the slow part over the VPN). The DEV destination and gateway checks still run: a value change can repoint a host.
+	previous := lastAttempt(state)
+	configOnly := revision == "" && !force && configOnlyUp(p, previous, len(e.Worktrees))
+	if !configOnly {
+		if err := e.ResolveVersions(bound, &p); err != nil {
+			return err
+		}
 	}
 	var edge edgeGateway
 	watchCtx, stopWatch := context.WithCancel(ctx)
@@ -308,29 +325,41 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if err := policy.Check(env.Config.Policy, policy.Gateway); err != nil {
 			return err
 		}
-		finish := env.Progress().Phase("Checking DEV destinations and preparing the edge gateway")
+		updateGateway, finish := env.Progress().Track("Checking DEV destinations and preparing the edge gateway")
+		gatewayStarted := time.Now()
 		edge, err = connectGateway(watchCtx, bound, env, e, p, req)
+		gatewayState := "ready"
+		if err != nil {
+			gatewayState = "failed"
+		}
+		updateGateway(fmt.Sprintf("DEV destination and edge gateway checks %s in %s", gatewayState, time.Since(gatewayStarted).Round(time.Millisecond)))
 		finish()
 		if err != nil {
 			return err
 		}
 	}
 	req.Candidates = edge.candidates
-	var repos []config.MirrorRepo
-	for name := range p.Revisions {
-		repo := e.Manifest.Repositories[name]
-		repos = append(repos, config.MirrorRepo{Name: name, URL: repo.Origin, Branches: []string{repo.Branch}})
-	}
-	slices.SortFunc(repos, func(a, b config.MirrorRepo) int { return strings.Compare(a.Name, b.Name) })
-	if len(repos) > 0 {
-		mirrorEnv := *env
-		mirrorEnv.Stdout = env.Stderr
-		req.Versions, err = m.sync(bound, &mirrorEnv, repos)
-		if err != nil {
-			return err
+	if configOnly {
+		req.Versions = appliedVersions(p, previous)
+		_, stop := env.Progress().Track("Reusing the revisions of the last up (only values changed; use --force to resolve from origin)")
+		stop()
+	} else {
+		var repos []config.MirrorRepo
+		for name := range p.Revisions {
+			repo := e.Manifest.Repositories[name]
+			repos = append(repos, config.MirrorRepo{Name: name, URL: repo.Origin, Branches: []string{repo.Branch}})
+		}
+		slices.SortFunc(repos, func(a, b config.MirrorRepo) int { return strings.Compare(a.Name, b.Name) })
+		if len(repos) > 0 {
+			mirrorEnv := *env
+			mirrorEnv.Stdout = env.Stderr
+			req.Versions, err = m.sync(bound, &mirrorEnv, repos)
+			if err != nil {
+				return err
+			}
 		}
 	}
-	req.Verb = "up"
+	req.Verb, req.Keep, req.Verbose = "up", keep, env.Verbose
 	var stopProxy func()
 	req.Proxy, stopProxy, err = buildProxy(bound, env, false, nil)
 	if err != nil {
@@ -396,9 +425,10 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		info.Source = devstack.SourceState(work)
 		return info, nil
 	}
-	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,
+	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy, Verbose: r.Verbose, CheckedTLSNames: r.TLSNames,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	if r.Verb == "up" {
+		e.KeepOnFailure = r.Keep
 		// Forward the Apply stage lifecycle so the edge can render Compose-style phase rows, like a local up.
 		e.Stage = func(stage string) func(*error) {
 			emit(hubop.Event{Type: "stage", Message: stage})
@@ -517,7 +547,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 	case "routes":
 		return liveRoutes(ctx, e)
 	case "doctor":
-		findings := e.DiagnoseHub(ctx, r.Roots)
+		findings := append(e.DiagnoseHub(ctx, r.Roots), gatewayFindings(ctx, e)...)
 		if devstack.SourceState(work) == "stale" {
 			findings = append([]devstack.Finding{{Side: "hub", Level: "warning", Subject: "registration", Message: "the hub folder this revision was registered from changed afterwards; the registered revision is the one that runs",
 				Fix: "gitsi devstack register"}}, findings...)

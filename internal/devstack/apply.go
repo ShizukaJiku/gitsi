@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,27 +27,31 @@ import (
 
 // State records the applied plan and enough progress to retry a failed selection.
 type State struct {
-	Applied       *Plan                `json:"applied,omitempty"`
-	Fingerprint   string               `json:"fingerprint,omitempty"` // of what Applied was deployed from; see resume
-	Pending       *Plan                `json:"pending,omitempty"`
-	Stage         string               `json:"stage,omitempty"`
-	Failure       string               `json:"failure,omitempty"`
-	Component     string               `json:"component,omitempty"`
-	Restoration   string               `json:"restoration,omitempty"`
-	InProgress    bool                 `json:"in_progress,omitempty"`
-	Destinations  map[string]string    `json:"destinations,omitempty"`
-	MirrorNotices map[string]MirrorRef `json:"mirror_notices,omitempty"`
-	Updated       time.Time            `json:"updated,omitzero"`
-	Source        string               `json:"-"`
-	PendingSource string               `json:"-"`
-	Builds        map[string]string    `json:"-"`
-	Jobs          map[string]string    `json:"-"`
-	restoredTags  map[string]string
-	effective     string
-	change        *transition
-	mirrorSeen    map[string]MirrorRef
-	previous      map[string]previousDeployment
-	stopped       map[string][]string
+	Applied          *Plan                        `json:"applied,omitempty"`
+	Fingerprint      string                       `json:"fingerprint,omitempty"`       // of what Applied was deployed from; see resume
+	FingerprintParts map[string]string            `json:"fingerprint_parts,omitempty"` // what it was made of, to say what changed
+	Pending          *Plan                        `json:"pending,omitempty"`
+	Stage            string                       `json:"stage,omitempty"`
+	Failure          string                       `json:"failure,omitempty"`
+	Component        string                       `json:"component,omitempty"`
+	Restoration      string                       `json:"restoration,omitempty"`
+	InProgress       bool                         `json:"in_progress,omitempty"`
+	Kept             bool                         `json:"kept,omitempty"` // a failed up left its deployment running: see KeptFor
+	retry            bool                         // this run continues a kept deployment
+	Destinations     map[string]string            `json:"destinations,omitempty"`
+	MirrorNotices    map[string]MirrorRef         `json:"mirror_notices,omitempty"`
+	Updated          time.Time                    `json:"updated,omitzero"`
+	Source           string                       `json:"-"`
+	PendingSource    string                       `json:"-"`
+	Builds           map[string]string            `json:"-"`
+	BuildParts       map[string]map[string]string `json:"build_parts,omitempty"` // what each recorded build key was made of, to say what changed
+	Jobs             map[string]string            `json:"-"`
+	restoredTags     map[string]string
+	effective        string
+	change           *transition
+	mirrorSeen       map[string]MirrorRef
+	previous         map[string]previousDeployment
+	stopped          map[string][]string
 }
 
 type diskState struct {
@@ -176,15 +181,20 @@ func (e *Engine) LoadPrivate() error {
 
 // Check validates inputs without changing the running selection.
 func (e Engine) Check(ctx context.Context, roots []string) error {
+	e.traceCheck()
 	e.report("Checking devstack configuration and build tools")
 	check := func() error {
+		started := time.Now()
+		e.report("Loading private values for the selected environment")
 		if err := e.LoadPrivate(); err != nil {
 			return err
 		}
+		e.report("Resolving selected components and required dependencies")
 		p, err := e.Resolve(ctx, roots)
 		if err != nil {
 			return err
 		}
+		e.report(fmt.Sprintf("Resolved %d components in %s", len(p.Components), time.Since(started).Round(time.Millisecond)))
 		s, err := e.Status()
 		if err != nil {
 			return err
@@ -193,10 +203,19 @@ func (e Engine) Check(ctx context.Context, roots []string) error {
 		if err != nil {
 			return err
 		}
+		ownershipStarted := time.Now()
+		e.report("Checking selected repositories and deployment ownership")
 		if err := e.checkSelectionOwnership(ctx, p, old, s); err != nil {
 			return err
 		}
-		return e.preflight(ctx, p)
+		e.report(fmt.Sprintf("Repository and deployment checks completed in %s", time.Since(ownershipStarted).Round(time.Millisecond)))
+		preflightStarted := time.Now()
+		e.report("Checking Docker, Compose and build tools")
+		if err := e.preflight(ctx, p); err != nil {
+			return err
+		}
+		e.report(fmt.Sprintf("Prerequisite checks completed in %s", time.Since(preflightStarted).Round(time.Millisecond)))
+		return nil
 	}
 	if err := check(); err != nil {
 		release, lockErr := lock(e.Work)
@@ -394,8 +413,14 @@ func (e Engine) validateTools(ctx context.Context, p Plan) error {
 		} else if mvn, err := exec.LookPath("mvn"); err == nil && tools["mvn"] != "" {
 			// finding it is not enough: an installation can have parts this session cannot read
 			env := e.runtimeEnv()
+			key := toolCheckKey(mvn, version, env)
+			if _, known := e.toolChecks()[key]; known {
+				continue
+			}
 			if _, err := e.Run(ctx, e.Source, env, nil, mavenCommand(MavenImage{Java: version}, env, "-v")...); err != nil {
 				problems = append(problems, fmt.Errorf("%s: %s", jdks[version], brokenTool("mvn", mvn, err)))
+			} else {
+				e.rememberTool(key)
 			}
 		}
 	}
@@ -483,6 +508,7 @@ type buildJob struct {
 	item     Planned
 	c        Component
 	key      string
+	parts    map[string]string
 	revision string
 	tree     WorktreeVersion
 	local    bool
@@ -495,7 +521,8 @@ func buildParallel() int {
 	if n, err := strconv.Atoi(os.Getenv("GITSI_DEVSTACK_PARALLEL")); err == nil && n >= 1 && n <= 16 {
 		return n
 	}
-	return 2
+	// Maven is CPU-bound: half the cores, between 2 and 4 (each build also holds about a gigabyte)
+	return min(max(runtime.NumCPU()/2, 2), 4)
 }
 
 func (e Engine) build(ctx context.Context, p Plan, s *State) error {
@@ -582,14 +609,18 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 		}
 		job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo], number: i + 1}
 		job.tree, job.local = p.Worktrees[c.Repo]
-		job.key = fingerprint([]any{c.Build, c.Image, job.revision, item.Branch, input})
-		if tools := e.buildToolInputs(c.Build); len(tools) != 0 {
-			job.key = fingerprint([]any{job.key, tools})
+		job.parts = map[string]string{"recipe": shortHash(c.Build), "image": c.Image, "revision": job.revision, "branch": item.Branch, "inputs": input}
+		for name, value := range e.buildToolInputs(c.Build) {
+			job.parts["tool "+name] = shortHash(value)
 		}
 		if job.local {
-			job.key = fingerprint([]any{job.key, job.tree})
+			job.parts["worktree"] = shortHash(job.tree)
 		}
+		job.key = fingerprint(job.parts)
 		job.reason = e.buildReason(ctx, s, item.Name, c.Image, job.key, checkOnly)
+		if job.reason == "build inputs changed" {
+			job.reason += changedParts(s.BuildParts[item.Name], job.parts)
+		}
 		if job.reason == "" {
 			reused++
 			continue
@@ -606,6 +637,12 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 	}
 
 	limit := buildParallel()
+	jobs := 0
+	for _, g := range groups {
+		jobs += len(g)
+	}
+	live := newLiveSet(jobs, "built")
+	defer live.watch(e.report)()
 	return par.Each(ctx, limit, len(groups), func(ctx context.Context, g int) error {
 		dir := e.Source
 		first := groups[g][0]
@@ -634,6 +671,7 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 				tool = "Maven and Docker"
 			}
 			e.report(fmt.Sprintf("Build %d/%d: %s (%s) - %s", job.number, len(builds), item.Name, tool, job.reason))
+			e.report(live.start(item.Name))
 			begin := time.Now()
 			env := e.runtimeEnv()
 			env["GITSI_DEVSTACK_REPO"], env["GITSI_DEVSTACK_COMPONENT"] = dir, item.Name
@@ -642,15 +680,20 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			e.proxyEnv(env)
 			if limit > 1 {
 				// Maven processes share the local repository: lock it per artifact (Maven 3.9; older ones ignore it)
-				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav")
+				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav -Daether.syncContext.named.factory.file-lock.attempts=60 -Daether.syncContext.named.factory.file-lock.sleepMillis=100 -Daether.syncContext.named.factory.file-lock.deleteLockFiles=false")
 			}
 			if err := e.runBuild(ctx, c.Build, env); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("build of %s failed: %w", c.Image, err))
 			}
 			id := e.imageID(ctx, c.Image)
 			e.report(fmt.Sprintf("Built %s in %s", item.Name, time.Since(begin).Round(time.Millisecond)))
+			e.report(live.finish(item.Name))
 			mu.Lock()
 			built++
+			if s.BuildParts == nil {
+				s.BuildParts = map[string]map[string]string{}
+			}
+			s.BuildParts[item.Name] = job.parts
 			err := e.recordBuild(s, item.Name, c.Image, job.key, id)
 			mu.Unlock()
 			if err != nil {
@@ -676,6 +719,7 @@ func (e Engine) runStep(ctx context.Context, step Step) error {
 
 // Apply deploys a plan and records both the last applied selection and any failed stage.
 func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State, err error) {
+	e.traceApply()
 	release, err := lock(e.Work)
 	if err != nil {
 		return State{}, err
@@ -685,8 +729,11 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err != nil {
 		return s, err
 	}
-	if err := e.recover(ctx, &s); err != nil {
-		return s, err
+	s.retry = s.KeptFor(e.Env)
+	if !s.retry {
+		if err := e.recover(ctx, &s); err != nil {
+			return s, err
+		}
 	}
 	resolveStarted := time.Now()
 	e.report("Resolving the devstack selection")
@@ -696,10 +743,8 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err != nil {
 		return s, err
 	}
-	if !exact && s.Applied != nil && s.Applied.Environment == e.Env {
-		roots = slices.Concat(roots, s.Applied.Requested)
-		slices.Sort(roots)
-		roots = slices.Compact(roots)
+	if !exact {
+		roots = s.Roots(e.Env, roots)
 	}
 	p, err := e.Resolve(ctx, roots)
 	if err != nil {
@@ -716,10 +761,19 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		return s, err
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
+	for _, message := range e.outsideHosts(p) {
+		e.report("Warning: " + message)
+	}
 	e.reportElapsed("Resolve", resolveStarted)
+	s.Kept = false // from here on this is an ordinary transaction again: it rolls back unless it is kept once more
 	defer e.rollbackOnError(ctx, &s, &err)
 	p.buildInputs = map[string]string{}
-	if err := e.stateStage(&s, "record previous selection", func() error { return e.begin(ctx, old, &s) }); err != nil {
+	if err := e.stateStage(&s, "record previous selection", func() error {
+		if s.retry {
+			return e.continueKept(ctx, old, &s)
+		}
+		return e.begin(ctx, old, &s)
+	}); err != nil {
 		return s, err
 	}
 	if err := e.stateStage(&s, "build", func() error { return e.build(ctx, p, &s) }); err != nil {
@@ -753,12 +807,13 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	if err != nil {
 		return err
 	}
-	s.Applied, s.Pending, s.Source, s.Fingerprint = next, nil, e.Source, ""
+	s.Applied, s.Pending, s.Source, s.Fingerprint, s.FingerprintParts = next, nil, e.Source, "", nil
 	if next != nil {
+		s.FingerprintParts = next.fingerprintParts
 		s.Fingerprint = next.fingerprint // empty for deployments that are not a plain up (debug, stop): no fast path after them
 	}
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
-	s.effective, s.change = effective, nil
+	s.effective, s.change, s.Kept = effective, nil, false
 	s.previous = history
 	if next != nil && len(s.stopped) > 0 {
 		s.stopped = maps.Clone(s.stopped)
@@ -827,7 +882,7 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 	}
 	e.report("Starting " + item.Name + " and checking health")
 	if _, err := compose(append(args, c.Service)...); err != nil {
-		return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, c.Service)))
+		return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, item.Name, c.Service)))
 	}
 	if s.Pending != nil {
 		if port := s.Pending.Services[item.Name].DebugPort; port != 0 {
@@ -845,21 +900,6 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 		}
 	}
 	return nil
-}
-
-// serviceLogs is the end of a service's container log, with the private values hidden, ready to follow an error message. It is
-// read when the service fails, before the rollback replaces the container and the log is gone: it says why a service did not
-// become healthy ("cannot load certificate ..."), which Compose's own message does not. Empty when there is nothing to read.
-func (e Engine) serviceLogs(compose func(...string) ([]byte, error), service string) string {
-	out, err := compose("logs", "--no-color", "--no-log-prefix", "--tail", "40", service)
-	if err != nil {
-		return ""
-	}
-	text := failureTail(out, e.runtimeEnv(), 15)
-	if text == "" {
-		return ""
-	}
-	return "\n--- last log lines of " + service + " ---\n" + text
 }
 
 func (e Engine) stopServices(ctx context.Context, prior Plan, next Engine, keep *Plan, s *State, touched map[string]bool, effective string) error {

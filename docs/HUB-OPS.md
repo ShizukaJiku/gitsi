@@ -107,24 +107,31 @@ versions, errors and events are exactly the ones above; only the carrier changes
 | `run.prepare` | `name` (the bridge repo) | `work`: the repo's working clone, made equal to the snapshot the edge pushed to `refs/gitsi/run` | exec |
 | `run.get` | `repo` (run -repo's working clone) or `job` (the folder that job ran in), and `path` relative to it | `id` of the outbox item, or `no_path` | take |
 | `update.binary` | `os`, `arch` (Go's names) | `path` on the hub, `sha256`, `size` of the gitsi published for that platform (an arm64 Windows or macOS edge also gets amd64) | none |
+| `agent.binary` | `name` (`claude`), `os`, `arch` | `path` on the hub, `sha256`, `size` of the agent the hub's user has installed; any other program is refused | egress |
 | `docker.client-hashes` | none | the published Docker client's pieces by relative path (`docker.exe`, `cli-plugins/docker-compose.exe`, `cli-plugins/docker-buildx.exe`): `found`, `sha256` (lowercase hex), `size`; from the hub's own `<home>/docker-cli` | exec |
 | `services.docker-ps` | none | the TCP ports the hub's running containers publish: `name`, `remote_port`, `local_port` (the edge checks each and uses `remote_port` on both sides) | services |
 | `devstack.registered` | `project` | the registered revision: `Digest`, `Archive`, and `Source`: `current`, `stale` (a file of the hub folder it was registered from changed, vanished or gained a fragment) or `unknown` (the folder moved); the folder's path never leaves the hub | exec |
 | `devstack.config` | `project`, `environment`, `roots` | `keys`: the hub-side variables the selection needs of the registered revision, each `true` (configured) or `false`; never a value | exec |
-| `devstack.doctor` | `project`, `environment`, `roots` | `findings` for the registered revision: `side`, `level` (`blocking` or `warning`), `subject`, `message`, `key` and `fix` when the problem is a missing value; never a value | exec |
+| `devstack.doctor` | `project`, `environment`, `roots`, `tls_names` (per destination, the server name the edge verified) | `findings` for the registered revision: `side`, `level` (`blocking` or `warning`), `subject`, `message`, `key` and `fix` when the problem is a missing value; never a value | exec |
 | `devstack.routes` | `project`, `environment` | `rows` (`destination`, `consumer`, `name`, `resolves`) of the applied selection and the edge `listeners` state per destination | exec |
 | `devstack.setvalues` | `project`, `environment`, `values` (a string map; at most 200) | `stored`: how many; it refuses the whole map, writing nothing, when it holds a key only the edge reads. The values travel in the request body, never on a command line, and are not logged | exec |
 | `devstack.status` | `project`, `environment`, `observe` | the project's `State` (applied plan, stage, failure, in_progress, destinations) | exec |
 | `devstack.plan` | `project`, `environment`, `roots`, `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` | exec |
 | `devstack.check` | as plan | none: an error when a prerequisite is missing | exec |
 | `devstack.recover` | `project`, `environment` | the `State` after finishing an interrupted change | exec |
-| `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback) | the applied `State`; progress as `progress` events | exec |
+| `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback), `keep_on_failure`, `verbose` | the applied `State`; progress as `progress` events | exec |
 | `devstack.stop` | `project`, `environment`, `roots` | the `State` after stopping | exec |
 | `devstack.gateway` | `project`, `environment`, `command` (a gateway command) | the gateway's JSON answer | exec |
 | `devstack.develop` | `action` (`debug`, `undo`, `follow`), `repos` (names the edge's repository goes by), `edge`, `project`?, `service`?, `base` (a mirrored commit), `patch` (mailbox item, `git diff --binary`, at most 32 MiB), `port`, `via`, `no_proxy`, `resolve` | `candidates` when several services match; else the chosen `project`/`service`, the mirror's `mirror` commit (`resolve`) or the deployed `port`, `commit` and `dirty`; progress as `progress` events | exec |
 
 The devstack operations run the hub's devstack engine with the request validated (project and environment names, bundle
 ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
+
+When an `up` changes only runtime values (same selection, components and branches, no `--worktree`), the edge reuses the
+commit of each repository from the last `up` (even a failed one) instead of resolving branches against origin, which skips the per-repo mirror/origin check
+(the slow part over the VPN). A push to origin is therefore **not** picked up by such an `up`: it redeploys that
+commit, and Compose recreates only the containers whose configuration changed. Run `devstack up --force` to resolve from
+origin and roll out fully.
 
 The hub derives every folder from its own layout or its own job record, never from the request. `repo.ensure-bare` creates
 the repo in Go. The hub calls Git directly for `run.prepare` and its published gitsi executable for `run.get`.

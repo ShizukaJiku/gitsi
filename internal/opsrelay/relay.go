@@ -3,7 +3,6 @@ package opsrelay
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/localauth"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -38,6 +38,9 @@ type Relay struct {
 
 const maxClients = 16
 
+// role is what the relay proves to be to a CLI.
+const role = "relay"
+
 // Run serves until ctx ends. It returns an error only when it could not start listening.
 func (r *Relay) Run(ctx context.Context) error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -45,7 +48,7 @@ func (r *Relay) Run(ctx context.Context) error {
 		return err
 	}
 	defer ln.Close()
-	r.key = rand.Text() + rand.Text()
+	r.key = localauth.NewKey()
 	r.conn = make(chan struct{}, maxClients)
 	file := filepath.Join(r.Dir, endpointName)
 	data, _ := json.Marshal(endpoint{Hub: r.Hub, Port: ln.Addr().(*net.TCPAddr).Port, Key: r.key})
@@ -138,27 +141,11 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 	rd := bufio.NewReader(c)
 	enc := json.NewEncoder(c)
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	var hello struct {
-		Nonce string `json:"nonce"`
-	}
-	if readLine(rd, &hello, 256) != nil || len(hello.Nonce) < 16 || len(hello.Nonce) > 64 {
-		return
-	}
-	nonce := []byte(hello.Nonce)
-	if enc.Encode(struct {
-		Proof string `json:"proof"`
-	}{mac(r.key, nonce, []byte("relay"))}) != nil {
-		return
-	}
-	var req struct {
-		Body []byte `json:"body"`
-		MAC  string `json:"mac"`
-	}
-	if readLine(rd, &req, 2*hubop.MaxRequest) != nil || len(req.Body) > hubop.MaxRequest {
-		return
-	}
-	if !macOK(r.key, req.MAC, nonce, req.Body) {
-		_ = enc.Encode(message{T: "denied"})
+	body, err := localauth.Receive(rd, c, r.key, role, hubop.MaxRequest)
+	if err != nil {
+		if errors.Is(err, localauth.ErrDenied) {
+			_ = enc.Encode(message{T: "denied"})
+		}
 		return
 	}
 	s := r.current()
@@ -166,7 +153,7 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 		_ = enc.Encode(message{T: "unavailable"})
 		return
 	}
-	id, call, err := s.start(req.Body)
+	id, call, err := s.start(body)
 	if err != nil {
 		t := "unavailable"
 		if errors.Is(err, errBusy) {
@@ -222,22 +209,6 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 			return
 		case <-ctx.Done():
 			return
-		}
-	}
-}
-
-func readLine(r *bufio.Reader, v any, limit int) error {
-	var line []byte
-	for {
-		part, more, err := r.ReadLine()
-		if err != nil {
-			return err
-		}
-		if line = append(line, part...); len(line) > limit {
-			return errors.New("line too long")
-		}
-		if !more {
-			return json.Unmarshal(line, v)
 		}
 	}
 }

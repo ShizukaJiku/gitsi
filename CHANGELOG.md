@@ -3,6 +3,70 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.7.0] - 2026-12-15
+
+### Added
+- `gitsi agent install claude` (edge, feature `egress`): brings the Claude Code the hub has installed, checks its SHA256 and that it runs, and puts it in `~/.local/bin` and in the account's PATH. Nothing has to be published on the hub. `gitsi agent chat -- claude` finds it at once, also in a terminal that was already open, and says how to install it when it is missing. Both machines need this version.
+
+## [3.6.0] - 2026-12-15
+
+### Added
+- **Agent sessions**: `gitsi agent open` on the edge (feature `agentexec`, off by default) lets the hub run commands there while that terminal stays open, and `gitsi agent run` and `gitsi agent ls` on the hub use it. Live output, the command's exit code, `-shell`, `-cwd`, `-timeout` and `--json`; on the edge, every command in sight and in `audit.log`, `-ask` to approve each one, and it closes after an hour without use. See `docs/AGENT.md`, with what to know before opening one. Both machines need this version.
+- **An agent on the edge that goes out through the hub**: `gitsi agent chat -- claude` (feature `egress`, off by default) runs an agent on the edge whose connections to the hosts the hub lists go through the hub; every other one goes out from the edge. `gitsi agent host add|ls|rm` keeps that list on the hub, with `claude` and `codex` ready to add. See `docs/AGENT.md`.
+
+### Changed
+- The philosophy says precisely when the hub may run something on the edge: only inside an agent session its owner opens by hand (decision D43).
+- An edge on Linux or macOS identifies itself with its host and user names instead of `user@edge`.
+
+## [3.5.4] - 2026-12-15
+
+### Fixed
+- Builds in parallel could fail with `Could not open file channel for '...\.m2\repository\.locks\...'`: Maven processes lost the race for a lock file of the shared repository. The lock now waits longer and keeps its files, and a build that lost it runs Maven again (up to twice).
+
+## [3.5.3] - 2026-12-15
+
+### Added
+- `build.maven.skip_test_compile: true` builds a Maven recipe with `-Dmaven.test.skip=true`, so the test sources are not even compiled (the default stays `-DskipTests`). It is part of the build's identity: turning it on rebuilds that image once.
+
+## [3.5.2] - 2026-12-15
+
+### Fixed
+- The Build row counted `0/N built` for the whole build: the images that start and finish were not being counted.
+
+## [3.5.1] - 2026-12-15
+
+### Added
+- When an image is rebuilt, the reason names what changed (`build inputs changed: inputs, tool PATH`): the recipe, the image, the revision, the build inputs, the working tree or a tool setting. Values are never shown, only names.
+- When `devstack up` redeploys instead of just checking that the applied selection runs, it says what changed since the last up (manifest, plan, values, edge values, a build's inputs...) or which check failed (a service, the listeners, the gateway).
+- The Build and Services rows show the progress (`5/40 built, waiting orders-api 74s +1`) instead of the last message, and Infra names what it is starting and what took 3 s or more.
+
+### Changed
+- Images are built at most half as many at a time as the machine has cores, between 2 and 4 (it was 2); `GITSI_DEVSTACK_PARALLEL` still sets it.
+
+## [3.5.0] - 2026-12-14
+
+### Added
+- `devstack up --keep-on-failure` leaves what a failed up already started, without rolling back. The next `up` continues it and creates again what is unhealthy; `devstack stop` still goes back to the previous deployment.
+- A service that fails to become healthy reports the line that explains it (the manifest's `failure_patterns` first, then any error), the names of the variables each remote dependency injected, and the path of its whole log, saved before the rollback.
+- `parallel: N` in the manifest starts services without waiting for the ones they require, at most N at a time; a component's `starts_after` names what it cannot start without.
+- `devstack up` shows a row per service as it becomes ready, what is still pending, and where each dependency is (local or remote).
+- `devstack doctor`, `plan` and `up` warn about service variables that point outside the stack: not a service, the gateway or what a declared destination injects.
+- `devstack status` and `doctor` say when the edge gateway is not connected and which destinations cannot be reached.
+
+### Changed
+- Mirrors are verified eight at a time, shown as one row with a counter; only what was synchronized or failed gets a line.
+- The `Process start` / `Process finish` lines of `devstack up` need `--verbose`; `processes.log` still records every process.
+- A successful Maven check is remembered for a day.
+
+### Fixed
+- A destination whose edge check verified a TLS name the containers do not receive now blocks `up`, instead of passing the check and failing after the deployment.
+
+## [3.4.2] - 2026-12-14
+
+### Changed
+- DevStack starts independent services together and waits for health once per Compose group and dependency wave, rather than serially per service. Resume skips services already running and healthy, then starts or checks only the remaining services.
+- DevStack `up` reports the active check and elapsed time while it checks deployment state, prerequisites, destinations and repositories. It logs each Docker, Compose, Git and build-tool process with its duration, shows how many repositories are being verified at once, and reports the duration of each preflight phase.
+
 ## [3.4.0] - 2026-12-14
 
 ### Changed

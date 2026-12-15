@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -195,6 +196,9 @@ func (e Engine) checkSelectionOwnership(ctx context.Context, next Plan, old Engi
 		for _, item := range pending.Components {
 			owned[legacy.identity(item)] = true
 		}
+	}
+	if prior.Kept && prior.change != nil {
+		maps.Copy(owned, prior.change.Touched) // containers of the kept attempt, whatever stage it reached
 	}
 	var newServices Plan
 	for _, item := range next.Components {
@@ -423,7 +427,7 @@ func (e Engine) recover(ctx context.Context, s *State) error {
 		s.Restoration = "failed: " + err.Error()
 		return errors.Join(markErr, err, e.save(s))
 	}
-	s.change, s.Restoration = nil, "restored"
+	s.change, s.Restoration, s.Kept = nil, "restored", false
 	if err := e.save(s); err != nil {
 		s.change = change
 		return errors.Join(markErr, err)
@@ -433,7 +437,8 @@ func (e Engine) recover(ctx context.Context, s *State) error {
 	return nil
 }
 
-// Recover finishes a previous interrupted operation before an edge prepares a new selection.
+// Recover finishes a previous interrupted operation before an edge prepares a new selection. A deployment kept on purpose
+// for this environment stays: the up that follows continues it.
 func (e Engine) Recover(ctx context.Context) error {
 	release, err := lock(e.Work)
 	if err != nil {
@@ -441,7 +446,7 @@ func (e Engine) Recover(ctx context.Context) error {
 	}
 	defer release()
 	s, err := e.Status()
-	if err != nil {
+	if err != nil || s.KeptFor(e.Env) {
 		return err
 	}
 	return e.recover(ctx, &s)

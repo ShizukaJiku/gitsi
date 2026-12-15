@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/install"
 )
 
 // What the hub announces as the binary's hash is accepted only as SHA256 in hexadecimal (G01).
@@ -30,7 +32,7 @@ func TestWatchSizeReportsGrowthAndStopsCleanly(t *testing.T) {
 	path := t.TempDir() + "/download.new"
 	var mu sync.Mutex
 	var seen []int64
-	stop := watchSize(path, 1000, func(done, total int64) {
+	stop := install.WatchSize(path, 1000, func(done, total int64) {
 		mu.Lock()
 		seen = append(seen, done)
 		mu.Unlock()
@@ -57,7 +59,7 @@ func TestWatchSizeReportsGrowthAndStopsCleanly(t *testing.T) {
 	if after != n {
 		t.Fatalf("after stop there must be no more calls (%d -> %d)", n, after)
 	}
-	watchSize(path, 1, nil)() // without a callback: it does nothing
+	install.WatchSize(path, 1, nil)() // without a callback: it does nothing
 }
 
 // slowFetch writes the file in parts, like a real download, so the watcher sees partial sizes.

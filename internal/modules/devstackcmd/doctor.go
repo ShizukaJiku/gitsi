@@ -132,7 +132,7 @@ func edgeFindings(ctx context.Context, env *module.Env, e devstack.Engine, p dev
 	if revision == "" {
 		return append(findings, devstack.Finding{Side: "hub", Level: "warning", Message: "the hub was not asked: a project given with --manifest is checked by the hub when `up` sends it"})
 	}
-	req.Verb = "doctor"
+	req.Verb, req.TLSNames = "doctor", e.CheckedNames(p)
 	var reply struct {
 		Findings []devstack.Finding `json:"findings"`
 	}

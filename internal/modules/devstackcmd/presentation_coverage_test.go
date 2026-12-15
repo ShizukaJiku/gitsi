@@ -45,11 +45,11 @@ func TestAppliedSummaryRendersComponentKinds(t *testing.T) {
 		"api":    {Branch: worktree.Branch, Commit: worktree.Commit, Worktree: &worktree, DebugPort: 5005},
 		"worker": {Commit: "abcdef0123456789"},
 	}}
-	if got := detail(p, p.Components[4], map[string]string{"database": "online"}); got != "postgres (online)" {
+	if got := detail(p, p.Components[4], map[string]string{"database": "online"}); got != "remote postgres (online)" {
 		t.Fatalf("remote detail = %q", got)
 	}
-	if got := detail(p, p.Components[5], nil); got != "started" {
-		t.Fatalf("generic detail = %q", got)
+	if got := detail(p, p.Components[5], nil); got != "local" {
+		t.Fatalf("virtual detail = %q", got)
 	}
 	if got := detail(p, p.Components[3], nil); got != "ran" {
 		t.Fatalf("job detail = %q", got)
@@ -62,7 +62,7 @@ func TestAppliedSummaryRendersComponentKinds(t *testing.T) {
 	}
 	var out bytes.Buffer
 	printApplied(&out, p, map[string]string{"database": "online"})
-	for _, want := range []string{"shop (dev): 5 components", "Services (2)", "feature@12345678 (local copy) debug:5005", "abcdef01", "Infrastructure (1)", "Jobs (1)", "Destinations (1)", "postgres (online)", "selected"} {
+	for _, want := range []string{"shop (dev): 5 components", "Services (2)", "feature@12345678 (local copy) debug:5005", "abcdef01", "Infrastructure (1)", "Jobs (1)", "Destinations (2)", "postgres (online)", "selected"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("applied output misses %q: %s", want, out.String())
 		}

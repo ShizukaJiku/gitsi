@@ -92,3 +92,35 @@ func TestFingerprintFollowsOverrideAndValuesContents(t *testing.T) {
 		write(f, "one")
 	}
 }
+
+// A value that reaches a service only through an env_file appears in the effective model (`compose config` expands it), so
+// editing that file must not resume the old containers.
+func TestChangedEffectiveEnvironmentDoesNotResume(t *testing.T) {
+	e := fixture(t)
+	if err := os.WriteFile(filepath.Join(e.Source, "compose.yaml"), []byte("services: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	value, started := "one", 0
+	run := e.Run
+	e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
+		if slices.Contains(args, "config") && slices.Contains(args, "--format") && !slices.Contains(args, "--no-interpolate") {
+			return []byte(strings.Replace(fixtureModel, `"image":"fixture/api"`, `"image":"fixture/api","environment":{"X":"`+value+`"}`, 1)), nil
+		}
+		if slices.Contains(args, "--wait") && !slices.Contains(args, "--no-recreate") {
+			started++
+		}
+		return run(ctx, dir, env, in, args...)
+	}
+	for _, step := range []struct {
+		value string
+		full  bool
+	}{{"one", true}, {"one", false}, {"two", true}} {
+		value, started = step.value, 0
+		if _, err := e.Apply(t.Context(), []string{"api"}, false); err != nil {
+			t.Fatal(err)
+		}
+		if (started > 0) != step.full {
+			t.Fatalf("env %q: recreating starts = %d, want full rollout %v", step.value, started, step.full)
+		}
+	}
+}

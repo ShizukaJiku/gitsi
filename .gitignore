@@ -5,6 +5,7 @@
 /gitsi-lab
 /lab.json
 /lab-coverage.out
+/project-coverage.out
 *.exe
 # private keys: never
 *_ed25519

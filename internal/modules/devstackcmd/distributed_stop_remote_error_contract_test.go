@@ -20,7 +20,7 @@ func TestDistributedStopReturnsHubError(t *testing.T) {
 	env, stdout, _ := edgeEnv(h)
 	env.Quiet = true
 	err := (mod{}).distributed(t.Context(), env, "stop", "", "",
-		devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, true, fixMode{})
+		devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, true, fixMode{}, false, false)
 	if err == nil || !strings.Contains(err.Error(), "hub refused stop") {
 		t.Fatalf("distributed stop with hub error = %v", err)
 	}

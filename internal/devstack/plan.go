@@ -42,6 +42,10 @@ type composeService struct {
 	Image       string          `json:"image"`
 	Platform    string          `json:"platform"`
 	Build       json.RawMessage `json:"build"`
+	// Raw: without interpolation Compose may write them as lists. outsideHosts reads them from the effective models.
+	ContainerName string          `json:"container_name"`
+	Environment   json.RawMessage `json:"environment"`
+	Networks      json.RawMessage `json:"networks"`
 }
 
 type composeModel struct {
@@ -70,6 +74,11 @@ type Engine struct {
 	// its error. It drives the command's grouped, Compose-style progress; nil leaves the plain Progress reports in place.
 	Stage func(stage string) func(err *error)
 	Proxy string // URL of the build proxy on this machine's loopback, if the edge offers one
+	// KeepOnFailure leaves what a failed up already started, instead of rolling back.
+	KeepOnFailure bool
+	Verbose       bool // report each process started and finished; processes.log records them either way
+	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
+	CheckedTLSNames map[string]string
 }
 
 func (e Engine) report(message string) {
@@ -84,18 +93,20 @@ func (e Engine) reportElapsed(phase string, started time.Time) {
 
 // Plan is the ordered selection, with no addresses, credentials or rendered Compose values.
 type Plan struct {
-	Project         string                     `json:"project"`
-	Environment     string                     `json:"environment"`
-	Requested       []string                   `json:"requested"`
-	Components      []Planned                  `json:"components"`
-	Revisions       map[string]string          `json:"revisions,omitempty"`
-	Worktrees       map[string]WorktreeVersion `json:"worktrees,omitempty"`
-	Services        map[string]ServiceVersion  `json:"service_versions,omitempty"`
-	Errors          []string                   `json:"errors,omitempty"`
-	effectiveGroups map[string]effectiveGroup
-	buildInputs     map[string]string
-	worktreeRefs    map[string]MirrorRef
-	fingerprint     string
+	Project          string                     `json:"project"`
+	Environment      string                     `json:"environment"`
+	Requested        []string                   `json:"requested"`
+	Components       []Planned                  `json:"components"`
+	Revisions        map[string]string          `json:"revisions,omitempty"`
+	Worktrees        map[string]WorktreeVersion `json:"worktrees,omitempty"`
+	Services         map[string]ServiceVersion  `json:"service_versions,omitempty"`
+	Errors           []string                   `json:"errors,omitempty"`
+	Warnings         []string                   `json:"warnings,omitempty"`
+	effectiveGroups  map[string]effectiveGroup
+	buildInputs      map[string]string
+	worktreeRefs     map[string]MirrorRef
+	fingerprint      string
+	fingerprintParts map[string]string
 }
 
 // Report records each diagnostic separately so the plan can still be inspected.
@@ -165,7 +176,9 @@ func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan,
 	if err := e.LoadPrivate(); err != nil {
 		p.Report(err)
 	} else {
+		p.effectiveGroups = map[string]effectiveGroup{}
 		p.Report(e.ValidateValues(ctx, p))
+		p.Warnings = e.outsideHosts(p)
 	}
 	return p, nil
 }
@@ -708,21 +721,29 @@ func failureCause(stderr []byte, env map[string]string) string { return failureT
 
 // failureTail is failureCause with the number of lines to keep.
 func failureTail(stderr []byte, env map[string]string, keep int) string {
-	text := string(stderr)
+	lines := strings.Split(redactLog(stderr, env), "\n")
+	text := strings.Join(lines[max(0, len(lines)-keep):], "\n")
+	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
+}
+
+// redactLog is output from outside, with the private values hidden and no control characters.
+func redactLog(out []byte, env map[string]string) string {
+	text := string(out)
 	for key, value := range env {
 		if len(value) >= 4 && !strings.HasPrefix(key, "GITSI_") {
 			text = strings.ReplaceAll(text, value, "***")
 		}
 	}
 	text = strings.Map(func(r rune) rune {
-		if r != '\n' && (r < 0x20 || r >= 0x7f && r < 0xa0) {
+		if r == '\t' || r == '\n' {
+			return r
+		}
+		if r < 0x20 || r >= 0x7f && r < 0xa0 {
 			return -1
 		}
 		return r
 	}, text)
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	text = strings.Join(lines[max(0, len(lines)-keep):], "\n")
-	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
+	return strings.TrimSpace(text)
 }
 
 // logTail is the end of a build log from offset from on, where the failure is: what an earlier command wrote is not this one's

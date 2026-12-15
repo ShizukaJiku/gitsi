@@ -77,7 +77,7 @@ func TestDistributedUpHonorsHubPreflight(t *testing.T) {
 			}}
 			env, stdout, stderr := edgeEnv(hub)
 			env.Config.Policy.Audit = false
-			err := (mod{}).distributed(t.Context(), env, "up", "", revision, engine, nil, false, fixMode{})
+			err := (mod{}).distributed(t.Context(), env, "up", "", revision, engine, nil, false, fixMode{}, false, false)
 			switch {
 			case tc.blocked:
 				var exit *module.ExitError

@@ -97,31 +97,6 @@ func publishSelf(ctx context.Context, env *module.Env, self string, extra []stri
 	return nil
 }
 
-// watchSize reports to cb the size a file reaches while it downloads (scp does not report its progress without a console). The
-// returned function stops watching and waits for it to end: afterwards cb is never called again.
-func watchSize(path string, total int64, cb func(done, total int64)) (stop func()) {
-	if cb == nil {
-		return func() {}
-	}
-	quit, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		t := time.NewTicker(200 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-quit:
-				return
-			case <-t.C:
-				if st, err := os.Stat(path); err == nil {
-					cb(st.Size(), total)
-				}
-			}
-		}
-	}()
-	return func() { close(quit); <-done }
-}
-
 func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self string, checkOnly bool) error {
 	// With -v each step goes to stderr with its relative time and the file's state: if something removes or locks the executable
 	// (an antivirus), it shows at WHICH step it happens.
@@ -178,7 +153,7 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	if cb == nil {
 		endDownload = env.Progress().Phase("Downloading gitsi") // with -q or a small file there is no percentage: it only says so if slow
 	} else {
-		endDownload = watchSize(tmp, size, cb)
+		endDownload = install.WatchSize(tmp, size, cb)
 	}
 	ferr := f.Fetch(ctx, remote, tmp)
 	endDownload()

@@ -5,6 +5,7 @@ package procx
 import (
 	"os/exec"
 	"sync"
+	"syscall"
 )
 
 // Flags are the creation flags Background adds (none outside Windows: there are no console windows to hide).
@@ -15,9 +16,13 @@ func hide(*exec.Cmd) {}
 func detach(*exec.Cmd) {}
 
 func startTree(cmd *exec.Cmd) (func(), error) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true // its own process group, which its descendants inherit: the group is what stop ends
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	var once sync.Once
-	return func() { once.Do(func() { _ = cmd.Process.Kill() }) }, nil
+	return func() { once.Do(func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }) }, nil
 }

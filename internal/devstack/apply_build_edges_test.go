@@ -84,7 +84,7 @@ func TestBuildSkipsHeldAndAlreadyBuiltImages(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				key := fingerprint([]any{build, "api:local", "", "", input})
+				key := fingerprint(map[string]string{"recipe": shortHash(build), "image": "api:local", "revision": "", "branch": "", "inputs": input})
 				state.Builds["api"] = key + ":sha256:existing"
 			}
 			if err := e.build(t.Context(), p, &state); err != nil {

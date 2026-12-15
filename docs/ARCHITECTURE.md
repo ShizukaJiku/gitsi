@@ -10,7 +10,8 @@ Summary of [`PHILOSOPHY.md`](PHILOSOPHY.md):
 1. **Only consume, never expose.** The edge starts every connection and only listens on `127.0.0.1`. The *type* enforces it: the
    `Transport` interface has no reverse forwarding API and no way to listen outside loopback, so it cannot be asked for by mistake.
 2. **The hub never initiates anything toward the edge.** Every hub -> edge flow happens because the edge pulls it (the *mailbox*
-   model).
+   model), or inside a session it holds open. Only an agent session, which the edge's owner opens by hand, lets the hub ask for
+   commands there.
 3. **Explicit opt-in**: whatever moves content or runs something is disabled by default and audited.
 4. **Transport = the system's `ssh.exe` and `git.exe`**, behind interfaces.
 5. **Content-agnostic**: integrity and a record, not judgment.
@@ -73,6 +74,10 @@ internal/
   watch              hub notices to the edge: the hub's Handler (watches binary, outbox, jobs, repos), the edge's Client (reconnects);
                      the session also carries the shared clipboard both ways
   clip               the shared clipboard: the item, its frames, the hub's slot and the Sharer (read, filter, send, receive, write)
+  localauth          how two gitsi processes of the same user recognize each other over loopback: a key that never crosses the socket
+  opsrelay           the quick hub operations share the session of watch (decision D35)
+  shellcmd           a script in PowerShell, cmd, bash or sh with its exit code and its output as UTF-8
+  agentexec          agent sessions (AGENT.md): the edge runs the hub's commands, the hub publishes the session on its loopback
   mirror             the hub's record of each edge's origin mirrors: the report (KindMirror), its validation, the store, the Handler
   layout             the hub's layout (Home, Repos, Binary, Mailbox, Jobs): computed by the hub, sent in the greeting
   hubview            how the edge discovers it (greeting + 10 min cache per user@host:port)
@@ -85,6 +90,7 @@ internal/
     drop             send take (both roles)             (mailbox: files, folders, text, clipboard)
     services         svc add rm ls up                    (-L tunnels in the foreground)
     remote           run, job start ls logs stop get     (jobs.go: commands; jobs_hub.go: scripts that run on the hub)
+    agentcmd         agent open chat install (edge), run ls host (hub)     (agents that use the other machine, AGENT.md)
     doctor           check                               (diagnosis of edge and hub, report, active tests)
     policycmd        policy
     update           update [-check | -publish]
@@ -111,6 +117,7 @@ repo    share get list sync status publish
 mirror  add ls rm sync
 svc     add rm ls up
 job     start ls logs stop get
+agent   open chat install (edge) | run ls host (hub)       commands on the edge while it keeps a session open; a way out by the hub
 check   [--active]                       diagnosis
 run, update, policy, config, watch      top level (+ edges on the hub; watch also on the hub, for the clipboard)
 clean, docker                           top level

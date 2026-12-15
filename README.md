@@ -13,10 +13,11 @@ A single Go binary that connects two machines with a deliberate asymmetry: a **h
 ```
 
 ## Why
-- **Outbound from the edge.** The edge starts every connection and opens nothing: no reverse shell, no
-  `ssh -R`, no server on the edge. At most it listens on `127.0.0.1`.
-- **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox).
-- **Explicit opt-in.** Mailbox, services and remote execution come disabled; they are enabled with `gitsi policy set <feature> on`
+- **Outbound from the edge.** The edge starts every connection and opens nothing: no `ssh -R`, no server on the edge. At most it
+  listens on `127.0.0.1`.
+- **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox). The hub runs
+  commands on the edge only inside an agent session the edge's owner opens by hand (`gitsi agent open`) and keeps open in a terminal.
+- **Explicit opt-in.** Mailbox, services, remote execution and everything for agents come disabled; they are enabled with `gitsi policy set <feature> on`
   and audited.
 - **Standard pieces.** It uses the system's `ssh`, `scp` and `git`; no agents or daemons on the edge, no third-party Go modules.
 - **Content-agnostic, with integrity.** It does not judge what you share; it verifies SHA256 end to end and resumes transfers.
@@ -127,6 +128,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
+| `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
 | `devstack` | a versioned Compose selection on the hub | `inspect` `plan` `up` `status` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` (see [the guide](#guide-compose-devstack-devstack)) |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
 
@@ -222,6 +224,26 @@ gitsi job start -cwd <path-on-the-hub> dotnet test         # long job: it keeps 
 gitsi job start -repo dotnet test                          # the same over the folder as it is (like run -repo)
 gitsi job ls ; gitsi job logs 1 -f ; gitsi job stop 1      # by list number (or by id)
 gitsi job get 1 TestResults                                # finished: brings that path of its folder to Downloads\gitsi
+```
+
+## Guide: an agent on the hub that uses the edge (opt-in)
+A coding agent on the hub often needs something only the edge has. Open a session on the edge and, while that terminal stays open,
+the hub runs commands there ([`docs/AGENT.md`](docs/AGENT.md), with what to know before opening one):
+```powershell
+gitsi policy set agentexec on                 # EDGE, once
+gitsi agent open                              # EDGE: shows every command; -ask asks before each one; Ctrl+C closes it
+gitsi agent ls                                # HUB: which edges have a session open
+gitsi agent run -- gh pr list --json title    # HUB: live output and the command's exit code
+gitsi agent run -shell powershell "Get-ChildItem | Select-Object -First 5"
+```
+Files travel by the mailbox: `gitsi agent run -- gitsi send <file>` on the hub and then `gitsi take -dir <folder> <id>`.
+
+The other way around, an agent that runs on the edge can go out through the hub, only toward the hosts the hub lists:
+```powershell
+gitsi agent host add claude                   # HUB: what Claude Code needs (or codex, a host, *.domain)
+gitsi policy set egress on                    # EDGE, once
+gitsi agent install claude                    # EDGE, if it does not have it: brings the hub's
+gitsi agent chat -- claude                    # EDGE: the agent as always; every other host goes out from the edge itself
 ```
 
 ## Guide: the hub's Docker from the edge
@@ -422,6 +444,7 @@ end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) - current design decisions, by topic
 - [`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md) - what the CI proves and what to check by hand before a release
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
+- [`docs/AGENT.md`](docs/AGENT.md) - agents that use the other machine: commands on an edge that opens a session, a way out through the hub, and what to know first
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)
 - [`docs/DEVSTACK.md`](docs/DEVSTACK.md) - manifest, selection and Compose workspace for `gitsi devstack`

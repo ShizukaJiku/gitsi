@@ -72,6 +72,9 @@ func (m mod) Commands() []module.Command {
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
+		if def.name == "up" {
+			flags = append(flags, "-force", "-keep-on-failure")
+		}
 		roles := module.Both
 		if def.name == "watch" {
 			roles = module.Hub
@@ -151,6 +154,11 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
 		fix.ask = verb == "up"
 	}
+	var force, keep bool
+	if verb == "up" {
+		fs.BoolVar(&keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
+		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out fully, even when only values changed")
+	}
 	jsonOutput := env.JSON
 	if serviceFlag {
 		fs.Var(&services, "service", "component or saved selection (repeatable)")
@@ -170,7 +178,17 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	}
 	finishLoading := func() {}
 	if verb == "up" || verb == "plan" || verb == "stop" {
-		finishLoading = env.Progress().Phase("Loading devstack project and Compose configuration")
+		started := time.Now()
+		report, stop := env.Progress().Track("Loading devstack project and Compose configuration")
+		reported := false
+		finishLoading = func() { // the explicit call after Read times the load; the deferred one only cleans up on an early error
+			if reported {
+				return
+			}
+			reported = true
+			report(fmt.Sprintf("Loaded project and Compose configuration in %s", time.Since(started).Round(time.Millisecond)))
+			stop()
+		}
 		defer finishLoading()
 	}
 	path, revision, err := selectManifest(ctx, env, *filename, *project)
@@ -201,7 +219,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return fmt.Errorf("unknown environment %q", *environment)
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
-		Provider: func(name string) error { _, err := providerHandler(env, name); return err }}
+		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Verbose: env.Verbose}
 	if verb == "inspect" {
 		info, err := e.Inspect(ctx, pos[0])
 		if err != nil {
@@ -244,7 +262,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force, keep)
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {
@@ -265,14 +283,14 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		}
 		return printRoutes(env, reply, jsonOutput)
 	case "doctor":
-		findings := e.DiagnoseHub(ctx, roots)
+		findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 		if (fix.on || fix.file != "") && devstack.Blocks(findings) {
 			n, err := fixValues(ctx, env, e, false, *project, fix.file, findings)
 			if err != nil {
 				return err
 			}
 			if n > 0 {
-				findings = e.DiagnoseHub(ctx, roots)
+				findings = append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 			}
 		}
 		return doctor(env, e, findings, *project, jsonOutput)
@@ -282,6 +300,9 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		s, err := e.Status()
 		if err != nil {
 			return err
+		}
+		if manifest.Mode == "hub" && hasRemote(s.Applied) {
+			s.Destinations = observeGateway(ctx, e, s)
 		}
 		return printState(env, s, jsonOutput)
 	case "plan":
@@ -322,11 +343,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				if err != nil {
 					return err
 				}
-				if prior.Applied != nil && prior.Applied.Environment == e.Env {
-					roots = slices.Concat(roots, prior.Applied.Requested)
-					slices.Sort(roots)
-					roots = slices.Compact(roots)
-				}
+				roots = prior.Roots(e.Env, roots)
 				p, err := e.Resolve(bound, roots)
 				if err != nil {
 					return err
@@ -393,6 +410,9 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
 			fmt.Fprintf(env.Stdout, "    needs: %s\n", strings.Join(keys, ", "))
 		}
 	}
+	for _, warning := range p.Warnings {
+		fmt.Fprintf(env.Stdout, "Warning: %s\n", warning)
+	}
 	if len(p.Errors) > 0 {
 		findings := make([]devstack.Finding, 0, len(p.Errors))
 		for _, problem := range p.Errors {
@@ -458,6 +478,14 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 		if s.Failure != "" {
 			fmt.Fprintln(env.Stdout, s.Failure)
 		}
+	}
+	if s.Applied != nil {
+		if message := disconnected(s.Applied.Environment, s.Destinations); message != "" {
+			fmt.Fprintln(env.Stdout, "Warning: "+message)
+		}
+	}
+	if s.Kept {
+		fmt.Fprintln(env.Stdout, "Kept after a failed up: what started keeps running; run up again to retry, or devstack stop to go back")
 	}
 	if s.Restoration != "" {
 		fmt.Fprintf(env.Stdout, "Restoration: %s\n", s.Restoration)
