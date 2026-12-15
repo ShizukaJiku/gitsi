@@ -3,13 +3,17 @@ package devstack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/par"
 )
 
 type startGroup struct {
@@ -27,10 +31,16 @@ type composeContainer struct {
 // startWaves waits once for each group of services whose dependencies are already ready.
 func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[string]bool, s *State, preserve bool, effectiveFor func(Planned) string) error {
 	remaining := slices.Clone(items)
+	limit := e.Manifest.Parallel
 	for len(remaining) > 0 {
 		var wave []Planned
+		var singles []*startGroup
 		for _, item := range remaining {
-			if slices.ContainsFunc(item.Requires, func(name string) bool { return !ready[name] }) {
+			needs := item.Requires
+			if limit > 0 { // services do not wait for each other, only for what they declare they cannot start without
+				needs = e.Manifest.Components[item.Name].StartsAfter
+			}
+			if slices.ContainsFunc(needs, func(name string) bool { return !ready[name] }) {
 				continue
 			}
 			wave = append(wave, item)
@@ -60,68 +70,27 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 					continue
 				}
 			}
-			services := make([]string, 0, len(group.items))
+			if limit > 0 {
+				for _, item := range group.items {
+					singles = append(singles, &startGroup{compose: group.compose, effective: group.effective, items: []Planned{item}})
+				}
+			}
 			for _, item := range group.items {
 				if s.change != nil {
 					if err := e.touch(s, item); err != nil {
 						return err
 					}
 				}
-				services = append(services, e.Manifest.Components[item.Name].Service)
 			}
-			if s.retry && !preserve {
-				// Compose leaves an unhealthy container as it is when nothing changed: what failed is created again.
-				if err := e.recreate(ctx, group); err != nil {
+			if limit == 0 {
+				if err := e.upGroup(ctx, group, s, preserve); err != nil {
 					return err
 				}
 			}
-			label := strings.Join(services, ", ")
-			args := []string{"up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "600"}
-			if preserve {
-				args = append(args, "--no-recreate")
-			}
-			args = append(args, services...)
-			e.report(fmt.Sprintf("Starting %d services and checking health: %s", len(services), label))
-			begin := time.Now()
-			var err error
-			startCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
-			watched := e.watchServices(startCtx, group, begin)
-			if group.effective != "" {
-				_, err = e.composeEffective(startCtx, Component{Group: group.compose}, group.effective, args...)
-			} else {
-				_, err = e.compose(startCtx, Component{Group: group.compose}, args...)
-			}
-			watched(err == nil)
-			cancel()
-			e.report(fmt.Sprintf("Started %d services in %s", len(services), time.Since(begin).Round(time.Millisecond)))
-			if err != nil {
-				compose := func(args ...string) ([]byte, error) {
-					if group.effective != "" {
-						return e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
-					}
-					return e.compose(ctx, Component{Group: group.compose}, args...)
-				}
-				failure := fmt.Errorf("services %s failed to start or become healthy: %w", label, err)
-				for _, item := range group.items {
-					service := e.Manifest.Components[item.Name].Service
-					if len(group.items) == 1 || failedContainer(err.Error(), service) {
-						return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, item.Name, service)))
-					}
-				}
-				// the failed container can be a dependency outside this wave: blame it, not whoever was waiting for it
-				if found := unhealthyContainer.FindStringSubmatch(err.Error()); found != nil {
-					for name, item := range e.Manifest.Components {
-						if item.Group == group.compose && item.Service != "" && failedContainer(err.Error(), item.Service) {
-							return fmt.Errorf("%w\n--- %s ---%s", failure, found[1], e.serviceLogs(compose, name, item.Service))
-						}
-					}
-				}
-				return failure
-			}
-			for _, item := range group.items {
-				if err := e.checkDebugPort(ctx, item, s, group.effective); err != nil {
-					return err
-				}
+		}
+		if len(singles) > 0 {
+			if err := e.upParallel(ctx, limit, singles, s, preserve); err != nil {
+				return err
 			}
 		}
 		for _, item := range wave {
@@ -132,6 +101,96 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 		})
 	}
 	return nil
+}
+
+// upGroup starts the services of one Compose project with a single up and waits for them to be healthy.
+func (e Engine) upGroup(ctx context.Context, group *startGroup, s *State, preserve bool) error {
+	services := make([]string, 0, len(group.items))
+	for _, item := range group.items {
+		services = append(services, e.Manifest.Components[item.Name].Service)
+	}
+	if s.retry && !preserve {
+		// Compose leaves an unhealthy container as it is when nothing changed: what failed is created again.
+		if err := e.recreate(ctx, group); err != nil {
+			return err
+		}
+	}
+	label := strings.Join(services, ", ")
+	args := []string{"up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "600"}
+	if preserve {
+		args = append(args, "--no-recreate")
+	}
+	args = append(args, services...)
+	e.report(fmt.Sprintf("Starting %d services and checking health: %s", len(services), label))
+	begin := time.Now()
+	var err error
+	startCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+	watched := e.watchServices(startCtx, group, begin)
+	if group.effective != "" {
+		_, err = e.composeEffective(startCtx, Component{Group: group.compose}, group.effective, args...)
+	} else {
+		_, err = e.compose(startCtx, Component{Group: group.compose}, args...)
+	}
+	watched(err == nil)
+	cancel()
+	e.report(fmt.Sprintf("Started %d services in %s", len(services), time.Since(begin).Round(time.Millisecond)))
+	if err != nil {
+		compose := func(args ...string) ([]byte, error) {
+			if group.effective != "" {
+				return e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
+			}
+			return e.compose(ctx, Component{Group: group.compose}, args...)
+		}
+		failure := fmt.Errorf("services %s failed to start or become healthy: %w", label, err)
+		for _, item := range group.items {
+			service := e.Manifest.Components[item.Name].Service
+			if len(group.items) == 1 || failedContainer(err.Error(), service) {
+				return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, item.Name, service)))
+			}
+		}
+		// the failed container can be a dependency outside this wave: blame it, not whoever was waiting for it
+		if found := unhealthyContainer.FindStringSubmatch(err.Error()); found != nil {
+			for name, item := range e.Manifest.Components {
+				if item.Group == group.compose && item.Service != "" && failedContainer(err.Error(), item.Service) {
+					return fmt.Errorf("%w\n--- %s ---%s", failure, found[1], e.serviceLogs(compose, name, item.Service))
+				}
+			}
+		}
+		return failure
+	}
+	for _, item := range group.items {
+		if err := e.checkDebugPort(ctx, item, s, group.effective); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// upParallel starts each service on its own, at most limit at a time. Without KeepOnFailure the first failure stops the rest,
+// which the rollback would undo anyway; with it the others go on, and every failure is reported.
+func (e Engine) upParallel(ctx context.Context, limit int, singles []*startGroup, s *State, preserve bool) error {
+	e.report(fmt.Sprintf("Starting %d services, %d at a time", len(singles), limit))
+	if progress := e.Progress; progress != nil {
+		var out sync.Mutex
+		e.Progress = func(message string) {
+			out.Lock()
+			defer out.Unlock()
+			progress(message)
+		}
+	}
+	var mu sync.Mutex
+	var failures []error
+	err := par.Each(ctx, limit, len(singles), func(ctx context.Context, i int) error {
+		err := e.upGroup(ctx, singles[i], s, preserve)
+		if err != nil && e.KeepOnFailure {
+			mu.Lock()
+			defer mu.Unlock()
+			failures = append(failures, err)
+			return nil
+		}
+		return err
+	})
+	return errors.Join(append(failures, err)...)
 }
 
 func (e Engine) recreate(ctx context.Context, group *startGroup) error {
@@ -203,7 +262,7 @@ func (e Engine) watchServices(ctx context.Context, group *startGroup, begin time
 					ready(service)
 				}
 			}
-			if len(pending) > 0 {
+			if len(pending) > 0 && len(group.items) > 1 {
 				e.report(fmt.Sprintf("Waiting for %d of %d: %s", len(pending), len(group.items), strings.Join(sortedKeys(pending), ", ")))
 			}
 		}

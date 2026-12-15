@@ -41,6 +41,8 @@ type Manifest struct {
 	Always []string `json:"always,omitempty"`
 	// FailurePatterns are the log lines that explain why a service of this project failed, best first.
 	FailurePatterns []string `json:"failure_patterns,omitempty"`
+	// Parallel, when set, starts services without waiting for the ones they require, at most this many at a time.
+	Parallel int `json:"parallel,omitempty"`
 }
 
 // Group keeps Compose files relative to their original project directory.
@@ -67,9 +69,11 @@ type Component struct {
 	Build    *Build   `json:"build"`
 	Requires []string `json:"requires"`
 	Uses     []string `json:"uses"`
-	Labels   []string `json:"labels"`
-	Required []string `json:"required"`
-	Debug    string   `json:"debug,omitempty"`
+	// StartsAfter are the required services this one cannot start without: what Parallel still waits for.
+	StartsAfter []string `json:"starts_after,omitempty"`
+	Labels      []string `json:"labels"`
+	Required    []string `json:"required"`
+	Debug       string   `json:"debug,omitempty"`
 	// ServedBy names the runtime component that answers a virtual destination locally. Selecting a consumer then pulls it in,
 	// the same way requiring a dependency's local backing does; it has no effect while the destination is a remote target.
 	ServedBy string `json:"served_by,omitempty"`
@@ -282,6 +286,9 @@ func (m Manifest) validate() error {
 	if err := filesOK(m.Files); err != nil {
 		return err
 	}
+	if m.Parallel < 0 || m.Parallel > 32 {
+		return errors.New("parallel must be between 1 and 32, or absent")
+	}
 	for _, pattern := range m.FailurePatterns {
 		if _, err := regexp.Compile(pattern); err != nil {
 			return fmt.Errorf("failure_patterns: %w", err)
@@ -375,6 +382,11 @@ func (m Manifest) validate() error {
 		for _, dep := range slices.Concat(c.Requires, c.Uses) {
 			if _, ok := m.Components[dep]; !ok {
 				return fmt.Errorf("%s: unknown dependency %q", name, dep)
+			}
+		}
+		for _, dep := range c.StartsAfter {
+			if !slices.Contains(c.Requires, dep) {
+				return fmt.Errorf("%s: starts_after %q must also be in requires", name, dep)
 			}
 		}
 		for _, key := range c.Required {
