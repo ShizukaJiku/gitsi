@@ -28,6 +28,13 @@ is open, the hub runs commands there with that user's rights.
   **notices** (new version, item available, job finished). `watch` never receives commands; only an agent session does. With the `clip` policy on, the
   same session also carries **clipboard items** both ways (text, image or files the user copied and chose to share: the hotkey, or
   every copy with `clip.auto`).
+- `gitsi agent open` (optional, `agentexec` policy, off by default) keeps an outbound SSH session in a terminal over which **the hub
+  asks for commands that the edge runs with the user's rights**. It has no list of allowed commands: while it is open, the hub's
+  user can do on the edge what the edge's user can. What bounds it: only the user opens it, always in a visible terminal that
+  shows each command and its output; it closes with that terminal, after an hour without use (`-idle`) or when the policy is
+  turned off; closing it ends every process it started; `-ask` asks before each command; and `audit.log` records each command
+  line (up to 500 characters), folder, exit code and duration. There is no way to open it from the hub. See
+  [`AGENT.md`](AGENT.md).
 - `gitsi devstack debug` from an edge (needs `exec` and, to send uncommitted changes, `send`): the edge runs `git` on its own
   repository with a private index (the repository's index is untouched), sends the resulting patch through the mailbox (at most
   32 MiB) and asks the hub's gitsi to build and deploy it. The hub applies it in an isolated clone under the project's workspace
@@ -55,6 +62,7 @@ is open, the hub runs commands there with that user's rights.
 | `git.exe fetch` | the `watch.auto_fetch` reaction: update the remote branches of the repo where watch runs when it changes on the hub | only when the user enabled it |
 | `gitsi.exe watch -tray` | the same binary, detached (no console) so it stays in the tray | only when the user runs `gitsi watch -tray` |
 | a command the edge owner defined with `gitsi provider add` (no shell) | answer a devstack target the manifest names with `provider: <name>`; the hub only sends the name, never the command | only while `devstack up` runs, with the `gateway` feature on and the provider defined on this edge |
+| whatever the hub asks for (a program, or a script for `powershell.exe`, `cmd.exe` or Git's `bash.exe`/`sh.exe`), without a console window | `gitsi agent run` on the hub | only while the user keeps `gitsi agent open` running, with the `agentexec` feature on |
 | `notepad.exe` | open watch's log from the tray menu | only when the user picks it |
 
 Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`, so no console window flashes on the desktop.
@@ -118,8 +126,8 @@ Windows API calls, all to the system's own DLLs through Go's standard library (n
 - **Opt-in policy** (section 5): sensitive features come disabled.
 
 ## 5. Feature policy (opt-in)
-**Disabled** by default: `send` (send to the hub), `take` (bring from the hub), `exec` (remote execution and Docker) and `services`
-(tunnels). Only Git works from the start. They are enabled one by one, explicitly (`gitsi policy set <feature> on`, or answering "y"
+**Disabled** by default: `send` (send to the hub), `take` (bring from the hub), `exec` (remote execution and Docker), `services`
+(tunnels), `clip` (shared clipboard), `gateway` (approved TCP destinations) and `agentexec` (the hub runs commands on the edge). Only Git works from the start. They are enabled one by one, explicitly (`gitsi policy set <feature> on`, or answering "y"
 when gitsi asks at the terminal on first use), and are **audited** in `audit.log` (action, name, size; never content). `gitsi
 watch`'s automatic reactions come disabled and are enabled separately.
 

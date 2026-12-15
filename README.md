@@ -226,6 +226,18 @@ gitsi job ls ; gitsi job logs 1 -f ; gitsi job stop 1      # by list number (or 
 gitsi job get 1 TestResults                                # finished: brings that path of its folder to Downloads\gitsi
 ```
 
+## Guide: an agent on the hub that uses the edge (opt-in)
+A coding agent on the hub often needs something only the edge has. Open a session on the edge and, while that terminal stays open,
+the hub runs commands there ([`docs/AGENT.md`](docs/AGENT.md), with what to know before opening one):
+```powershell
+gitsi policy set agentexec on                 # EDGE, once
+gitsi agent open                              # EDGE: shows every command; -ask asks before each one; Ctrl+C closes it
+gitsi agent ls                                # HUB: which edges have a session open
+gitsi agent run -- gh pr list --json title    # HUB: live output and the command's exit code
+gitsi agent run -shell powershell "Get-ChildItem | Select-Object -First 5"
+```
+Files travel by the mailbox: `gitsi agent run -- gitsi send <file>` on the hub and then `gitsi take -dir <folder> <id>`.
+
 ## Guide: the hub's Docker from the edge
 The edge uses the hub's Docker with the **official**, unmodified Docker client: Docker talks over SSH on its own
 (`host=ssh://gitsi-hub`, the same alias and key as gitsi), without opening Docker ports or touching the firewall.
@@ -424,6 +436,7 @@ end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) - current design decisions, by topic
 - [`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md) - what the CI proves and what to check by hand before a release
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
+- [`docs/AGENT.md`](docs/AGENT.md) - agent sessions: what the hub can do on an edge that opens one, and what to know first
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)
 - [`docs/DEVSTACK.md`](docs/DEVSTACK.md) - manifest, selection and Compose workspace for `gitsi devstack`

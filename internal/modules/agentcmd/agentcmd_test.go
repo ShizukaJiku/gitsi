@@ -124,6 +124,7 @@ func open(t *testing.T, args ...string) *opened {
 		cancel()
 		w.Close()
 		<-finished
+		waitFor(t, "the hub withdraws the session", func() bool { return len(sessions()) == 0 }) // the next test must not see it
 		liveConfig, isTerminal, retryFirst, checkEvery = oldLoad, oldTerm, oldFirst, oldCheck
 	})
 	o.waitSession(t)
