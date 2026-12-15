@@ -76,6 +76,7 @@ func TestIdentityReplacesOddNames(t *testing.T) {
 	}
 	t.Setenv("COMPUTERNAME", "bad\x1b[2Jname")
 	t.Setenv("USERNAME", "")
+	t.Setenv("USER", "") // what Linux and macOS use
 	if r := identity(""); r.Edge != "edge" || r.User != "user" {
 		t.Fatalf("a name with control characters is replaced: %+v", r)
 	}

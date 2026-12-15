@@ -101,7 +101,8 @@ func (e *Egress) Start(ctx context.Context) (string, func(), error) {
 	e.ctx, e.direct = ctx, map[string]bool{}
 	stop := func() {
 		cancel()
-		e.mu.Lock() // whoever was connecting has ended, and nobody starts again
+		e.mu.Lock() // waits for whoever was connecting; after it nobody starts again
+		e.link = nil
 		e.mu.Unlock()
 		e.workers.Wait()
 	}
