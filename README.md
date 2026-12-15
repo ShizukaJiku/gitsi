@@ -17,7 +17,7 @@ A single Go binary that connects two machines with a deliberate asymmetry: a **h
   listens on `127.0.0.1`.
 - **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox). The hub runs
   commands on the edge only inside an agent session the edge's owner opens by hand (`gitsi agent open`) and keeps open in a terminal.
-- **Explicit opt-in.** Mailbox, services, remote execution and agent sessions come disabled; they are enabled with `gitsi policy set <feature> on`
+- **Explicit opt-in.** Mailbox, services, remote execution and everything for agents come disabled; they are enabled with `gitsi policy set <feature> on`
   and audited.
 - **Standard pieces.** It uses the system's `ssh`, `scp` and `git`; no agents or daemons on the edge, no third-party Go modules.
 - **Content-agnostic, with integrity.** It does not judge what you share; it verifies SHA256 end to end and resumes transfers.
@@ -443,7 +443,7 @@ end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) - current design decisions, by topic
 - [`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md) - what the CI proves and what to check by hand before a release
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
-- [`docs/AGENT.md`](docs/AGENT.md) - agent sessions: what the hub can do on an edge that opens one, and what to know first
+- [`docs/AGENT.md`](docs/AGENT.md) - agents that use the other machine: commands on an edge that opens a session, a way out through the hub, and what to know first
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)
 - [`docs/DEVSTACK.md`](docs/DEVSTACK.md) - manifest, selection and Compose workspace for `gitsi devstack`

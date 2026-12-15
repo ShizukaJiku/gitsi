@@ -1,8 +1,12 @@
-# Agent sessions
+# Agents that use the other machine
 
-An agent session lets a coding agent that works on the hub use what only the edge has: its repositories, its network, its logins.
-The edge's owner opens it by hand and, while that terminal stays open, the hub runs commands on the edge. The decision behind it is
-D43 in [`DECISIONS.md`](DECISIONS.md).
+Two independent features, both off by default. In both, the edge opens the SSH session.
+
+- **An agent on the hub that uses the edge** (`agentexec`): an agent session lets a coding agent that works on the hub use what only
+  the edge has: its repositories, its network, its logins. The edge's owner opens it by hand and, while that terminal stays open,
+  the hub runs commands on the edge. The decision behind it is D43 in [`DECISIONS.md`](DECISIONS.md).
+- **An agent on the edge that goes out through the hub** (`egress`): `gitsi agent chat`, [further down](#an-agent-on-the-edge-that-goes-out-through-the-hub)
+  (D44).
 
 ## Open a session (edge)
 
@@ -87,6 +91,57 @@ A command's own exit code may be the same as one of gitsi's; `--json` tells them
 - `~/.gitsi/audit.log` on the edge records each command whole (up to 500 characters), its folder, its exit code and its duration;
   the hub's records which program was asked of which edge. A secret written in a command line ends up in that record.
 
+## An agent on the edge that goes out through the hub
+
+```powershell
+gitsi agent host add claude        # hub: which hosts it reaches for the edge's agents
+gitsi policy set egress on         # edge, once
+gitsi agent chat -- claude         # edge: the agent as always, with its own options after it
+```
+
+The agent runs on the edge, in that terminal, and finds its proxy in `HTTPS_PROXY`. Each connection goes one way or the other:
+
+| Destination | Who dials |
+|---|---|
+| in the hub's list | the hub |
+| this machine (`localhost`) | the agent itself, without the proxy |
+| any other | the edge |
+
+So the agent, and what it starts (git, MCP servers), keeps what the edge reaches. TLS stays between the agent and its destination:
+gitsi carries the bytes without reading them.
+
+### The hub's list
+`gitsi agent host add|rm <entry>...` and `gitsi agent host ls`, on the hub. An entry is a host (any port), `*.example.com` for
+everything under `example.com` (not itself), or one of these names:
+
+| Name | Hosts |
+|---|---|
+| `claude` | `api.anthropic.com`, `mcp-proxy.anthropic.com`, `claude.ai`, `claude.com`, `platform.claude.com`, `downloads.claude.ai`, `code.claude.com` |
+| `codex` | `chatgpt.com`, `ab.chatgpt.com`, `auth.openai.com`, `api.openai.com`, `developers.openai.com` |
+
+The hub checks its list on every connection: a host that is removed stops working at once. One that is added is used the next time
+`agent chat` starts. When the agent ends, `agent chat` names the hosts the edge could not reach and how to add them. Some may be
+optional: Claude Code's telemetry, for example, goes to a Datadog host that is not in the list.
+
+### Sign in
+The browser does not use this proxy: it goes out as it always does on the edge. If it reaches the sign-in page, sign in as usual.
+Otherwise:
+
+- **Claude Code**: on a machine where the browser reaches it, `claude setup-token` prints a token (it needs a subscription). On the
+  edge, set it in that terminal before starting: `$env:CLAUDE_CODE_OAUTH_TOKEN = "<token>"`.
+- **Codex**, with an API key: `codex login --with-api-key` on the edge reads it from the input and saves it without a browser.
+
+### Good to know
+- If the session with the hub drops, the next connection that needs it opens another one. What was in progress is cut, and agents
+  usually retry on their own.
+- Ctrl+C belongs to the agent. `agent chat` ends when the agent does, with its exit code.
+- A program that ignores `HTTPS_PROXY` goes out directly from the edge, as if gitsi were not there. Claude Code and Codex respect it;
+  other agents have not been tested.
+- If you already had a proxy in those variables, the agent uses gitsi's instead, and what goes out from the edge does not pass
+  through yours.
+- The proxy listens on `127.0.0.1` with a password that lasts as long as the command. `audit.log` records that an agent was started
+  (edge) and that its way out was opened (hub), not each destination.
+
 ## How it works
 
 ```
@@ -104,3 +159,11 @@ agent -> gitsi agent run -> 127.0.0.1 (hub) -> gitsi serve --stdio -> SSH sessio
 
 Code: `internal/agentexec` (both sides), `internal/shellcmd` (one start per shell), `internal/gateway/link.go` (the streams),
 `internal/localauth` (the key), `internal/modules/agentcmd` (the commands).
+
+```
+agent -> proxy on 127.0.0.1 (edge) -+- listed host -> SSH session -> gitsi serve --stdio -> the hub dials
+                                    +- any other   -> the edge dials
+```
+
+`agent chat` opens the same kind of session in its other mode (`agent-egress-v1`); the hub answers with its list and, from then on,
+each listed connection is one stream. Code: `internal/gateway/egress.go`.

@@ -90,7 +90,7 @@ internal/
     drop             send take (both roles)             (mailbox: files, folders, text, clipboard)
     services         svc add rm ls up                    (-L tunnels in the foreground)
     remote           run, job start ls logs stop get     (jobs.go: commands; jobs_hub.go: scripts that run on the hub)
-    agentcmd         agent open (edge), run ls (hub)     (agent sessions, AGENT.md)
+    agentcmd         agent open chat (edge), run ls host (hub)     (agents that use the other machine, AGENT.md)
     doctor           check                               (diagnosis of edge and hub, report, active tests)
     policycmd        policy
     update           update [-check | -publish]
@@ -117,7 +117,7 @@ repo    share get list sync status publish
 mirror  add ls rm sync
 svc     add rm ls up
 job     start ls logs stop get
-agent   open (edge) | run ls (hub)       commands on the edge, while it keeps a session open
+agent   open chat (edge) | run ls host (hub)       commands on the edge while it keeps a session open; a way out by the hub
 check   [--active]                       diagnosis
 run, update, policy, config, watch      top level (+ edges on the hub; watch also on the hub, for the clipboard)
 clean, docker                           top level

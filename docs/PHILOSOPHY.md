@@ -20,7 +20,7 @@ Minimal surface, no port to open or inbound rule to maintain, and a simple menta
 
 ### 2. The hub never initiates toward the edge
 Every hub -> edge flow happens because the edge **pulls** it (the *mailbox* model): the hub leaves the item in its outbox and the
-edge picks it up when it wants. The optional [TCP gateway](GATEWAY.md) uses the same pull model: the hub asks for a connection over the edge's outbound SSH session, and the edge dials an explicitly approved destination. The build proxy of a [devstack](DEVSTACK.md) `up` works the same way and lasts as long as that command. So does an agent session: the hub's requests travel inside a session the edge opened and keeps open.
+edge picks it up when it wants. The optional [TCP gateway](GATEWAY.md) uses the same pull model: the hub asks for a connection over the edge's outbound SSH session, and the edge dials an explicitly approved destination. The build proxy of a [devstack](DEVSTACK.md) `up` works the same way and lasts as long as that command. So does an agent session: the hub's requests travel inside a session the edge opened and keeps open. An agent that runs on the edge may go out the other way, through the hub, only toward the hosts the hub lists.
 
 ### 3. Each machine decides what is its own
 The hub owns what belongs to it (where it keeps repos, mailbox, jobs and its binary) and **announces it**; the edge discovers it

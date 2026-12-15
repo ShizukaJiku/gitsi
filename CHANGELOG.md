@@ -7,6 +7,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - **Agent sessions**: `gitsi agent open` on the edge (feature `agentexec`, off by default) lets the hub run commands there while that terminal stays open, and `gitsi agent run` and `gitsi agent ls` on the hub use it. Live output, the command's exit code, `-shell`, `-cwd`, `-timeout` and `--json`; on the edge, every command in sight and in `audit.log`, `-ask` to approve each one, and it closes after an hour without use. See `docs/AGENT.md`, with what to know before opening one. Both machines need this version.
+- **An agent on the edge that goes out through the hub**: `gitsi agent chat -- claude` (feature `egress`, off by default) runs an agent on the edge whose connections to the hosts the hub lists go through the hub; every other one goes out from the edge. `gitsi agent host add|ls|rm` keeps that list on the hub, with `claude` and `codex` ready to add. See `docs/AGENT.md`.
 
 ### Changed
 - The philosophy says precisely when the hub may run something on the edge: only inside an agent session its owner opens by hand (decision D43).
