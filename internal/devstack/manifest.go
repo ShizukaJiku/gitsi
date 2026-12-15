@@ -93,6 +93,9 @@ type MavenImage struct {
 	Dockerfile string `json:"dockerfile"`
 	Java       string `json:"java"`
 	Format     bool   `json:"format,omitempty"`
+	// SkipTestCompile builds with -Dmaven.test.skip=true (the test sources are not even compiled) instead of -DskipTests. It
+	// fails the build of a module whose jar is needed by another one's tests, so it is opt-in.
+	SkipTestCompile bool `json:"skip_test_compile,omitempty"`
 }
 
 type DockerImage struct {

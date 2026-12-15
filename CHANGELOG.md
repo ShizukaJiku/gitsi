@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.3] - 2026-12-15
+
+### Added
+- `build.maven.skip_test_compile: true` builds a Maven recipe with `-Dmaven.test.skip=true`, so the test sources are not even compiled (the default stays `-DskipTests`). It is part of the build's identity: turning it on rebuilds that image once.
+
 ## [3.5.2] - 2026-12-15
 
 ### Fixed

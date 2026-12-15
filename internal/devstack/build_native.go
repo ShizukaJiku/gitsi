@@ -99,6 +99,9 @@ func (e Engine) buildMaven(ctx context.Context, recipe MavenImage, env map[strin
 	repo := env["GITSI_DEVSTACK_REPO"]
 	jdk := resolveJDK(recipe.Java, env)
 	goals := []string{"package", "-DskipTests"}
+	if recipe.SkipTestCompile {
+		goals[1] = "-Dmaven.test.skip=true"
+	}
 	if e.Proxy != "" {
 		settings, err := e.mavenProxySettings()
 		if err != nil {

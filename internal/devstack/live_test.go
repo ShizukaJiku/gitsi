@@ -25,3 +25,10 @@ func TestChangedParts(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestMavenSkipTestCompile(t *testing.T) {
+	// the recipe's own hash must not change for the recipes that do not opt in
+	if a, b := shortHash(MavenImage{Java: "17"}), shortHash(MavenImage{Java: "17", SkipTestCompile: true}); a == b {
+		t.Fatal("the option must be part of the build identity")
+	}
+}
