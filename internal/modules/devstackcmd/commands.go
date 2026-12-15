@@ -283,14 +283,14 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		}
 		return printRoutes(env, reply, jsonOutput)
 	case "doctor":
-		findings := e.DiagnoseHub(ctx, roots)
+		findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 		if (fix.on || fix.file != "") && devstack.Blocks(findings) {
 			n, err := fixValues(ctx, env, e, false, *project, fix.file, findings)
 			if err != nil {
 				return err
 			}
 			if n > 0 {
-				findings = e.DiagnoseHub(ctx, roots)
+				findings = append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 			}
 		}
 		return doctor(env, e, findings, *project, jsonOutput)
@@ -300,6 +300,9 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		s, err := e.Status()
 		if err != nil {
 			return err
+		}
+		if manifest.Mode == "hub" && hasRemote(s.Applied) {
+			s.Destinations = observeGateway(ctx, e, s)
 		}
 		return printState(env, s, jsonOutput)
 	case "plan":
@@ -471,6 +474,11 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 		fmt.Fprintf(env.Stdout, "Stage: %s\n", s.Stage)
 		if s.Failure != "" {
 			fmt.Fprintln(env.Stdout, s.Failure)
+		}
+	}
+	if s.Applied != nil {
+		if message := disconnected(s.Applied.Environment, s.Destinations); message != "" {
+			fmt.Fprintln(env.Stdout, "Warning: "+message)
 		}
 	}
 	if s.Kept {

@@ -546,7 +546,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 	case "routes":
 		return liveRoutes(ctx, e)
 	case "doctor":
-		findings := e.DiagnoseHub(ctx, r.Roots)
+		findings := append(e.DiagnoseHub(ctx, r.Roots), gatewayFindings(ctx, e)...)
 		if devstack.SourceState(work) == "stale" {
 			findings = append([]devstack.Finding{{Side: "hub", Level: "warning", Subject: "registration", Message: "the hub folder this revision was registered from changed afterwards; the registered revision is the one that runs",
 				Fix: "gitsi devstack register"}}, findings...)

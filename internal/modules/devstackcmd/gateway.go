@@ -76,6 +76,8 @@ func hasRemote(p *devstack.Plan) bool {
 	return p != nil && slices.ContainsFunc(p.Components, func(item devstack.Planned) bool { return item.Kind == "remote" })
 }
 
+const edgeAvailable = "edge target available"
+
 func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) map[string]string {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -103,10 +105,39 @@ func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) ma
 		case !listeners[gateway.DevstackListenerName(s.Applied.Project, item.Name)].Ready:
 			result[item.Name] = "edge disconnected or target revision unavailable"
 		default:
-			result[item.Name] = "edge target available"
+			result[item.Name] = edgeAvailable
 		}
 	}
 	return result
+}
+
+// disconnected is the warning for the remote destinations of the applied selection that no edge is answering right now: what
+// the stack calls through them fails until an edge holds the gateway again. Empty when they all answer.
+func disconnected(environment string, destinations map[string]string) string {
+	var down []string
+	for name, status := range destinations {
+		if status != edgeAvailable {
+			down = append(down, name)
+		}
+	}
+	if len(down) == 0 {
+		return ""
+	}
+	slices.Sort(down)
+	return "the edge gateway is not connected: " + strings.Join(down, ", ") + " cannot be reached from the stack; run `gitsi devstack up --env " +
+		environment + "` on the edge and leave that window open"
+}
+
+// gatewayFindings is disconnected for doctor, when the applied selection of this environment has remote destinations.
+func gatewayFindings(ctx context.Context, e devstack.Engine) []devstack.Finding {
+	s, err := e.Status()
+	if err != nil || !hasRemote(s.Applied) || s.Applied.Environment != e.Env {
+		return nil
+	}
+	if message := disconnected(e.Env, observeGateway(ctx, e, s)); message != "" {
+		return []devstack.Finding{{Side: "edge", Level: "warning", Subject: "gateway", Message: message}}
+	}
+	return nil
 }
 
 func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, r request) (session edgeGateway, err error) {
