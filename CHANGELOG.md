@@ -3,6 +3,16 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.1] - 2026-12-15
+
+### Added
+- When an image is rebuilt, the reason names what changed (`build inputs changed: inputs, tool PATH`): the recipe, the image, the revision, the build inputs, the working tree or a tool setting. Values are never shown, only names.
+- When `devstack up` redeploys instead of just checking that the applied selection runs, it says what changed since the last up (manifest, plan, values, edge values, a build's inputs...) or which check failed (a service, the listeners, the gateway).
+- The Build and Services rows show the progress (`5/40 built, waiting orders-api 74s +1`) instead of the last message, and Infra names what it is starting and what took 3 s or more.
+
+### Changed
+- Images are built at most half as many at a time as the machine has cores, between 2 and 4 (it was 2); `GITSI_DEVSTACK_PARALLEL` still sets it.
+
 ## [3.5.0] - 2026-12-14
 
 ### Added

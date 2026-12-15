@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,29 +27,31 @@ import (
 
 // State records the applied plan and enough progress to retry a failed selection.
 type State struct {
-	Applied       *Plan                `json:"applied,omitempty"`
-	Fingerprint   string               `json:"fingerprint,omitempty"` // of what Applied was deployed from; see resume
-	Pending       *Plan                `json:"pending,omitempty"`
-	Stage         string               `json:"stage,omitempty"`
-	Failure       string               `json:"failure,omitempty"`
-	Component     string               `json:"component,omitempty"`
-	Restoration   string               `json:"restoration,omitempty"`
-	InProgress    bool                 `json:"in_progress,omitempty"`
-	Kept          bool                 `json:"kept,omitempty"` // a failed up left its deployment running: see KeptFor
-	retry         bool                 // this run continues a kept deployment
-	Destinations  map[string]string    `json:"destinations,omitempty"`
-	MirrorNotices map[string]MirrorRef `json:"mirror_notices,omitempty"`
-	Updated       time.Time            `json:"updated,omitzero"`
-	Source        string               `json:"-"`
-	PendingSource string               `json:"-"`
-	Builds        map[string]string    `json:"-"`
-	Jobs          map[string]string    `json:"-"`
-	restoredTags  map[string]string
-	effective     string
-	change        *transition
-	mirrorSeen    map[string]MirrorRef
-	previous      map[string]previousDeployment
-	stopped       map[string][]string
+	Applied          *Plan                        `json:"applied,omitempty"`
+	Fingerprint      string                       `json:"fingerprint,omitempty"`       // of what Applied was deployed from; see resume
+	FingerprintParts map[string]string            `json:"fingerprint_parts,omitempty"` // what it was made of, to say what changed
+	Pending          *Plan                        `json:"pending,omitempty"`
+	Stage            string                       `json:"stage,omitempty"`
+	Failure          string                       `json:"failure,omitempty"`
+	Component        string                       `json:"component,omitempty"`
+	Restoration      string                       `json:"restoration,omitempty"`
+	InProgress       bool                         `json:"in_progress,omitempty"`
+	Kept             bool                         `json:"kept,omitempty"` // a failed up left its deployment running: see KeptFor
+	retry            bool                         // this run continues a kept deployment
+	Destinations     map[string]string            `json:"destinations,omitempty"`
+	MirrorNotices    map[string]MirrorRef         `json:"mirror_notices,omitempty"`
+	Updated          time.Time                    `json:"updated,omitzero"`
+	Source           string                       `json:"-"`
+	PendingSource    string                       `json:"-"`
+	Builds           map[string]string            `json:"-"`
+	BuildParts       map[string]map[string]string `json:"build_parts,omitempty"` // what each recorded build key was made of, to say what changed
+	Jobs             map[string]string            `json:"-"`
+	restoredTags     map[string]string
+	effective        string
+	change           *transition
+	mirrorSeen       map[string]MirrorRef
+	previous         map[string]previousDeployment
+	stopped          map[string][]string
 }
 
 type diskState struct {
@@ -505,6 +508,7 @@ type buildJob struct {
 	item     Planned
 	c        Component
 	key      string
+	parts    map[string]string
 	revision string
 	tree     WorktreeVersion
 	local    bool
@@ -517,7 +521,8 @@ func buildParallel() int {
 	if n, err := strconv.Atoi(os.Getenv("GITSI_DEVSTACK_PARALLEL")); err == nil && n >= 1 && n <= 16 {
 		return n
 	}
-	return 2
+	// Maven is CPU-bound: half the cores, between 2 and 4 (each build also holds about a gigabyte)
+	return min(max(runtime.NumCPU()/2, 2), 4)
 }
 
 func (e Engine) build(ctx context.Context, p Plan, s *State) error {
@@ -604,14 +609,18 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 		}
 		job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo], number: i + 1}
 		job.tree, job.local = p.Worktrees[c.Repo]
-		job.key = fingerprint([]any{c.Build, c.Image, job.revision, item.Branch, input})
-		if tools := e.buildToolInputs(c.Build); len(tools) != 0 {
-			job.key = fingerprint([]any{job.key, tools})
+		job.parts = map[string]string{"recipe": shortHash(c.Build), "image": c.Image, "revision": job.revision, "branch": item.Branch, "inputs": input}
+		for name, value := range e.buildToolInputs(c.Build) {
+			job.parts["tool "+name] = shortHash(value)
 		}
 		if job.local {
-			job.key = fingerprint([]any{job.key, job.tree})
+			job.parts["worktree"] = shortHash(job.tree)
 		}
+		job.key = fingerprint(job.parts)
 		job.reason = e.buildReason(ctx, s, item.Name, c.Image, job.key, checkOnly)
+		if job.reason == "build inputs changed" {
+			job.reason += changedParts(s.BuildParts[item.Name], job.parts)
+		}
 		if job.reason == "" {
 			reused++
 			continue
@@ -628,6 +637,12 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 	}
 
 	limit := buildParallel()
+	jobs := 0
+	for _, g := range groups {
+		jobs += len(g)
+	}
+	live := newLiveSet(jobs, "built")
+	defer live.watch(e.report)()
 	return par.Each(ctx, limit, len(groups), func(ctx context.Context, g int) error {
 		dir := e.Source
 		first := groups[g][0]
@@ -673,6 +688,10 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			e.report(fmt.Sprintf("Built %s in %s", item.Name, time.Since(begin).Round(time.Millisecond)))
 			mu.Lock()
 			built++
+			if s.BuildParts == nil {
+				s.BuildParts = map[string]map[string]string{}
+			}
+			s.BuildParts[item.Name] = job.parts
 			err := e.recordBuild(s, item.Name, c.Image, job.key, id)
 			mu.Unlock()
 			if err != nil {
@@ -786,8 +805,9 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	if err != nil {
 		return err
 	}
-	s.Applied, s.Pending, s.Source, s.Fingerprint = next, nil, e.Source, ""
+	s.Applied, s.Pending, s.Source, s.Fingerprint, s.FingerprintParts = next, nil, e.Source, "", nil
 	if next != nil {
+		s.FingerprintParts = next.fingerprintParts
 		s.Fingerprint = next.fingerprint // empty for deployments that are not a plain up (debug, stop): no fast path after them
 	}
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""

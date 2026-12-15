@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/version"
@@ -15,6 +16,39 @@ import (
 // inputs, the repositories' commits, the values and this build of Gitsi. It holds no value itself, only a hash. Any input it
 // cannot read makes it empty, and an empty one never matches.
 func (e Engine) selectionFingerprint(p Plan) string {
+	return fingerprint(e.selectionParts(p))
+}
+
+// shortHash is a hash of any value, short enough to keep many of them in the state.
+func shortHash(value any) string { return fingerprint(value)[:10] }
+
+// changedParts names what differs between two recorded sets of parts: ": a, b" (at most six), or " (nothing recorded to
+// compare with)" when the earlier set is unknown, as after an upgrade.
+func changedParts(old, now map[string]string) string {
+	if len(old) == 0 {
+		return " (nothing recorded to compare with)"
+	}
+	var names []string
+	for name, value := range now {
+		if old[name] != value {
+			names = append(names, name)
+		}
+	}
+	for name := range old {
+		if _, ok := now[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	if len(names) > 6 {
+		names = append(names[:6], fmt.Sprintf("+%d more", len(names)-6))
+	}
+	return ": " + strings.Join(names, ", ")
+}
+
+// selectionParts is selectionFingerprint split in the pieces it hashes, so a mismatch can say which one changed. Nil when
+// an input cannot be read.
+func (e Engine) selectionParts(p Plan) map[string]string {
 	var files []string
 	env := e.Manifest.Environments[e.Env]
 	files = append(files, env.Values...) // contents count, not only names: an edited override or values file is a change
@@ -24,22 +58,33 @@ func (e Engine) selectionFingerprint(p Plan) string {
 	slices.Sort(files)
 	composeHash, err := hashInputs(e.Source, slices.Compact(files))
 	if err != nil {
-		return ""
+		return nil
 	}
+	parts := map[string]string{}
 	builds := map[string]string{}
 	inputHashes := map[string]string{}
 	for _, item := range p.Components {
 		if c := e.Manifest.Components[item.Name]; c.Build != nil {
 			if builds[item.Name], err = e.buildInputHash(c.Build, inputHashes); err != nil {
-				return ""
+				return nil
 			}
+			parts["build "+item.Name] = shortHash(builds[item.Name])
 		}
 	}
 	p.Errors = nil                         // diagnostics are not part of what was deployed
 	values := [2]map[string]string{{}, {}} // nil and empty must hash alike
 	maps.Copy(values[0], e.Private)
 	maps.Copy(values[1], e.EdgeValues)
-	return fingerprint([]any{version.Version, e.Manifest, composeHash, builds, p, values, e.generatedAll()})
+	parts["version"] = version.Version
+	parts["manifest"] = shortHash(e.Manifest)
+	parts["compose files"] = shortHash(composeHash)
+	parts["plan"] = shortHash(p)
+	parts["private values"] = shortHash(values[0])
+	parts["edge values"] = shortHash(values[1])
+	for group, content := range e.generatedAll() {
+		parts["generated "+group] = shortHash(content)
+	}
+	return parts
 }
 
 type effectiveGroup struct {
@@ -57,8 +102,8 @@ func readEffectiveGroup(out []byte) effectiveGroup {
 
 // deployedFingerprint also covers interpolation from the hub environment and service env files.
 func (e Engine) deployedFingerprint(ctx context.Context, p *Plan) string {
-	base := e.selectionFingerprint(*p)
-	if base == "" {
+	parts := e.selectionParts(*p)
+	if parts == nil {
 		return ""
 	}
 	groups := map[string][]string{}
@@ -71,7 +116,6 @@ func (e Engine) deployedFingerprint(ctx context.Context, p *Plan) string {
 	if p.effectiveGroups == nil {
 		p.effectiveGroups = map[string]effectiveGroup{}
 	}
-	digests := map[string]string{}
 	for _, group := range sortedKeys(groups) {
 		effective, ok := p.effectiveGroups[group]
 		if !ok {
@@ -86,9 +130,10 @@ func (e Engine) deployedFingerprint(ctx context.Context, p *Plan) string {
 		if effective.digest == "" {
 			return ""
 		}
-		digests[group] = effective.digest
+		parts["effective "+group] = shortHash(effective.digest)
 	}
-	return fingerprint([]any{base, digests})
+	p.fingerprintParts = parts
+	return fingerprint(parts)
 }
 
 // resume re-attaches a selection that is already applied and unchanged: it checks the services with Compose and
@@ -102,7 +147,11 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 			return false
 		}
 	}
-	if e.LoadPrivate() != nil || e.ResolveVersions(ctx, p) != nil || e.deployedFingerprint(ctx, p) != s.Fingerprint {
+	if e.LoadPrivate() != nil || e.ResolveVersions(ctx, p) != nil || e.deployedFingerprint(ctx, p) == "" {
+		return false
+	}
+	if p.fingerprint = fingerprint(p.fingerprintParts); p.fingerprint != s.Fingerprint {
+		e.report("Redeploying, what changed since the last up" + changedParts(s.FingerprintParts, p.fingerprintParts))
 		return false
 	}
 	resolved := time.Since(resolveStarted)
@@ -122,12 +171,26 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 			ready[item.Name] = true
 		}
 	}
-	if e.startWaves(ctx, services, ready, s, true, func(Planned) string { return "" }) != nil {
+	if err := e.startWaves(ctx, services, ready, s, true, func(Planned) string { return "" }); err != nil {
+		e.report("Redeploying, a service did not come back as it was: " + firstLine(err))
 		return false
 	}
 	changes, err := e.prepareListeners(ctx, old, s.Applied, p, false)
-	if err != nil || e.changeListeners(ctx, old, changes, "activate") != nil {
-		return false // the full rollout takes its own snapshot of the listeners
+	if err == nil {
+		err = e.changeListeners(ctx, old, changes, "activate")
 	}
-	return e.verifyListeners(ctx, *p) == nil
+	if err != nil { // the full rollout takes its own snapshot of the listeners
+		e.report("Redeploying, the listeners could not be reattached: " + firstLine(err))
+		return false
+	}
+	if err := e.verifyListeners(ctx, *p); err != nil {
+		e.report("Redeploying, the gateway did not answer: " + firstLine(err))
+		return false
+	}
+	return true
+}
+
+func firstLine(err error) string {
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	return line
 }

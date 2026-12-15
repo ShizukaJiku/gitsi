@@ -93,19 +93,20 @@ func (e Engine) reportElapsed(phase string, started time.Time) {
 
 // Plan is the ordered selection, with no addresses, credentials or rendered Compose values.
 type Plan struct {
-	Project         string                     `json:"project"`
-	Environment     string                     `json:"environment"`
-	Requested       []string                   `json:"requested"`
-	Components      []Planned                  `json:"components"`
-	Revisions       map[string]string          `json:"revisions,omitempty"`
-	Worktrees       map[string]WorktreeVersion `json:"worktrees,omitempty"`
-	Services        map[string]ServiceVersion  `json:"service_versions,omitempty"`
-	Errors          []string                   `json:"errors,omitempty"`
-	Warnings        []string                   `json:"warnings,omitempty"`
-	effectiveGroups map[string]effectiveGroup
-	buildInputs     map[string]string
-	worktreeRefs    map[string]MirrorRef
-	fingerprint     string
+	Project          string                     `json:"project"`
+	Environment      string                     `json:"environment"`
+	Requested        []string                   `json:"requested"`
+	Components       []Planned                  `json:"components"`
+	Revisions        map[string]string          `json:"revisions,omitempty"`
+	Worktrees        map[string]WorktreeVersion `json:"worktrees,omitempty"`
+	Services         map[string]ServiceVersion  `json:"service_versions,omitempty"`
+	Errors           []string                   `json:"errors,omitempty"`
+	Warnings         []string                   `json:"warnings,omitempty"`
+	effectiveGroups  map[string]effectiveGroup
+	buildInputs      map[string]string
+	worktreeRefs     map[string]MirrorRef
+	fingerprint      string
+	fingerprintParts map[string]string
 }
 
 // Report records each diagnostic separately so the plan can still be inspected.

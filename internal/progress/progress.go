@@ -373,10 +373,10 @@ func (s *Steps) flush() {
 
 // row formats one phase line: label, a middle column (live detail, or the final state), and elapsed time.
 func (s *Steps) row(middle string, final bool) string {
-	if !final && len([]rune(middle)) > 36 {
-		middle = string([]rune(middle)[:33]) + "..." // ASCII only: PowerShell 5.1 mangles UTF-8
+	if !final && len([]rune(middle)) > 52 {
+		middle = string([]rune(middle)[:49]) + "..." // ASCII only: PowerShell 5.1 mangles UTF-8
 	}
-	return fmt.Sprintf(" %-9s %-36s %s", s.label, middle, Duration(s.r.opt.Now().Sub(s.start)))
+	return fmt.Sprintf(" %-9s %-52s %s", s.label, middle, Duration(s.r.opt.Now().Sub(s.start)))
 }
 
 // write writes a line. On a console it leaves it open and replaces it on the next call; final closes it. Called with r.mu held.

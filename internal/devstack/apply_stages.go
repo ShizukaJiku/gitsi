@@ -3,8 +3,10 @@ package devstack
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
+	"time"
 )
 
 // The stages of Apply, one method each so a stage can be read and tested on its own.
@@ -89,8 +91,13 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 				if err := e.touch(s, item); err != nil {
 					return err
 				}
+				e.report("Now: " + item.Name)
+				begin := time.Now()
 				if err := e.start(ctx, item, s, preserve[e.identity(item)], runtimeSnapshot(item)); err != nil {
 					return err
+				}
+				if took := time.Since(begin); took >= 3*time.Second { // only what made the row wait
+					e.report(fmt.Sprintf("Infra %-30s ready %4.0f s", item.Name, took.Seconds()))
 				}
 			}
 		}

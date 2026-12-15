@@ -170,18 +170,27 @@ func (e Engine) upGroup(ctx context.Context, group *startGroup, s *State, preser
 // which the rollback would undo anyway; with it the others go on, and every failure is reported.
 func (e Engine) upParallel(ctx context.Context, limit int, singles []*startGroup, s *State, preserve bool) error {
 	e.report(fmt.Sprintf("Starting %d services, %d at a time", len(singles), limit))
+	live := newLiveSet(len(singles), "ready")
 	if progress := e.Progress; progress != nil {
 		var out sync.Mutex
 		e.Progress = func(message string) {
+			// each service's own start lines would overwrite the shared count on the row
+			if strings.HasPrefix(message, "Starting ") || strings.HasPrefix(message, "Started ") {
+				return
+			}
 			out.Lock()
 			defer out.Unlock()
 			progress(message)
 		}
 	}
+	defer live.watch(e.report)()
 	var mu sync.Mutex
 	var failures []error
 	err := par.Each(ctx, limit, len(singles), func(ctx context.Context, i int) error {
+		name := singles[i].items[0].Name
+		e.report(live.start(name))
 		err := e.upGroup(ctx, singles[i], s, preserve)
+		e.report(live.finish(name))
 		if err != nil && e.KeepOnFailure {
 			mu.Lock()
 			defer mu.Unlock()
