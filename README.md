@@ -13,10 +13,11 @@ A single Go binary that connects two machines with a deliberate asymmetry: a **h
 ```
 
 ## Why
-- **Outbound from the edge.** The edge starts every connection and opens nothing: no reverse shell, no
-  `ssh -R`, no server on the edge. At most it listens on `127.0.0.1`.
-- **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox).
-- **Explicit opt-in.** Mailbox, services and remote execution come disabled; they are enabled with `gitsi policy set <feature> on`
+- **Outbound from the edge.** The edge starts every connection and opens nothing: no `ssh -R`, no server on the edge. At most it
+  listens on `127.0.0.1`.
+- **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox). The hub runs
+  commands on the edge only inside an agent session the edge's owner opens by hand and keeps open in a terminal.
+- **Explicit opt-in.** Mailbox, services, remote execution and agent sessions come disabled; they are enabled with `gitsi policy set <feature> on`
   and audited.
 - **Standard pieces.** It uses the system's `ssh`, `scp` and `git`; no agents or daemons on the edge, no third-party Go modules.
 - **Content-agnostic, with integrity.** It does not judge what you share; it verifies SHA256 end to end and resumes transfers.

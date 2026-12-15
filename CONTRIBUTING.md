@@ -16,7 +16,8 @@ consumes. A single Go binary. Before changing something, read what applies:
 ## Principles the code cannot break
 - **The edge opens every connection**: it listens only on loopback and never uses `ssh -R`. The optional gateway can dial only explicitly approved, edge-owned destinations. `transport.Transport` has no reverse forwarding API on purpose.
 - **The hub never initiates anything toward the edge**: whatever goes from the hub to the edge, the edge pulls (mailbox, `watch`
-  notices).
+  notices) or asked for inside a session it holds open. Commands travel only in an agent session, which the edge's owner opens by
+  hand in a terminal and which ends with it (D43): nothing else may carry or open one.
 - **Opt-in**: whatever moves content or runs something on the edge is declared with `Command.Feature` and audited.
 - **Nothing hidden or unattended on the edge**: no services, scheduled tasks or logon entries; long-running things are started by
   hand and stay visible, in a terminal (`svc up`, `watch`) or in the tray (`watch -tray`), and quit from there.

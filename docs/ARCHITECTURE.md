@@ -10,7 +10,8 @@ Summary of [`PHILOSOPHY.md`](PHILOSOPHY.md):
 1. **Only consume, never expose.** The edge starts every connection and only listens on `127.0.0.1`. The *type* enforces it: the
    `Transport` interface has no reverse forwarding API and no way to listen outside loopback, so it cannot be asked for by mistake.
 2. **The hub never initiates anything toward the edge.** Every hub -> edge flow happens because the edge pulls it (the *mailbox*
-   model).
+   model), or inside a session it holds open. Only an agent session, which the edge's owner opens by hand, lets the hub ask for
+   commands there.
 3. **Explicit opt-in**: whatever moves content or runs something is disabled by default and audited.
 4. **Transport = the system's `ssh.exe` and `git.exe`**, behind interfaces.
 5. **Content-agnostic**: integrity and a record, not judgment.

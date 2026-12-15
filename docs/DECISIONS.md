@@ -7,11 +7,13 @@ The decisions that shape gitsi, by topic. The principles behind them are in `PHI
 
 **D1 - Two roles, and the edge initiates every connection.** One machine is the *hub* (it serves: repos, mailbox, services, execution) and the
 other the *edge* (it opens outbound connections). The edge starts every connection and exposes nothing: no `sshd`, no `ssh -R`, no listeners outside
-`127.0.0.1`. The type enforces it: `transport.Transport` has no reverse forwarding API. The role is a property saved in the
+`127.0.0.1`. The type enforces it: `transport.Transport` has no reverse forwarding API. What the hub may ask for inside a session
+the edge opened is D43. The role is a property saved in the
 configuration, never detected; the help always says which role the machine has.
 
 **D2 - The hub never initiates anything toward the edge.** Whatever goes from the hub to the edge, the edge *pulls*: the mailbox
-(outbox), `watch` notices and approved TCP gateway requests travel over sessions the edge opens.
+(outbox), `watch` notices, approved TCP gateway requests and the commands of an agent session (D43) travel over sessions the edge
+opens.
 
 **D3 - Standard pieces.** The transport is the system's `ssh.exe`/`scp.exe` and `git.exe`, behind interfaces. Every connection uses
 `ConnectTimeout=10`: a hub that is off fails within seconds.
@@ -259,3 +261,5 @@ Devstack targets are checked only by built-in protocol checks: a manifest cannot
 **D40 - A new need is data, not a type: dependencies, providers and checks.** `dependencies` is expanded in Go, like `destinations`, into the component, route, targets and per-profile bindings the rest of Gitsi already understands, so the engine did not grow a concept: one declaration per fact (port, name, consumers, protocol, required keys are derived, and any can still be written to override). The variables a remote dependency gives its consumers are generated as a Compose override in the work directory (JSON, which Compose reads as YAML), included in the deployment fingerprint, and shown by `devstack config generated`; `{KEY}` becomes `${KEY:-}`, so the manifest never holds a value. A target the edge answers itself names a provider; the manifest carries only the name, and the command lives in the edge's own `config.json` (`gitsi provider add`, `gateway` feature, no shell), so the hub never sends something the edge runs. The reply is the command's raw stdout, because that covers every case seen with the least contract. A protocol check is `tls`/`send`/`expect`; the old kinds are table entries over those fields, so a new protocol needs no code. Errors that name a variable carry it (`KeyError`); `doctor` reads text only for errors that are not ours.
 
 **D42 - A failed up explains itself and can be kept; speed that changes order is opt-in.** The error names the cause, what the service was given and where the log is, so it is understood without reading containers by hand. Rolling back stays the default: keeping is `--keep-on-failure`, which holds the transaction open, so going back is still one `stop` away. Starting services in parallel changes what "ready" means between them, so a project declares it (`parallel`, `starts_after`). A value pointing outside the stack is a warning, not a block: only the author knows whether it is meant.
+
+**D43 - An agent session is the one way the hub asks the edge to run something, and opening it is the consent.** An agent that works on the hub needs, now and then, what only the edge has, and its user was copying commands and output between both. The edge's owner opens a session by hand, in a terminal, with the feature on; while it stays open the hub's requests travel through it, each command is a new process with the owner's rights, and everything it starts ends with it. One consent per session, because asking for each command by default trains the owner to say yes without reading; asking for each one is an option of the session. What limits it: it is never started on its own, it is visible (every command and its output), it closes after a while without use, closing it stops what was running, and the edge records each command whole, because another machine wrote it. Accepted: while it is open, any process of the hub's user can do on the edge what its owner can. `watch` still carries no commands.

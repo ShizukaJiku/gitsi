@@ -10,7 +10,9 @@ A command-line tool written in Go (a single `gitsi.exe`, with no third-party dep
 to work between two machines of the same user: the managed machine (the "edge") and another machine the user controls (the
 "hub"). It moves Git repos, files and text between them, opens local tunnels to services on the hub and runs commands there.
 
-Design principle: **the edge only makes outbound connections**. Nothing is exposed from the edge.
+Design principle: **the edge only makes outbound connections**. Nothing on the edge listens to the network. The hub can run commands
+on the edge only inside an **agent session**, which comes disabled and which the edge's user opens by hand in a terminal; while it
+is open, the hub runs commands there with that user's rights.
 
 ## 2. What it does on the edge
 
@@ -23,7 +25,7 @@ Design principle: **the edge only makes outbound connections**. Nothing is expos
 - It does **not** run `sshd`, does **not** use `ssh -R` or reverse forwarding, and does **not** open ports reachable from the
   network. `gitsi check` verifies it and warns if anything of gitsi listened outside loopback.
 - `gitsi watch` (optional, opened by the user in a terminal or in the tray) keeps an outbound SSH session over which the hub sends
-  **notices** (new version, item available, job finished). It never receives commands through it. With the `clip` policy on, the
+  **notices** (new version, item available, job finished). `watch` never receives commands; only an agent session does. With the `clip` policy on, the
   same session also carries **clipboard items** both ways (text, image or files the user copied and chose to share: the hotkey, or
   every copy with `clip.auto`).
 - `gitsi devstack debug` from an edge (needs `exec` and, to send uncommitted changes, `send`): the edge runs `git` on its own
