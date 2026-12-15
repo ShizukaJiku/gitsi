@@ -196,7 +196,7 @@ func syncSelected(ctx context.Context, env *module.Env, reposDir string, repo co
 }
 
 // syncParallel is how many repos travel at once: below sshd's limit of connections waiting to log in (10).
-const syncParallel = 4
+const syncParallel = 8
 
 type lockedWriter struct {
 	mu sync.Mutex
