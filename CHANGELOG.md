@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.2] - 2026-12-15
+
+### Fixed
+- The Build row counted `0/N built` for the whole build: the images that start and finish were not being counted.
+
 ## [3.5.1] - 2026-12-15
 
 ### Added

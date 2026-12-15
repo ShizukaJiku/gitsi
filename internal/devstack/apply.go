@@ -671,6 +671,7 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 				tool = "Maven and Docker"
 			}
 			e.report(fmt.Sprintf("Build %d/%d: %s (%s) - %s", job.number, len(builds), item.Name, tool, job.reason))
+			e.report(live.start(item.Name))
 			begin := time.Now()
 			env := e.runtimeEnv()
 			env["GITSI_DEVSTACK_REPO"], env["GITSI_DEVSTACK_COMPONENT"] = dir, item.Name
@@ -686,6 +687,7 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			}
 			id := e.imageID(ctx, c.Image)
 			e.report(fmt.Sprintf("Built %s in %s", item.Name, time.Since(begin).Round(time.Millisecond)))
+			e.report(live.finish(item.Name))
 			mu.Lock()
 			built++
 			if s.BuildParts == nil {
