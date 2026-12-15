@@ -3,6 +3,24 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.0] - 2026-12-14
+
+### Added
+- `devstack up --keep-on-failure` leaves what a failed up already started, without rolling back. The next `up` continues it and creates again what is unhealthy; `devstack stop` still goes back to the previous deployment.
+- A service that fails to become healthy reports the line that explains it (the manifest's `failure_patterns` first, then any error), the names of the variables each remote dependency injected, and the path of its whole log, saved before the rollback.
+- `parallel: N` in the manifest starts services without waiting for the ones they require, at most N at a time; a component's `starts_after` names what it cannot start without.
+- `devstack up` shows a row per service as it becomes ready, what is still pending, and where each dependency is (local or remote).
+- `devstack doctor`, `plan` and `up` warn about service variables that point outside the stack: not a service, the gateway or what a declared destination injects.
+- `devstack status` and `doctor` say when the edge gateway is not connected and which destinations cannot be reached.
+
+### Changed
+- Mirrors are verified eight at a time, shown as one row with a counter; only what was synchronized or failed gets a line.
+- The `Process start` / `Process finish` lines of `devstack up` need `--verbose`; `processes.log` still records every process.
+- A successful Maven check is remembered for a day.
+
+### Fixed
+- A destination whose edge check verified a TLS name the containers do not receive now blocks `up`, instead of passing the check and failing after the deployment.
+
 ## [3.4.2] - 2026-12-14
 
 ### Changed
