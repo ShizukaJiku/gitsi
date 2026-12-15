@@ -72,6 +72,7 @@ type Engine struct {
 	Proxy string // URL of the build proxy on this machine's loopback, if the edge offers one
 	// KeepOnFailure leaves what a failed up already started, instead of rolling back.
 	KeepOnFailure bool
+	Verbose       bool // report each process started and finished; processes.log records them either way
 }
 
 func (e Engine) report(message string) {

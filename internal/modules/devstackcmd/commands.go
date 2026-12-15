@@ -219,7 +219,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return fmt.Errorf("unknown environment %q", *environment)
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
-		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep}
+		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Verbose: env.Verbose}
 	if verb == "inspect" {
 		info, err := e.Inspect(ctx, pos[0])
 		if err != nil {

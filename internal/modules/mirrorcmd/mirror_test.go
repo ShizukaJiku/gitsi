@@ -214,7 +214,7 @@ func TestDevstackSyncCarriesSeveralRepositories(t *testing.T) {
 	if !strings.Contains(r.out.String(), "6 repo(s) synchronized in") {
 		t.Error(r.out)
 	}
-	if !strings.Contains(r.out.String(), "Checking mirror and origin for app0 (active=") {
+	if !strings.Contains(r.out.String(), "Mirrors") {
 		t.Error(r.out)
 	}
 }

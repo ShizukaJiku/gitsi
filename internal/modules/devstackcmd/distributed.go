@@ -41,6 +41,7 @@ type request struct {
 	Proxy       string                               `json:"proxy,omitempty"`
 	Values      map[string]string                    `json:"values,omitempty"` // devstack.setvalues only; never logged
 	Keep        bool                                 `json:"keep_on_failure,omitempty"`
+	Verbose     bool                                 `json:"verbose,omitempty"`
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -357,7 +358,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			}
 		}
 	}
-	req.Verb, req.Keep = "up", keep
+	req.Verb, req.Keep, req.Verbose = "up", keep, env.Verbose
 	var stopProxy func()
 	req.Proxy, stopProxy, err = buildProxy(bound, env, false, nil)
 	if err != nil {
@@ -423,7 +424,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		info.Source = devstack.SourceState(work)
 		return info, nil
 	}
-	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy,
+	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy, Verbose: r.Verbose,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	if r.Verb == "up" {
 		e.KeepOnFailure = r.Keep

@@ -83,7 +83,10 @@ func (e *Engine) trace(stage string) {
 	if e.Work == "" || e.Run == nil {
 		return
 	}
-	trace := &processTrace{path: filepath.Join(e.Work, "processes.log"), report: e.Progress}
+	trace := &processTrace{path: filepath.Join(e.Work, "processes.log")}
+	if e.Verbose {
+		trace.report = e.Progress
+	}
 	trace.stage.Store(stage)
 	run := e.Run
 	e.Run = func(ctx context.Context, dir string, env map[string]string, input io.Reader, args ...string) ([]byte, error) {
