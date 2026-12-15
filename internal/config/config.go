@@ -80,13 +80,14 @@ type Service struct {
 
 // Policy enables sensitive features. Everything is off by default except Git.
 type Policy struct {
-	AllowSend     bool `json:"allow_send"`
-	AllowTake     bool `json:"allow_take"`
-	AllowServices bool `json:"allow_services"`
-	AllowExec     bool `json:"allow_exec"`
-	AllowClip     bool `json:"allow_clip"`
-	AllowGateway  bool `json:"allow_gateway,omitempty"`
-	Audit         bool `json:"audit"`
+	AllowSend      bool `json:"allow_send"`
+	AllowTake      bool `json:"allow_take"`
+	AllowServices  bool `json:"allow_services"`
+	AllowExec      bool `json:"allow_exec"`
+	AllowClip      bool `json:"allow_clip"`
+	AllowGateway   bool `json:"allow_gateway,omitempty"`
+	AllowAgentExec bool `json:"allow_agent_exec,omitempty"`
+	Audit          bool `json:"audit"`
 }
 
 // SchemaVersion is the version of the config.json format. Raising it requires a migration in Load.

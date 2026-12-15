@@ -447,7 +447,10 @@ func TestServeRefusesAnEdgeNameThatIsNotOne(t *testing.T) {
 
 func TestRequestStringHidesNothing(t *testing.T) {
 	got := Request{Argv: []string{"git", "log", "", "a b", "x\x1b[2Jy\u202ez", "l1\rl2"}}.String()
-	if got != "git log \"\" \"a b\" x[2Jyz l1\nl2" {
+	if got != "git log \"\" \"a b\" x\uFFFD[2Jy\uFFFDz l1\uFFFDl2" {
+		t.Fatalf("%q", got)
+	}
+	if got := Printable("50%\rdone\x1b[0m\u202e\n"); got != "50%\ndone[0m\n" {
 		t.Fatalf("%q", got)
 	}
 	if got := (Request{Shell: "bash", Script: "a\nb"}).String(); got != "[bash] a\nb" {

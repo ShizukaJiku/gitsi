@@ -11,7 +11,7 @@ to work between two machines of the same user: the managed machine (the "edge") 
 "hub"). It moves Git repos, files and text between them, opens local tunnels to services on the hub and runs commands there.
 
 Design principle: **the edge only makes outbound connections**. Nothing on the edge listens to the network. The hub can run commands
-on the edge only inside an **agent session**, which comes disabled and which the edge's user opens by hand in a terminal; while it
+on the edge only inside an **agent session**, which comes disabled and which the edge's user opens by hand in a terminal (`gitsi agent open`); while it
 is open, the hub runs commands there with that user's rights.
 
 ## 2. What it does on the edge

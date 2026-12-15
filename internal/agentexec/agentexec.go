@@ -57,32 +57,39 @@ func (r Request) Validate() error {
 	return nil
 }
 
-// String shows the command as its owner reads it: whole, with the shell that runs it, and with nothing that could hide part of it.
+// String shows the command as the edge's owner reads it: whole, and with the shell that runs it.
 func (r Request) String() string {
 	if r.Shell != "" {
-		return "[" + r.Shell + "] " + Printable(r.Script)
+		return "[" + r.Shell + "] " + visible(r.Script)
 	}
 	parts := make([]string, len(r.Argv))
 	for i, arg := range r.Argv {
-		if parts[i] = Printable(arg); arg == "" || strings.ContainsAny(arg, " \t\n\"'") {
+		if parts[i] = visible(arg); arg == "" || strings.ContainsAny(arg, " \t\n\"'") {
 			parts[i] = `"` + parts[i] + `"`
 		}
 	}
 	return strings.Join(parts, " ")
 }
 
+// visible is Printable with a mark where something was left out: what is approved and recorded is what runs.
+func visible(s string) string {
+	return clean(strings.ReplaceAll(s, "\r\n", "\n"), '\uFFFD')
+}
+
 // Printable makes a text of the other machine fit for the terminal: no control sequences and nothing that reorders or hides what is
 // shown. Line ends and tabs stay.
-func Printable(s string) string {
+func Printable(s string) string { return clean(strings.ReplaceAll(s, "\r", "\n"), -1) }
+
+func clean(s string, instead rune) string {
 	return strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t':
 			return r
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
-			return -1
+			return instead
 		}
 		return r
-	}, strings.ReplaceAll(s, "\r", "\n"))
+	}, s)
 }
 
 // Event types.

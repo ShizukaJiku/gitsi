@@ -11,7 +11,7 @@ other than on `127.0.0.1` (local `-L` tunnels to consume the hub's services, and
 does not want to do **cannot be asked for**: the transport interface has no reverse forwarding API and no way to listen outside
 loopback.
 
-The hub runs nothing on the edge unless the edge's owner opens an **agent session**: by hand, in a terminal, with its own feature
+The hub runs nothing on the edge unless the edge's owner opens an **agent session** (`gitsi agent open`): by hand, in a terminal, with its own feature
 enabled. While that terminal stays open, the hub may ask for commands through it, and they run with the owner's rights; when it
 closes, what was running stops and the hub has no way to ask again.
 

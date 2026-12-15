@@ -68,7 +68,7 @@ func TestConfirmationExplainsEffectAndAsksNoOneElse(t *testing.T) {
 
 // Every optional feature has a description (a new one added without describing it makes this test fail).
 func TestEveryFeatureHasAnEffectDescription(t *testing.T) {
-	for _, f := range []policy.Feature{policy.Send, policy.Take, policy.Services, policy.Exec} {
+	for _, f := range policy.All {
 		if policy.Effects[f] == "" {
 			t.Errorf("the description of %q is missing", f)
 		}

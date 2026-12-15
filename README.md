@@ -16,7 +16,7 @@ A single Go binary that connects two machines with a deliberate asymmetry: a **h
 - **Outbound from the edge.** The edge starts every connection and opens nothing: no `ssh -R`, no server on the edge. At most it
   listens on `127.0.0.1`.
 - **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox). The hub runs
-  commands on the edge only inside an agent session the edge's owner opens by hand and keeps open in a terminal.
+  commands on the edge only inside an agent session the edge's owner opens by hand (`gitsi agent open`) and keeps open in a terminal.
 - **Explicit opt-in.** Mailbox, services, remote execution and agent sessions come disabled; they are enabled with `gitsi policy set <feature> on`
   and audited.
 - **Standard pieces.** It uses the system's `ssh`, `scp` and `git`; no agents or daemons on the edge, no third-party Go modules.
@@ -128,6 +128,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
+| `agent` | commands the hub runs on an edge, while the edge keeps a session open | `open` (edge) `run` `ls` (hub) |
 | `devstack` | a versioned Compose selection on the hub | `inspect` `plan` `up` `status` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` (see [the guide](#guide-compose-devstack-devstack)) |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
 
