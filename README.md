@@ -128,7 +128,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `svc` | hub services through `-L` tunnels | `add` `rm` `ls` `up` |
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
-| `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` (edge) `run` `ls` `host` (hub) |
+| `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
 | `devstack` | a versioned Compose selection on the hub | `inspect` `plan` `up` `status` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` (see [the guide](#guide-compose-devstack-devstack)) |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
 
@@ -242,6 +242,7 @@ The other way around, an agent that runs on the edge can go out through the hub,
 ```powershell
 gitsi agent host add claude                   # HUB: what Claude Code needs (or codex, a host, *.domain)
 gitsi policy set egress on                    # EDGE, once
+gitsi agent install claude                    # EDGE, if it does not have it: brings the hub's
 gitsi agent chat -- claude                    # EDGE: the agent as always; every other host goes out from the edge itself
 ```
 

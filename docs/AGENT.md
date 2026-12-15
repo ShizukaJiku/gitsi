@@ -96,6 +96,7 @@ A command's own exit code may be the same as one of gitsi's; `--json` tells them
 ```powershell
 gitsi agent host add claude        # hub: which hosts it reaches for the edge's agents
 gitsi policy set egress on         # edge, once
+gitsi agent install claude         # edge, if it does not have it yet
 gitsi agent chat -- claude         # edge: the agent as always, with its own options after it
 ```
 
@@ -122,6 +123,14 @@ everything under `example.com` (not itself), or one of these names:
 The hub checks its list on every connection: a host that is removed stops working at once. One that is added is used the next time
 `agent chat` starts. When the agent ends, `agent chat` names the hosts the edge could not reach and how to add them. Some may be
 optional: Claude Code's telemetry, for example, goes to a Datadog host that is not in the list.
+
+### Install the agent
+`gitsi agent install claude` brings the `claude` the hub's user has installed now: nothing is published beforehand. Both machines need
+the same system and architecture. The edge checks the SHA256 the hub reports and that the program runs, and only then puts it in
+`~/.local/bin`, the folder of Claude Code's own installer, and adds that folder to the account's PATH. Running it again brings the
+hub's version, also when the edge has a newer one. Only Claude Code, for now: it is a single executable.
+
+It is Claude Code as Anthropic distributes it, so `gitsi uninstall` leaves it there.
 
 ### Sign in
 The browser does not use this proxy: it goes out as it always does on the edge. If it reaches the sign-in page, sign in as usual.

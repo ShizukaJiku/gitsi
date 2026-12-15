@@ -87,6 +87,8 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
 - Docker client (when `gitsi docker` is used): `%LOCALAPPDATA%\gitsi\docker\docker-cli\docker.exe`, plugins in
   `%USERPROFILE%\.docker\cli-plugins`, the `gitsi-hub` context in `%USERPROFILE%\.docker`, and that folder added to the account's
   PATH.
+- Claude Code (when `gitsi agent install claude` is used): `%USERPROFILE%\.local\bin\claude.exe`, the vendor's signed executable copied
+  from the hub over SSH and checked against the SHA256 the hub reports, and that folder added to the account's PATH.
 - Transfer temporaries: `%TEMP%\gitsi-*` and `.gitsi-*.part` in the destination folder; deleted at the end (abandoned partial
   downloads, after 7 days).
 - **Self-update** (`gitsi update`, or `gitsi watch` when the user enabled `watch.auto_update`): downloads the binary published by

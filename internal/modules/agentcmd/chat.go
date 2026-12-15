@@ -34,7 +34,7 @@ func chatCmd(ctx context.Context, env *module.Env, args []string) error {
 	if len(rest) == 0 {
 		return errors.New("usage: gitsi agent chat -- <program> [args...]")
 	}
-	program, err := exec.LookPath(rest[0])
+	program, err := lookProgram(rest[0])
 	if err != nil {
 		return err
 	}

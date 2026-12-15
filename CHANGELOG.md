@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.7.0] - 2026-12-15
+
+### Added
+- `gitsi agent install claude` (edge, feature `egress`): brings the Claude Code the hub has installed, checks its SHA256 and that it runs, and puts it in `~/.local/bin` and in the account's PATH. Nothing has to be published on the hub. `gitsi agent chat -- claude` finds it at once, also in a terminal that was already open, and says how to install it when it is missing. Both machines need this version.
+
 ## [3.6.0] - 2026-12-15
 
 ### Added
