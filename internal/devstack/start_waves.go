@@ -103,14 +103,14 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 				for _, item := range group.items {
 					service := e.Manifest.Components[item.Name].Service
 					if len(group.items) == 1 || failedContainer(err.Error(), service) {
-						return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, service)))
+						return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, item.Name, service)))
 					}
 				}
 				// the failed container can be a dependency outside this wave: blame it, not whoever was waiting for it
 				if found := unhealthyContainer.FindStringSubmatch(err.Error()); found != nil {
-					for _, item := range e.Manifest.Components {
+					for name, item := range e.Manifest.Components {
 						if item.Group == group.compose && item.Service != "" && failedContainer(err.Error(), item.Service) {
-							return fmt.Errorf("%w\n--- %s ---%s", failure, found[1], e.serviceLogs(compose, item.Service))
+							return fmt.Errorf("%w\n--- %s ---%s", failure, found[1], e.serviceLogs(compose, name, item.Service))
 						}
 					}
 				}

@@ -39,6 +39,8 @@ type Manifest struct {
 	Dependencies map[string]Dependency  `json:"dependencies,omitempty"`
 	// Always lists components that every selection includes (observability, for example), so no component repeats them.
 	Always []string `json:"always,omitempty"`
+	// FailurePatterns are the log lines that explain why a service of this project failed, best first.
+	FailurePatterns []string `json:"failure_patterns,omitempty"`
 }
 
 // Group keeps Compose files relative to their original project directory.
@@ -279,6 +281,11 @@ func (m Manifest) validate() error {
 	}
 	if err := filesOK(m.Files); err != nil {
 		return err
+	}
+	for _, pattern := range m.FailurePatterns {
+		if _, err := regexp.Compile(pattern); err != nil {
+			return fmt.Errorf("failure_patterns: %w", err)
+		}
 	}
 	for name, group := range m.Compose {
 		if !namePattern.MatchString(name) || len(group.Files) == 0 || (group.Name != "" && !namePattern.MatchString(group.Name)) {

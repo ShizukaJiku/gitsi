@@ -711,21 +711,29 @@ func failureCause(stderr []byte, env map[string]string) string { return failureT
 
 // failureTail is failureCause with the number of lines to keep.
 func failureTail(stderr []byte, env map[string]string, keep int) string {
-	text := string(stderr)
+	lines := strings.Split(redactLog(stderr, env), "\n")
+	text := strings.Join(lines[max(0, len(lines)-keep):], "\n")
+	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
+}
+
+// redactLog is output from outside, with the private values hidden and no control characters.
+func redactLog(out []byte, env map[string]string) string {
+	text := string(out)
 	for key, value := range env {
 		if len(value) >= 4 && !strings.HasPrefix(key, "GITSI_") {
 			text = strings.ReplaceAll(text, value, "***")
 		}
 	}
 	text = strings.Map(func(r rune) rune {
-		if r != '\n' && (r < 0x20 || r >= 0x7f && r < 0xa0) {
+		if r == '\t' || r == '\n' {
+			return r
+		}
+		if r < 0x20 || r >= 0x7f && r < 0xa0 {
 			return -1
 		}
 		return r
 	}, text)
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	text = strings.Join(lines[max(0, len(lines)-keep):], "\n")
-	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
+	return strings.TrimSpace(text)
 }
 
 // logTail is the end of a build log from offset from on, where the failure is: what an earlier command wrote is not this one's
