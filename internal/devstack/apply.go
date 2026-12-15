@@ -410,8 +410,14 @@ func (e Engine) validateTools(ctx context.Context, p Plan) error {
 		} else if mvn, err := exec.LookPath("mvn"); err == nil && tools["mvn"] != "" {
 			// finding it is not enough: an installation can have parts this session cannot read
 			env := e.runtimeEnv()
+			key := toolCheckKey(mvn, version, env)
+			if _, known := e.toolChecks()[key]; known {
+				continue
+			}
 			if _, err := e.Run(ctx, e.Source, env, nil, mavenCommand(MavenImage{Java: version}, env, "-v")...); err != nil {
 				problems = append(problems, fmt.Errorf("%s: %s", jdks[version], brokenTool("mvn", mvn, err)))
+			} else {
+				e.rememberTool(key)
 			}
 		}
 	}
