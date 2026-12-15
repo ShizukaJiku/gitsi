@@ -45,7 +45,7 @@ func stageProgress(steps *progress.Steps) func(string) func(*error) {
 func upProgress(steps *progress.Steps, message string) {
 	if strings.HasPrefix(message, "Build ") || strings.HasPrefix(message, "Built ") || strings.HasPrefix(message, "Images: ") ||
 		strings.HasPrefix(message, "Apply completed in ") || strings.HasPrefix(message, "Resolve completed in ") ||
-		strings.HasPrefix(message, "Service ") {
+		strings.HasPrefix(message, "Service ") || strings.HasPrefix(message, "Warning: ") {
 		steps.Note(message)
 		return
 	}

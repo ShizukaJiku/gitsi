@@ -122,10 +122,15 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 			}
 		}
 	}
+	p.effectiveGroups = map[string]effectiveGroup{}
 	for _, problem := range flatten(e.preflight(ctx, p)) {
 		out = append(out, blocking("hub", problem))
 	}
 	out = append(out, e.wrongTLSNames(ctx, p)...)
+	for _, message := range e.outsideHosts(p) {
+		out = append(out, Finding{Side: "hub", Level: "warning", Message: message,
+			Fix: "override the variable in the Compose files of the stack, or declare that host as a dependency"})
+	}
 	for _, item := range p.Components {
 		if item.Kind == "virtual" && e.Manifest.Components[item.Name].ServedBy == "" && e.unbackedRoute(p, item.Name) {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,

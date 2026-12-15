@@ -42,6 +42,10 @@ type composeService struct {
 	Image       string          `json:"image"`
 	Platform    string          `json:"platform"`
 	Build       json.RawMessage `json:"build"`
+	// Raw: without interpolation Compose may write them as lists. outsideHosts reads them from the effective models.
+	ContainerName string          `json:"container_name"`
+	Environment   json.RawMessage `json:"environment"`
+	Networks      json.RawMessage `json:"networks"`
 }
 
 type composeModel struct {
@@ -97,6 +101,7 @@ type Plan struct {
 	Worktrees       map[string]WorktreeVersion `json:"worktrees,omitempty"`
 	Services        map[string]ServiceVersion  `json:"service_versions,omitempty"`
 	Errors          []string                   `json:"errors,omitempty"`
+	Warnings        []string                   `json:"warnings,omitempty"`
 	effectiveGroups map[string]effectiveGroup
 	buildInputs     map[string]string
 	worktreeRefs    map[string]MirrorRef
@@ -170,7 +175,9 @@ func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan,
 	if err := e.LoadPrivate(); err != nil {
 		p.Report(err)
 	} else {
+		p.effectiveGroups = map[string]effectiveGroup{}
 		p.Report(e.ValidateValues(ctx, p))
+		p.Warnings = e.outsideHosts(p)
 	}
 	return p, nil
 }

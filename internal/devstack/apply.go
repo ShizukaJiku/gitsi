@@ -740,6 +740,9 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		return s, err
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
+	for _, message := range e.outsideHosts(p) {
+		e.report("Warning: " + message)
+	}
 	e.reportElapsed("Resolve", resolveStarted)
 	s.Kept = false // from here on this is an ordinary transaction again: it rolls back unless it is kept once more
 	defer e.rollbackOnError(ctx, &s, &err)

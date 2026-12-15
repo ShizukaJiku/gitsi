@@ -410,6 +410,9 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
 			fmt.Fprintf(env.Stdout, "    needs: %s\n", strings.Join(keys, ", "))
 		}
 	}
+	for _, warning := range p.Warnings {
+		fmt.Fprintf(env.Stdout, "Warning: %s\n", warning)
+	}
 	if len(p.Errors) > 0 {
 		findings := make([]devstack.Finding, 0, len(p.Errors))
 		for _, problem := range p.Errors {
