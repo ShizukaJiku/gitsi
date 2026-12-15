@@ -5,6 +5,7 @@
 package watch
 
 import (
+	"cmp"
 	"os"
 	"regexp"
 	"strings"
@@ -154,5 +155,6 @@ func LocalIdentity() (edge, user string) {
 		}
 		return def
 	}
-	return clean(os.Getenv("COMPUTERNAME"), "edge"), clean(os.Getenv("USERNAME"), "user")
+	host, _ := os.Hostname() // outside Windows the variables have other names or do not exist
+	return clean(cmp.Or(os.Getenv("COMPUTERNAME"), host), "edge"), clean(cmp.Or(os.Getenv("USERNAME"), os.Getenv("USER")), "user")
 }

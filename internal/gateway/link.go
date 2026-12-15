@@ -96,3 +96,6 @@ func (l *Link) refuse(s *stream, reason string) {
 	_ = l.mux.send(message{Type: "failed", Stream: s.id, Failure: reason})
 	_ = s.Close()
 }
+
+// Relay copies both directions between two connections until both end, carrying each side's half-close to the other. It closes b.
+func Relay(ctx context.Context, a, b io.ReadWriteCloser) error { return relayTCP(ctx, a, b) }
