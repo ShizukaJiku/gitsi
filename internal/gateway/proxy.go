@@ -183,15 +183,8 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 		}
 	}
 	err = p.mux.run(func() {}, func(msg message) error {
-		if msg.Type != "opened" && msg.Type != "failed" {
+		if !p.mux.answered(msg) {
 			return errors.New("invalid build proxy message from the edge")
-		}
-		if s := p.mux.find(msg.Stream); s != nil {
-			var failure error
-			if msg.Type == "failed" {
-				failure = errors.New("the edge refused the destination or could not connect")
-			}
-			s.answer(failure)
 		}
 		return nil
 	})
@@ -219,19 +212,7 @@ func (p *buildProxy) dial(ctx context.Context, address string) (io.ReadWriteClos
 	if event.Profile == "local" {
 		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	} else {
-		s := p.mux.open()
-		err = p.mux.send(message{Type: "open", Stream: s.id, Open: &openRequest{ID: event.ID, Target: address, Consumer: buildConsumer}})
-		if err == nil {
-			select {
-			case err = <-s.opened:
-			case <-ctx.Done():
-				err = ctx.Err()
-			}
-		}
-		if err != nil {
-			_ = s.Close()
-		}
-		conn = s
+		conn, err = p.mux.dial(ctx, openRequest{ID: event.ID, Target: address, Consumer: buildConsumer})
 	}
 	if err != nil {
 		finish("failed")

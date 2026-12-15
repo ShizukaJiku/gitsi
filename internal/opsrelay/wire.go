@@ -10,9 +10,6 @@
 package opsrelay
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -73,9 +70,8 @@ func DefaultDir() (string, error) {
 	return filepath.Join(home, ".gitsi", "ops"), nil
 }
 
-// endpointFile is the relay's private description: the loopback port and the key both sides authenticate with. The key never
-// crosses the socket: requests and answers carry an HMAC of it, so a stale file whose port another process took neither leaks it
-// nor lets that process answer in the hub's name.
+// endpoint is the relay's private description: the loopback port and the key both sides authenticate with (internal/localauth), so
+// a stale file whose port another process took neither leaks the key nor lets that process answer in the hub's name.
 type endpoint struct {
 	Hub  string `json:"hub"`
 	Port int    `json:"port"`
@@ -83,18 +79,3 @@ type endpoint struct {
 }
 
 const endpointName = "endpoint.json"
-
-func mac(key string, parts ...[]byte) string {
-	h := hmac.New(sha256.New, []byte(key))
-	for _, p := range parts {
-		var n [4]byte
-		n[0], n[1], n[2], n[3] = byte(len(p)>>24), byte(len(p)>>16), byte(len(p)>>8), byte(len(p))
-		h.Write(n[:]) // length-prefixed: no two splits of the same bytes share a MAC
-		h.Write(p)
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func macOK(key, got string, parts ...[]byte) bool {
-	return hmac.Equal([]byte(got), []byte(mac(key, parts...)))
-}

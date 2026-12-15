@@ -73,16 +73,10 @@ func (r *runtime) registerEdge(conn net.Conn, first message, credential string) 
 			r.mu.Lock()
 			peer.catalog = m.Catalog
 			r.mu.Unlock()
-		case "opened", "failed":
-			if s := peer.mux.find(m.Stream); s != nil {
-				var err error
-				if m.Type == "failed" {
-					err = errors.New("edge rejected the target or could not connect")
-				}
-				s.answer(err)
-			}
 		default:
-			return errors.New("invalid gateway message from the edge")
+			if !peer.mux.answered(m) {
+				return errors.New("invalid gateway message from the edge")
+			}
 		}
 		return nil
 	})
@@ -134,21 +128,7 @@ func (r *runtime) open(ctx context.Context, dest endpoint, consumer, id string, 
 	if !ready {
 		return nil, errors.New("edge disconnected or target revision unavailable")
 	}
-	s := peer.mux.open()
-	request := openRequest{id, dest.Target, dest.Revision, consumer, probe}
-	err := peer.mux.send(message{Type: "open", Stream: s.id, Open: &request})
-	if err == nil {
-		select {
-		case err = <-s.opened:
-		case <-ctx.Done():
-			err = ctx.Err()
-		}
-	}
-	if err != nil {
-		_ = s.Close()
-		return nil, err
-	}
-	return s, nil
+	return peer.mux.dial(ctx, openRequest{id, dest.Target, dest.Revision, consumer, probe})
 }
 
 func (r *runtime) catalog() map[string]offer {

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/localauth"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -68,28 +68,15 @@ func (v *Via) relay(ctx context.Context, body []byte, stdout, stderr io.Writer) 
 	stop := context.AfterFunc(ctx, func() { conn.Close() }) // an interrupted command lets the relay cancel the operation
 	defer stop()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	rd, enc := bufio.NewReader(conn), json.NewEncoder(conn)
-	nonce := []byte(rand.Text())
-	var proof struct {
-		Proof string `json:"proof"`
-	}
-	// the relay proves it knows the key before the request is sent: a stale file whose port another process took gets nothing
-	if enc.Encode(struct {
-		Nonce string `json:"nonce"`
-	}{string(nonce)}) != nil || readLine(rd, &proof, 256) != nil || !macOK(ep.Key, proof.Proof, nonce, []byte("relay")) {
-		return 0, false, nil
-	}
-	if enc.Encode(struct {
-		Body []byte `json:"body"`
-		MAC  string `json:"mac"`
-	}{body, mac(ep.Key, nonce, body)}) != nil {
+	rd := bufio.NewReader(conn)
+	if localauth.Send(rd, conn, ep.Key, role, body) != nil {
 		return 0, false, nil
 	}
 	// From here the relay has proved it is ours and has the request: unless it says it ran nothing, the hub may have seen it, so a
 	// silence or a cut is an unanswered call and never a second try through ssh.
 	for {
 		var m message
-		if err := readLine(rd, &m, 2*maxAnswer); err != nil {
+		if err := localauth.ReadLine(rd, &m, 2*maxAnswer); err != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				return 0, true, cerr
 			}

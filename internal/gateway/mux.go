@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -47,7 +48,44 @@ func (m *mux) frame(kind proto.Kind, id uint32, data []byte) error {
 	return proto.WriteFrame(m.wire, proto.Frame{Kind: kind, Payload: append(hdr[:], data...)})
 }
 
-// open allocates the next stream. Only the hub opens streams, so identifiers cannot collide.
+// dial opens a stream for request and waits for the other side's answer.
+func (m *mux) dial(ctx context.Context, request openRequest) (*stream, error) {
+	s := m.open()
+	err := m.send(message{Type: "open", Stream: s.id, Open: &request})
+	if err == nil {
+		select {
+		case err = <-s.opened:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
+	if err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// answered hands the other side's answer to the dial that waits for it. It reports whether msg was one.
+func (m *mux) answered(msg message) bool {
+	if msg.Type != "opened" && msg.Type != "failed" {
+		return false
+	}
+	if s := m.find(msg.Stream); s != nil {
+		var err error
+		if msg.Type == "failed" {
+			reason := msg.Failure
+			if reason == "" {
+				reason = "the edge refused the destination or could not connect"
+			}
+			err = &Refused{reason}
+		}
+		s.answer(err)
+	}
+	return true
+}
+
+// open allocates the next stream. Only one side of a session opens streams, so identifiers cannot collide.
 func (m *mux) open() *stream {
 	m.mu.Lock()
 	m.last++
