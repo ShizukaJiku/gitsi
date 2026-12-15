@@ -680,7 +680,7 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			e.proxyEnv(env)
 			if limit > 1 {
 				// Maven processes share the local repository: lock it per artifact (Maven 3.9; older ones ignore it)
-				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav")
+				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav -Daether.syncContext.named.factory.file-lock.attempts=60 -Daether.syncContext.named.factory.file-lock.sleepMillis=100 -Daether.syncContext.named.factory.file-lock.deleteLockFiles=false")
 			}
 			if err := e.runBuild(ctx, c.Build, env); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("build of %s failed: %w", c.Image, err))

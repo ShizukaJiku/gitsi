@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.4] - 2026-12-15
+
+### Fixed
+- Builds in parallel could fail with `Could not open file channel for '...\.m2\repository\.locks\...'`: Maven processes lost the race for a lock file of the shared repository. The lock now waits longer and keeps its files, and a build that lost it runs Maven again (up to twice).
+
 ## [3.5.3] - 2026-12-15
 
 ### Added

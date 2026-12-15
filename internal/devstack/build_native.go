@@ -120,6 +120,11 @@ func (e Engine) buildMaven(ctx context.Context, recipe MavenImage, env map[strin
 	}
 	started := time.Now()
 	_, err := e.Run(ctx, repo, env, nil, mavenCommand(recipe, env, goals...)...)
+	// Concurrent Maven processes can lose the race for a lock file of the shared repository on Windows: nothing was built, so try again
+	for retry := 0; retry < 2 && err != nil && strings.Contains(err.Error(), "Could not open file channel"); retry++ {
+		e.report(fmt.Sprintf("Build tool: %s (Maven) lost a repository lock to another build, trying again", env["GITSI_DEVSTACK_COMPONENT"]))
+		_, err = e.Run(ctx, repo, env, nil, mavenCommand(recipe, env, goals...)...)
+	}
 	e.reportBuildTool(env, "Maven", started)
 	if err != nil {
 		return err
