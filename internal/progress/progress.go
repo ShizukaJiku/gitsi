@@ -252,13 +252,14 @@ func (r *Reporter) Steps() *Steps {
 		return s
 	}
 	s.done, s.stopped = make(chan struct{}), make(chan struct{})
+	done := s.done
 	go func() {
 		defer close(s.stopped)
 		t := time.NewTicker(time.Second)
 		defer t.Stop()
 		for {
 			select {
-			case <-s.done:
+			case <-done:
 				return
 			case <-t.C:
 				s.mu.Lock()
@@ -329,16 +330,18 @@ func (s *Steps) Fail() {
 	s.mu.Unlock()
 }
 
-// Close stamps the active row and stops the live timer.
+// Close stamps the active row and stops the live timer. Safe to call again (an explicit Close plus a deferred one).
 func (s *Steps) Close() {
 	if s.r == nil || s.r.opt.Quiet {
 		return
 	}
 	s.mu.Lock()
 	s.flush()
+	done := s.done
+	s.done = nil
 	s.mu.Unlock()
-	if s.done != nil {
-		close(s.done)
+	if done != nil {
+		close(done)
 		<-s.stopped
 	}
 }
