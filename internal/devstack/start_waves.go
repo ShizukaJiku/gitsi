@@ -85,11 +85,13 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 			begin := time.Now()
 			var err error
 			startCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+			watched := e.watchServices(startCtx, group, begin)
 			if group.effective != "" {
 				_, err = e.composeEffective(startCtx, Component{Group: group.compose}, group.effective, args...)
 			} else {
 				_, err = e.compose(startCtx, Component{Group: group.compose}, args...)
 			}
+			watched(err == nil)
 			cancel()
 			e.report(fmt.Sprintf("Started %d services in %s", len(services), time.Since(begin).Round(time.Millisecond)))
 			if err != nil {
@@ -163,9 +165,62 @@ func failedContainer(output, service string) bool {
 	return false
 }
 
-// onlyUnhealthy avoids another Compose up/wait for services that are already running and healthy on an unchanged resume.
-// If Compose cannot report status, it returns the full group so the normal up path remains authoritative.
-func (e Engine) onlyUnhealthy(ctx context.Context, group *startGroup) []Planned {
+// pollEvery is how often the services being waited for are looked at, for their rows.
+var pollEvery = 2 * time.Second
+
+// watchServices reports a row per service of the group as it becomes ready, while Compose waits for all of them, and what is
+// still pending. The returned function ends the watch; after a successful wait it reports the rows not seen yet.
+func (e Engine) watchServices(ctx context.Context, group *startGroup, begin time.Time) func(succeeded bool) {
+	if e.Progress == nil {
+		return func(bool) {}
+	}
+	pending := map[string]bool{}
+	for _, item := range group.items {
+		pending[e.Manifest.Components[item.Name].Service] = true
+	}
+	ready := func(service string) {
+		delete(pending, service)
+		e.report(fmt.Sprintf("Service %-28s ready %4.0f s", service, time.Since(begin).Seconds()))
+	}
+	ctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(pollEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			states, err := e.serviceStates(ctx, group)
+			if err != nil {
+				continue
+			}
+			for _, service := range sortedKeys(pending) {
+				if states[service] {
+					ready(service)
+				}
+			}
+			if len(pending) > 0 {
+				e.report(fmt.Sprintf("Waiting for %d of %d: %s", len(pending), len(group.items), strings.Join(sortedKeys(pending), ", ")))
+			}
+		}
+	}()
+	return func(succeeded bool) {
+		stop()
+		<-done
+		if succeeded {
+			for _, service := range sortedKeys(pending) {
+				ready(service)
+			}
+		}
+	}
+}
+
+// serviceStates says, per service of the group that has a container, whether all of them run and are healthy.
+func (e Engine) serviceStates(ctx context.Context, group *startGroup) (map[string]bool, error) {
 	services := make([]string, 0, len(group.items))
 	wanted := map[string]bool{}
 	for _, item := range group.items {
@@ -182,10 +237,9 @@ func (e Engine) onlyUnhealthy(ctx context.Context, group *startGroup) []Planned 
 		out, err = e.compose(ctx, Component{Group: group.compose}, args...)
 	}
 	if err != nil {
-		return group.items
+		return nil, err
 	}
 	healthy := map[string]bool{}
-	seen := map[string]bool{}
 	decoder := json.NewDecoder(strings.NewReader(string(out)))
 	for {
 		var container composeContainer
@@ -193,18 +247,26 @@ func (e Engine) onlyUnhealthy(ctx context.Context, group *startGroup) []Planned 
 			break
 		}
 		if wanted[container.Service] {
-			if !seen[container.Service] {
-				healthy[container.Service] = true
+			up := container.State == "running" && (container.Health == "" || container.Health == "healthy")
+			if previous, seen := healthy[container.Service]; seen {
+				up = up && previous
 			}
-			seen[container.Service] = true
-			if container.State != "running" || (container.Health != "" && container.Health != "healthy") {
-				healthy[container.Service] = false
-			}
+			healthy[container.Service] = up
 		}
+	}
+	return healthy, nil
+}
+
+// onlyUnhealthy avoids another Compose up/wait for services that are already running and healthy on an unchanged resume.
+// If Compose cannot report status, it returns the full group so the normal up path remains authoritative.
+func (e Engine) onlyUnhealthy(ctx context.Context, group *startGroup) []Planned {
+	healthy, err := e.serviceStates(ctx, group)
+	if err != nil {
+		return group.items
 	}
 	remaining := make([]Planned, 0, len(group.items))
 	for _, item := range group.items {
-		if !seen[e.Manifest.Components[item.Name].Service] || !healthy[e.Manifest.Components[item.Name].Service] {
+		if !healthy[e.Manifest.Components[item.Name].Service] {
 			remaining = append(remaining, item)
 		}
 	}

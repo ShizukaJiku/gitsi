@@ -44,7 +44,8 @@ func stageProgress(steps *progress.Steps) func(string) func(*error) {
 
 func upProgress(steps *progress.Steps, message string) {
 	if strings.HasPrefix(message, "Build ") || strings.HasPrefix(message, "Built ") || strings.HasPrefix(message, "Images: ") ||
-		strings.HasPrefix(message, "Apply completed in ") || strings.HasPrefix(message, "Resolve completed in ") {
+		strings.HasPrefix(message, "Apply completed in ") || strings.HasPrefix(message, "Resolve completed in ") ||
+		strings.HasPrefix(message, "Service ") {
 		steps.Note(message)
 		return
 	}
@@ -63,7 +64,7 @@ func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) 
 			return c.Repo == "" && c.Kind != "job" && c.Kind != "remote" && c.Kind != "virtual"
 		}},
 		{"Jobs", func(c devstack.Planned) bool { return c.Kind == "job" }},
-		{"Destinations", func(c devstack.Planned) bool { return c.Kind == "remote" }},
+		{"Destinations", func(c devstack.Planned) bool { return c.Kind == "remote" || c.Kind == "virtual" }},
 	}
 	total := 0
 	for _, c := range p.Components {
@@ -87,11 +88,16 @@ func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) 
 func detail(p devstack.Plan, c devstack.Planned, destinations map[string]string) string {
 	switch {
 	case c.Kind == "remote":
-		text := c.Protocol
+		text := "remote " + c.Protocol
+		if c.Target != "" {
+			text += " " + c.Target
+		}
 		if status, ok := destinations[c.Name]; ok {
 			text += " (" + status + ")"
 		}
 		return text
+	case c.Kind == "virtual":
+		return "local"
 	case c.Repo != "":
 		v := p.ServiceSource(c)
 		commit := v.Commit
