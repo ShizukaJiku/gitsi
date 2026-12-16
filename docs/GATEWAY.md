@@ -63,6 +63,7 @@ hub's listener, so the token travels only inside the edge's SSH session. The onl
 
 `provider: <name>` with any other name asks the edge to serve that target with a command the edge owner defined on the edge
 itself: `gitsi provider add <name> -- <command> [args...]` (also `provider ls` and `provider rm`; it needs the `gateway` feature).
+`gitsi --json provider ls` returns an array with `name` and `builtin` for each provider, starting with `azd-token`. Configured providers follow in name order and include their `command` argument array.
 Every `GET` to the target's loopback address runs the command, without a shell, and answers with its standard output as the body (a
 failing command answers 502). The manifest only names the provider: the hub never sends a command. If the edge lacks it, `up` and
 `doctor` say which command adds it.
