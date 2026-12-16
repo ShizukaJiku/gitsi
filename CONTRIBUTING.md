@@ -90,6 +90,14 @@ consumes. A single Go binary. Before changing something, read what applies:
 - `docs/DECISIONS.md` is updated in place when a decision changes; `docs/ROADMAP.md` holds what is pending (removed when done);
   `CHANGELOG.md` gets an entry for every user-visible change.
 
+## Issues, pull requests and conduct
+Open issues with the templates (bug report or proposal); report vulnerabilities privately as `SECURITY.md` says. A pull request
+fills in the template's checks. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+Every change is reviewed by the maintainer (`.github/CODEOWNERS`, required by main's ruleset), with a new approval after any later
+push. Workflows may only use GitHub's own actions and `tailscale/github-action`, each pinned to a commit: a new one has to be
+allowed in the repository's settings first.
+
 ## License of contributions
 gitsi is licensed under the [GNU AGPL v3.0](LICENSE). By opening a pull request you agree that your contribution is licensed under
 the same terms, and you confirm you have the right to submit it. Keep the license, `README.md` and `SECURITY.md` consistent when

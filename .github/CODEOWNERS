@@ -1,2 +1,12 @@
-# Every change is reviewed by the maintainer.
+# Every change is reviewed by the maintainer, and main's ruleset requires that review.
 * @ShizukaJiku
+
+# Named explicitly so a later, narrower rule above cannot hand them to someone else: the license, the project's policies, the
+# pipelines and the scripts that install gitsi on other people's machines.
+/LICENSE                @ShizukaJiku
+/SECURITY.md            @ShizukaJiku
+/CONTRIBUTING.md        @ShizukaJiku
+/CODE_OF_CONDUCT.md     @ShizukaJiku
+/.github/               @ShizukaJiku
+/scripts/install.ps1    @ShizukaJiku
+/scripts/install.sh     @ShizukaJiku

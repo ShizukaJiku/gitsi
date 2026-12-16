@@ -488,7 +488,8 @@ in `dist\`. `e2e-ssh.ps1` does not touch the system's sshd service, the firewall
 also tests `send -clip` (it overwrites your session's clipboard). The CI runs vet, tests and the built binary on Windows, Linux
 (with the race detector) and macOS, the build of every target, the CLI contracts over OpenSSH, the end-to-end suite over a real
 sshd on Windows, fuzzing, `staticcheck`, CodeQL and `govulncheck`; what it cannot prove is in
-[`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md). Contribution rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+[`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md). Contribution rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md) and the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Documentation
 - [`docs/PHILOSOPHY.md`](docs/PHILOSOPHY.md) - the project's principles
