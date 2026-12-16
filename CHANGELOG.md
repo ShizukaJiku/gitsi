@@ -33,6 +33,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi gateway status` where the gateway is not running says so (`"running": false`), with the policy and how to start it, and exits 0; `gateway logs` reads the connection history without the process; `gateway connection` and `gateway target` alone list (#54).
 - `gitsi watch` in a terminal no longer leaves one waiting process per update: the first one starts each new version in turn, so there are never more than two (#52).
 - A copy a password manager marked as private, sent with the shared clipboard's hotkey, arrives marked as private too: the other machine keeps it out of its clipboard history, cloud sync and monitors (#53).
+- `gitsi svc ls` asks the hub which services answer with a hub operation, so it works on a hub of any OS, and shows `in use (not gitsi)` when something of the edge, not `svc up`, holds a service's local port (#51).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).
