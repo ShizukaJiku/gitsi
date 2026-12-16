@@ -10,11 +10,7 @@ import (
 )
 
 func TestCompleteReposOnlyListsBareHubRepositoriesWithoutArguments(t *testing.T) {
-	repos, err := os.MkdirTemp(".", "repo-list-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(repos) })
+	repos := t.TempDir()
 	for _, name := range []string{"alpha.git", "notes.txt", "folder"} {
 		path := filepath.Join(repos, name)
 		if err := os.Mkdir(path, 0o700); err != nil {
