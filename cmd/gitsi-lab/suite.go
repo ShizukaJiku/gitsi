@@ -225,7 +225,7 @@ func (s *suite) cases() []scenario {
 	clone := filepath.Join(s.home, "copy")
 	dest := filepath.Join(s.home, "received")
 	token := "gitsi-lab-42"
-	var id string
+	var id, reply string
 	rc := func(args ...string) (string, error) { return s.call(repo, s.binary, 0, args...) }
 	return []scenario{
 		{"reject-wrong-key", expect(13, "does not match", "setup", "edge", "-host", s.hub.IP, "-port", strconv.Itoa(s.port), "-user", s.hub.User, "-key", s.key, "-hostkey", "SHA256:"+strings.Repeat("A", 43))},
@@ -301,16 +301,28 @@ func (s *suite) cases() []scenario {
 			return errors.Join(sameFile(filepath.Join(dest, "payload.bin"), blob), sameFile(filepath.Join(dest, "tree", "sub", "note.txt"), []byte(token)))
 		}},
 		{"leave-text", func() error { return run(hub + " send -text " + token + " -name reply.txt") }},
-		{"list-outbox", expect(0, "reply.txt", "take", "-list")},
-		{"preview-text", expect(0, token, "take", "-show", "1")},
+		{"list-outbox", func() error { // the number take -list shows: an item keeps it while it lives, whatever came before
+			out, err := s.command(0, "take", "-list")
+			if err != nil {
+				return err
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if n, _, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "["), "]"); ok && strings.Contains(line, "reply.txt") {
+					reply = n
+					return nil
+				}
+			}
+			return fmt.Errorf("take -list does not show reply.txt:\n%s", out)
+		}},
+		{"preview-text", func() error { return expect(0, token, "take", "-show", reply)() }},
 		{"keep-copy", func() error {
-			if err := expect(0, token, "take", "-keep", "1", "-dir", dest)(); err != nil {
+			if err := expect(0, token, "take", "-keep", reply, "-dir", dest)(); err != nil {
 				return err
 			}
 			return expect(0, "reply.txt", "take", "-list")()
 		}},
 		{"remove-copy", func() error {
-			if _, err := s.command(0, "take", "-rm", "1"); err != nil {
+			if _, err := s.command(0, "take", "-rm", reply); err != nil {
 				return err
 			}
 			out, err := s.command(0, "take", "-list")
