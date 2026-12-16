@@ -638,7 +638,7 @@ func TestThroughRealOpenSSH(t *testing.T) {
 	})
 
 	// An edge on 2.0 against a hub that still runs 1.x stops before running anything and says which gitsi the hub runs
-	// (opt-in: GITSI_E2E_OLD_HUB=<a gitsi 1.x build>, e.g. built from the v1.9.0 tag). The hub's binary is put back afterwards.
+	// (opt-in: GITSI_E2E_OLD_HUB=<a gitsi 1.x build>, e.g. built from commit bd17e837, gitsi 1.9.0). The hub's binary is put back afterwards.
 	t.Run("an edge on 2.0 refuses a 1.x hub clearly", func(t *testing.T) {
 		old := os.Getenv("GITSI_E2E_OLD_HUB")
 		if old == "" {

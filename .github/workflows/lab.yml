@@ -52,14 +52,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+      - id: sshd
+        uses: ./.github/actions/windows-sshd
       - name: Run Windows job scenarios through native OpenSSH
         shell: pwsh
         run: |
-          $server = "$env:SystemRoot\System32\OpenSSH\sshd.exe"
-          if (!(Test-Path $server)) { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null }
-          if (!(Test-Path $server)) { throw 'OpenSSH Server unavailable' }
-          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
-          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+          $server = '${{ steps.sshd.outputs.sshd }}'
           go build -o gitsi.exe ./cmd/gitsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:GITSI_LAB_BINARY = Join-Path $PWD 'gitsi.exe'
@@ -117,12 +115,7 @@ jobs:
           go build ./cmd/gitsi-lab
       - name: Prepare OpenSSH in the disposable Windows VM
         if: runner.os == 'Windows'
-        run: |
-          $server = "$env:SystemRoot\System32\OpenSSH\sshd.exe"
-          if (!(Test-Path $server)) { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null }
-          if (!(Test-Path $server)) { throw 'OpenSSH Server unavailable' }
-          New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
-          New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+        uses: ./.github/actions/windows-sshd
       - uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ vars.TS_CLIENT_ID }}

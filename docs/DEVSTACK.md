@@ -433,7 +433,11 @@ Docker cannot answer, and with `-force`. Valid images are reused in every case.
 
 In a registered project, a file or folder that a service mounts read-only (and a Compose `configs` or `secrets` file) is mounted
 from a copy named after its content. Editing it recreates the services that mount it; editing anything else recreates none. A
-service that mounts a whole folder of the project is recreated by any edit in that folder, so mount only what it needs. Writable
+service that mounts a whole folder of the project is recreated by any edit in that folder, even to a file it never reads: gitsi
+cannot know which files a container reads. `plan` and `up` name the files that changed (`mounts /etc/nginx/conf.d (changed:
+compose.yml)`); when one the container does not read shows up there, mount the files or subfolders it reads instead of the folder.
+Check first what the container reads: a file left out is simply missing inside it (`doctor` warns when a mounted source does
+not exist on the hub). Writable
 mounts, and folders that hold links, still come from the registered revision and are recreated with each one.
 
 An initialization job runs again when its own definition (its values and mounts included), its image or the environment changes.

@@ -90,12 +90,20 @@ consumes. A single Go binary. Before changing something, read what applies:
 - `docs/DECISIONS.md` is updated in place when a decision changes; `docs/ROADMAP.md` holds what is pending (removed when done);
   `CHANGELOG.md` gets an entry for every user-visible change.
 
+## License of contributions
+gitsi is licensed under the [GNU AGPL v3.0](LICENSE). By opening a pull request you agree that your contribution is licensed under
+the same terms, and you confirm you have the right to submit it. Keep the license, `README.md` and `SECURITY.md` consistent when
+any of them changes.
+
 ## Versions and releases
 - The version lives in `internal/version/version.go`. Breaking changes bump the major version, additions the minor one, fixes the
   patch one.
 - Build: `scripts\build.ps1` (vet, tests, build with symbols and `-trimpath`); `-Publish` makes it available to edges. Do not strip
   the symbol table (`-s -w`): some endpoint protection products quarantine stripped Go binaries.
-- Release: update the version and `CHANGELOG.md`, commit, tag `vX.Y.Z` and push the tag. The release workflow checks that the tag
-  matches the code, runs the tests, builds the archives with `scripts\build.ps1 -Dist` and publishes the GitHub release with the
-  changelog section as notes.
+- Release: a pull request raises the version and adds its `CHANGELOG.md` section (the "Version and tag" check refuses a version
+  that is not higher than the last tag). Merging it tags `vX.Y.Z`, and the release workflow checks that the tag is on main and
+  matches the code, waits for main's CI on that commit (or runs it), builds the archives with `scripts\build.ps1 -Dist`, tries
+  them on each system and publishes the GitHub release with the changelog section as notes.
+- Only current releases are kept: older releases and their tags are removed (a release-branch and tag ruleset protects the ones
+  kept). A test that needs an old version builds it by commit, which stays in main's history.
 - Commit titles: `gitsi X.Y.Z: summary` for a release, or a descriptive title otherwise; the body says what and why.
