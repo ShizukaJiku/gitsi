@@ -2,10 +2,14 @@ package devstack
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -109,6 +113,10 @@ func (e Engine) contentMount(source string, place bool) (string, error) {
 	if err := copyTree(source, filepath.Join(tmp, name)); err != nil {
 		return "", err
 	}
+	// beside the copy, outside what is mounted: which project path it is, so a later plan can say what changed in it
+	if err := os.WriteFile(filepath.Join(tmp, sourceRecord), []byte(filepath.ToSlash(rel)), 0o644); err != nil {
+		return "", err
+	}
 	// MkdirTemp makes it private; a container's own user has to get through, as in the project's folder
 	if err := os.Chmod(tmp, 0o755); err != nil {
 		return "", err
@@ -145,4 +153,70 @@ func copyTree(source, dest string) error {
 func relativeTo(parent, path string) (string, bool) {
 	rel, err := filepath.Rel(parent, path)
 	return rel, err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// sourceRecord is the file beside a mounted copy that names the project path it was copied from.
+const sourceRecord = ".source"
+
+// mountedChanges names the files that differ between the copy a running container mounts (the mount's JSON, as Compose gives it)
+// and the project's current content at the path that copy came from, at most six. It is "" when that cannot be told: the mount
+// is not a copy of the project's files, or the copy predates the record of its path.
+func (e Engine) mountedChanges(raw json.RawMessage) string {
+	var mount struct{ Source string }
+	if json.Unmarshal(raw, &mount) != nil || mount.Source == "" {
+		return ""
+	}
+	if _, ok := relativeTo(filepath.Join(e.Work, "mounts"), mount.Source); !ok {
+		return ""
+	}
+	rel, err := os.ReadFile(filepath.Join(filepath.Dir(mount.Source), sourceRecord))
+	if err != nil {
+		return ""
+	}
+	current := filepath.Join(e.Source, filepath.FromSlash(string(rel)))
+	if _, ok := relativeTo(e.Source, current); !ok {
+		return ""
+	}
+	old, now := treeFiles(mount.Source), treeFiles(current)
+	var changed []string
+	for name, sum := range now {
+		if old[name] != sum {
+			changed = append(changed, name)
+		}
+	}
+	for name := range old {
+		if _, kept := now[name]; !kept {
+			changed = append(changed, name+" (removed)")
+		}
+	}
+	if len(changed) == 0 {
+		return ""
+	}
+	slices.Sort(changed)
+	if len(changed) > 6 {
+		changed = append(changed[:6], fmt.Sprintf("+%d more", len(changed)-6))
+	}
+	return strings.Join(changed, ", ")
+}
+
+// treeFiles is each regular file under path (a file or a folder), by its slash path relative to path, with its content's hash.
+func treeFiles(path string) map[string]string {
+	files := map[string]string{}
+	_ = filepath.WalkDir(path, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(path, file)
+		if rel == "." {
+			rel = filepath.Base(file)
+		}
+		sum := sha256.Sum256(data)
+		files[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])
+		return nil
+	})
+	return files
 }

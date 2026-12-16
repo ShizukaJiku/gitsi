@@ -108,7 +108,7 @@ func (e Engine) changes(ctx context.Context, p Plan, s *State) ([]Change, error)
 			case ran == "":
 				add("run", "it has not run")
 			case ran != e.jobKey(service, item, s):
-				add("run", differences(before, service, "its definition or its image changed"))
+				add("run", e.differences(before, service, "its definition or its image changed"))
 			}
 		case build != "":
 			add("build", build)
@@ -117,7 +117,7 @@ func (e Engine) changes(ctx context.Context, p Plan, s *State) ([]Change, error)
 		case want == "":
 			add("recreate", "Compose could not compare it")
 		case slices.ContainsFunc(running, func(r container) bool { return r.Hash != want }):
-			add("recreate", differences(before, service, "its container was not created from the applied configuration"))
+			add("recreate", e.differences(before, service, "its container was not created from the applied configuration"))
 		case slices.ContainsFunc(running, func(r container) bool { return !e.sameImage(ctx, service, r) }):
 			add("recreate", "its image changed")
 		case sharedChanged(applied[c.Group], models[c.Group]):
@@ -301,7 +301,7 @@ func sharedChanged(before, now composeSnapshot) bool {
 
 // differences names what changed between two definitions of a service: the names of the variables and where things are mounted,
 // never a value. fallback is for definitions that are equal or unknown.
-func differences(before, now map[string]json.RawMessage, fallback string) string {
+func (e Engine) differences(before, now map[string]json.RawMessage, fallback string) string {
 	if before == nil {
 		return fallback
 	}
@@ -318,7 +318,7 @@ func differences(before, now map[string]json.RawMessage, fallback string) string
 				continue
 			}
 		case "volumes":
-			parts = append(parts, "mounts "+changedNames(mountsByTarget(before[key]), mountsByTarget(now[key])))
+			parts = append(parts, "mounts "+e.changedMounts(mountsByTarget(before[key]), mountsByTarget(now[key])))
 			continue
 		}
 		parts = append(parts, key)
@@ -327,6 +327,18 @@ func differences(before, now map[string]json.RawMessage, fallback string) string
 		return fallback
 	}
 	return strings.Join(parts, "; ")
+}
+
+// changedMounts names the targets whose mount changed and, for a copy of the project's files, which files changed in it: mounting a
+// whole folder recreates the container on any edit inside it, and the names say which edit it was.
+func (e Engine) changedMounts(a, b map[string]json.RawMessage) string {
+	names := strings.Split(changedNames(a, b), ", ")
+	for i, target := range names {
+		if files := e.mountedChanges(a[target]); files != "" {
+			names[i] += " (changed: " + files + ")"
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 func union(a, b map[string]json.RawMessage) map[string]json.RawMessage {
