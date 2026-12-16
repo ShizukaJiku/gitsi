@@ -231,12 +231,15 @@ func validate(cfg configuration, edge bool, networks map[string]network) error {
 
 // Options configure a gateway process. Directories and control addresses are local to its machine.
 type Options struct {
-	Directory    string
-	Control      string
-	Listen       string
-	Networks     string
-	Edge         bool
-	ID           string
+	Directory string
+	Control   string
+	Listen    string
+	Networks  string
+	Edge      bool
+	ID        string
+	// Who is, on an edge, the machine it runs on (user@machine): the hub shows it as the edge serving a destination, since ID is
+	// a key's fingerprint.
+	Who          string
 	Token        string
 	IdentityFile string
 	Allowed      func() bool

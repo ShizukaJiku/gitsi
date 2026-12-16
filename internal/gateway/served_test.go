@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"context"
+	"net"
 	"testing"
 	"time"
 )
@@ -27,5 +29,31 @@ func TestListenerStatusSaysWhichEdgeServesAndSinceWhen(t *testing.T) {
 	st := r.listenerStatus()["db"]
 	if st.Ready || st.Since != nil || st.LastServed == nil || !st.LastServed.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("no longer served: %+v", st)
+	}
+}
+
+// An edge's id is a key's fingerprint: the machine it declares when it registers is what status shows, and is kept after it
+// leaves (#56, #58).
+func TestRegisteredEdgeIsShownByItsMachine(t *testing.T) {
+	server, client := net.Pipe()
+	defer client.Close()
+	cfg := empty()
+	cfg.Listeners["db"] = listener{Active: "edge", Remote: endpoint{Edge: "ds-1", Target: "db", Revision: 1}, Consumer: "api", Port: 5432, Network: "loopback"}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &runtime{ctx: ctx, state: state{Trusted: map[string]string{"ds-1": "key"}}.publish(cfg), edges: map[string]*edgeSession{}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.registerEdge(server, message{Type: "register", ID: "ds-1", Edge: "me@vpn-laptop"}, "key")
+	}()
+	if reply, err := read(client); err != nil || reply.Type != "ready" {
+		t.Fatalf("%+v %v", reply, err)
+	}
+	cancel()
+	client.Close()
+	<-done
+	r.workers.Wait()
+	if got := r.listenerStatus()["db"].EdgeName; got != "me@vpn-laptop" {
+		t.Fatalf("edge name = %q", got)
 	}
 }

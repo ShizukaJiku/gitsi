@@ -126,7 +126,10 @@ so `env_file` contents are included; it shows host names and variable names, nev
 warnings. When the applied selection has remote destinations and no edge is answering them, `doctor` and `status` say so.
 `status`, `doctor` and `routes` show the same line for each remote destination: `served by <edge> since 10:31`, or
 `no edge serves it; <edge> served it until 10:42` once that edge stops offering it (it does after a minute without use, or
-when its `up` or `connect` ends). On an
+when its `up` or `connect` ends). With several edges, the one that reaches the destinations (on the VPN) keeps their addresses:
+on another edge, `doctor` and `up` name that edge for each destination it serves or served (`orders-db: served by me@vpn-laptop
+since 10:31: its values are on me@vpn-laptop...`) instead of asking for its values, since typing them there would not make them
+reachable. Run `up` on that edge. On an
 edge it blocks `up` when a destination's check verified a TLS name (`tls_name_var`) that none of the server names injected into
 its consumers matches.
 

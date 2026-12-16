@@ -31,6 +31,7 @@ type runtime struct {
 	edges        map[string]*edgeSession
 	servedSince  map[string]time.Time // edge/target: when that edge began offering it (while it does)
 	lastServed   map[string]time.Time // edge/target: the last time that edge offered it (kept after it stops)
+	edgeNames    map[string]string    // edge id -> the machine it declared (user@machine), kept after it leaves
 	unused       map[string]time.Time
 	history      *history
 	connected    bool

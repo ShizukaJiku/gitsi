@@ -12,6 +12,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
@@ -108,6 +109,9 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 	if def.name == "up" {
 		local.Edge = env.Config.Role == config.RoleEdge
 		local.Listen, local.ID = opts.listen, opts.id
+		if local.Edge {
+			local.Who = mailview.Me()
+		}
 		if !local.Edge && (opts.id != "" || opts.token != "") {
 			return usage(env, "-id and -token-file are edge startup options")
 		}

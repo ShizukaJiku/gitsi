@@ -46,6 +46,12 @@ func (r *runtime) registerEdge(conn net.Conn, first message, credential string) 
 		old.socket.Close()
 	}
 	r.edges[first.ID] = peer
+	if strings.Contains(first.Edge, "@") && edgeName.MatchString(first.Edge) {
+		if r.edgeNames == nil {
+			r.edgeNames = map[string]string{}
+		}
+		r.edgeNames[first.ID] = first.Edge
+	}
 	r.mu.Unlock()
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()
@@ -223,7 +229,7 @@ func (r *runtime) edgeSession(c *hubclient.Conn) string {
 	if !c.Has(Capability) {
 		return "hub does not offer this version of the gateway; publish the same gitsi on both machines"
 	}
-	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID})
+	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID, Edge: r.opts.Who})
 	if err != nil || reply.Type != "ready" {
 		return "hub did not accept gateway registration; check trust, startup and that both run the same gitsi"
 	}

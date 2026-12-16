@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -87,16 +89,14 @@ func available(status string) bool { return strings.HasPrefix(status, servedBy) 
 type gatewayListener struct {
 	Ready      bool       `json:"edge_ready"`
 	Edge       string     `json:"edge"`
+	EdgeName   string     `json:"edge_name"`
 	Since      *time.Time `json:"since"`
 	LastServed *time.Time `json:"last_served"`
 }
 
 // state is the line status, doctor and routes show for the destination: the same for all three, from the same answer.
 func (l gatewayListener) state(now time.Time) string {
-	edge := l.Edge
-	if edge == "" {
-		edge = "an edge"
-	}
+	edge := l.who()
 	switch {
 	case l.Ready && l.Since != nil:
 		return servedBy + edge + " since " + when(*l.Since, now)
@@ -106,6 +106,17 @@ func (l gatewayListener) state(now time.Time) string {
 		return "no edge serves it; " + edge + " served it until " + when(*l.LastServed, now)
 	}
 	return "no edge serves it (expected from " + edge + ")"
+}
+
+// who names the edge for a person: the machine it declared, else its id.
+func (l gatewayListener) who() string {
+	switch {
+	case l.EdgeName != "":
+		return l.EdgeName
+	case l.Edge != "":
+		return l.Edge
+	}
+	return "an edge"
 }
 
 // when is a time of the hub's gateway as the user reads it: the hour today, the date otherwise.
@@ -175,6 +186,68 @@ func gatewayFindings(ctx context.Context, e devstack.Engine) []devstack.Finding 
 	return nil
 }
 
+// edgeGatewayID is the id this edge has in the hub's gateway for a project, derived from its paired SSH key, and that key.
+func edgeGatewayID(env *module.Env, project string) (string, []byte, error) {
+	identity := env.Config.Hub.KeyFile
+	if identity == "" {
+		return "", nil, errors.New("devstack requires the paired SSH identity file")
+	}
+	key, err := os.ReadFile(identity + ".pub")
+	if err != nil {
+		return "", nil, errors.New("the paired SSH public key file is unavailable")
+	}
+	fields := strings.Fields(string(key))
+	if len(fields) < 2 {
+		return "", nil, errors.New("invalid paired SSH public key")
+	}
+	hash := sha256.Sum256([]byte(project + "/" + fields[1]))
+	return fmt.Sprintf("ds-%x", hash[:8]), key, nil
+}
+
+// servedElsewhere turns the values this edge lacks for a destination that another edge serves, or served, into one line naming
+// that edge: its addresses live on that machine (the one that reaches them), and typing them here would not make them reachable
+// (#58). me is this edge's gateway id; listeners, what the hub's gateway reports.
+func servedElsewhere(findings []devstack.Finding, p devstack.Plan, project, me string, listeners map[string]gatewayListener, now time.Time) []devstack.Finding {
+	remotes := map[string]bool{}
+	for _, c := range p.Components {
+		if c.Kind == "remote" {
+			remotes[c.Name] = true
+		}
+	}
+	out := make([]devstack.Finding, 0, len(findings))
+	noted := map[string]bool{}
+	for _, f := range findings {
+		l, ok := listeners[gateway.DevstackListenerName(project, f.Subject)]
+		if f.Side != "edge" || f.Level != "blocking" || f.Key == "" || !remotes[f.Subject] || !ok || l.Edge == "" || l.Edge == me {
+			out = append(out, f)
+			continue
+		}
+		if !noted[f.Subject] {
+			noted[f.Subject] = true
+			out = append(out, devstack.Finding{Side: "edge", Level: "blocking", Subject: f.Subject,
+				Message: l.state(now) + ": its values are on " + l.who() + ", the edge that reaches it; run gitsi devstack up there instead of setting them here"})
+		}
+	}
+	return out
+}
+
+// otherEdges is servedElsewhere with what this edge and the hub's gateway say; when either cannot answer the findings stay.
+func otherEdges(ctx context.Context, env *module.Env, p devstack.Plan, req request, project string, findings []devstack.Finding) []devstack.Finding {
+	if !slices.ContainsFunc(findings, func(f devstack.Finding) bool { return f.Side == "edge" && f.Level == "blocking" && f.Key != "" }) {
+		return findings
+	}
+	me, _, err := edgeGatewayID(env, project)
+	if err != nil {
+		return findings
+	}
+	req.Verb, req.Command = "gateway", gateway.Command{Verb: "listener", Action: "list"}
+	var listeners map[string]gatewayListener
+	if err := remote(ctx, env, req, &listeners); err != nil {
+		return findings
+	}
+	return servedElsewhere(findings, p, project, me, listeners, time.Now())
+}
+
 // connectGateway offers the selected destinations to the hub through this edge. Whether each one answers was checked just before
 // (checkEdge).
 func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, r request) (session edgeGateway, err error) {
@@ -195,20 +268,11 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 		}
 		targets = append(targets, destination{entry.Name, gateway.DevstackListenerName(e.Manifest.Project, entry.Name), t, e.EdgeValue(t.AddressVar)})
 	}
-	identity := env.Config.Hub.KeyFile
-	if identity == "" {
-		return session, errors.New("devstack requires the paired SSH identity file")
-	}
-	key, err := os.ReadFile(identity + ".pub")
+	id, key, err := edgeGatewayID(env, e.Manifest.Project)
 	if err != nil {
-		return session, errors.New("the paired SSH public key file is unavailable")
+		return session, err
 	}
-	fields := strings.Fields(string(key))
-	if len(fields) < 2 {
-		return session, errors.New("invalid paired SSH public key")
-	}
-	hash := sha256.Sum256([]byte(e.Manifest.Project + "/" + fields[1]))
-	id := fmt.Sprintf("ds-%x", hash[:8])
+	identity := env.Config.Hub.KeyFile
 	hub := func(ctx context.Context, cmd gateway.Command) (json.RawMessage, error) {
 		req := r
 		req.Verb, req.Command = "gateway", cmd
@@ -228,9 +292,10 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 	if err != nil {
 		return session, err
 	}
-	opts.Edge, opts.ID, opts.IdentityFile = true, id, identity
+	opts.Edge, opts.ID, opts.IdentityFile, opts.Who = true, id, identity, mailview.Me()
 	opts.Directory = filepath.Join(opts.Directory, "devstack", e.Manifest.Project)
-	port := 20000 + (int(hash[0])*256+int(hash[1]))%20000
+	prefix, _ := hex.DecodeString(id[3:7]) // the id's first two bytes, as the port was always derived
+	port := 20000 + (int(prefix[0])*256+int(prefix[1]))%20000
 	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
 	if serve != "" {
 		opts.ProviderListen, opts.ProviderHandler = serve, serveHandler
