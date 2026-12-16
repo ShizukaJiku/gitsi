@@ -303,7 +303,8 @@ func listHubEdges(env *module.Env, rows []edgeRow, unreadable error) error {
 	return nil
 }
 
-// removeHubEdge takes away an edge's key first (it is what lets it in), then its addresses, unless another edge uses them.
+// removeHubEdge takes away an edge's key first (it is what lets it in), then its addresses, unless another edge uses them or may
+// use them: nobody knows the addresses of one registered without a name, and an address without a key lets nobody in.
 func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edgeRow, arg, file, authorized string) error {
 	row, err := findEdge(rows, arg)
 	if err != nil {
@@ -318,8 +319,9 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 			return err
 		}
 	}
+	unnamed := slices.ContainsFunc(rows, func(o edgeRow) bool { return o.Key != row.Key && len(o.Addresses) == 0 })
 	keep := slices.DeleteFunc(slices.Clone(admitted), func(a string) bool {
-		return slices.Contains(row.Addresses, a) && !slices.ContainsFunc(rows, func(o edgeRow) bool {
+		return !unnamed && slices.Contains(row.Addresses, a) && !slices.ContainsFunc(rows, func(o edgeRow) bool {
 			return o.Key != row.Key && slices.Contains(o.Addresses, a)
 		})
 	})
@@ -350,6 +352,8 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	}
 	if len(row.Addresses) == 0 {
 		fmt.Fprintf(env.Stdout, "Its address is not known, so the firewall still admits: %s\n", strings.Join(admitted, ", "))
+	} else if unnamed {
+		fmt.Fprintf(env.Stdout, "The firewall still admits %s: an edge registered without a name may use it. Give them one by running 'gitsi setup hub' with -edge and their key.\n", strings.Join(row.Addresses, ", "))
 	} else if len(keep) == 0 {
 		fmt.Fprintln(env.Stdout, "The firewall admits no machine now.")
 	}

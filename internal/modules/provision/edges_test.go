@@ -217,6 +217,20 @@ func TestSetupHubListsAndRemovesKeysWithoutAName(t *testing.T) {
 	}
 }
 
+// An edge paired by an earlier gitsi has no name, and nobody knows its address: removing another one must not lock it out.
+func TestRemovingAnEdgeKeepsTheAddressAnUnnamedOneMayUse(t *testing.T) {
+	h := newTestHub(t)
+	h.sys.admitted = []string{"192.0.2.8"}
+	h.sys.files[h.keys] = keyB + "\n"
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	if err := h.edges("rm", "ana@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.sys.admitted, []string{"192.0.2.8"}) || h.sys.files[h.keys] != keyB+"\n" || !strings.Contains(h.out.String(), "still admits 192.0.2.8") {
+		t.Fatalf("admitted = %v, keys = %q\n%s", h.sys.admitted, h.sys.files[h.keys], h.out)
+	}
+}
+
 // An edge that changed its key keeps logging in with the new one: removing the old entry must not say it lost access.
 func TestSetupHubSaysWhenTheRemovedKeyWasNotThere(t *testing.T) {
 	h := newTestHub(t)
