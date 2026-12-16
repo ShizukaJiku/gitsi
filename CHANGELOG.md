@@ -28,6 +28,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - On Windows, `setup edge`, `config set` and `uninstall` left `~/.ssh/config` with the folder's permissions, and `ssh` refused it when they let in another account. A key refused for that reason is no longer reported as not registered on the hub.
 - On Windows, a command that started right while another gitsi saved the configuration could run as if this machine had not been set up.
 - `devstack up` stopped everything at its last step when a remote destination behind the edge declared a check with an exchange (`postgres`, `sftp`, `smtp`, or its own `send`/`expect`): the edge closed the connection before the question reached it.
+- On Windows, with the machine under load, a process started by an `agent run` command could outlive it, also after its timeout, and a command that ended at once could be reported as not started (`Access is denied`).
 - Tunnels (`svc up`, `devstack debug` from an edge) answered slowly with OpenSSH 9.5 and later, which delays small packets to hide typing rhythm. Over Wi-Fi, a query on an open connection went from 63 ms to 5 ms.
 
 ## [3.7.0] - 2026-12-15
