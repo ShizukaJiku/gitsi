@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/par"
 )
 
 // The stages of Apply, one method each so a stage can be read and tested on its own.
@@ -105,22 +108,13 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		}
 	}
 	if err := e.stateStage(s, "infrastructure and jobs", func() error {
+		var items []Planned
 		for _, item := range p.Components {
 			if item.Compose != "" && early[item.Name] && (item.Kind == "job" || changed(item.Name)) { // a job knows if it ran
-				if err := e.touch(s, item); err != nil {
-					return err
-				}
-				e.report("Now: " + item.Name)
-				begin := time.Now()
-				if err := e.start(ctx, item, s, preserve[e.identity(item)], effective); err != nil {
-					return err
-				}
-				if took := time.Since(begin); took >= 3*time.Second { // only what made the row wait
-					e.report(fmt.Sprintf("Infra %-30s ready %4.0f s", item.Name, took.Seconds()))
-				}
+				items = append(items, item)
 			}
 		}
-		return nil
+		return e.startInfra(ctx, items, s, func(item Planned) bool { return preserve[e.identity(item)] }, effective)
 	}); err != nil {
 		return err
 	}
@@ -138,14 +132,13 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		return err
 	}
 	if err := e.stateStage(s, "update infrastructure", func() error {
+		var items []Planned
 		for _, item := range p.Components {
 			if item.Compose != "" && item.Kind != "job" && early[item.Name] && preserve[e.identity(item)] && changed(item.Name) {
-				if err := e.start(ctx, item, s, false, effective); err != nil {
-					return err
-				}
+				items = append(items, item)
 			}
 		}
-		return nil
+		return e.startInfra(ctx, items, s, func(Planned) bool { return false }, effective)
 	}); err != nil {
 		return err
 	}
@@ -193,6 +186,48 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	}
 	e.reportStopped(ctx, *p)
 	return e.commitSelection(ctx, s, p, s.change.Effective)
+}
+
+// startInfra starts items in their order; those that do not require each other start together, as many as the manifest's parallel
+// allows. A job runs alone: it can use anything that comes before it.
+func (e Engine) startInfra(ctx context.Context, items []Planned, s *State, preserve func(Planned) bool, effective string) error {
+	if progress := e.Progress; progress != nil {
+		var out sync.Mutex
+		e.Progress = func(message string) {
+			out.Lock()
+			defer out.Unlock()
+			progress(message)
+		}
+	}
+	for len(items) > 0 {
+		n := 1
+		for items[0].Kind != "job" && n < len(items) && items[n].Kind != "job" &&
+			!slices.ContainsFunc(items[:n], func(before Planned) bool { return slices.Contains(items[n].Requires, before.Name) }) {
+			n++
+		}
+		batch := items[:n]
+		items = items[n:]
+		for _, item := range batch {
+			if err := e.touch(s, item); err != nil {
+				return err
+			}
+		}
+		if err := par.Each(ctx, max(e.Manifest.Parallel, 1), n, func(ctx context.Context, i int) error {
+			item := batch[i]
+			e.report("Now: " + item.Name)
+			begin := time.Now()
+			if err := e.start(ctx, item, s, preserve(item), effective); err != nil {
+				return err
+			}
+			if took := time.Since(begin); took >= 3*time.Second { // only what made the row wait
+				e.report(fmt.Sprintf("Infra %-30s ready %4.0f s", item.Name, took.Seconds()))
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // reportStopped warns about what the rollout left alone and stopped in the meantime. It does not undo a good deployment for it.
