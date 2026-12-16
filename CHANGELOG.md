@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `gitsi --json provider ls` lists the built-in `azd-token` provider and configured providers as an array, with configured commands sorted by name.
+
 ## [3.8.0] - 2026-12-16
 
 ### Added
