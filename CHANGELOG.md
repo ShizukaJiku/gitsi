@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Tunnels (`svc up`, `devstack debug` from an edge) answered slowly with OpenSSH 9.5 and later, which delays small packets to hide typing rhythm. Over Wi-Fi, a query on an open connection went from 63 ms to 5 ms.
+
 ## [3.7.0] - 2026-12-15
 
 ### Added

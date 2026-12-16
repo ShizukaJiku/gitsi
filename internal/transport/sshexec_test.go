@@ -25,6 +25,10 @@ func TestForwardArgsLoopbackOnly(t *testing.T) {
 	if !strings.Contains(joined, "-L 127.0.0.1:5432:127.0.0.1:5432") || !strings.Contains(joined, "-L 127.0.0.1:6379:127.0.0.1:6379") {
 		t.Fatalf("the expected -L are missing: %s", joined)
 	}
+	// IgnoreUnknown only covers what comes after it
+	if !strings.Contains(joined, "-o IgnoreUnknown=ObscureKeystrokeTiming -o ObscureKeystrokeTiming=no") {
+		t.Fatalf("the tunnel must turn off the keystroke delay, also with an older ssh: %s", joined)
+	}
 	if args[len(args)-1] != "user@192.0.2.10" {
 		t.Fatalf("the target must go last: %v", args)
 	}

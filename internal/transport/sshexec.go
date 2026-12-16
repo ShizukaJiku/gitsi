@@ -181,7 +181,10 @@ func (s *SSHExec) forwardArgs(forwards []Forward) ([]string, error) {
 	if len(forwards) == 0 {
 		return nil, errors.New("no tunnels to open")
 	}
-	a := append(s.options(), "-N", "-o", "ExitOnForwardFailure=yes")
+	a := append(s.options(), "-N", "-o", "ExitOnForwardFailure=yes",
+		// ssh 9.5 and later delays small packets to hide typing rhythm, about 60 ms per database query; a tunnel carries no typing.
+		// An older ssh does not know the option and would refuse to start without IgnoreUnknown.
+		"-o", "IgnoreUnknown=ObscureKeystrokeTiming", "-o", "ObscureKeystrokeTiming=no")
 	for _, f := range forwards {
 		if f.LocalPort <= 0 || f.RemotePort <= 0 {
 			return nil, fmt.Errorf("invalid port in tunnel: %+v", f)
