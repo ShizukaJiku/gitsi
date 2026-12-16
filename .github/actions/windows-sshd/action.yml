@@ -1,0 +1,20 @@
+name: Windows OpenSSH server
+description: >
+  Makes sure the runner has Windows' OpenSSH server and that the commands it runs start in Windows PowerShell, as
+  `gitsi setup hub` leaves a hub. It does not start sshd: each test starts its own disposable one.
+outputs:
+  sshd:
+    description: Full path of sshd.exe
+    value: ${{ steps.sshd.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: sshd
+      shell: pwsh
+      run: |
+        $sshd = Join-Path $env:SystemRoot 'System32\OpenSSH\sshd.exe'
+        if (-not (Test-Path $sshd)) { Add-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0' | Out-Null }
+        if (-not (Test-Path $sshd)) { throw "the runner has no OpenSSH server and it could not be added" }
+        New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+        New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
+        "path=$sshd" | Add-Content $env:GITHUB_OUTPUT

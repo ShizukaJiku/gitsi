@@ -9,13 +9,39 @@ permissions:
   contents: read
 
 jobs:
-  # the full CI on the tagged commit: a release never ships with a red check (1.8.0 did, on its own run of the tests)
+  # A release never ships with a red check (1.8.0 did, on its own run of the tests). The merge to main already runs the full CI
+  # on this same commit: the release waits for that run instead of repeating it, and runs CI itself only when there is none or
+  # it did not pass.
+  main-ci:
+    name: CI on this commit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      passed: ${{ steps.watch.outputs.passed }}
+    steps:
+      - id: watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" \
+            --limit 1 --json databaseId -q '.[0].databaseId')"
+          passed=false
+          if [[ -n "$run" ]] && gh run watch "$run" --repo "$GITHUB_REPOSITORY" --exit-status --interval 30 > /dev/null; then passed=true; fi
+          echo "CI run on main for $GITHUB_SHA: ${run:-none}, passed: $passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
   ci:
+    needs: main-ci
+    if: needs.main-ci.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
 
   package:
     name: Build six release archives
-    needs: ci
+    needs: [main-ci, ci]
+    if: ${{ !cancelled() && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +74,7 @@ jobs:
   verify-packages:
     name: Install archive smoke (${{ matrix.os }})
     needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -104,7 +131,8 @@ jobs:
 
   release:
     name: Publish the release
-    needs: [ci, verify-packages]
+    needs: verify-packages
+    if: ${{ !cancelled() && needs.verify-packages.result == 'success' }}
     runs-on: windows-latest
     permissions:
       contents: write
