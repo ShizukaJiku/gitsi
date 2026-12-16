@@ -21,6 +21,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `devstack up` no longer fails with "mirror branch changed during selection" when `watch` brings a commit to the mirror while the deployment keeps the previous one.
 - `devstack up` after `devstack follow` keeps the commit that was followed.
 - `agent run` returns once the processes its command left behind are gone on Windows. 3.8.0 waited for a count that Windows lowers before they end, so they could still finish a write.
+- `gitsi run -cwd` and `gitsi job start -cwd` take a folder of a Windows hub written with `\`, as Explorer copies it; on another hub the error says to use `/` (#50).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).

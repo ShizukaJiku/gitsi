@@ -106,9 +106,11 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 		*cwd, name = work, n
 	}
 	if *cwd != "" {
-		if err := safe.Path("cwd", *cwd); err != nil {
+		c, err := hubCwd(transport.OSOf(env.Transport), *cwd)
+		if err != nil {
 			return err
 		}
+		*cwd = c
 	}
 	ex, ok := env.Transport.(transport.Executor)
 	if !ok {
@@ -177,9 +179,23 @@ func startCmd(ctx context.Context, env *module.Env, args []string) error {
 		*cwd = work
 	}
 	if *cwd != "" {
-		if err := safe.Path("cwd", *cwd); err != nil {
+		c, err := hubCwd(transport.OSOf(env.Transport), *cwd)
+		if err != nil {
 			return err
 		}
+		*cwd = c
 	}
 	return runBG(ctx, env, *cwd, strings.Join(rest, " "))
+}
+
+// hubCwd validates a working folder on the hub. A Windows hub takes / as well as \, so a path copied from Explorer is turned
+// into the form safe.Path accepts; on another hub \ is not a separator, and the error says which one to use.
+func hubCwd(hubOS, p string) (string, error) {
+	if transport.IsWindows(hubOS) {
+		p = strings.ReplaceAll(p, `\`, "/")
+	}
+	if err := safe.Path("cwd", p); err != nil {
+		return "", fmt.Errorf("%w: give a folder of the hub with / as the separator, e.g. C:/Users/me/app or /home/me/app", err)
+	}
+	return p, nil
 }
