@@ -226,6 +226,8 @@ func TestMoveCopiesWhatTheHubHoldsAndOnlyOnce(t *testing.T) {
 	mirror := m.commit(m.lay.Repos, "api", "refs/gitsi/mirror/develop", "origin")
 	m.git("init", "--bare", "--quiet", filepath.Join(m.lay.Repos, "empty.git"))
 	data := m.project()
+	private := filepath.Join(m.lay.Home, "devstack", "shop", "private", "shop.json")
+	before, _ := os.ReadFile(private)
 	m.write(filepath.Join(m.lay.Home, "gateway", "proxy-ca", "ca.cer"), "company")
 	m.env.Config.Agent.Hosts = []string{"api.example.com"}
 
@@ -274,7 +276,7 @@ func TestMoveCopiesWhatTheHubHoldsAndOnlyOnce(t *testing.T) {
 		t.Errorf("the private values stayed in the mailbox: %v", items)
 	}
 	// this hub keeps its own values, and a second run has nothing to do
-	if raw, _ := os.ReadFile(filepath.Join(m.lay.Home, "devstack", "shop", "private", "shop.json")); strings.Contains(string(raw), "folders") || m.env.Config.Role != config.RoleHub {
+	if after, _ := os.ReadFile(private); len(before) == 0 || string(after) != string(before) || m.env.Config.Role != config.RoleHub {
 		t.Error("this hub changed")
 	}
 	if err := m.move(false, false); err != nil || !strings.Contains(m.out.String(), "already holds all of it") {
