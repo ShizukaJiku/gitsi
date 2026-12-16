@@ -3,7 +3,7 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.8.0] - 2026-12-16
 
 ### Added
 - Pairing takes one command on each machine: `gitsi setup edge` prints the exact line for the hub, waits, and finishes on its own when the hub admits it.
