@@ -287,7 +287,7 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 		if err == nil {
 			result.decodeErr = json.Unmarshal(out, &result.model)
 			if p.effectiveGroups != nil && len(services) == len(selected[c.Group]) {
-				p.effectiveGroups[c.Group] = readEffectiveGroup(out)
+				p.effectiveGroups[c.Group] = e.readEffectiveGroup(out)
 			}
 		}
 		return result
@@ -863,6 +863,20 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	return nil
 }
 
+// jobKey identifies what a job runs with: its environment, its definition with the values in it, and its image's build.
+func (e Engine) jobKey(item Planned, s *State, effective string) (string, error) {
+	model, err := e.readServiceModel(e.Manifest.Components[item.Name], effective)
+	if err != nil {
+		return "", err
+	}
+	service, err := model.service(e.Manifest.Components[item.Name].Service)
+	if err != nil {
+		return "", err
+	}
+	delete(service, "build") // it names the project's folder
+	return fingerprint([]any{e.Env, service, s.Builds[item.Name]}), nil
+}
+
 func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool, effective string) error {
 	c := e.Manifest.Components[item.Name]
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
@@ -874,7 +888,10 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 		return e.compose(ctx, c, args...)
 	}
 	if item.Kind == "job" {
-		key := fingerprint([]any{e.Env, e.Source, item, s.Builds[item.Name]})
+		key, err := e.jobKey(item, s, effective)
+		if err != nil {
+			return componentFailure(item.Name, err)
+		}
 		if s.Jobs[item.Name] == key {
 			return nil
 		}

@@ -87,6 +87,9 @@ func (e Engine) saveEffective(ctx context.Context, p *Plan, prior string, old En
 		if err != nil {
 			return "", componentFailure(group, fmt.Errorf("cannot save effective Compose configuration: %w", err))
 		}
+		if model, err = e.contentMounts(model, true); err != nil {
+			return "", componentFailure(group, fmt.Errorf("cannot copy what its services mount: %w", err))
+		}
 		if err := os.WriteFile(filepath.Join(dir, group+".json"), model, 0o600); err != nil {
 			return "", err
 		}

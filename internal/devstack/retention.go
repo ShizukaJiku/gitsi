@@ -13,7 +13,7 @@ import (
 // keptSnapshots is the number of newest project snapshots kept even when nothing refers to them: the current and the previous.
 const keptSnapshots = 2
 
-// prune removes the build checkouts and project snapshots that neither the applied selection nor undo needs. It is best
+// prune removes the build checkouts, project snapshots and mounted copies that neither the applied selection nor undo needs. It is best
 // effort: what cannot be removed now is tried again after the next change.
 func (e Engine) prune(ctx context.Context, s State) {
 	if s.Applied == nil {
@@ -70,7 +70,8 @@ func removeSnapshot(dir, digest string) {
 
 func (e Engine) pruneSnapshots(ctx context.Context) {
 	dirs := []string{e.Work, registrationDir(e.Work)}
-	if len(oldSnapshots(dirs[0]))+len(oldSnapshots(dirs[1])) == 0 {
+	mounts, _ := os.ReadDir(filepath.Join(e.Work, "mounts"))
+	if len(oldSnapshots(dirs[0]))+len(oldSnapshots(dirs[1]))+len(mounts) == 0 {
 		return
 	}
 	// Running containers bind-mount files from the snapshot they were created from, possibly several revisions ago.
@@ -108,6 +109,11 @@ func (e Engine) pruneSnapshots(ctx context.Context) {
 		used.Write(data)
 	}
 	used.WriteString(e.Source)
+	for _, mount := range mounts {
+		if !strings.Contains(used.String(), mount.Name()) {
+			_ = os.RemoveAll(filepath.Join(e.Work, "mounts", mount.Name()))
+		}
+	}
 	for _, dir := range dirs {
 		for _, digest := range oldSnapshots(dir) {
 			if !strings.Contains(used.String(), digest) {

@@ -4,11 +4,12 @@ import (
 	"context"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 )
 
-// The commands that start the services, and the ones that save the effective Compose files, run with the environment's private
-// values: without them Compose uses the defaults of its files (a gateway that starts with an empty TLS directory).
+// The effective Compose files are saved with the environment's private values, and the services start from those files: without
+// the values Compose uses the defaults of its files (a gateway that starts with an empty TLS directory).
 func TestApplyPassesPrivateValuesToCompose(t *testing.T) {
 	e := fixture(t)
 	e.Manifest.Environments["local"] = Environment{Variables: map[string]string{"SHOP_TLS_DIR": "C:/tls-dir"}}
@@ -17,7 +18,7 @@ func TestApplyPassesPrivateValuesToCompose(t *testing.T) {
 	e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
 		switch {
 		case slices.Contains(args, "--wait"):
-			started = append(started, env["SHOP_TLS_DIR"])
+			started = append(started, strings.Join(args, " "))
 		case slices.Contains(args, "config") && slices.Contains(args, "json") && !slices.Contains(args, "--no-interpolate"):
 			saved = append(saved, env["SHOP_TLS_DIR"])
 		}
@@ -26,12 +27,10 @@ func TestApplyPassesPrivateValuesToCompose(t *testing.T) {
 	if _, err := e.Apply(t.Context(), []string{"api"}, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, got := range append(slices.Clone(started), saved...) {
-		if got != "C:/tls-dir" {
-			t.Fatalf("a Compose command ran without the private values: started=%q saved=%q", started, saved)
-		}
+	if len(saved) == 0 || slices.ContainsFunc(saved, func(got string) bool { return got != "C:/tls-dir" }) {
+		t.Fatalf("the effective files were saved without the private values: %q", saved)
 	}
-	if len(started) == 0 {
-		t.Fatal("no service was started")
+	if len(started) == 0 || slices.ContainsFunc(started, func(got string) bool { return !strings.Contains(got, "effective-") }) {
+		t.Fatalf("every service must start from the saved files: %q", started)
 	}
 }

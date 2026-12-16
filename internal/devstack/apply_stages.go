@@ -71,12 +71,7 @@ func (e Engine) prepare(ctx context.Context, p *Plan, roots []string, old Engine
 // rollout starts infrastructure, switches listeners and routes, starts the services and stops what the new selection retires.
 func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPending *Plan, previousSource string, s *State) error {
 	early := p.early()
-	runtimeSnapshot := func(item Planned) string {
-		if p.Services[item.Name].Hold {
-			return s.change.Effective
-		}
-		return ""
-	}
+	effective := s.change.Effective
 	preserve := map[string]bool{}
 	if s.Applied != nil {
 		for _, item := range s.Applied.Components {
@@ -93,7 +88,7 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 				}
 				e.report("Now: " + item.Name)
 				begin := time.Now()
-				if err := e.start(ctx, item, s, preserve[e.identity(item)], runtimeSnapshot(item)); err != nil {
+				if err := e.start(ctx, item, s, preserve[e.identity(item)], effective); err != nil {
 					return err
 				}
 				if took := time.Since(begin); took >= 3*time.Second { // only what made the row wait
@@ -121,7 +116,7 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	if err := e.stateStage(s, "update infrastructure", func() error {
 		for _, item := range p.Components {
 			if item.Compose != "" && item.Kind != "job" && early[item.Name] && preserve[e.identity(item)] {
-				if err := e.start(ctx, item, s, false, runtimeSnapshot(item)); err != nil {
+				if err := e.start(ctx, item, s, false, effective); err != nil {
 					return err
 				}
 			}
@@ -143,7 +138,7 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 				ready[item.Name] = true
 			}
 		}
-		return e.startWaves(ctx, services, ready, s, false, runtimeSnapshot)
+		return e.startWaves(ctx, services, ready, s, false, func(Planned) string { return effective })
 	}); err != nil {
 		return err
 	}

@@ -92,11 +92,27 @@ type effectiveGroup struct {
 	digest string
 }
 
-func readEffectiveGroup(out []byte) effectiveGroup {
+// readEffectiveGroup reads a rendered Compose model. Its digest covers what containers are created from: what they mount counts
+// by content, and how images are built is left to the build fingerprints.
+func (e Engine) readEffectiveGroup(out []byte) effectiveGroup {
 	var group effectiveGroup
-	if json.Unmarshal(out, &group.model) == nil {
-		group.digest = fingerprint(json.RawMessage(out))
+	if json.Unmarshal(out, &group.model) != nil {
+		return group
 	}
+	model, err := e.contentMounts(out, false)
+	if err != nil {
+		return group
+	}
+	var doc map[string]json.RawMessage
+	var services map[string]map[string]json.RawMessage
+	if json.Unmarshal(model, &doc) != nil || len(doc["services"]) > 0 && json.Unmarshal(doc["services"], &services) != nil {
+		return group
+	}
+	for _, service := range services {
+		delete(service, "build")
+	}
+	delete(doc, "services")
+	group.digest = fingerprint([]any{doc, services})
 	return group
 }
 
@@ -124,7 +140,7 @@ func (e Engine) deployedFingerprint(ctx context.Context, p *Plan) string {
 			if err != nil {
 				return ""
 			}
-			effective = readEffectiveGroup(out)
+			effective = e.readEffectiveGroup(out)
 			p.effectiveGroups[group] = effective
 		}
 		if effective.digest == "" {
@@ -171,7 +187,7 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 			ready[item.Name] = true
 		}
 	}
-	if err := e.startWaves(ctx, services, ready, s, true, func(Planned) string { return "" }); err != nil {
+	if err := e.startWaves(ctx, services, ready, s, true, func(Planned) string { return s.effective }); err != nil {
 		e.report("Redeploying, a service did not come back as it was: " + firstLine(err))
 		return false
 	}

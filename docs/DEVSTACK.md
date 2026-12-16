@@ -382,6 +382,13 @@ When the applied selection and its builds match, Gitsi asks Compose to reconcile
 Compose keeps healthy containers whose configuration and image are unchanged. Gitsi also activates and verifies the
 listeners for the current edge. Changes to the deployment go through the full rollout, where valid images are still reused.
 
+In a registered project, a file or folder that a service mounts read-only (and a Compose `configs` or `secrets` file) is mounted
+from a copy named after its content. Editing it recreates the services that mount it; editing anything else recreates none. A
+service that mounts a whole folder of the project is recreated by any edit in that folder, so mount only what it needs. Writable
+mounts, and folders that hold links, still come from the registered revision and are recreated with each one.
+
+An initialization job runs again when its own definition (its values and mounts included), its image or the environment changes.
+
 ### One operation per project
 
 A project's workspace takes one operation at a time (`up`, `debug`, `undo`, `stop`, `follow`...). A second one stops at once with
