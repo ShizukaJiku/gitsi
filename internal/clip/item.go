@@ -40,6 +40,9 @@ type Item struct {
 	SHA256 string    `json:"sha256"`
 	Origin string    `json:"origin,omitempty"` // set by the hub, never taken from what an edge claims
 	Time   time.Time `json:"time"`             // when the hub stored it (the hub's clock)
+	// Private is a copy its source marked as not to be monitored (a password manager) that the hotkey sent: the receiver writes
+	// it with the same marks, so clipboard history, cloud sync and auto mode there leave it alone too.
+	Private bool `json:"private,omitempty"`
 }
 
 var (

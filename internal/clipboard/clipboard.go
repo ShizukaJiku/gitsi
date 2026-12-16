@@ -26,6 +26,9 @@ type Content struct {
 	PNG   []byte   // image bytes
 	Text  string   // text
 	Files []string // paths of files or folders, as when copied in Explorer
+	// Private writes it marked the way password managers mark what they copy: out of clipboard history, cloud sync and
+	// clipboard monitors.
+	Private bool
 }
 
 // Reader reads the clipboard. It is injected so tests run without Windows or a real clipboard.

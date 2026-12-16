@@ -32,6 +32,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `devstack doctor` and `config template` ask for a free loopback address on the edge (e.g. `127.0.0.1:18090`) for a destination served by a provider, instead of a host reachable over the VPN (#57).
 - `gitsi gateway status` where the gateway is not running says so (`"running": false`), with the policy and how to start it, and exits 0; `gateway logs` reads the connection history without the process; `gateway connection` and `gateway target` alone list (#54).
 - `gitsi watch` in a terminal no longer leaves one waiting process per update: the first one starts each new version in turn, so there are never more than two (#52).
+- A copy a password manager marked as private, sent with the shared clipboard's hotkey, arrives marked as private too: the other machine keeps it out of its clipboard history, cloud sync and monitors (#53).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).

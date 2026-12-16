@@ -82,9 +82,12 @@ func winClipboard(ctx context.Context, write bool, action func() error) error {
 	return action()
 }
 
-func pngFormat() uintptr {
-	name, _ := syscall.UTF16PtrFromString("PNG")
-	format, _, _ := registerClip.Call(uintptr(unsafe.Pointer(name)))
+func pngFormat() uintptr { return registeredFormat("PNG") }
+
+// registeredFormat is the id of a named clipboard format (0 when it cannot be registered).
+func registeredFormat(name string) uintptr {
+	p, _ := syscall.UTF16PtrFromString(name)
+	format, _, _ := registerClip.Call(uintptr(unsafe.Pointer(p)))
 	return format
 }
 
@@ -312,6 +315,14 @@ func writeSystemClipboard(ctx context.Context, c Content) error {
 	}
 	if len(items) == 0 {
 		return ErrEmpty
+	}
+	if c.Private { // the marks password managers set: out of clipboard history, cloud sync and monitors (gitsi's own auto mode)
+		zero := []byte{0, 0, 0, 0}
+		for _, name := range []string{"ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"} {
+			if format := registeredFormat(name); format != 0 {
+				items = append(items, formatData{format, zero})
+			}
+		}
 	}
 	return winClipboard(ctx, true, func() error {
 		if ok, err := emptyClipboard(); ok == 0 {
