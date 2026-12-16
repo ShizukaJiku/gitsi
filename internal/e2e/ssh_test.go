@@ -587,7 +587,7 @@ func TestThroughRealOpenSSH(t *testing.T) {
 	// without downloading or replacing anything: the test executable must not be touched.
 	t.Run("update -check asks for the published binary's hash and size", func(t *testing.T) {
 		code, out, errb := run("", "update", "-check")
-		if code != 0 || !(strings.Contains(out, "different version") || strings.Contains(out, "up to date")) {
+		if code != 0 || !(strings.Contains(out, "The hub publishes") || strings.Contains(out, "up to date")) {
 			t.Fatalf("update -check: %d\n%s%s", code, out, errb)
 		}
 	})

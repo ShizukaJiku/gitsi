@@ -139,7 +139,9 @@ func TestDevstackMirrorThroughRealOpenSSH(t *testing.T) {
 		}
 		return out.String()
 	}
-	edge("config", "set", "hub.host", "127.0.0.1")
+	if code := app.Run(ctx, []string{"config", "set", "hub.host", "127.0.0.1"}, strings.NewReader(""), io.Discard, os.Stderr); code != 0 {
+		t.Fatalf("config set: code %d", code)
+	}
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
