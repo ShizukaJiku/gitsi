@@ -159,7 +159,7 @@ func (m *Manifest) expandDependencies() error {
 			}
 			p := dep.Profiles[profile]
 			t := Target{AddressVar: p.Address, Provider: p.Provider, Port: p.Port, Network: p.Network, Protocol: p.Protocol,
-				Consumers: p.Consumers, Check: p.Check, Help: dep.keyHelp(p.Address), Bindings: binds[name]}
+				Consumers: p.Consumers, Check: p.Check, Help: dep.keyHelp(p.Address, p.Provider), Bindings: binds[name]}
 			if t.Check == nil {
 				t.Check = dep.Check
 			}
@@ -187,8 +187,9 @@ func (m *Manifest) expandDependencies() error {
 }
 
 // keyHelp is the per-key description this dependency offers for a profile: what the author documented, plus an automatic line
-// for the edge address variable (the user sets a real host:port; the manifest turns it into a gateway listener).
-func (dep Dependency) keyHelp(addressVar string) map[string]string {
+// for the edge address variable: a real host:port, which the manifest turns into a gateway listener, or, for a profile served
+// by a provider, the loopback address where the edge serves it.
+func (dep Dependency) keyHelp(addressVar, provider string) map[string]string {
 	if len(dep.Keys) == 0 && addressVar == "" {
 		return nil
 	}
@@ -199,6 +200,9 @@ func (dep Dependency) keyHelp(addressVar string) map[string]string {
 	if addressVar != "" {
 		if _, ok := help[addressVar]; !ok {
 			help[addressVar] = "real host:port, reachable over the VPN from the edge"
+			if provider != "" { // the edge serves it there itself (gateway.ServeHTTP refuses anything but loopback)
+				help[addressVar] = "a free loopback address on the edge, e.g. 127.0.0.1:18090: the edge serves " + provider + " there"
+			}
 		}
 	}
 	return help
