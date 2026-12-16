@@ -401,6 +401,9 @@ func (m *handover) nextSteps() {
 	if len(off) > 0 {
 		fmt.Fprintf(out, "  Optional features, off: %s\n", strings.Join(off, "; "))
 	}
+	if policy.Check(m.env.Config.Policy, policy.Clip) == nil { // the one feature a hub needs on too, and it is not turned on for it
+		fmt.Fprintln(out, "  Shared clipboard: the new hub needs it on too. There: gitsi policy set clip on")
+	}
 	fmt.Fprintf(out, "  Clones on this machine with a remote in %s still push there. In each one:\n    git remote set-url <remote> %s:%s/<repo>.git\n", m.lay.Repos, h.HostAlias(), strings.TrimRight(m.hub.lay.Repos, "/"))
 	fmt.Fprintln(out, "  If the tray is open, close it and open it again.\n  To go back:             gitsi setup move -undo")
 }

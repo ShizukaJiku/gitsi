@@ -472,6 +472,9 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	if published != "" {
 		fmt.Fprintln(env.Stdout, "  gitsi published in that folder (SHA256 "+published[:12]+"): the edges can now connect and update")
 	}
+	if _, err := exec.LookPath("gitsi"); err != nil {
+		fmt.Fprintf(env.Stdout, "Warning: gitsi is not on this account's PATH, so a new terminal will not find it. Add this folder to it: %s\n", filepath.Dir(filepath.FromSlash(lay.Binary)))
+	}
 	fmt.Fprintln(env.Stdout, "Recommended: pin this IP in the router (DHCP reservation) so it does not change.")
 
 	// Pairing ends on the edge: the exact command is printed, with the hub's fingerprint for it to verify and pin.

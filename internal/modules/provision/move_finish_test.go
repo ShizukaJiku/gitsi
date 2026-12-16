@@ -149,7 +149,12 @@ func TestFinishHandsOverAndUndoBringsTheHubBack(t *testing.T) {
 		t.Errorf("the SSH alias is missing: %s", b)
 	}
 	f.h.nextSteps()
-	for _, want := range []string{"setup edge -host 192.0.2.11 -user ana", "gitsi policy set exec on", "git remote set-url"} {
+	if strings.Contains(f.out.String(), "policy set clip on") {
+		t.Errorf("the clipboard was not shared here:\n%s", f.out)
+	}
+	f.env.Config.Policy.AllowClip = true
+	f.h.nextSteps()
+	for _, want := range []string{"There: gitsi policy set clip on", "setup edge -host 192.0.2.11 -user ana", "gitsi policy set exec on", "git remote set-url"} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("missing %q:\n%s", want, f.out)
 		}

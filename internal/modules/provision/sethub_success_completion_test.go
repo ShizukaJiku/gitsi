@@ -24,6 +24,7 @@ func TestSetupHubForWindowsCompletesWithInjectedMachine(t *testing.T) {
 	t.Setenv("ProgramData", programData)
 	t.Setenv("SystemRoot", filepath.Join(root, "Windows"))
 	t.Setenv("USERNAME", "builder")
+	t.Setenv("PATH", "")
 
 	configPath := filepath.Join(programData, "ssh", "sshd_config")
 	sys := &fakeSystem{
@@ -49,7 +50,7 @@ func TestSetupHubForWindowsCompletesWithInjectedMachine(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "custom")); err != nil {
 		t.Fatalf("custom hub home not created: %v", err)
 	}
-	for _, want := range []string{"Done. This machine is now a hub.", "Allowed user: builder", "On the edge, run:"} {
+	for _, want := range []string{"Done. This machine is now a hub.", "Allowed user: builder", "On the edge, run:", "Add this folder to it: " + filepath.Join(home, "custom")} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("completion output missing %q:\n%s", want, out.String())
 		}
