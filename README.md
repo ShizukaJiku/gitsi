@@ -93,6 +93,17 @@ A hub admits several edges: repeat both steps for each; the ones already admitte
 addresses and keys, and `gitsi setup hub rm <name>` removes one. `setup hub` and `gitsi check` warn when another firewall rule opens
 the same port.
 
+To use another machine as the hub, prepare it with `setup hub` and run `gitsi setup move` on the current one:
+
+```powershell
+gitsi setup move -host <new-hub-ip> -user <user-on-it> -dry-run   # what would be copied, and what the new hub lacks to build
+gitsi setup move -host <new-hub-ip> -user <user-on-it>            # copies it and checks the copy; run it again to copy what changed
+```
+
+It copies the bridge repos with every branch and mirror, the registered devstack projects with their private values, the folders of
+this machine those values name, the proxy's CAs and the agents' hosts. The current hub keeps working. On the new one no branch is
+overwritten, and a file that was different goes to `~/.gitsi/before-move`.
+
 With `-hostkey SHA256:...`, `setup edge` compares the fingerprint itself, pins it, and a different one aborts before the configuration
 is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to
 it. The role is saved in `~/.gitsi/config.json` during setup; it is never detected.

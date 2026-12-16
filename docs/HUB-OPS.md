@@ -106,6 +106,8 @@ versions, errors and events are exactly the ones above; only the carrier changes
 | `repo.ensure-bare` | `name`, `branch` (HEAD of a new repo) | `created`; `branches` of a repo that already existed. A repeated request creates nothing | none |
 | `run.prepare` | `name` (the bridge repo) | `work`: the repo's working clone, made equal to the snapshot the edge pushed to `refs/gitsi/run` | exec |
 | `run.get` | `repo` (run -repo's working clone) or `job` (the folder that job ran in), and `path` relative to it | `id` of the outbox item, or `no_path` | take |
+| `setup.move-state` | `files` (names of what `setup move` copies), `tools`, `java` | what this hub holds: `repos` (each ref's commit), `projects` (registered revision), `files` (SHA256 of the named ones that exist), `hosts`, and `missing`: the tools and JDKs it lacks | none |
+| `setup.move-install` | `item` (a mailbox upload), `projects` (revision of each one in it), `hosts` | `set_aside`: the folder where files that were different went. The item always leaves the mailbox: it carries private values. Only `devstack/<project>/...` and `proxy-ca/<name>` are accepted | none |
 | `update.binary` | `os`, `arch` (Go's names) | `path` on the hub, `sha256`, `size` of the gitsi published for that platform (an arm64 Windows or macOS edge also gets amd64) | none |
 | `agent.binary` | `name` (`claude`), `os`, `arch` | `path` on the hub, `sha256`, `size` of the agent the hub's user has installed; any other program is refused | egress |
 | `docker.client-hashes` | none | the published Docker client's pieces by relative path (`docker.exe`, `cli-plugins/docker-compose.exe`, `cli-plugins/docker-buildx.exe`): `found`, `sha256` (lowercase hex), `size`; from the hub's own `<home>/docker-cli` | exec |

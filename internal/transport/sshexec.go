@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -80,6 +81,16 @@ func (s *SSHExec) commonOptions(portFlag string, extra ...string) []string {
 }
 
 func (s *SSHExec) target() string { return s.User + "@" + s.Host }
+
+// GitSSHCommand is the GIT_SSH_COMMAND that makes git log in to this hub as gitsi does, without an alias in ~/.ssh/config.
+// git runs it with sh: single quotes keep each argument whole.
+func (s *SSHExec) GitSSHCommand() string {
+	words := []string{"ssh"}
+	for _, a := range s.options() {
+		words = append(words, "'"+strings.ReplaceAll(filepath.ToSlash(a), "'", `'\''`)+"'")
+	}
+	return strings.Join(words, " ")
+}
 
 // ConfigArgs are the arguments of `ssh -G` with the same options gitsi's runs use, so the options it prints are the real ones.
 func (s *SSHExec) ConfigArgs() []string {

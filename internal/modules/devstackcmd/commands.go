@@ -126,7 +126,7 @@ func workspace(env *module.Env, project string, hub bool) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			dir = filepath.Join(filepath.FromSlash(lay.Home), "devstack")
+			dir = devstack.Root(lay.Home)
 		} else {
 			home, err := os.UserHomeDir()
 			if err != nil {

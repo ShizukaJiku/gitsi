@@ -67,17 +67,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// 1. Key: the given one or ~/.ssh/gitsi_ed25519 (created when missing).
-	keyFile := *key
-	if keyFile == "" {
-		keyFile = filepath.Join(sshDir, "gitsi_ed25519")
-	}
-	if !exists(keyFile) {
-		fmt.Fprintf(env.Stdout, "Generating SSH key in %s\n", keyFile)
-		if err := sshKeygen(ctx, keyFile); err != nil {
-			return fmt.Errorf("could not create the key: %w", err)
-		}
-	} else {
-		fmt.Fprintf(env.Stdout, "Key: %s\n", keyFile)
+	keyFile, err := ensureKey(ctx, env, *key)
+	if err != nil {
+		return err
 	}
 
 	// 2. ~/.ssh/config (only gitsi's block is replaced)
@@ -117,18 +109,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 4. Test the connection. Until the hub admits this machine, its firewall ignores it or sshd rejects its key.
 	t := &transport.SSHExec{Host: *host, User: *user, Port: *port, KeyFile: keyFile}
-	res, err := initConnectionCheck(ctx, t)
-	if !loggedIn(res, err) && pending(err) && interactive(env) {
-		printHubCommand(env, err, *host, *port, *user, keyFile)
-		fmt.Fprintln(env.Stdout, "\nWaiting for the hub to admit this machine (Ctrl+C to stop; the same command goes on later)...")
-		for deadline := time.Now().Add(pairingWait); !loggedIn(res, err) && pending(err) && time.Now().Before(deadline); {
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("stopped waiting (%w): once the hub admits this machine, run the same command again", ctx.Err())
-			case <-time.After(pairingPoll):
-			}
-			res, err = initConnectionCheck(ctx, t)
-		}
+	res, err := waitAdmitted(ctx, env, t)
+	if err != nil && ctx.Err() != nil {
+		return err
 	}
 	if loggedIn(res, err) {
 		fmt.Fprintln(env.Stdout, "Connection to the hub: OK")
@@ -145,7 +128,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		return fe
 	}
 	// Unregistered key (or no recognized cause): what is missing is pairing this machine with the hub.
-	if !pending(err) || !interactive(env) { // otherwise it was printed before waiting
+	if !awaitsHub(err) || !interactive(env) { // otherwise it was printed before waiting
 		printHubCommand(env, err, *host, *port, *user, keyFile)
 	}
 	fmt.Fprintln(env.Stdout, "\nWhen it finishes, repeat on this machine the same command.")
@@ -155,6 +138,49 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "Details: %s\n", s)
 	}
 	return nil
+}
+
+// ensureKey returns the key to log in with: the given one or ~/.ssh/gitsi_ed25519, created when missing.
+func ensureKey(ctx context.Context, env *module.Env, keyFile string) (string, error) {
+	if keyFile == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		keyFile = filepath.Join(home, ".ssh", "gitsi_ed25519")
+	}
+	if exists(keyFile) {
+		fmt.Fprintf(env.Stdout, "Key: %s\n", keyFile)
+		return keyFile, nil
+	}
+	fmt.Fprintf(env.Stdout, "Generating SSH key in %s\n", keyFile)
+	if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
+		return "", err
+	}
+	if err := sshKeygen(ctx, keyFile); err != nil {
+		return "", fmt.Errorf("could not create the key: %w", err)
+	}
+	return keyFile, nil
+}
+
+// waitAdmitted tries to log in. While the hub does not admit this machine and somebody is in front, it prints the command for
+// the hub and waits for it.
+func waitAdmitted(ctx context.Context, env *module.Env, t *transport.SSHExec) (transport.Result, error) {
+	res, err := initConnectionCheck(ctx, t)
+	if loggedIn(res, err) || !awaitsHub(err) || !interactive(env) {
+		return res, err
+	}
+	printHubCommand(env, err, t.Host, t.Port, t.User, t.KeyFile)
+	fmt.Fprintln(env.Stdout, "\nWaiting for the hub to admit this machine (Ctrl+C to stop; the same command goes on later)...")
+	for deadline := time.Now().Add(pairingWait); !loggedIn(res, err) && awaitsHub(err) && time.Now().Before(deadline); {
+		select {
+		case <-ctx.Done():
+			return res, fmt.Errorf("stopped waiting (%w): once the hub admits this machine, run the same command again", ctx.Err())
+		case <-time.After(pairingPoll):
+		}
+		res, err = initConnectionCheck(ctx, t)
+	}
+	return res, err
 }
 
 // How long setup edge waits for the hub to admit it. The pause is long enough not to look like an attack to an sshd that
@@ -175,8 +201,8 @@ func loggedIn(res transport.Result, err error) bool {
 	return err == nil && strings.Contains(res.Stdout, "gitsi-ok")
 }
 
-// pending reports whether err is what a hub that does not admit this machine yet looks like.
-func pending(err error) bool {
+// awaitsHub reports whether err is what a hub that does not admit this machine yet looks like.
+func awaitsHub(err error) bool {
 	fe, ok := fault.As(err)
 	return ok && (fe.Kind == fault.Auth || fe.Kind == fault.Unreachable)
 }
@@ -225,15 +251,21 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 
 // confirmNoLongerHub asks before turning a hub into an edge: its edges would stop finding it.
 func confirmNoLongerHub(env *module.Env) error {
-	fmt.Fprint(env.Stdout, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nContinue? (y/N): ")
+	if !ask(env, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nContinue?") {
+		return errors.New("cancelled: nothing was changed (with -yes it does not ask)")
+	}
+	return nil
+}
+
+// ask asks a yes/no question; anything but yes is no.
+func ask(env *module.Env, question string) bool {
+	fmt.Fprint(env.Stdout, question+" (y/N): ")
 	line := ""
 	if env.Stdin != nil {
 		line, _ = bufio.NewReader(env.Stdin).ReadString('\n')
 	}
-	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-		return errors.New("cancelled: nothing was changed (with -yes it does not ask)")
-	}
-	return nil
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
 }
 
 func exists(p string) bool {

@@ -4,6 +4,7 @@ package fsx
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -54,11 +55,17 @@ func RenameRetry(src, dst string) error {
 	return err
 }
 
-// ReadFileRetry reads a file, retrying briefly when it fails for a reason other than "does not exist" (on Windows, reading right
-// while another process replaces it with WriteFileAtomic can fail with "file in use").
+// ReadFileRetry reads a file, retrying briefly when it fails: on Windows, reading right while another process replaces it with
+// WriteFileAtomic can fail with "file in use" and, for an instant, with "does not exist". A missing file is reported after a few
+// milliseconds.
 func ReadFileRetry(path string) ([]byte, error) {
 	b, err := os.ReadFile(path)
-	for i := 0; i < 50 && err != nil && !os.IsNotExist(err); i++ {
+	for i, missing := 0, 0; i < 50 && err != nil; i++ {
+		if os.IsNotExist(err) {
+			if missing++; missing > 3 || runtime.GOOS != "windows" {
+				break
+			}
+		}
 		time.Sleep(10 * time.Millisecond)
 		b, err = os.ReadFile(path)
 	}
