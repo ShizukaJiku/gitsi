@@ -1,0 +1,49 @@
+name: Bug report
+description: Something gitsi does that it should not, or does not do that it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository is public. Use example names (`my-shop`, `orders-api`, `user@edge`, `192.0.2.x`): no names of companies,
+        projects, services, machines, users or private addresses from a real environment, also in logs. A vulnerability goes in a
+        private report, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: The command you ran and what it printed, and what you expected instead.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. On the hub: ...
+        2. On the edge: ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version on each machine
+      description: "`gitsi version` on the hub and on the edge (they must be equal)"
+      placeholder: hub 3.10.0, edge 3.10.0
+    validations:
+      required: true
+  - type: dropdown
+    id: systems
+    attributes:
+      label: Systems
+      multiple: true
+      options: [Windows hub, Linux hub, macOS hub, Windows edge, Linux edge, macOS edge]
+    validations:
+      required: true
+  - type: textarea
+    id: verbose
+    attributes:
+      label: Output with -v
+      description: The same command with `-v` (and `gitsi check` if it is about the connection), with names replaced.
+      render: text

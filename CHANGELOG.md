@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.10.1] - 2026-12-16
+
+### Changed
+- The repository has a code of conduct (Contributor Covenant 2.1), issue templates for bug reports and proposals, and a pull request template with the project's checks. Every change needs the maintainer's review, and workflows may only use GitHub's own actions and Tailscale's, pinned to a commit. No change to the binary.
+
 ## [3.10.0] - 2026-12-16
 
 ### Changed

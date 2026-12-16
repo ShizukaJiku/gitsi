@@ -1,0 +1,32 @@
+name: Proposal
+description: A change in what gitsi does, or something new.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        gitsi keeps its asymmetry: the hub serves, the edge starts every connection, and features that move content or run
+        commands are opt-in and audited (docs/PHILOSOPHY.md). Use example names, never real ones.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens today
+      description: What you are trying to do and where gitsi falls short. Include the commands you use.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What gitsi would do, from the user's side (commands and output).
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What has to be true for this to be finished.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
