@@ -88,6 +88,24 @@ func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) 
 	}
 }
 
+// printChanges writes the plan's first line and one row for each component that an up would touch.
+func printChanges(w io.Writer, p devstack.Plan) {
+	var rows [][]string
+	for _, c := range p.Changes {
+		if c.Action != "none" && c.Action != "keep" {
+			rows = append(rows, []string{c.Component, c.Action, c.Reason})
+		}
+	}
+	if len(p.Changes) == 0 {
+		fmt.Fprintf(w, "%s (%s)\n", p.Project, p.Environment)
+		return
+	}
+	fmt.Fprintf(w, "%s (%s): %d to change, %d unchanged\n", p.Project, p.Environment, len(rows), len(p.Changes)-len(rows))
+	if len(rows) > 0 {
+		writeSection(w, "Changes", rows)
+	}
+}
+
 // detail is the middle column: the revision a service runs, the protocol and state of a destination, the action of the rest.
 func detail(p devstack.Plan, c devstack.Planned, destinations map[string]string) string {
 	switch {

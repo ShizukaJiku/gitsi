@@ -89,6 +89,7 @@ func (e Engine) selectionParts(p Plan) map[string]string {
 
 type effectiveGroup struct {
 	model  composeModel
+	raw    []byte // as it is deployed, with mounts by content
 	digest string
 }
 
@@ -112,6 +113,7 @@ func (e Engine) readEffectiveGroup(out []byte) effectiveGroup {
 		delete(service, "build")
 	}
 	delete(doc, "services")
+	group.raw = model
 	group.digest = fingerprint([]any{doc, services})
 	return group
 }

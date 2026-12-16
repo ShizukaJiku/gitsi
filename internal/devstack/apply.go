@@ -516,6 +516,43 @@ type buildJob struct {
 	reason   string
 }
 
+// newBuildJob identifies the image a component's own recipe would build for the plan.
+func (e Engine) newBuildJob(p Plan, item Planned, hashes map[string]string) (buildJob, error) {
+	c := e.Manifest.Components[item.Name]
+	input, err := e.buildInputHash(c.Build, hashes)
+	if err != nil {
+		return buildJob{}, err
+	}
+	job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo]}
+	job.tree, job.local = p.Worktrees[c.Repo]
+	job.parts = map[string]string{"recipe": shortHash(c.Build), "image": c.Image, "revision": job.revision, "branch": item.Branch, "inputs": input}
+	for name, value := range e.buildToolInputs(c.Build) {
+		job.parts["tool "+name] = shortHash(value)
+	}
+	if job.local {
+		job.parts["worktree"] = shortHash(job.tree)
+	}
+	job.key = fingerprint(job.parts)
+	return job, nil
+}
+
+// jobReason says why the image has to be built, "" when the recorded one still serves.
+func (e Engine) jobReason(ctx context.Context, s *State, job buildJob, checkOnly bool) string {
+	reason := e.buildReason(ctx, s, job.item.Name, job.c.Image, job.key, checkOnly)
+	if reason == "build inputs changed" {
+		reason += changedParts(s.BuildParts[job.item.Name], job.parts)
+	}
+	return reason
+}
+
+// composeReason is jobReason for an image that Compose builds; without a key its inputs are unknown.
+func (e Engine) composeReason(ctx context.Context, s *State, name, image, key string, checkOnly bool) string {
+	if key == "" {
+		return "build context cannot be fingerprinted"
+	}
+	return e.buildReason(ctx, s, name, image, key, checkOnly)
+}
+
 // buildParallel is how many images are built at once on this machine (GITSI_DEVSTACK_PARALLEL).
 func buildParallel() int {
 	if n, err := strconv.Atoi(os.Getenv("GITSI_DEVSTACK_PARALLEL")); err == nil && n >= 1 && n <= 16 {
@@ -578,13 +615,10 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 		}
 		if c.Build == nil {
 			image, key := e.composeBuildIdentity(ctx, c, composeModels)
-			reason := "build context cannot be fingerprinted"
-			if key != "" {
-				reason = e.buildReason(ctx, s, item.Name, image, key, checkOnly)
-				if reason == "" {
-					reused++
-					continue
-				}
+			reason := e.composeReason(ctx, s, item.Name, image, key, checkOnly)
+			if reason == "" {
+				reused++
+				continue
 			}
 			if checkOnly {
 				return errBuildRequired
@@ -602,32 +636,19 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			}
 			continue
 		}
-		input, err := e.buildInputHash(c.Build, inputHashes)
+		job, err := e.newBuildJob(p, item, inputHashes)
 		if err != nil {
 			return fmt.Errorf("%s: %w", item.Name, err)
 		}
 		if p.buildInputs != nil && c.Repo != "" {
-			p.buildInputs[item.Name] = input
+			p.buildInputs[item.Name] = job.parts["inputs"]
 		}
 		if p.Services[item.Name].Hold {
 			held++
 			continue
 		}
-		job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo], number: i + 1}
-		job.tree, job.local = p.Worktrees[c.Repo]
-		job.parts = map[string]string{"recipe": shortHash(c.Build), "image": c.Image, "revision": job.revision, "branch": item.Branch, "inputs": input}
-		for name, value := range e.buildToolInputs(c.Build) {
-			job.parts["tool "+name] = shortHash(value)
-		}
-		if job.local {
-			job.parts["worktree"] = shortHash(job.tree)
-		}
-		job.key = fingerprint(job.parts)
-		job.reason = e.buildReason(ctx, s, item.Name, c.Image, job.key, checkOnly)
-		if job.reason == "build inputs changed" {
-			job.reason += changedParts(s.BuildParts[item.Name], job.parts)
-		}
-		if job.reason == "" {
+		job.number = i + 1
+		if job.reason = e.jobReason(ctx, s, job, checkOnly); job.reason == "" {
 			reused++
 			continue
 		}
@@ -864,17 +885,10 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 }
 
 // jobKey identifies what a job runs with: its environment, its definition with the values in it, and its image's build.
-func (e Engine) jobKey(item Planned, s *State, effective string) (string, error) {
-	model, err := e.readServiceModel(e.Manifest.Components[item.Name], effective)
-	if err != nil {
-		return "", err
-	}
-	service, err := model.service(e.Manifest.Components[item.Name].Service)
-	if err != nil {
-		return "", err
-	}
+func (e Engine) jobKey(service map[string]json.RawMessage, item Planned, s *State) string {
+	service = maps.Clone(service)
 	delete(service, "build") // it names the project's folder
-	return fingerprint([]any{e.Env, service, s.Builds[item.Name]}), nil
+	return fingerprint([]any{e.Env, service, s.Builds[item.Name]})
 }
 
 func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool, effective string) error {
@@ -888,10 +902,15 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 		return e.compose(ctx, c, args...)
 	}
 	if item.Kind == "job" {
-		key, err := e.jobKey(item, s, effective)
+		model, err := e.readServiceModel(c, effective)
 		if err != nil {
 			return componentFailure(item.Name, err)
 		}
+		service, err := model.service(c.Service)
+		if err != nil {
+			return componentFailure(item.Name, err)
+		}
+		key := e.jobKey(service, item, s)
 		if s.Jobs[item.Name] == key {
 			return nil
 		}

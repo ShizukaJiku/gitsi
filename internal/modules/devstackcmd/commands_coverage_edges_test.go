@@ -53,7 +53,7 @@ func TestPrintPlanUnroutedTargetAndBlockingResult(t *testing.T) {
 	if !strings.Contains(stdout.String(), "postgres via db.internal (listener private:5432)") {
 		t.Fatalf("unrouted target output = %q", stdout.String())
 	}
-	err := printPlanResult(env, plan, false)
+	err := printPlanResult(env, plan, false, false)
 	var exit *module.ExitError
 	if !errors.As(err, &exit) || exit.Code != 1 {
 		t.Fatalf("blocking plan error = %#v", err)

@@ -358,6 +358,30 @@ skips it. The file goes away when the session closes, and records whose port no 
 
 If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
 
+### What an up would change
+
+`devstack plan` compares the selection with the containers that run on the hub and lists only what an `up` would touch, with the
+reason. It writes nothing.
+
+~~~text
+my-shop (dev): 2 to change, 41 unchanged
+
+ Changes (2)
+   orders-api  recreate  variables ORDER_LIMIT
+   payments    build     build inputs changed: revision
+~~~
+
+| Action | What `up` does |
+|---|---|
+| `build` | builds the image (a new commit, or another build input) and replaces the container |
+| `recreate` | replaces the container: its configuration, mounts or image changed, or it was replaced by hand |
+| `start` | starts a container that is missing, stopped or unhealthy |
+| `run` | runs an initialization job |
+| `stop` | stops a service that left the selection |
+
+Reasons name variables and mount paths, never values. What cannot be compared counts as changed. `-all` adds every selected
+component with its destinations and required values; `--json` always has them, and the comparison in `changes`.
+
 ### Incremental up
 
 On the edge, `up` compares each selected origin branch with its mirror on the hub. Matching tips are reported as up to date

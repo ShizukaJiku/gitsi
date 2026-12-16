@@ -24,6 +24,9 @@ func (e Engine) buildInputHash(build *Build, hashes map[string]string) (string, 
 }
 
 func (e Engine) imageID(ctx context.Context, image string) string {
+	if id := e.images[image]; id != "" {
+		return id
+	}
 	out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", image)...)
 	if err != nil {
 		return ""

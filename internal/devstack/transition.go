@@ -366,10 +366,13 @@ func (e Engine) restoreService(ctx context.Context, item Planned, effective stri
 }
 
 func (e Engine) composeEffective(ctx context.Context, c Component, effective string, args ...string) ([]byte, error) {
-	base := filepath.Join(e.Source, filepath.Dir(e.Manifest.Compose[c.Group].Files[0]))
-	command := append(e.docker(), "compose", "--project-directory", base, "-p", e.composeProject(c.Group),
-		"-f", filepath.Join(e.Work, effective, c.Group+".json"))
-	return e.Run(ctx, e.Source, nil, nil, append(command, args...)...)
+	return e.Run(ctx, e.Source, nil, nil, append(e.effectiveArgs(c.Group, filepath.Join(e.Work, effective, c.Group+".json")), args...)...)
+}
+
+// effectiveArgs is the Compose command for a group on an already rendered model.
+func (e Engine) effectiveArgs(group, model string) []string {
+	base := filepath.Join(e.Source, filepath.Dir(e.Manifest.Compose[group].Files[0]))
+	return append(e.docker(), "compose", "--project-directory", base, "-p", e.composeProject(group), "-f", model)
 }
 
 func (e Engine) recover(ctx context.Context, s *State) error {

@@ -14,7 +14,7 @@ import (
 // mount changes path: mounted from there, editing any file would recreate every service that mounts something. A project used
 // from its own folder keeps its paths. Without place nothing is written: only the paths are worked out.
 func (e Engine) contentMounts(model []byte, place bool) ([]byte, error) {
-	if _, ok := relativeTo(e.Work, e.Source); !ok {
+	if _, ok := relativeTo(e.Work, e.Source); !ok && !e.Transient {
 		return model, nil
 	}
 	var doc map[string]any

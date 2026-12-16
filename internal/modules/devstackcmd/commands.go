@@ -69,6 +69,9 @@ func (m mod) Commands() []module.Command {
 		if def.name == "plan" || def.name == "up" {
 			flags = append(flags, "-worktree")
 		}
+		if def.name == "plan" {
+			flags = append(flags, "-all")
+		}
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
@@ -154,7 +157,10 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
 		fix.ask = verb == "up"
 	}
-	var force, keep bool
+	var force, keep, all bool
+	if verb == "plan" {
+		fs.BoolVar(&all, "all", false, "show every selected component, not only the ones that change")
+	}
 	if verb == "up" {
 		fs.BoolVar(&keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
 		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out fully, even when only values changed")
@@ -262,7 +268,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force, keep)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force, keep, all)
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {
@@ -318,9 +324,10 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err == nil {
 			e.Progress("Resolving repository revisions")
 			p.Report(e.ResolveVersions(ctx, &p))
+			planChanges(ctx, e, &p, s)
 		}
 		stop()
-		return printPlanResult(env, p, jsonOutput)
+		return printPlanResult(env, p, jsonOutput, all)
 	case "up", "stop":
 		var stop func()
 		if verb == "up" {
@@ -369,8 +376,16 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	return errors.New("unknown devstack command")
 }
 
-func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
-	if err := printPlan(env, p, jsonOutput, true); err != nil {
+// planChanges adds to the plan what an up would do. Without it the plan still shows the whole selection.
+func planChanges(ctx context.Context, e devstack.Engine, p *devstack.Plan, s devstack.State) {
+	e.Progress("Comparing the plan with what runs")
+	if err := e.PlanChanges(ctx, p, s); err != nil {
+		p.Warnings = append(p.Warnings, "the changes are not shown, the whole selection is: "+err.Error())
+	}
+}
+
+func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput, all bool) error {
+	if err := printPlan(env, p, jsonOutput, all); err != nil {
 		return err
 	}
 	if len(p.Errors) > 0 {
@@ -379,17 +394,20 @@ func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 	return nil
 }
 
-// printPlan writes the plan; with path, each remote destination shows the way a consumer's connection takes to reach it (plan
-// only: doctor and up report what is wrong and what was done, not how the pieces connect).
-func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
+// printPlan writes what an up would change, or with all (or when the changes are unknown) the whole selection, where each remote
+// destination shows the way a consumer's connection takes to reach it.
+func printPlan(env *module.Env, p devstack.Plan, jsonOutput, all bool) error {
 	if jsonOutput {
 		return env.PrintJSON(p)
 	}
-	fmt.Fprintf(env.Stdout, "%s (%s)\n", p.Project, p.Environment)
+	printChanges(env.Stdout, p)
 	for _, item := range p.Components {
+		if len(p.Changes) > 0 && !all {
+			break
+		}
 		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, shortReasons(item.Reasons))
 		if item.Target != "" {
-			if path && item.Gateway != "" {
+			if item.Gateway != "" {
 				fmt.Fprintf(env.Stdout, "    %s: %s -> %s -> listener %s:%d -> %s\n", item.Protocol, shortReasons(item.Consumers), item.Gateway, item.Network, item.Port, item.Target)
 			} else {
 				fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)

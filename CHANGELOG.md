@@ -5,6 +5,12 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- `devstack plan` says what an `up` would do to what runs now: which images it would build, which containers it would recreate or start and which jobs it would run, each with its reason (the names of the variables or mounts that changed, never a value). `-all` shows the whole selection, as before; with `--json` the comparison is in `changes`.
+
+### Fixed
+- `agent run` returns once the processes its command left behind are gone on Windows. 3.8.0 waited for a count that Windows lowers before they end, so they could still finish a write.
+
 ### Changed
 - On a registered project, `devstack up` recreates a container only when something it uses changed. Every edit, even to a file nobody mounts, used to recreate all the services that mount a file of the project, and to run the initialization jobs again. The first `up` with this version recreates those services and runs the jobs once.
 

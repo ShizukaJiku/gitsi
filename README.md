@@ -293,7 +293,7 @@ mounts a hub folder.
 
 ## Guide: Compose devstack (`devstack`)
 
-`gitsi devstack inspect` shows the dependencies of a component. `gitsi devstack plan` shows the versions and startup order.
+`gitsi devstack inspect` shows the dependencies of a component. `gitsi devstack plan` shows what an `up` would change, and why (`-all`: the whole selection).
 `gitsi devstack routes` shows what each consumer of a remote destination resolves, live. `gitsi devstack doctor` reports, read-only and all at once, what would stop `up` and the command that fixes each.
 `gitsi devstack up` prepares the selected services, `gitsi devstack status` reports progress, and `gitsi devstack stop`
 stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.md) for the manifest and the local example.

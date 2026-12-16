@@ -79,7 +79,10 @@ type Engine struct {
 	Verbose       bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
-	buildSlots      chan struct{} // the turns of what compiles while images are built; nil: no limit
+	// Transient: Source is a temporary copy of a revision, outside the workspace.
+	Transient  bool
+	images     map[string]string // image IDs read at once, while nothing is built
+	buildSlots chan struct{} // the turns of what compiles while images are built; nil: no limit
 }
 
 func (e Engine) report(message string) {
@@ -103,6 +106,7 @@ type Plan struct {
 	Services         map[string]ServiceVersion  `json:"service_versions,omitempty"`
 	Errors           []string                   `json:"errors,omitempty"`
 	Warnings         []string                   `json:"warnings,omitempty"`
+	Changes          []Change                   `json:"changes,omitempty"` // only in a plan: what an up would do
 	effectiveGroups  map[string]effectiveGroup
 	buildInputs      map[string]string
 	worktreeRefs     map[string]MirrorRef

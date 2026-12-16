@@ -118,7 +118,7 @@ versions, errors and events are exactly the ones above; only the carrier changes
 | `devstack.routes` | `project`, `environment` | `rows` (`destination`, `consumer`, `name`, `resolves`) of the applied selection and the edge `listeners` state per destination | exec |
 | `devstack.setvalues` | `project`, `environment`, `values` (a string map; at most 200) | `stored`: how many; it refuses the whole map, writing nothing, when it holds a key only the edge reads. The values travel in the request body, never on a command line, and are not logged | exec |
 | `devstack.status` | `project`, `environment`, `observe` | the project's `State` (applied plan, stage, failure, in_progress, destinations) | exec |
-| `devstack.plan` | `project`, `environment`, `roots`, `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` | exec |
+| `devstack.plan` | `project`, `environment`, `roots`, `versions` (the commits an up would bring), `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` and what an up would do in `changes` | exec |
 | `devstack.check` | as plan | none: an error when a prerequisite is missing | exec |
 | `devstack.recover` | `project`, `environment` | the `State` after finishing an interrupted change | exec |
 | `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback), `keep_on_failure`, `verbose` | the applied `State`; progress as `progress` events | exec |

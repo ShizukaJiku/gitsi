@@ -196,7 +196,7 @@ func sendBundle(ctx context.Context, env *module.Env, file string, m devstack.Ma
 	return stored.ID, nil
 }
 
-func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode, force, keep bool) error {
+func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode, force, keep, all bool) error {
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
 	req := request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}
@@ -246,14 +246,28 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			}
 			req.Item = item
 		}
+		// The hub compares with the commits an up would bring, which only the edge can ask the origin for. What fails here is
+		// reported below, with the rest of the plan.
+		status := req
+		status.Verb = "status"
+		if err := remote(bound, env, status, &state); err == nil {
+			if selected, err := e.Resolve(bound, state.Roots(e.Env, roots)); err == nil && e.ResolveVersions(bound, &selected) == nil {
+				req.Versions = selected.Revisions
+			}
+		}
 		req.Verb = "plan"
 		var p devstack.Plan
 		if err := remote(bound, env, req, &p); err != nil {
 			return err
 		}
+		for repo, commit := range req.Versions { // a hub without changes does not return them
+			if _, selected := p.Revisions[repo]; selected {
+				p.Revisions[repo] = commit
+			}
+		}
 		p.Report(e.ValidateTargets(p))
 		p.Report(e.ResolveVersions(bound, &p))
-		return printPlanResult(env, p, jsonOutput)
+		return printPlanResult(env, p, jsonOutput, all)
 	}
 	if verb == "status" {
 		if err := remote(bound, env, req, &state); err != nil {
@@ -489,6 +503,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 				return nil, err
 			}
 			defer release()
+			e.Transient = true
 		} else {
 			e.Source, err = devstack.InstallBundle(work, store, r.Item)
 			if err != nil {
@@ -513,6 +528,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		}
 		p, err := e.Preview(ctx, r.Roots, state)
 		p.Report(err)
+		planChanges(ctx, e, &p, state)
 		return p, nil
 	case "config":
 		if err := e.LoadPrivate(); err != nil {
