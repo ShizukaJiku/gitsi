@@ -30,7 +30,7 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	// one row with a counter; only what was synchronized or failed gets its own line (every repo with --verbose)
 	steps := env.Progress().Steps()
 	defer steps.Close()
-	release, err := lockFor(ctx, selectionLockWait, func(holder string) {
+	release, err := lockFor(ctx, lockWait, func(holder string) {
 		steps.Note("Waiting for " + holder + ", which is synchronizing the mirrors")
 		steps.Begin("Mirror lock", "free")
 	})

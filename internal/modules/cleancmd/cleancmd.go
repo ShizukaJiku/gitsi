@@ -28,6 +28,7 @@ func (mod) Name() string { return "clean" }
 func (mod) Commands() []module.Command {
 	return []module.Command{{
 		Name:    "clean",
+		JSON:    true,
 		Summary: "Remove expired data now (gitsi also does it on use); -dry-run shows it",
 		Roles:   module.Both,
 		Run:     run,

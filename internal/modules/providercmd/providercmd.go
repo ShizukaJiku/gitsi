@@ -25,7 +25,7 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Group: "provider", Name: "add", Summary: "Define a command the edge offers to a devstack target", Roles: module.Edge,
 			Feature: policy.Gateway, Run: add},
-		{Group: "provider", Name: "ls", Summary: "List the providers defined on this edge", Roles: module.Edge, Run: ls},
+		{Group: "provider", Name: "ls", JSON: true, Summary: "List the providers defined on this edge", Roles: module.Edge, Run: ls},
 		{Group: "provider", Name: "rm", Summary: "Remove a provider", Roles: module.Edge, Run: rm},
 	}
 }
@@ -76,14 +76,23 @@ func ls(_ context.Context, env *module.Env, args []string) error {
 	if len(pos) > 0 {
 		return errors.New("usage: gitsi provider ls")
 	}
-	if env.JSON {
-		return env.PrintJSON(env.Config.Providers)
-	}
 	names := make([]string, 0, len(env.Config.Providers))
 	for name := range env.Config.Providers {
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	if env.JSON {
+		type entry struct {
+			Name    string   `json:"name"`
+			Builtin bool     `json:"builtin,omitempty"`
+			Command []string `json:"command,omitempty"`
+		}
+		list := []entry{{Name: "azd-token", Builtin: true}}
+		for _, name := range names {
+			list = append(list, entry{Name: name, Command: env.Config.Providers[name]})
+		}
+		return env.PrintJSON(list)
+	}
 	fmt.Fprintln(env.Stdout, "azd-token: built in (Azure access tokens from `azd auth token`)")
 	for _, name := range names {
 		fmt.Fprintf(env.Stdout, "%s: %s\n", name, strings.Join(env.Config.Providers[name], " "))

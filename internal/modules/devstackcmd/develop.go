@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +25,7 @@ import (
 )
 
 func developmentCommands() []module.Command {
-	commands := []module.Command{{Group: "devstack", Name: "projects", Summary: "List registered and applied devstacks on the hub", Roles: module.Hub, Run: listProjects}}
+	commands := []module.Command{{Group: "devstack", Name: "projects", JSON: true, Summary: "List registered and applied devstacks on the hub", Roles: module.Hub, Run: listProjects}}
 	for _, def := range []struct{ name, summary string }{
 		{"debug", "Build the working copy and replace its service with a JVM debugger"},
 		{"undo", "Restore the previous deployment of the selected service"},
@@ -44,7 +46,7 @@ func developmentCommands() []module.Command {
 		if def.name == "test" {
 			roles, feature = module.Hub, ""
 		}
-		commands = append(commands, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, Roles: roles, Feature: feature, NeedsHub: true, Flags: flags,
+		commands = append(commands, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, JSON: def.name != "test", Roles: roles, Feature: feature, NeedsHub: true, Flags: flags,
 			Run: func(ctx context.Context, env *module.Env, args []string) error {
 				return develop(ctx, env, def.name, args)
 			}})
@@ -97,6 +99,44 @@ func loadedProjects(env *module.Env) ([]appliedProject, error) {
 		projects = append(projects, project)
 	}
 	return projects, nil
+}
+
+// projectOperand is a project as `devstack projects` writes it: name, or name (env).
+var projectOperand = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*)(?: \(([a-z0-9][a-z0-9_-]*)\))?$`)
+
+// projectHint explains an operand that names a project: the command to use, or nil when the hub knows no such project.
+func projectHint(ctx context.Context, env *module.Env, pos []string, command string, profiles bool) error {
+	found := projectOperand.FindStringSubmatch(strings.Join(pos, " "))
+	if found == nil {
+		return nil
+	}
+	name, profile := found[1], found[2]
+	if env.Config.Role == config.RoleHub {
+		projects, err := loadedProjects(env)
+		i := slices.IndexFunc(projects, func(p appliedProject) bool { return p.Name == name })
+		if err != nil || i < 0 {
+			return nil
+		}
+		profile = projects[i].Environment
+	} else {
+		if env.Transport == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		var info devstack.Registration
+		if remote(ctx, env, request{Verb: "registered", Project: name}, &info) != nil {
+			return nil
+		}
+	}
+	suggested := "gitsi devstack " + command + " --project " + name
+	if profiles {
+		if profile == "" || profile == "registered" {
+			profile = "<env>"
+		}
+		suggested += " --env " + profile
+	}
+	return fmt.Errorf("%s is a devstack project: %s", name, suggested)
 }
 
 func listProjects(_ context.Context, env *module.Env, args []string) error {
@@ -207,6 +247,9 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	pos, err := module.ParseInterleaved(fs, args)
 	if err != nil {
 		return err
+	}
+	if hint := projectHint(ctx, env, pos, action, false); hint != nil {
+		return hint
 	}
 	if len(pos) != 0 || *project != "" && !projectName.MatchString(*project) {
 		return fmt.Errorf("usage: gitsi devstack %s [--project name] [--service component]", action)

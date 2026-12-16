@@ -10,13 +10,13 @@ import (
 
 // Jobs summarizes the hub's jobs, for `gitsi status`. Listing jobs is part of the exec feature: when it is off, it says so instead
 // of querying.
-func Jobs(ctx context.Context, env *module.Env) (string, error) {
+func Jobs(ctx context.Context, env *module.Env) (string, any, error) {
 	if !env.Config.Policy.AllowExec {
-		return "(exec off: gitsi policy set exec on)", nil
+		return "(exec off: gitsi policy set exec on)", nil, nil
 	}
 	jobs, err := hubJobs(ctx, env)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	running, done := 0, 0
 	for _, j := range jobs {
@@ -26,8 +26,9 @@ func Jobs(ctx context.Context, env *module.Env) (string, error) {
 			done++
 		}
 	}
+	data := map[string]int{"running": running, "finished": done}
 	if len(jobs) == 0 {
-		return "none", nil
+		return "none", data, nil
 	}
 	var parts []string
 	if running > 0 {
@@ -36,5 +37,5 @@ func Jobs(ctx context.Context, env *module.Env) (string, error) {
 	if done > 0 {
 		parts = append(parts, fmt.Sprintf("%d finished", done))
 	}
-	return strings.Join(parts, ", ") + " (gitsi job ls)", nil
+	return strings.Join(parts, ", ") + " (gitsi job ls)", data, nil
 }

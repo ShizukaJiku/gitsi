@@ -33,7 +33,7 @@ func (mod) Name() string { return "doctor" }
 
 func (mod) Commands() []module.Command {
 	return []module.Command{
-		{Name: "check", Summary: "Diagnose without changing anything; --active tests send and run", Roles: module.Both, Run: check, Flags: []string{"-active", "-out"}},
+		{Name: "check", JSON: true, Summary: "Diagnose without changing anything; --active tests send and run", Roles: module.Both, Run: check, Flags: []string{"-active", "-out"}},
 	}
 }
 

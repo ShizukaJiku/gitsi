@@ -35,8 +35,8 @@ func (mod) Name() string { return "mirror" }
 func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Group: "mirror", Name: "add", Summary: "Follow origin branches into a bridge repo (-list: several at once)", Roles: module.Edge, NeedsHub: true, Run: add, Flags: []string{"-branch", "-list", "-yes"}},
-		{Group: "mirror", Name: "sync", Summary: "Bring the followed origin branches to the bridge now", Roles: module.Edge, NeedsHub: true, Run: syncCmd, Complete: completeNames},
-		{Group: "mirror", Name: "ls", Summary: "What is mirrored: last check and error (on the hub, of each edge)", Roles: module.Both, Run: ls},
+		{Group: "mirror", Name: "sync", JSON: true, Summary: "Bring the followed origin branches (or only <name>...) to the bridge now", Roles: module.Edge, NeedsHub: true, Run: syncCmd, Complete: completeNames},
+		{Group: "mirror", Name: "ls", JSON: true, Summary: "What is mirrored: last check and error (on the hub, of each edge)", Roles: module.Both, Run: ls},
 		{Group: "mirror", Name: "rm", Summary: "Stop following a repo, or one of its branches", Roles: module.Edge, NeedsHub: true, Run: rm, Flags: []string{"-branch"}, Complete: completeNames},
 	}
 }
@@ -81,7 +81,13 @@ func localDir(name string) (string, error) {
 // lock lets one mirror command at a time touch the local bares and the state (a manual sync and watch's cycle could otherwise
 // push the same branch twice). It is a named mutex, released by Windows when the process ends: a crash leaves no stale lock.
 // It includes the configuration's path, so another profile (the end-to-end tests) does not block the user's. A var in tests.
-var lock = func() (func(), error) { return lockFor(context.Background(), lockWait, nil) }
+var lock = func(ctx context.Context, env *module.Env) (func(), error) {
+	return lockFor(ctx, lockWait, func(holder string) {
+		if !env.Quiet && !env.JSON { // watch reads both outputs together: the JSON must come first
+			fmt.Fprintln(env.Stderr, "Waiting for "+holder+", which has the mirror lock")
+		}
+	})
+}
 
 // lockFor is lock with its own wait; waiting, when given, is told once who has the lock.
 func lockFor(ctx context.Context, wait time.Duration, waiting func(holder string)) (func(), error) {
@@ -95,11 +101,8 @@ func lockFor(ctx context.Context, wait time.Duration, waiting func(holder string
 	return acquire(ctx, func() (func(), error) { return desktop.Lock(name) }, holder, wait, 250*time.Millisecond, waiting)
 }
 
-// lockWait is how long a mirror command waits for the lock before it gives up: a sync that is about to end is not an error.
-const lockWait = 30 * time.Second
-
-// selectionLockWait is how long devstack waits for it: a whole cycle of watch, which a slow origin can make last minutes.
-const selectionLockWait = 15 * time.Minute
+// lockWait is how long a command waits for the lock: a whole cycle of watch, which a slow origin can make last minutes.
+const lockWait = 15 * time.Minute
 
 // acquire takes the lock with try, retrying every step until wait has passed, and records in the holder file who has it (best
 // effort: it is only there to name the holder in the error). The holder is "gitsi <command> (pid N)".

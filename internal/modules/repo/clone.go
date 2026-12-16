@@ -69,18 +69,26 @@ func clone(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 
-	if err := ensureCheckout(ctx, env, gitx.New(dst), "origin"); err != nil {
+	if err := finishClone(ctx, env, gitx.New(dst), "origin"); err != nil {
 		return err
-	}
-	if ensureMirrorRefspec(ctx, gitx.New(dst), "origin") {
-		_, _ = gitx.New(dst).Out(ctx, "fetch", "--quiet", "origin") // brings the mirrors the clone did not
 	}
 	remember(ctx, gitx.New(dst), dst, "origin")
 	fmt.Fprintf(env.Stdout, "Cloned in %s\n", dst)
 	return nil
 }
 
-// ensureCheckout: when the repo's HEAD pointed to a missing branch there is no checkout; it picks a real branch of the remote.
+// finishClone brings the origin mirrors a clone leaves out and makes sure something is checked out.
+func finishClone(ctx context.Context, env *module.Env, c *gitx.Git, remote string) error {
+	if ensureMirrorRefspec(ctx, c, remote) {
+		if _, err := c.Out(ctx, "fetch", "--quiet", remote); err != nil {
+			fmt.Fprintf(env.Stderr, "Could not bring the origin mirrors (later: git fetch %s): %v\n", remote, err)
+		}
+	}
+	return ensureCheckout(ctx, env, c, remote)
+}
+
+// ensureCheckout: when the repo's HEAD pointed to a missing branch there is no checkout; it picks a real branch of the remote, or,
+// when the bridge only has origin mirrors, the mirror of the default branch (or the only one).
 func ensureCheckout(ctx context.Context, env *module.Env, c *gitx.Git, remote string) error {
 	if c.HasCommits(ctx) {
 		return nil
@@ -88,6 +96,29 @@ func ensureCheckout(ctx context.Context, env *module.Env, c *gitx.Git, remote st
 	branches, err := c.RemoteBranches(ctx)
 	if err != nil {
 		return err
+	}
+	var mirrors []string
+	branches = slices.DeleteFunc(branches, func(b string) bool {
+		name, isMirror := strings.CutPrefix(b, "mirror/")
+		if isMirror {
+			mirrors = append(mirrors, name)
+		}
+		return isMirror
+	})
+	if len(branches) == 0 && len(mirrors) > 0 {
+		b := c.CurrentBranch(ctx) // the bridge's default, which has no commits
+		if len(mirrors) == 1 {
+			b = mirrors[0]
+		}
+		if !slices.Contains(mirrors, b) {
+			fmt.Fprintf(env.Stdout, "The bridge only has origin mirrors: %s. Choose one: git checkout -b <branch> mirror/<branch>\n", strings.Join(mirrors, ", "))
+			return nil
+		}
+		if _, err := c.Out(ctx, "checkout", "-b", b, "refs/remotes/mirror/"+b); err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "The bridge only has origin mirrors: created '%s' from mirror/%s.\n", b, b)
+		return nil
 	}
 	if len(branches) == 0 {
 		fmt.Fprintln(env.Stdout, "The repo is empty (no branches yet).")

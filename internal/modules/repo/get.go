@@ -57,7 +57,7 @@ func get(ctx context.Context, env *module.Env, args []string) error {
 	if err := g.Passthrough(ctx, env.Stdout, env.Stderr, "clone", "-o", cfg.RemoteName, bridge.URL(cfg, lay.Repos, name), dst); err != nil {
 		return err
 	}
-	if err := ensureCheckout(ctx, env, gitx.New(dst), cfg.RemoteName); err != nil {
+	if err := finishClone(ctx, env, gitx.New(dst), cfg.RemoteName); err != nil {
 		return err
 	}
 	remember(ctx, gitx.New(dst), dst, cfg.RemoteName)

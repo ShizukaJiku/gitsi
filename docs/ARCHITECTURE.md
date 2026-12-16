@@ -136,7 +136,8 @@ One way to do each thing: no aliases.
 - **Deadlines**: every ssh/scp connection uses `ConnectTimeout=10`.
 - **Output modes** (`module.Env`: `Verbose`, `Quiet`, `JSON`): global flags only *before* the command. `-v` turns on
   `SSHExec.Trace` (one line per ssh/scp with the shortened command and its duration, to stderr); `-q` suppresses progress and
-  side information; `--json` makes stdout JSON only.
+  side information; `--json` makes stdout JSON only, and the dispatcher refuses it (code 2) for a command that does not declare
+  `module.Command.JSON`.
 - **Diagnostics with `-v`, no log files**: each command is one operation with a random ID (`app.newOpID`, shown in the first
   `[v]` line). It travels in the edge's greeting (`proto.Hello.Op`, `Verbose`; `proto.WithOp` carries it in the context). A hub
   asked for it writes one `[hub] op <id>: ...` line per frame served (time, error) to its stderr, and the edge shows it. ssh

@@ -53,6 +53,23 @@ func TestProjectsListsRegisteredAndAppliedWorkspaces(t *testing.T) {
 	if got := out.String(); got != "applied (dev)  api, worker\nregistered (registered)\n" {
 		t.Fatalf("project list %q", got)
 	}
+	// a project given as an operand is explained, in every command that takes --project
+	for _, tc := range []struct {
+		verb string
+		args []string
+		want string
+	}{
+		{"status", []string{"applied"}, "gitsi devstack status --project applied --env dev"},
+		{"plan", []string{"registered", "(registered)"}, "gitsi devstack plan --project registered --env <env>"},
+		{"status", []string{"api"}, "use --service"},
+	} {
+		if err := (mod{}).run(t.Context(), env, tc.verb, true, true, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s %v: %v", tc.verb, tc.args, err)
+		}
+	}
+	if err := develop(t.Context(), env, "follow", []string{"applied (dev)"}); err == nil || !strings.HasSuffix(err.Error(), "gitsi devstack follow --project applied") {
+		t.Errorf("follow: %v", err)
+	}
 	env.JSON = true
 	out.Reset()
 	if err := listProjects(t.Context(), env, nil); err != nil {

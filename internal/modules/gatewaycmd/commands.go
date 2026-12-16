@@ -47,7 +47,7 @@ var commands = []definition{
 func (mod) Commands() []module.Command {
 	result := make([]module.Command, 0, len(commands))
 	for _, def := range commands {
-		command := module.Command{Group: "gateway", Name: def.name, Summary: def.summary, Roles: def.roles, Flags: def.flags,
+		command := module.Command{Group: "gateway", Name: def.name, Summary: def.summary, JSON: true, Roles: def.roles, Flags: def.flags,
 			Run: func(ctx context.Context, env *module.Env, args []string) error { return run(ctx, env, def, args) }}
 		if def.name == "up" {
 			command.Feature, command.NeedsHub = policy.Gateway, true

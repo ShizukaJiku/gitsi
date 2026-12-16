@@ -69,7 +69,7 @@ func rm(ctx context.Context, env *module.Env, args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: gitsi mirror rm <name> [-branch <branch>...]")
 	}
-	release, err := lock()
+	release, err := lock(ctx, env)
 	if err != nil {
 		return err
 	}

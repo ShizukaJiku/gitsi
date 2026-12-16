@@ -7,13 +7,22 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - `devstack plan` says what an `up` would do to what runs now: which images it would build, which containers it would recreate or start and which jobs it would run, each with its reason (the names of the variables or mounts that changed, never a value). `-all` shows the whole selection, as before; with `--json` the comparison is in `changes`.
+- `gitsi run` hands what is piped into it to the remote command, as ssh does: `Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'` (#33). In a loop that reads its own input, give `gitsi run` an empty one.
+- `gitsi --json status` has each row's values in `data`: the hub's address and version, how many items and jobs, the repo's branch and what is left to send or receive (#38).
+- `gitsi --json` works with `version`, `policy` and `update -check`, and `gitsi update -check` names both versions (#36, #39).
 
 ### Fixed
+- `gitsi repo get` of a repository that only has origin mirrors checks out the mirror of its default branch, or the only one, instead of leaving an empty folder, and later fetches bring the mirrors (#30).
+- `gitsi mirror add`, `sync` and `rm` wait for a cycle of `watch` that is running, as `devstack up` does, instead of failing after 30 seconds (#31). `mirror add` says how to bring only the new repositories: `gitsi mirror sync <name>...` (#32).
+- The main help lists the `gateway` and `provider` groups (#35), and the README's table has every command (#40).
+- `gitsi --json provider ls` prints a list, with the built-in provider, instead of `null` (#37).
+- A command of the other role says how to run it from this machine (#41), and a devstack project given without `--project` gets the right command (#34).
 - `devstack up` no longer fails with "mirror branch changed during selection" when `watch` brings a commit to the mirror while the deployment keeps the previous one.
 - `devstack up` after `devstack follow` keeps the commit that was followed.
 - `agent run` returns once the processes its command left behind are gone on Windows. 3.8.0 waited for a count that Windows lowers before they end, so they could still finish a write.
 
 ### Changed
+- `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).
 - **`devstack up` keeps the deployed commits** in hub mode. New ones come with `-update`, for every repository or only for the services named with `-only`; `-force` brings them too. Until now every `up` of a registered project brought them. `up` says which repositories have other commits in the hub's mirrors. It needs 3.9.0 on both machines; otherwise `up` works as before.
 - Before deploying, the edge checks each destination once instead of twice, and all of them at the same time; `devstack plan` asks the origins for their branches at the same time too.
 - `devstack up` deploys only what differs from what runs, as `devstack plan` shows it: the components that did not change are not sent to Compose again, and their health is not waited for. A new version of gitsi no longer causes a full rollout. `-force` rolls out everything.

@@ -175,6 +175,41 @@ func TestShareThenGetRoundTrip(t *testing.T) {
 	}
 }
 
+// A bridge repo that only holds origin mirrors still gets a checkout: from the default branch's mirror, or the only one.
+func TestGetOfAMirrorOnlyRepoChecksOutAMirror(t *testing.T) {
+	r := newHubRig(t)
+	src := project(t, "trunk")
+	for name, tc := range map[string]struct {
+		mirrors []string
+		branch  string
+		says    string
+	}{
+		"default": {[]string{"main", "trunk"}, "main", "created 'main' from mirror/main"},
+		"only":    {[]string{"release/1"}, "release/1", "created 'release/1' from mirror/release/1"},
+		"unclear": {[]string{"a", "b"}, "", "only has origin mirrors: a, b"},
+	} {
+		bare := r.repos + "/" + name + ".git"
+		gitCmd(t, src, "init", "-q", "--bare", "-b", "main", bare)
+		for _, m := range tc.mirrors {
+			gitCmd(t, src, "push", "-q", bare, "HEAD:refs/gitsi/mirror/"+m)
+		}
+		dst := filepath.Join(t.TempDir(), name)
+		r.out.Reset()
+		if err := get(t.Context(), r.env, []string{name, "-dest", dst}); err != nil || !strings.Contains(r.out.String(), tc.says) {
+			t.Fatalf("%s: %v\n%s", name, err, r.out)
+		}
+		if !strings.Contains(gitCmd(t, dst, "config", "--get-all", "remote.hub.fetch"), mirrorRefspec) {
+			t.Errorf("%s: a later fetch would not bring the mirrors", name)
+		}
+		if _, err := os.Stat(filepath.Join(dst, "a.txt")); (err == nil) != (tc.branch != "") {
+			t.Errorf("%s: checkout: %v", name, err)
+		}
+		if tc.branch != "" && gitCmd(t, dst, "branch", "--show-current") != tc.branch {
+			t.Errorf("%s: not on %s", name, tc.branch)
+		}
+	}
+}
+
 // recorded reports whether internal/workdirs holds that folder for that repo.
 func recorded(t *testing.T, repo, dir string) bool {
 	t.Helper()

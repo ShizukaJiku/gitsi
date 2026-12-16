@@ -139,7 +139,7 @@ func TestHelpIsGroupedAndFilteredByRole(t *testing.T) {
 			t.Errorf("the edge's help must not show %q:\n%s", hidden, out)
 		}
 	}
-	if lines := strings.Count(out, "\n"); lines > 26 {
+	if lines := strings.Count(out, "\n"); lines > 28 {
 		t.Errorf("the main help must be short, it has %d lines:\n%s", lines, out)
 	}
 
@@ -192,7 +192,7 @@ func TestVersionAndUnknown(t *testing.T) {
 		t.Fatalf("unknown subcommand: %d %q", code, errb)
 	}
 	// a command of another role is explained, not hidden behind a generic error
-	if code, _, errb := run(t, "edges"); code != 2 || !strings.Contains(errb, "not available for this machine's edge role") {
+	if code, _, errb := run(t, "edges"); code != 2 || !strings.Contains(errb, "gitsi run 'gitsi edges'") {
 		t.Fatalf("wrong role: %d %q", code, errb)
 	}
 }
@@ -404,6 +404,112 @@ func TestReadmeDocumentsEveryGroupShortcutAndSubcommand(t *testing.T) {
 		if !strings.Contains(readme, "`"+name+"`") && !strings.Contains(readme, "gitsi "+name) {
 			t.Errorf("the README does not mention the command `%s`", name)
 		}
+	}
+}
+
+// The table of commands is the map most readers use: each group's row has all its subcommands, the last one the top level.
+func TestReadmeTableListsEveryCommand(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Skip("the README is not found (running outside the repo)")
+	}
+	rows := map[string]string{}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if cells := strings.Split(line, "|"); len(cells) == 5 {
+			rows[strings.Trim(cells[1], " `")] = cells[3]
+		}
+	}
+	check := func(row, command string) {
+		if !strings.Contains(rows[row], "`"+command+"`") {
+			t.Errorf("the README's table: the row %q lacks `%s`", row, command)
+		}
+	}
+	reg := mustRegistry(t)
+	for name, g := range reg.groups {
+		for sub, e := range g.subs {
+			if !e.cmd.Hidden {
+				check(name, sub)
+			}
+		}
+	}
+	for name, e := range reg.top {
+		if !e.cmd.Hidden && e.cmd.Group == "" {
+			check("(top level)", name)
+		}
+	}
+}
+
+// Every group with a command for the role is in the help, in aligned columns.
+func TestHelpListsEveryGroup(t *testing.T) {
+	reg := mustRegistry(t)
+	for _, role := range []config.Role{config.RoleEdge, config.RoleHub} {
+		var out bytes.Buffer
+		reg.help(&out, role, true)
+		if !strings.Contains(out.String(), "this machine is a") || strings.Contains(out.String(), "is a EDGE") {
+			t.Errorf("the role line: %s", out.String())
+		}
+		column := -1
+		for name, g := range reg.groups {
+			subs := g.visibleSubs(role)
+			if len(subs) == 0 {
+				continue
+			}
+			listed := false
+			for line := range strings.SplitSeq(out.String(), "\n") {
+				if strings.HasPrefix(line, "  "+name+" ") {
+					listed = true
+					at := strings.Index(line, "  "+subs[0].cmd.Name)
+					if column < 0 {
+						column = at
+					}
+					if at != column {
+						t.Errorf("%s: %s is out of its column: %q", role, name, line)
+					}
+				}
+			}
+			if !listed {
+				t.Errorf("%s: the help does not list the group %s", role, name)
+			}
+		}
+	}
+}
+
+// --json never prints text: a command without a JSON form refuses it, before doing anything.
+func TestCommandsWithoutJSONRefuseIt(t *testing.T) {
+	reg := mustRegistry(t)
+	for _, role := range []config.Role{config.RoleEdge, config.RoleHub} {
+		setRole(t, role)
+		try := func(cmd module.Command, args ...string) {
+			if cmd.Hidden || cmd.JSON || !cmd.Roles.Has(role) {
+				return
+			}
+			if code, out, errb := run(t, append([]string{"--json"}, args...)...); code != 2 || out != "" || !strings.Contains(errb, "no JSON output") {
+				t.Errorf("%v: %d %q %q", args, code, out, errb)
+			}
+		}
+		for name, e := range reg.top {
+			try(e.cmd, name)
+		}
+		for name, g := range reg.groups {
+			for sub, e := range g.subs {
+				try(e.cmd, name, sub)
+			}
+		}
+		for _, args := range [][]string{{"version"}, {"policy"}} {
+			code, out, errb := run(t, append([]string{"--json"}, args...)...)
+			var v map[string]any
+			if err := json.Unmarshal([]byte(out), &v); code != 0 || err != nil || len(v) == 0 {
+				t.Errorf("%v: %d %q %q", args, code, out, errb)
+			}
+		}
+	}
+	setRole(t, config.RoleHub)
+	if code, _, errb := run(t, "run", "x"); code != 2 || !strings.Contains(errb, "gitsi agent run -- gitsi run") {
+		t.Errorf("an edge's command on the hub: %d %q", code, errb)
+	}
+	setRole(t, config.RoleEdge)
+	if code, out, _ := run(t, "--json", "provider", "ls"); code != 0 || !strings.Contains(out, "azd-token") || !strings.HasPrefix(out, "[") {
+		t.Errorf("provider ls: %d %q", code, out)
 	}
 }
 

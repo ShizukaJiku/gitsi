@@ -24,8 +24,11 @@ func edgeEnv(hubVersion string, hubErr error) (*module.Env, *bytes.Buffer) {
 	return env, &out
 }
 
-func fixed(text string, calls *int) func(context.Context, *module.Env) (string, error) {
-	return func(context.Context, *module.Env) (string, error) { *calls++; return text, nil }
+func fixed(text string, calls *int) func(context.Context, *module.Env) (string, any, error) {
+	return func(context.Context, *module.Env) (string, any, error) {
+		*calls++
+		return text, map[string]int{"n": 1}, nil
+	}
 }
 
 func TestStatusShowsEachProbeForTheRole(t *testing.T) {
@@ -33,7 +36,10 @@ func TestStatusShowsEachProbeForTheRole(t *testing.T) {
 	m := New(
 		Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: fixed("nothing to receive", &mailbox)},
 		Probe{Label: "watch", Roles: module.Hub, Run: fixed("no", &watch)},
-		Probe{Label: "repo", Roles: module.Both, Run: func(context.Context, *module.Env) (string, error) { repo++; return "", errors.New("git broken") }},
+		Probe{Label: "repo", Roles: module.Both, Run: func(context.Context, *module.Env) (string, any, error) {
+			repo++
+			return "", nil, errors.New("git broken")
+		}},
 	).(mod)
 	env, out := edgeEnv(version.Version, nil)
 	if err := m.run(context.Background(), env, nil); err != nil {

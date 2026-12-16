@@ -38,13 +38,13 @@ func (m mod) Commands() []module.Command {
 	result = append(result,
 		module.Command{Group: "devstack", Name: "proxy", Summary: "Keep this edge's build proxy open for the hub's builds", Roles: module.Edge,
 			Feature: policy.Gateway, NeedsHub: true, Run: proxy},
-		module.Command{Group: "devstack", Name: "proxies", Summary: "List the edges that keep a build proxy open", Roles: module.Hub,
+		module.Command{Group: "devstack", Name: "proxies", JSON: true, Summary: "List the edges that keep a build proxy open", Roles: module.Hub,
 			Run: proxies})
-	result = append(result, module.Command{Group: "devstack", Name: "register", Summary: "Register a public project snapshot on the hub",
+	result = append(result, module.Command{Group: "devstack", Name: "register", JSON: true, Summary: "Register a public project snapshot on the hub",
 		Roles: module.Hub, Flags: []string{"-manifest"}, Run: registerProject})
-	result = append(result, module.Command{Group: "devstack", Name: "checkout", Summary: "Create an editable Git checkout from the hub mirror",
+	result = append(result, module.Command{Group: "devstack", Name: "checkout", JSON: true, Summary: "Create an editable Git checkout from the hub mirror",
 		Roles: module.Hub, Flags: []string{"-manifest", "-project", "-service", "-path"}, Run: checkout})
-	result = append(result, module.Command{Group: "devstack", Name: "config", Summary: "List, prepare or import private devstack values on this machine",
+	result = append(result, module.Command{Group: "devstack", Name: "config", JSON: true, Summary: "List, prepare or import private devstack values on this machine",
 		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out", "-format"}, Run: configValues})
 	for _, def := range []struct {
 		name, summary  string
@@ -82,7 +82,7 @@ func (m mod) Commands() []module.Command {
 		if def.name == "watch" {
 			roles = module.Hub
 		}
-		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, Roles: roles, Flags: flags,
+		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, JSON: def.name != "watch", Roles: roles, Flags: flags,
 			Run: func(ctx context.Context, env *module.Env, args []string) error {
 				return m.run(ctx, env, def.name, def.services, def.json, args)
 			}})
@@ -185,6 +185,9 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return errors.New("usage: gitsi devstack inspect <component>")
 	}
 	if verb != "inspect" && len(pos) != 0 {
+		if hint := projectHint(ctx, env, pos, verb, true); hint != nil {
+			return hint
+		}
 		return fmt.Errorf("unexpected operand %q; use --service for a component or saved selection", pos[0])
 	}
 	finishLoading := func() {}

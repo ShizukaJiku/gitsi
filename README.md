@@ -154,7 +154,7 @@ the machine where it runs, and ends by naming the program file to delete.
 ## Commands at a glance
 | Group | Purpose | Commands |
 |---|---|---|
-| `setup` | prepare the machine and set its role | `edge`, `hub`, `key` (change the edge's key without cutting access), `completion` (Tab in PowerShell) |
+| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `completion` (Tab in PowerShell) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |
@@ -162,11 +162,11 @@ the machine where it runs, and ends by naming the program file to delete.
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
-| `devstack` | a versioned Compose selection on the hub | `inspect` `plan` `up` `status` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` (see [the guide](#guide-compose-devstack-devstack)) |
-| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
+| `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
+| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker`, `uninstall`, `version` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and
-`gitsi <command> -h` shows its options.
+`gitsi <command> -h` shows its options. `gitsi --json <command>` prints JSON, or fails with code 2 when the command has no JSON form.
 
 ## Guide: repos through the bridge
 ```powershell
@@ -198,7 +198,7 @@ of the bridge repo (`refs/gitsi/mirror/<branch>`), apart from the branches share
 ```powershell
 gitsi mirror add app https://github.com/acme/app.git -branch development   # EDGE: follow a branch (repeat -branch for more)
 gitsi mirror add -list repos.txt     # EDGE: several, one "<name> <origin-url> <branch>..." per line; shows them and asks
-gitsi mirror sync                    # EDGE: bring what changed now (only the branches whose tip moved travel)
+gitsi mirror sync [<name>...]        # EDGE: bring what changed now, of all or of those repos (only the branches whose tip moved travel)
 gitsi mirror ls                      # EDGE: what it follows, the last check and the last error of each
 gitsi mirror rm app [-branch dev]    # EDGE: stop following it (the bridge repo stays)
 gitsi mirror ls                      # HUB: what each edge mirrors, its last cycle and errors; STALE when it stopped checking
@@ -250,6 +250,7 @@ gitsi svc rm api                           # removes a service from the catalog
 ```powershell
 gitsi policy set exec on
 gitsi run -cwd <path-on-the-hub> docker compose up -d      # live output; returns the remote command's exit code
+Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'   # what is piped in is the remote command's input
 gitsi run -repo npm test                                   # from a shared repo: the folder as it is (uncommitted changes too)
                                                            # goes to the hub's working clone and the command runs there
 gitsi run -repo -get TestResults dotnet test               # when it ends (even on failure) brings that path to Downloads\gitsi

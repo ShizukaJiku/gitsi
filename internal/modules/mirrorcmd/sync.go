@@ -49,7 +49,20 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	m := env.Config.Mirror
+	if len(env.Config.Mirror.Repos) == 0 {
+		return errNothing
+	}
+	release, err := lock(ctx, env)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// read again under the lock: an add or rm may have ended while this waited
+	current, err := config.Load()
+	if err != nil {
+		return err
+	}
+	m := current.Mirror
 	if err := m.Validate(); err != nil {
 		return err
 	}
@@ -67,12 +80,6 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 			repos = append(repos, m.Repos[i])
 		}
 	}
-	release, err := lock()
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	st := loadState()
 	res := syncResult{CheckedAt: now()}
 	url := bridgeFor(env)

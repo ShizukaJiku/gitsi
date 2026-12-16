@@ -31,7 +31,7 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Group: "svc", Name: "add", Summary: "Add a service: <name> [hub-port] [-local N]", Roles: module.Edge, Run: addCmd, Flags: []string{"-local"}},
 		{Group: "svc", Name: "rm", Summary: "Remove a service: <name>", Roles: module.Edge, Run: rmCmd, Complete: completeNames(false)},
-		{Group: "svc", Name: "ls", Summary: "Services: local tunnel and whether they answer on the hub", Roles: module.Edge, Run: lsCmd},
+		{Group: "svc", Name: "ls", JSON: true, Summary: "Services: local tunnel and whether they answer on the hub", Roles: module.Edge, Run: lsCmd},
 		{Group: "svc", Name: "up", Summary: "Open the tunnels in the foreground (Ctrl+C closes them)", Roles: module.Edge, Feature: policy.Services, NeedsHub: true, Run: upCmd, Complete: completeNames(true), Flags: []string{"-docker"}},
 	}
 }

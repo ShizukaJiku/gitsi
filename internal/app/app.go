@@ -106,6 +106,10 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return completeCmd(ctx, reg, cfg, args[1:], func() *module.Env { return newEnv(cfg, stdin, io.Discard, io.Discard, quiet) }, stdout)
 	}
 	if args[0] == "version" || args[0] == "--version" {
+		if mode.json {
+			_ = (&module.Env{Stdout: stdout}).PrintJSON(map[string]string{"version": version.Version, "commit": version.Commit, "date": version.Date})
+			return 0
+		}
 		fmt.Fprintln(stdout, "gitsi", version.String())
 		return 0
 	}
@@ -137,12 +141,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	cmd := res.cmd
 	if !cmd.Roles.Has(cfg.Role) {
-		fmt.Fprintf(stderr, "%s: not available for this machine's %s role (%s)\n", res.display, cfg.Role, roleLine(cfg.Role, configured))
+		fmt.Fprintln(stderr, otherRole(res.display, cfg))
 		return 2
 	}
 
 	if isHelpRequest(res.rest) {
 		return commandHelp(cmd, res.display, cfg, stdin, stdout)
+	}
+	if mode.json && !cmd.JSON && !cmd.Hidden {
+		fmt.Fprintf(stderr, "%s: it has no JSON output; run it without --json\n", res.display)
+		return 2
 	}
 
 	env := newEnv(cfg, stdin, stdout, stderr, mode)
@@ -164,6 +172,18 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return exitCode(res.display, err, stderr)
 	}
 	return 0
+}
+
+// otherRole says where a command of the other role runs, and how to ask for it from here.
+func otherRole(display string, cfg *config.Config) string {
+	if cfg.Role == config.RoleHub {
+		return fmt.Sprintf("%s: this is a command of the edge. From this hub, while an edge keeps 'gitsi agent open': gitsi agent run -- gitsi %s", display, display)
+	}
+	s := fmt.Sprintf("%s: this is a command of the hub. From this edge: gitsi run 'gitsi %s'", display, display)
+	if !cfg.Policy.AllowExec {
+		s += "   (first: gitsi policy set exec on)"
+	}
+	return s
 }
 
 // newOpID names one command's operation: short enough to read in a trace, random so two edges do not repeat it by chance.
