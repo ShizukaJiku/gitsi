@@ -55,7 +55,7 @@ edge: gitsi devstack stop   --project P --env dev --service S
 | "required variable X is missing" on the hub right after `config import` on the edge | X belongs to the hub (Compose reads it) | `config list` shows each key's side; `config set X` on the hub |
 | a connection times out with no other message | the consumer cannot resolve the gateway's `address` | `routes` shows which name resolves and which does not |
 | a mounted CA or data file is an empty directory | its bind-mount source did not exist on the hub when Docker started | `doctor` warns about missing sources |
-| "another mirror ... is running" | a `watch` or another command holds the mirror lock | the error names the holder; it waits 30 s first |
+| "Waiting for gitsi mirror ..." | a `watch` cycle or another command is synchronizing the mirrors | `up` goes on when it ends (15 minutes at most) |
 
 ### Dependencies
 

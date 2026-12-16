@@ -33,7 +33,7 @@ origin                                                      working clone: git f
 - **Add.** `mirror add <name> <url> -branch <b>` creates the bridge repo when it does not exist (like `share`) and seeds a local
   bare (`~/.gitsi/mirrors/<name>.git`) from the bridge, so the first fetch only brings from the origin what the bridge lacks. The
   seed refs stay until that first fetch: without them git would not tell the origin those objects are already there.
-- **Cycle** (`mirror sync`, or watch every 10 minutes and when it starts). Per repo, with a 2-minute deadline and without stopping
+- **Cycle** (`mirror sync`, or watch every 10 minutes and when it starts). Eight repos at a time, each with a 2-minute deadline and without stopping
   the others when one fails: fetch the branches from the origin; compare each tip with the one the bridge last confirmed
   (`refs/gitsi/pushed/<b>` in the local bare); push only those that moved, to `refs/gitsi/mirror/<b>`. The mirror is exact (a
   rewritten origin branch is pushed as it is) and every push carries an explicit lease, the tip last confirmed: when it fails

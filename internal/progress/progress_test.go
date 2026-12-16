@@ -201,7 +201,7 @@ func TestTrackReportsCurrentActivityAndElapsedTime(t *testing.T) {
 	r := New(Options{Out: lines, LineEvery: 10 * time.Millisecond})
 	update, stop := r.Track("Preparing")
 	defer stop()
-	if line := <-lines; line != "  Preparing\n" {
+	if line := <-lines; !strings.HasSuffix(line, "  Preparing\n") || len(line) != len("15:04:05  Preparing\n") {
 		t.Fatalf("initial activity = %q", line)
 	}
 	update("Building orders")

@@ -81,7 +81,10 @@ func localDir(name string) (string, error) {
 // lock lets one mirror command at a time touch the local bares and the state (a manual sync and watch's cycle could otherwise
 // push the same branch twice). It is a named mutex, released by Windows when the process ends: a crash leaves no stale lock.
 // It includes the configuration's path, so another profile (the end-to-end tests) does not block the user's. A var in tests.
-var lock = func() (func(), error) {
+var lock = func() (func(), error) { return lockFor(context.Background(), lockWait, nil) }
+
+// lockFor is lock with its own wait; waiting, when given, is told once who has the lock.
+func lockFor(ctx context.Context, wait time.Duration, waiting func(holder string)) (func(), error) {
 	p, _ := config.Path()
 	sum := sha256.Sum256([]byte(strings.ToLower(p)))
 	name := "gitsi-mirror-" + hex.EncodeToString(sum[:8])
@@ -89,24 +92,36 @@ var lock = func() (func(), error) {
 	if dir, err := mirrorsDir(); err == nil {
 		holder = filepath.Join(dir, ".lock-holder")
 	}
-	return acquire(func() (func(), error) { return desktop.Lock(name) }, holder, lockWait, 250*time.Millisecond)
+	return acquire(ctx, func() (func(), error) { return desktop.Lock(name) }, holder, wait, 250*time.Millisecond, waiting)
 }
 
 // lockWait is how long a mirror command waits for the lock before it gives up: a sync that is about to end is not an error.
 const lockWait = 30 * time.Second
 
+// selectionLockWait is how long devstack waits for it: a whole cycle of watch, which a slow origin can make last minutes.
+const selectionLockWait = 15 * time.Minute
+
 // acquire takes the lock with try, retrying every step until wait has passed, and records in the holder file who has it (best
 // effort: it is only there to name the holder in the error). The holder is "gitsi <command> (pid N)".
-func acquire(try func() (func(), error), holderFile string, wait, step time.Duration) (func(), error) {
+func acquire(ctx context.Context, try func() (func(), error), holderFile string, wait, step time.Duration, waiting func(holder string)) (func(), error) {
 	deadline := time.Now().Add(wait)
+	holder := func() string {
+		if raw, err := os.ReadFile(holderFile); err == nil && len(raw) > 0 {
+			return string(raw)
+		}
+		return "another gitsi process"
+	}
 	for {
 		release, err := try()
 		if err == nil {
 			if holderFile != "" {
 				_ = os.MkdirAll(filepath.Dir(holderFile), 0o700)
 				command := ""
-				if len(os.Args) > 1 {
-					command = " " + os.Args[1]
+				for _, arg := range os.Args[1:] {
+					if !strings.HasPrefix(arg, "-") {
+						command = " " + arg
+						break
+					}
 				}
 				_ = os.WriteFile(holderFile, []byte(fmt.Sprintf("gitsi%s (pid %d)", command, os.Getpid())), 0o600)
 			}
@@ -121,13 +136,17 @@ func acquire(try func() (func(), error), holderFile string, wait, step time.Dura
 			return nil, err
 		}
 		if !time.Now().Before(deadline) {
-			who := "another gitsi process"
-			if raw, err := os.ReadFile(holderFile); err == nil && holderFile != "" && len(raw) > 0 {
-				who = string(raw)
-			}
-			return nil, fmt.Errorf("%s has held the mirror lock for this profile for %s: wait for it to end and try again", who, wait)
+			return nil, fmt.Errorf("%s has held the mirror lock for this profile for %s: wait for it to end and try again", holder(), wait)
 		}
-		time.Sleep(step)
+		if waiting != nil {
+			waiting(holder())
+			waiting = nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(step):
+		}
 	}
 }
 

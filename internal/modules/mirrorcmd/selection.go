@@ -27,8 +27,15 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	}
 	started := time.Now()
 	cfg := env.Config
-	release, err := lock()
+	// one row with a counter; only what was synchronized or failed gets its own line (every repo with --verbose)
+	steps := env.Progress().Steps()
+	defer steps.Close()
+	release, err := lockFor(ctx, selectionLockWait, func(holder string) {
+		steps.Note("Waiting for " + holder + ", which is synchronizing the mirrors")
+		steps.Begin("Mirror lock", "free")
+	})
 	if err != nil {
+		steps.Fail()
 		return nil, err
 	}
 	defer release()
@@ -76,9 +83,6 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	st := loadState()
 	results := make([]repoResult, len(want))
 	tips := make([]string, len(want))
-	// one row with a counter; only what was synchronized or failed gets its own line (every repo with --verbose)
-	steps := env.Progress().Steps()
-	defer steps.Close()
 	steps.Begin("Mirrors", "verified")
 	var done atomic.Int64
 	syncErr := par.Each(ctx, syncParallel, len(want), func(ctx context.Context, n int) error {

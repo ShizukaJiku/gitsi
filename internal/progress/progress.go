@@ -105,7 +105,7 @@ func (r *Reporter) Phase(msg string) (end func()) {
 	}
 }
 
-// Track shows the current activity and repeats it with elapsed time while it is still running.
+// Track shows the current activity and repeats it with elapsed time while it is still running. Every line starts with the time of day.
 // Call stop when the operation ends. Updates and heartbeats share the reporter's output lock.
 func (r *Reporter) Track(initial string) (update func(string), stop func()) {
 	if r == nil || r.opt.Quiet {
@@ -119,7 +119,7 @@ func (r *Reporter) Track(initial string) (update func(string), stop func()) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.endLive()
-		fmt.Fprintln(r.opt.Out, "  "+message)
+		fmt.Fprintln(r.opt.Out, r.clock()+"  "+message)
 	}
 	write(label)
 	done := make(chan struct{})
@@ -251,7 +251,7 @@ type Steps struct {
 var stepsHeartbeat = 30 * time.Second
 
 // clock is the time of day that starts every line that stays: a pause between two of them can then be seen.
-func (s *Steps) clock() string { return s.r.opt.Now().Format("15:04:05") }
+func (r *Reporter) clock() string { return r.opt.Now().Format("15:04:05") }
 
 // Steps starts a phase-row reporter on this reporter's output. Close it when the work ends.
 func (r *Reporter) Steps() *Steps {
@@ -277,7 +277,7 @@ func (r *Reporter) Steps() *Steps {
 				s.mu.Lock()
 				if s.open && !r.opt.TTY {
 					r.mu.Lock()
-					r.write(s.clock()+s.row(s.detail, false), true)
+					r.write(s.r.clock()+s.row(s.detail, false), true)
 					r.mu.Unlock()
 				}
 				s.redraw()
@@ -315,7 +315,7 @@ func (s *Steps) Detail(text string) {
 	if !s.open {
 		s.r.mu.Lock()
 		s.r.endLive()
-		fmt.Fprintln(s.r.opt.Out, s.clock()+"  "+text)
+		fmt.Fprintln(s.r.opt.Out, s.r.clock()+"  "+text)
 		s.r.mu.Unlock()
 		return
 	}
@@ -332,7 +332,7 @@ func (s *Steps) Note(message string) {
 	defer s.mu.Unlock()
 	s.r.mu.Lock()
 	s.r.endLive()
-	s.r.write(s.clock()+"  "+message, true)
+	s.r.write(s.r.clock()+"  "+message, true)
 	s.r.mu.Unlock()
 	s.redraw()
 }
@@ -383,7 +383,7 @@ func (s *Steps) flush() {
 		state = "failed"
 	}
 	s.r.mu.Lock()
-	s.r.write(s.clock()+s.row(state, true), true)
+	s.r.write(s.r.clock()+s.row(state, true), true)
 	s.r.mu.Unlock()
 	s.open = false
 }

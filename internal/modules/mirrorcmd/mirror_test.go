@@ -344,6 +344,42 @@ func looseObjects(t *testing.T, dir string) int {
 	return 0
 }
 
+// A cycle asks several origins at once: one after another, it would keep the lock from devstack for minutes.
+func TestSyncAsksSeveralOriginsAtATime(t *testing.T) {
+	r := newRig(t)
+	for _, name := range []string{"one", "two"} {
+		r.origin(name, "main")
+		if err := r.do(add, name, "https://origin.test/"+name+".git", "-branch", "main"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var together sync.WaitGroup // each fetch waits for the other one to start
+	together.Add(2)
+	both := make(chan struct{})
+	go func() { together.Wait(); close(both) }()
+	inner := newGit
+	newGit = func(dir string) *gitx.Git {
+		g := inner(dir)
+		run := g.Run
+		g.Run = func(ctx context.Context, d string, args ...string) (string, string, error) {
+			if slices.Contains(args, "fetch") {
+				together.Done()
+				select {
+				case <-both:
+				case <-time.After(10 * time.Second):
+					t.Error("the repos are synchronized one after another")
+				}
+			}
+			return run(ctx, d, args...)
+		}
+		return g
+	}
+	defer func() { newGit = inner }()
+	if err := r.do(syncCmd); err != nil || !strings.Contains(r.out.String(), "2 updated, 0 failed") {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+}
+
 // A cycle with no news on the origin connects to neither the bridge nor the hub.
 func TestSyncUnchangedDoesNotPushOrAskTheHub(t *testing.T) {
 	r := newRig(t)
@@ -584,14 +620,18 @@ func TestRmDecidesFromTheConfigurationOnDisk(t *testing.T) {
 func TestAcquireWaitsForTheHolderAndNamesItWhenItGivesUp(t *testing.T) {
 	holder := filepath.Join(t.TempDir(), ".lock-holder")
 	busy := 3
-	release, err := acquire(func() (func(), error) {
+	told := 0
+	release, err := acquire(t.Context(), func() (func(), error) {
 		if busy--; busy > 0 {
 			return nil, desktop.ErrRunning
 		}
 		return func() {}, nil
-	}, holder, time.Second, time.Millisecond)
+	}, holder, time.Second, time.Millisecond, func(string) { told++ })
 	if err != nil {
 		t.Fatalf("a lock that frees up within the wait must be taken: %v", err)
+	}
+	if told != 1 {
+		t.Fatalf("the wait must be announced once, not %d times", told)
 	}
 	if raw, _ := os.ReadFile(holder); !strings.Contains(string(raw), "pid") {
 		t.Fatalf("holder file = %q", raw)
@@ -603,8 +643,13 @@ func TestAcquireWaitsForTheHolderAndNamesItWhenItGivesUp(t *testing.T) {
 	if err := os.WriteFile(holder, []byte("gitsi watch (pid 42)"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = acquire(func() (func(), error) { return nil, desktop.ErrRunning }, holder, 5*time.Millisecond, time.Millisecond)
+	busyLock := func() (func(), error) { return nil, desktop.ErrRunning }
+	_, err = acquire(t.Context(), busyLock, holder, 5*time.Millisecond, time.Millisecond, nil)
 	if err == nil || !strings.Contains(err.Error(), "gitsi watch (pid 42)") {
 		t.Fatalf("the error must name the holder: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	if _, err = acquire(ctx, busyLock, holder, time.Minute, time.Minute, func(string) { cancel() }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Ctrl+C must end the wait: %v", err)
 	}
 }
