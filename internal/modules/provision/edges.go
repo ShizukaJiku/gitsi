@@ -1,0 +1,373 @@
+package provision
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
+)
+
+// The edges a hub admits: each one has a key in authorized_keys and an address in the firewall rule. The hub's configuration
+// (config.Edges) only says which key and addresses belong to whom, so that one edge can be removed without touching the others.
+
+// edgeNameRe accepts the identity an edge declares (user@machine) or a name chosen by hand.
+var edgeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,128}$`)
+
+// firewallAddrRe is what Windows lists in a rule besides "Any": addresses, masks, ranges and its keywords. They go back into a script.
+var firewallAddrRe = regexp.MustCompile(`^([0-9A-Fa-f.:/-]+|LocalSubnet[46]?)$`)
+
+// localAddresses are this machine's IPs; a variable so tests can replace it.
+var localAddresses = func() []net.IP {
+	addrs, _ := net.InterfaceAddrs()
+	var ips []net.IP
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			ips = append(ips, n.IP)
+		}
+	}
+	return ips
+}
+
+// isThisMachine reports whether host (an IP or a name) is an address of this machine.
+func isThisMachine(ctx context.Context, host string) bool {
+	if name, err := os.Hostname(); err == nil && strings.EqualFold(name, host) {
+		return true
+	}
+	targets := []net.IP{net.ParseIP(host)}
+	if targets[0] == nil {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		targets, _ = net.DefaultResolver.LookupIP(ctx, "ip", host)
+	}
+	return slices.ContainsFunc(localAddresses(), func(own net.IP) bool {
+		return slices.ContainsFunc(targets, own.Equal)
+	})
+}
+
+// admittedAddresses reads the addresses gitsi's firewall rule lets in (none when the rule does not exist). A rule opened to
+// everyone ("Any") counts as none: gitsi's rule is always limited.
+func admittedAddresses(ctx context.Context, sys System) ([]string, error) {
+	out, err := sys.PowerShell(ctx, winps.SSHRuleAddresses)
+	if err != nil {
+		return nil, fmt.Errorf("could not read which machines the firewall already admits: %w", err)
+	}
+	var list []string
+	for _, a := range strings.Fields(out) {
+		if ip, mask, ok := strings.Cut(a, "/"); ok { // Windows gives 10.0.0.0/255.255.255.0 back for 10.0.0.0/24
+			if m := net.ParseIP(mask).To4(); m != nil {
+				ones, _ := net.IPMask(m).Size()
+				a = fmt.Sprintf("%s/%d", ip, ones)
+			}
+		}
+		if firewallAddrRe.MatchString(a) {
+			list = append(list, a)
+		}
+	}
+	return list, nil
+}
+
+// union appends to list what it lacks of more.
+func union(list []string, more ...string) []string {
+	out := slices.Clone(list)
+	for _, a := range more {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// admitScript replaces gitsi's rule (and OpenSSH's, open to everyone) by one limited to addresses; with none, nobody gets in.
+func admitScript(port int, addresses []string) string {
+	s := "Get-NetFirewallRule -Name 'gitsi-ssh','OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n"
+	if len(addresses) == 0 {
+		return s
+	}
+	return s + fmt.Sprintf("New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' -Direction Inbound -Protocol TCP -LocalPort %d -Action Allow -RemoteAddress '%s' -Profile Any | Out-Null",
+		port, strings.Join(addresses, "','"))
+}
+
+// authorizedKeysFile says where sshd looks for User's keys. The group is found by SID, because its name is localized
+// ("Administradores" on a Spanish Windows).
+func authorizedKeysFile(ctx context.Context, sys System, o HubOptions) (file string, isAdmin bool, err error) {
+	out, err := sys.PowerShell(ctx, fmt.Sprintf(`(Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like '*\%s' }) -ne $null`, o.User))
+	if err != nil {
+		return "", false, fmt.Errorf("could not read the Administrators group: %w", err)
+	}
+	isAdmin = strings.EqualFold(strings.TrimSpace(out), "True")
+	if !isAdmin && o.UserProfile != "" { // the profile folder is not always named after the user
+		return filepath.Join(o.UserProfile, ".ssh", "authorized_keys"), false, nil
+	}
+	return AuthorizedKeysPath(isAdmin, o.ProgramData, o.User), isAdmin, nil
+}
+
+// checkEdge refuses an edge whose name already belongs to another key: the old key would stay authorized without a name.
+func checkEdge(c *config.Config, name, fingerprint string) error {
+	for _, e := range c.Edges {
+		if name != "" && strings.EqualFold(e.Name, name) && e.Key != fingerprint {
+			return fmt.Errorf("%s is already registered with another key; if that machine changed its key, remove the old one first: gitsi setup hub rm %s", e.Name, e.Name)
+		}
+	}
+	return nil
+}
+
+// recordEdge notes who the key and the addresses belong to. The same key again updates its entry.
+func recordEdge(c *config.Config, name, fingerprint string, addresses []string) {
+	for i, e := range c.Edges {
+		if e.Key == fingerprint {
+			c.Edges[i].Addresses = union(e.Addresses, addresses...)
+			if name != "" {
+				c.Edges[i].Name = name
+			}
+			return
+		}
+	}
+	if name == "" {
+		name = addresses[0]
+	}
+	c.Edges = append(c.Edges, config.Edge{Name: name, Addresses: addresses, Key: fingerprint})
+}
+
+// edgeRow is one admitted edge as `setup hub ls` shows it.
+type edgeRow struct {
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses"`
+	Key       string   `json:"key"`
+	LastSeen  string   `json:"last_seen,omitempty"`
+	Missing   bool     `json:"key_missing,omitempty"` // registered, but its key is no longer in authorized_keys
+}
+
+// hubEdges joins the registered edges with the keys of authorized_keys; a key nobody registered shows with its comment as name.
+func hubEdges(edges []config.Edge, authorized string, readable bool) []edgeRow {
+	comments, order := map[string]string{}, []string{}
+	for _, l := range strings.Split(authorized, "\n") {
+		if fp, err := Fingerprint(l); err == nil && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			f := strings.Fields(l)
+			if _, seen := comments[fp]; !seen {
+				order = append(order, fp)
+			}
+			comments[fp] = f[len(f)-1]
+		}
+	}
+	var rows []edgeRow
+	for _, e := range edges {
+		_, found := comments[e.Key]
+		rows = append(rows, edgeRow{Name: e.Name, Addresses: e.Addresses, Key: e.Key, Missing: readable && !found})
+		delete(comments, e.Key)
+	}
+	for _, fp := range order {
+		if c, left := comments[fp]; left {
+			rows = append(rows, edgeRow{Name: c, Key: fp})
+		}
+	}
+	return rows
+}
+
+// findEdge picks the row arg names, by name or by the fingerprint of its key.
+func findEdge(rows []edgeRow, arg string) (edgeRow, error) {
+	var found []edgeRow
+	for _, r := range rows {
+		if strings.EqualFold(r.Name, arg) || r.Key == NormalizeFingerprint(arg) {
+			found = append(found, r)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return edgeRow{}, fmt.Errorf("no edge called %q; see them with: gitsi setup hub ls", arg)
+	case 1:
+		return found[0], nil
+	}
+	return edgeRow{}, fmt.Errorf("%d keys are called %q: give the fingerprint that 'gitsi setup hub ls' shows", len(found), arg)
+}
+
+// withoutKey drops from an authorized_keys text the lines with that key.
+func withoutKey(text, fingerprint string) string {
+	var kept []string
+	for _, l := range strings.SplitAfter(text, "\n") {
+		if fp, err := Fingerprint(l); err == nil && fp == fingerprint {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return strings.Join(kept, "")
+}
+
+// hubUserOptions are the options that locate the keys of the user running this.
+func hubUserOptions(user string) HubOptions {
+	o := HubOptions{User: user, ProgramData: os.Getenv("ProgramData")}
+	if o.ProgramData == "" {
+		o.ProgramData = `C:\ProgramData`
+	}
+	// When the allowed user is the one running this, their real profile is the one Windows already knows (not guessed from the name).
+	if strings.EqualFold(user, os.Getenv("USERNAME")) {
+		if h, err := os.UserHomeDir(); err == nil {
+			o.UserProfile = h
+		}
+	}
+	return o
+}
+
+// hubEdgesCmd is `setup hub ls` and `setup hub rm <name>`.
+func hubEdgesCmd(ctx context.Context, env *module.Env, args []string) error {
+	return hubEdgesWith(ctx, env, args, runtime.GOOS, IsAdmin, realSystem{out: env.Stdout})
+}
+
+func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform string, isAdmin func() bool, sys System) error {
+	if platform != "windows" {
+		return errors.New("setup hub ls and rm are only available on a Windows hub: elsewhere, edit ~/.ssh/authorized_keys and the firewall")
+	}
+	if env.Config.Role != config.RoleHub {
+		return errors.New("this machine is not a hub: run it on the hub")
+	}
+	if (args[0] == "ls" && len(args) != 1) || (args[0] == "rm" && len(args) != 2) {
+		return errors.New("usage: gitsi setup hub ls | gitsi setup hub rm <name>")
+	}
+	if args[0] == "rm" && !isAdmin() {
+		return errors.New("setup hub rm needs administrator rights: open PowerShell as Administrator")
+	}
+	o := hubUserOptions(os.Getenv("USERNAME"))
+	file, _, err := authorizedKeysFile(ctx, sys, o)
+	if err != nil {
+		return err
+	}
+	b, rerr := sys.ReadFile(file)
+	if errors.Is(rerr, fs.ErrNotExist) {
+		rerr = nil
+	}
+	rows := hubEdges(env.Config.Edges, string(b), rerr == nil)
+	if args[0] == "ls" {
+		return listHubEdges(env, rows, rerr)
+	}
+	if rerr != nil {
+		return fmt.Errorf("could not read the authorized keys %s: %w", file, rerr)
+	}
+	return removeHubEdge(ctx, env, sys, rows, args[1], file, string(b))
+}
+
+func listHubEdges(env *module.Env, rows []edgeRow, unreadable error) error {
+	home, _ := os.UserHomeDir()
+	seen, _ := watch.Edges(filepath.FromSlash(path.Join(layout.ForHub(env.Config, home).Home, "watch")), time.Now(), time.Hour)
+	for i, r := range rows {
+		for _, s := range seen {
+			if strings.EqualFold(r.Name, s.User+"@"+s.Edge) {
+				rows[i].LastSeen = s.LastPing.Format("2006-01-02 15:04")
+			}
+		}
+	}
+	if env.JSON {
+		return env.PrintJSON(append([]edgeRow{}, rows...))
+	}
+	if len(rows) == 0 && unreadable == nil {
+		fmt.Fprintln(env.Stdout, "No edge is admitted yet. On the edge: gitsi setup edge -host <hub-ip> -user <user-on-the-hub>")
+		return nil
+	}
+	w := tabwriter.NewWriter(env.Stdout, 0, 0, 2, ' ', 0)
+	if len(rows) > 0 {
+		fmt.Fprintln(w, "EDGE\tADDRESSES\tKEY\tLAST WATCH")
+	}
+	dash := func(s string) string {
+		if s == "" {
+			return "-"
+		}
+		return s
+	}
+	for _, r := range rows {
+		key := r.Key
+		if r.Missing {
+			key += " (no longer authorized)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Name, dash(strings.Join(r.Addresses, ", ")), key, dash(r.LastSeen))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if unreadable != nil {
+		fmt.Fprintln(env.Stdout, "The keys registered without a name are not shown: run this as Administrator to see them.")
+	}
+	return nil
+}
+
+// removeHubEdge takes away an edge's key first (it is what lets it in), then its addresses, unless another edge uses them.
+func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edgeRow, arg, file, authorized string) error {
+	row, err := findEdge(rows, arg)
+	if err != nil {
+		return err
+	}
+	admitted, err := admittedAddresses(ctx, sys)
+	if err != nil {
+		return err
+	}
+	if !row.Missing {
+		if err := sys.WriteFile(file, []byte(withoutKey(authorized, row.Key))); err != nil {
+			return err
+		}
+	}
+	keep := slices.DeleteFunc(slices.Clone(admitted), func(a string) bool {
+		return slices.Contains(row.Addresses, a) && !slices.ContainsFunc(rows, func(o edgeRow) bool {
+			return o.Key != row.Key && slices.Contains(o.Addresses, a)
+		})
+	})
+	if len(keep) != len(admitted) {
+		port, err := sys.PowerShell(ctx, winps.SSHRulePort)
+		if err != nil {
+			return fmt.Errorf("its key was removed, but the firewall could not be read: %w", err)
+		}
+		n := 0
+		if _, err := fmt.Sscan(port, &n); err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("its key was removed, but the port of the gitsi-ssh rule is not a number: %q", strings.TrimSpace(port))
+		}
+		if _, err := sys.PowerShell(ctx, admitScript(n, keep)); err != nil {
+			return fmt.Errorf("its key was removed, but not its address: %w", err)
+		}
+	}
+	err = env.Config.Update(func(c *config.Config) error {
+		c.Edges = slices.DeleteFunc(c.Edges, func(e config.Edge) bool { return e.Key == row.Key })
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if row.Missing {
+		fmt.Fprintf(env.Stdout, "%s removed, but its key was not in %s: it may have changed it with 'gitsi setup key'. Look for it in 'gitsi setup hub ls' and remove it by its fingerprint.\n", row.Name, file)
+	} else {
+		fmt.Fprintf(env.Stdout, "%s removed: its key no longer logs in. A session it has open lasts until it closes.\n", row.Name)
+	}
+	if len(row.Addresses) == 0 {
+		fmt.Fprintf(env.Stdout, "Its address is not known, so the firewall still admits: %s\n", strings.Join(admitted, ", "))
+	} else if len(keep) == 0 {
+		fmt.Fprintln(env.Stdout, "The firewall admits no machine now.")
+	}
+	return nil
+}
+
+// warnOpenRules tells about the rules of others that open the same port: they let in machines gitsi's rule does not. They are not
+// gitsi's, so it only gives the command.
+func warnOpenRules(ctx context.Context, env *module.Env, sys System) {
+	out, err := sys.PowerShell(ctx, winps.OtherSSHRules)
+	if err != nil {
+		fmt.Fprintf(env.Stdout, "Warning: could not check whether other firewall rules open the port: %v\n", err)
+		return
+	}
+	for _, name := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+		if name = strings.TrimSpace(name); name != "" {
+			fmt.Fprintf(env.Stdout, "Warning: another firewall rule, '%s', also opens this port and may admit any machine. To close it:\n  Disable-NetFirewallRule -Name '%s'\n",
+				name, strings.ReplaceAll(name, "'", "''"))
+		}
+	}
+}

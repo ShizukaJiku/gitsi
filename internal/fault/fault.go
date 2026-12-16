@@ -129,7 +129,7 @@ var rules = []rule{
 	}},
 	{rx(`permission denied \((publickey|password|keyboard)|permission denied, please try again|too many authentication failures`), func(w Where, _ string) *Error {
 		return New(Auth, "the hub rejected this machine's key",
-			"the key ("+orUnknown(w.KeyFile, "the configured one")+") is not registered on the hub. On the hub: gitsi setup hub -edge-ip <this-machine-ip> -public-key-file <key.pub> -user <user>")
+			"the key ("+orUnknown(w.KeyFile, "the configured one")+") is not registered on the hub. Run gitsi setup edge again: it prints the exact 'gitsi setup hub' command to run there")
 	}},
 	{rx(`bad owner or permissions on|unprotected private key file|bad permissions`), func(Where, string) *Error {
 		return New(NotConfigured, "ssh refused a file because of unsafe permissions", "only your user may read your key and your ~/.ssh/config")

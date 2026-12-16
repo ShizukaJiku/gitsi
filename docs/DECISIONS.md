@@ -165,9 +165,12 @@ in the registry without expanding `%VARIABLES%` or duplicating entries.
 ## Machines
 
 **D17 - Provisioning.** `setup hub` (administrator) installs and hardens OpenSSH (key only, only the given user, local forwarding
-only), limits the firewall to the edge's IP, registers the key and sets PowerShell as the SSH shell; it validates with `sshd -t` and,
-on failure, restores the previous configuration. `-dry-run` shows the plan. `setup edge` creates the key, writes the
-`~/.ssh/config` block and pins the hub's fingerprint when given. `setup key` changes the edge's key without cutting access at any
+only), limits the firewall to the edges' addresses, registers the key and sets PowerShell as the SSH shell; it validates with `sshd -t`
+and, on failure, restores the previous configuration. `-dry-run` shows the plan. It adds an edge and never drops another: `setup hub rm`
+does that. `config.edges` says whose each key and address is; `authorized_keys` and the firewall rule stay the ones that decide who
+gets in. `-host` makes the command harmless on the wrong machine. Rules of others that open the port are reported, not changed.
+`setup edge` creates the key, writes the `~/.ssh/config` block, pins the hub's fingerprint when given, and in a terminal waits for the
+hub to admit it; on a hub it asks first. `setup key` changes the edge's key without cutting access at any
 moment.
 
 **D18 - Updates from the hub.** The hub publishes its binary (`gitsi update -publish`, which also publishes the docker client); the

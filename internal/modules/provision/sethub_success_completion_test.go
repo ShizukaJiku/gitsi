@@ -33,7 +33,7 @@ func TestSetupHubForWindowsCompletesWithInjectedMachine(t *testing.T) {
 	var out bytes.Buffer
 	env := &module.Env{Config: config.Default(), Stdout: &out, Stderr: &bytes.Buffer{}}
 	err := setupHubForOSWith(t.Context(), env, []string{
-		"-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAA edge", "-user", "builder",
+		"-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAA edge", "-user", "builder",
 		"-home", filepath.Join(home, "custom"), "-repos-dir", filepath.Join(home, "repos"),
 	}, "windows", func() bool { return true }, sys)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestSetupHubForWindowsReportsPublishAndConfigPersistenceFailures(t *testing
 		var out bytes.Buffer
 		env := &module.Env{Config: config.Default(), Stdout: &out, Stderr: &bytes.Buffer{}}
 		err := setupHubForOSWith(t.Context(), env, []string{
-			"-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAA edge", "-user", "builder", "-home", customHome,
+			"-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAA edge", "-user", "builder", "-home", customHome,
 		}, "windows", func() bool { return true }, sys)
 		if err != nil {
 			t.Fatal(err)
@@ -106,7 +106,7 @@ func TestSetupHubForWindowsReportsPublishAndConfigPersistenceFailures(t *testing
 		sys := &fakeSystem{files: map[string]string{filepath.Join(programData, "ssh", "sshd_config"): stockSSHD}, adminResp: "False"}
 		env := &module.Env{Config: config.Default(), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
 		err := setupHubForOSWith(t.Context(), env, []string{
-			"-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAA edge", "-user", "builder",
+			"-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAA edge", "-user", "builder",
 		}, "windows", func() bool { return true }, sys)
 		if err == nil || !strings.Contains(err.Error(), "invalid config") {
 			t.Fatalf("invalid config persistence error = %v", err)

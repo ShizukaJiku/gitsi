@@ -74,26 +74,27 @@ Only the hub needs a download: once paired, the edge gets the exact same binary 
 means for the very first run). To build from source, see [Development](#development).
 
 ## Quick start
-The pairing ends with the exact command the hub prints, including the **hub's fingerprint** to verify and pin. The hub decides its
-own folder layout (repos, mailbox, jobs, binary) and announces it: the edge never configures hub paths.
+One command on each machine. The hub decides its own folder layout (repos, mailbox, jobs, binary) and announces it: the edge never
+configures hub paths.
 
 ```powershell
-# 1. EDGE: creates the key ~/.ssh/gitsi_ed25519 and the ~/.ssh/config block. Until the hub is set up the login fails;
-#    when the hub answers but does not know the key yet, it prints the exact 'gitsi setup hub' command to run there.
+# 1. EDGE: creates the key ~/.ssh/gitsi_ed25519 and the ~/.ssh/config block, prints the exact command for the hub and waits.
 gitsi setup edge -host <hub-ip> -user <user-on-the-hub>
 
-# 2. HUB (as administrator): installs and hardens OpenSSH (key only, local forwarding only), firewall limited to the edge.
-#    The public key is the edge's ~/.ssh/gitsi_ed25519.pub (as a file or as text with -public-key "ssh-ed25519 ...").
-gitsi setup hub -edge-ip <edge-ip> -public-key-file .\gitsi_ed25519.pub -user <user-on-the-hub> [-dry-run]
-#    ...creates its folders, publishes itself in its home and prints:  gitsi setup edge -host <hub-ip> -user <user> -hostkey SHA256:...
+# 2. HUB (as administrator): the line step 1 printed. It installs and hardens OpenSSH (key only, local forwarding only),
+#    registers the edge's key and admits its address in the firewall. On a machine without the -host address it changes nothing.
+gitsi setup hub -host <hub-ip> -edge <user@machine> -edge-ip <edge-ip> -public-key "ssh-ed25519 ..." -user <user-on-the-hub> [-dry-run]
 
-# 3. EDGE: verifies and pins the hub's fingerprint, tests the login and discovers the hub's layout
-gitsi setup edge -host <hub-ip> -user <user-on-the-hub> -hostkey SHA256:...
+# 3. EDGE: step 1 finishes on its own. Compare the hub's fingerprint it shows with the one step 2 printed.
 gitsi check                                   # end-to-end report
 ```
 
-Without `-hostkey` the fingerprint is shown so you can compare it; with `-hostkey`, a different fingerprint aborts **before**
-anything is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to
+A hub admits several edges: repeat both steps for each; the ones already admitted stay. `gitsi setup hub ls` lists them, with their
+addresses and keys, and `gitsi setup hub rm <name>` removes one. `setup hub` and `gitsi check` warn when another firewall rule opens
+the same port.
+
+With `-hostkey SHA256:...`, `setup edge` compares the fingerprint itself, pins it, and a different one aborts before the configuration
+is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to
 it. The role is saved in `~/.gitsi/config.json` during setup; it is never detected.
 
 ## Tab completion

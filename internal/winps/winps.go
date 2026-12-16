@@ -12,6 +12,26 @@ import (
 	"strings"
 )
 
+// The firewall rule gitsi's hub keeps for SSH. They only read, and print nothing when the rule does not exist (-Name with a wildcard
+// is not an error then). `setup hub` and `doctor` share them.
+const (
+	// SSHRuleAddresses prints the addresses the rule admits, one per line.
+	SSHRuleAddresses = `$ErrorActionPreference = 'Stop'
+Get-NetFirewallRule -Name 'gitsi-ssh*' | Get-NetFirewallAddressFilter | ForEach-Object { $_.RemoteAddress }`
+	// SSHRulePort prints the port it opens.
+	SSHRulePort = `$ErrorActionPreference = 'Stop'
+Get-NetFirewallRule -Name 'gitsi-ssh*' | Get-NetFirewallPortFilter | ForEach-Object { $_.LocalPort }`
+	// OtherSSHRules prints the names of the other enabled rules that open the same port.
+	// shortcut: a rule for a range of ports, for every port or for sshd.exe is not found; widen it if one turns up.
+	OtherSSHRules = `$ErrorActionPreference = 'Stop'
+$port = (Get-NetFirewallRule -Name 'gitsi-ssh*' | Get-NetFirewallPortFilter).LocalPort
+if ($port) {
+  Get-NetFirewallPortFilter -Protocol TCP | Where-Object { $_.LocalPort -contains $port } | Get-NetFirewallRule |
+    Where-Object { $_.Name -ne 'gitsi-ssh' -and $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' -and $_.Action -eq 'Allow' } |
+    ForEach-Object { $_.Name }
+}`
+)
+
 // Env returns environ without PSModulePath: without the variable, each PowerShell (5.1 or 7) builds its own default. It suits
 // any child process; the variable is irrelevant to anything that is not PowerShell.
 func Env(environ []string) []string {

@@ -5,6 +5,15 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Pairing takes one command on each machine: `gitsi setup edge` prints the exact line for the hub, waits, and finishes on its own when the hub admits it.
+- `gitsi setup hub ls` lists the edges a hub admits and `gitsi setup hub rm <name>` removes one. `setup hub` takes `-edge` (its name), several addresses in `-edge-ip`, and `-host`: on a machine that does not have that address it changes nothing.
+- `setup hub` and, on the hub, `gitsi check` warn about other firewall rules that open the SSH port to any machine.
+
+### Changed
+- `setup hub` adds an edge to the ones the firewall already admits, instead of replacing them.
+- `setup edge` asks before turning a hub into an edge (`-yes` skips the question) and refuses this machine's own address.
+
 ### Fixed
 - Tunnels (`svc up`, `devstack debug` from an edge) answered slowly with OpenSSH 9.5 and later, which delays small packets to hide typing rhythm. Over Wi-Fi, a query on an open connection went from 63 ms to 5 ms.
 

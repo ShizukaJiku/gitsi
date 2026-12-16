@@ -44,7 +44,7 @@ func TestSetupEdgeShowsPairingGuidanceForUnclassifiedOrAuthFailures(t *testing.T
 			if err := initCmd(context.Background(), env, []string{"-host", "hub.example", "-user", "edge"}); err != nil {
 				t.Fatalf("setup should print pairing instructions for this failure: %v", err)
 			}
-			for _, want := range []string{"key still has to be registered", edPub, "gitsi setup hub -edge-ip", "repeat on this machine"} {
+			for _, want := range []string{"key still has to be registered", edPub, "gitsi setup hub -host hub.example -edge ", "repeat on this machine"} {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("output missing %q:\n%s", want, out)
 				}

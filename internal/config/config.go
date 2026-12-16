@@ -115,6 +115,15 @@ type Config struct {
 	// hub never supplies one.
 	Providers map[string][]string `json:"providers,omitempty"`
 	Agent     Agent               `json:"agent,omitzero"`
+	// Edges are, on the hub, the machines `setup hub` admitted.
+	Edges []Edge `json:"edges,omitempty"`
+}
+
+// Edge says which authorized key and firewall addresses belong to one edge, so that it can be listed and removed on its own.
+type Edge struct {
+	Name      string   `json:"name"`      // user@machine, as it declares itself, or the name given to setup hub
+	Addresses []string `json:"addresses"` // what the firewall admits for it
+	Key       string   `json:"key"`       // SHA256 fingerprint of its public key
 }
 
 // Agent holds, on the hub, the hosts it reaches for an agent that runs on an edge (gitsi agent host add).
