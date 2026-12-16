@@ -42,6 +42,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `devstack up` deploys only what differs from what runs, as `devstack plan` shows it: the components that did not change are not sent to Compose again, and their health is not waited for. A new version of gitsi no longer causes a full rollout. `-force` rolls out everything.
 - On a registered project, `devstack up` recreates a container only when something it uses changed. Every edit, even to a file nobody mounts, used to recreate all the services that mount a file of the project, and to run the initialization jobs again. The first `up` with this version recreates those services and runs the jobs once.
 
+- `devstack status`, `doctor` and `routes` say which edge serves each remote destination and since when (`served by user@laptop since 10:31`), or until when one did, instead of "edge target available" (#56).
 ## [3.8.0] - 2026-12-16
 
 ### Added

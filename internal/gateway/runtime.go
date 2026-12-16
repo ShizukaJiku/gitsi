@@ -29,6 +29,8 @@ type runtime struct {
 	networks     map[string]network
 	sockets      map[string]net.Listener
 	edges        map[string]*edgeSession
+	servedSince  map[string]time.Time // edge/target: when that edge began offering it (while it does)
+	lastServed   map[string]time.Time // edge/target: the last time that edge offered it (kept after it stops)
 	unused       map[string]time.Time
 	history      *history
 	connected    bool

@@ -76,16 +76,53 @@ func hasRemote(p *devstack.Plan) bool {
 	return p != nil && slices.ContainsFunc(p.Components, func(item devstack.Planned) bool { return item.Kind == "remote" })
 }
 
-const edgeAvailable = "edge target available"
+// servedBy starts the state of a destination an edge serves now; any other state means the stack cannot reach it.
+const servedBy = "served by "
+
+// available reports whether a destination state from observeGateway is one an edge serves now.
+func available(status string) bool { return strings.HasPrefix(status, servedBy) }
+
+// gatewayListener is what the hub's gateway says of a destination's listener: whether an edge serves it, which, and since or
+// until when.
+type gatewayListener struct {
+	Ready      bool       `json:"edge_ready"`
+	Edge       string     `json:"edge"`
+	Since      *time.Time `json:"since"`
+	LastServed *time.Time `json:"last_served"`
+}
+
+// state is the line status, doctor and routes show for the destination: the same for all three, from the same answer.
+func (l gatewayListener) state(now time.Time) string {
+	edge := l.Edge
+	if edge == "" {
+		edge = "an edge"
+	}
+	switch {
+	case l.Ready && l.Since != nil:
+		return servedBy + edge + " since " + when(*l.Since, now)
+	case l.Ready:
+		return servedBy + edge
+	case l.LastServed != nil:
+		return "no edge serves it; " + edge + " served it until " + when(*l.LastServed, now)
+	}
+	return "no edge serves it (expected from " + edge + ")"
+}
+
+// when is a time of the hub's gateway as the user reads it: the hour today, the date otherwise.
+func when(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04")
+	}
+	return t.Format("2006-01-02 15:04")
+}
 
 func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) map[string]string {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	e.Source = s.Source
 	manifest, err := devstack.Read(ctx, e.Run, filepath.Join(e.Source, "devstack.yml"))
-	var listeners map[string]struct {
-		Ready bool `json:"edge_ready"`
-	}
+	var listeners map[string]gatewayListener
 	if err == nil {
 		e.Manifest = manifest
 		var raw json.RawMessage
@@ -95,18 +132,16 @@ func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) ma
 		}
 	}
 	result := map[string]string{}
+	now := time.Now()
 	for _, item := range s.Applied.Components {
 		if item.Kind != "remote" {
 			continue
 		}
-		switch {
-		case err != nil:
+		if err != nil {
 			result[item.Name] = "hub gateway unavailable"
-		case !listeners[gateway.DevstackListenerName(s.Applied.Project, item.Name)].Ready:
-			result[item.Name] = "edge disconnected or target revision unavailable"
-		default:
-			result[item.Name] = edgeAvailable
+			continue
 		}
+		result[item.Name] = listeners[gateway.DevstackListenerName(s.Applied.Project, item.Name)].state(now)
 	}
 	return result
 }
@@ -116,7 +151,7 @@ func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) ma
 func disconnected(environment string, destinations map[string]string) string {
 	var down []string
 	for name, status := range destinations {
-		if status != edgeAvailable {
+		if !available(status) {
 			down = append(down, name)
 		}
 	}
@@ -305,7 +340,7 @@ func connected(ctx context.Context, env *module.Env, r request, edge edgeGateway
 	}
 	var changed []string
 	for name, status := range state.Destinations {
-		if status != edgeAvailable {
+		if !available(status) {
 			changed = append(changed, name)
 		}
 	}

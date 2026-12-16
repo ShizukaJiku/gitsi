@@ -123,7 +123,10 @@ An empty answer skips that key. What is not a value (an unreachable destination,
 `doctor` also warns, host by host, about variables of the selected services that point outside the stack: not a service, container
 or alias of the stack, not the gateway or this machine, and not injected by a dependency. It reads the effective Compose model,
 so `env_file` contents are included; it shows host names and variable names, never values. `plan` and `up` print the same
-warnings. When the applied selection has remote destinations and no edge is answering them, `doctor` and `status` say so. On an
+warnings. When the applied selection has remote destinations and no edge is answering them, `doctor` and `status` say so.
+`status`, `doctor` and `routes` show the same line for each remote destination: `served by <edge> since 10:31`, or
+`no edge serves it; <edge> served it until 10:42` once that edge stops offering it (it does after a minute without use, or
+when its `up` or `connect` ends). On an
 edge it blocks `up` when a destination's check verified a TLS name (`tls_name_var`) that none of the server names injected into
 its consumers matches.
 

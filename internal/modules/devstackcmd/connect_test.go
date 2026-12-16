@@ -32,7 +32,7 @@ func TestConnectNeedsSomethingRunning(t *testing.T) {
 
 // Once open, it says which destinations what runs does not use yet, and stays only when this process holds them.
 func TestConnectedReportsAndHolds(t *testing.T) {
-	state := devstack.State{Destinations: map[string]string{"db": edgeAvailable, "mq": "edge disconnected or target revision unavailable"}}
+	state := devstack.State{Destinations: map[string]string{"db": "served by laptop since 10:00", "mq": "no edge serves it (expected from laptop)"}}
 	hub := &hubFake{ops: map[string]hubop.Handler{"devstack.status": answer(state)}}
 	env, out, errb := edgeEnv(hub)
 	req := request{Project: "shop", Environment: "dev"}
