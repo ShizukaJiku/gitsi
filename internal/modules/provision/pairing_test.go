@@ -62,6 +62,9 @@ func TestSetupEdgeRejectsWrongHostKeyBeforeSavingAnything(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".ssh", "known_hosts")); err == nil {
 		t.Error("known_hosts must not be written")
 	}
+	if _, err := os.Stat(filepath.Join(home, ".ssh", "config")); err == nil {
+		t.Error("~/.ssh/config must not point the alias to a host that failed the check (#42)")
+	}
 }
 
 // With the right fingerprint it is pinned in known_hosts and it goes on; a network failure is reported with its category (not hidden).
