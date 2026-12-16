@@ -41,10 +41,25 @@ See the [TCP gateway guide](docs/GATEWAY.md) and the [project philosophy](docs/P
 
 ## Install
 
+One line, without administrator rights. On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/ShizukaJiku/gitsi/releases/latest/download/install.ps1 | iex
+```
+
+On Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/ShizukaJiku/gitsi/releases/latest/download/install.sh | sh
+```
+
+It downloads the latest release for the machine, checks its SHA256 and puts gitsi in `%LOCALAPPDATA%\gitsi\bin`, which it adds to
+the account's PATH, or in `~/.local/bin`. Run it again to update. `GITSI_VERSION` in the environment chooses another version.
+
 ### Linux and macOS preview
 
-Build with `go build -o gitsi ./cmd/gitsi`. On a Unix hub, run `./gitsi setup hub -dry-run` to preview the paths,
-then `./gitsi setup hub` as the account that will accept SSH connections. This creates the hub folders and publishes
+On a Unix hub, run `gitsi setup hub -dry-run` to preview the paths,
+then `gitsi setup hub` as the account that will accept SSH connections. This creates the hub folders and publishes
 `~/.gitsi/gitsi`. Configure SSH, authorized keys and the firewall separately. Windows SSH setup flags are rejected.
 If using a custom `-home`, put the published executable on the non-interactive SSH session's PATH.
 
@@ -54,7 +69,7 @@ file lists. macOS uses pbcopy and pbpaste for text, plus the built-in osascript 
 The tray and shared clipboard watcher still require Windows.
 See the [roadmap](docs/ROADMAP.md) for remaining compatibility work.
 
-### Windows installation
+### Windows, by hand
 
 Download `gitsi-<version>-windows-amd64.zip` (or `arm64`) from the [releases](https://github.com/ShizukaJiku/gitsi/releases),
 check it against `SHA256SUMS.txt`, and put `gitsi.exe` in a folder on your PATH:
@@ -70,8 +85,7 @@ Both machines must run the same gitsi version: from 2.0 the edge asks the hub's 
 refuses a hub on 1.x (it says so and what to do). To upgrade a pair, install 2.0 on the hub, run `gitsi update -publish` there and
 then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
 
-Only the hub needs a download: once paired, the edge gets the exact same binary from the hub with `gitsi update` (copy it by any
-means for the very first run). To build from source, see [Development](#development).
+Once paired, the edge gets the exact same binary from the hub with `gitsi update`. To build from source, see [Development](#development).
 
 ## Quick start
 One command on each machine. The hub decides its own folder layout (repos, mailbox, jobs, binary) and announces it: the edge never
