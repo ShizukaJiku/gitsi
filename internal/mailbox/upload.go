@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 )
 
 // Begin starts or resumes an upload. It returns the offset to continue from and whether the item was already complete.
@@ -145,6 +147,13 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 	if sum != it.SHA256 {
 		_ = os.RemoveAll(pd)
 		return Item{}, ErrHash
+	}
+	if it.N, err = s.nextNumber(b); err != nil {
+		return Item{}, err
+	}
+	mb, _ := json.Marshal(it)
+	if err := fsx.WriteFileAtomic(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
+		return Item{}, err
 	}
 	if err := os.Rename(pd, s.dir(b, id)); err != nil {
 		return Item{}, err

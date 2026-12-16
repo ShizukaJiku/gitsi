@@ -26,6 +26,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi setup edge -hostkey` checks the hub's key before it writes anything: a key that does not match no longer leaves `~/.ssh/config` pointing the alias to that machine (#42).
 - `gitsi setup edge -hostkey` with a hub that does not answer reports it as unreachable (exit 11), with what ssh-keyscan said and what to check, instead of "ssh-keyscan: exit status 1" (#43).
 - `gitsi sync` on an edge never falls back to `origin`, the target repo: in a repo not shared with the hub it says to run `gitsi share` instead of pushing the branch to GitHub. `-remote origin` still does it on purpose, and an `origin` that is the bridge is used as before (#45).
+- A mailbox item keeps the number `take -list` shows while it lives, and the number is not given again: `take 2` or `take -rm 2` can no longer reach another item when something was taken, discarded or sent in between (#47).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).

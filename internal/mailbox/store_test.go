@@ -276,3 +276,56 @@ func TestValidateRejectsUnknownOrMisplacedEncoding(t *testing.T) {
 		}
 	}
 }
+
+// Each item keeps the number it got when it was stored, whatever happens to the others, and a number is never reused: `take -rm 2`
+// cannot reach another item because the list changed in between (#47).
+func TestItemNumbersDoNotChangeNorRepeat(t *testing.T) {
+	s := &Store{Root: t.TempDir()}
+	add := func(name string) Item {
+		t.Helper()
+		it, err := s.Add(Outbox, Text, name, strings.NewReader(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	a, b := add("a"), add("b")
+	if a.N != 1 || b.N != 2 {
+		t.Fatalf("%d %d", a.N, b.N)
+	}
+	if err := s.Remove(Outbox, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(Outbox, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	c := add("c")
+	if c.N != 3 {
+		t.Fatalf("a number must not be reused: %d", c.N)
+	}
+	// an upload committed by a session numbers its item too
+	it := item(File, "up.bin", "uploaded")
+	if _, _, err := s.Begin(Outbox, it); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(Outbox, it.ID, 0, []byte("uploaded")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Commit(Outbox, it.ID); err != nil || got.N != 4 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// an item stored by a version without numbers gets the next one the first time it is listed, and keeps it
+	old := filepath.Join(s.Root, "outbox", "0123456789abcdef")
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "meta.json"), []byte(`{"id":"0123456789abcdef","kind":"text","name":"old","size":0,"sha256":"`+strings.Repeat("0", 64)+`","created":"2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		items, err := s.List(Outbox)
+		if err != nil || len(items) != 3 || items[0].Name != "old" || items[0].N != 5 || items[1].N != 3 || items[2].N != 4 {
+			t.Fatalf("%+v %v", items, err)
+		}
+	}
+}

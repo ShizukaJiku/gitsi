@@ -16,11 +16,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -121,6 +124,9 @@ func (s *Store) AddEnc(b Box, kind Kind, enc, name string, r io.Reader) (Item, e
 	if err := os.Rename(tmp.Name(), filepath.Join(dir, "data")); err != nil {
 		return Item{}, err
 	}
+	if it.N, err = s.nextNumber(b); err != nil {
+		return Item{}, err
+	}
 	mb, _ := json.Marshal(it)
 	if err := os.WriteFile(filepath.Join(dir, "meta.json"), mb, 0o600); err != nil {
 		return Item{}, err
@@ -150,7 +156,70 @@ func (s *Store) List(b Box) ([]Item, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	if slices.ContainsFunc(out, func(it Item) bool { return it.N == 0 }) {
+		if err := s.numberOld(b, out); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
+}
+
+// seqWait is how long numbering an item waits for another session that is numbering one: each edge's session is a process of
+// its own, so the counter is shared through a lock between processes.
+const seqWait = 10 * time.Second
+
+// nextNumber takes the next number of box b from <box>/.seq, which only grows: a number is never given twice.
+func (s *Store) nextNumber(b Box) (int, error) {
+	release, err := fsx.Lock(filepath.Join(s.Root, string(b), ".seq.lock"), seqWait)
+	if err != nil {
+		return 0, fmt.Errorf("number the item: %w", err)
+	}
+	defer release()
+	return s.bump(b)
+}
+
+// bump advances the counter; the caller holds the lock.
+func (s *Store) bump(b Box) (int, error) {
+	path := filepath.Join(s.Root, string(b), ".seq")
+	n := 0
+	if data, err := os.ReadFile(path); err == nil {
+		n, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	n++
+	return n, fsx.WriteFileAtomic(path, []byte(strconv.Itoa(n)+"\n"), 0o600)
+}
+
+// numberOld gives a number to the items a version without numbers stored, oldest first, and saves it in their metadata. Another
+// session may be doing the same: under the lock each one is read again, so an item is numbered once.
+func (s *Store) numberOld(b Box, items []Item) error {
+	release, err := fsx.Lock(filepath.Join(s.Root, string(b), ".seq.lock"), seqWait)
+	if err != nil {
+		return fmt.Errorf("number the items: %w", err)
+	}
+	defer release()
+	for i, it := range items {
+		if it.N != 0 {
+			continue
+		}
+		dir := s.dir(b, it.ID)
+		now, err := readMeta(dir)
+		if err != nil {
+			continue // it went meanwhile
+		}
+		if now.N == 0 {
+			if now.N, err = s.bump(b); err != nil {
+				return err
+			}
+			mb, _ := json.Marshal(now)
+			if err := fsx.WriteFileAtomic(filepath.Join(dir, "meta.json"), mb, 0o600); err != nil {
+				return err
+			}
+		}
+		items[i].N = now.N
+	}
+	return nil
 }
 
 // Find resolves a full id or a unique prefix.

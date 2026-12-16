@@ -48,6 +48,9 @@ type Item struct {
 	// Enc is the encoding of the stored content ("" = as is, EncGzip = compressed tar). Size and SHA256 describe the bytes that
 	// travel, already encoded, so the hub verifies them without knowing about compression.
 	Enc string `json:"enc,omitempty"`
+	// N is the item's number in its box, given when it is stored: it does not change while the item lives and is not given again
+	// after it goes, so `take 2` or `take -rm 2` reach the item a list showed even if others came or went in between.
+	N int `json:"n,omitempty"`
 }
 
 // EncGzip marks a Dir item whose tar travels gzip-compressed.
