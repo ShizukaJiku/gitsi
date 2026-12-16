@@ -63,7 +63,7 @@ var runKeyscan = func(ctx context.Context, args ...string) ([]byte, error) {
 
 // SystemScanner uses the system's ssh-keyscan, without authentication and with a deadline.
 func SystemScanner(ctx context.Context, host string, port int) (string, error) {
-	args := []string{"-t", "ed25519", "-T", "8"}
+	args := []string{"-t", "ed25519", "-T", "3"} // the Windows one always waits all of it, even with the key in hand
 	if port != 0 {
 		args = append(args, "-p", strconv.Itoa(port))
 	}
