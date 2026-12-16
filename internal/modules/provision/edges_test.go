@@ -304,6 +304,24 @@ func TestSetupEdgeWaitsUntilTheHubAdmitsIt(t *testing.T) {
 	}
 }
 
+func TestSetupEdgeSaysHowToGoOnWhenTheWaitIsCancelled(t *testing.T) {
+	env, _, _ := edgeEnv(t)
+	withInteractive(t, true)
+	pairingPoll = time.Minute
+	withScanner(t, scanner("", errors.New("timeout")))
+	ctx, cancel := context.WithCancel(context.Background())
+	previous := initConnectionCheck
+	t.Cleanup(func() { initConnectionCheck = previous })
+	initConnectionCheck = func(context.Context, *transport.SSHExec) (transport.Result, error) {
+		cancel()
+		return transport.Result{}, fault.New(fault.Auth, "rejected", "")
+	}
+	err := initCmd(ctx, env, []string{"-host", "192.0.2.1", "-user", "ana"})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "run the same command again") {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestSetupEdgeStopsWaitingOnAnotherCause(t *testing.T) {
 	env, _, _ := edgeEnv(t)
 	withInteractive(t, true)

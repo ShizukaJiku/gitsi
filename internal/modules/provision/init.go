@@ -124,7 +124,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		for deadline := time.Now().Add(pairingWait); !loggedIn(res, err) && pending(err) && time.Now().Before(deadline); {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return fmt.Errorf("stopped waiting (%w): once the hub admits this machine, run the same command again", ctx.Err())
 			case <-time.After(pairingPoll):
 			}
 			res, err = initConnectionCheck(ctx, t)
