@@ -163,7 +163,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	}
 	if verb == "up" {
 		fs.BoolVar(&keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
-		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out fully, even when only values changed")
+		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out every component, changed or not")
 	}
 	jsonOutput := env.JSON
 	if serviceFlag {
@@ -225,7 +225,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return fmt.Errorf("unknown environment %q", *environment)
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
-		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Verbose: env.Verbose}
+		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Force: force, Verbose: env.Verbose}
 	if verb == "inspect" {
 		info, err := e.Inspect(ctx, pos[0])
 		if err != nil {

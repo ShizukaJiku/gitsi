@@ -261,7 +261,7 @@ func (e Engine) begin(ctx context.Context, old Engine, s *State, affected ...Pla
 		return err
 	}
 	s.change = &transition{Touched: map[string]bool{}, Images: images}
-	if len(affected) == 0 && s.Applied != nil {
+	if affected == nil && s.Applied != nil { // none given: all of them; an empty list is none of them
 		affected = s.Applied.Components
 	}
 	for _, item := range affected {

@@ -188,6 +188,12 @@ func TestPlanBuildsWhatGotANewCommit(t *testing.T) {
 	if got := f.changes(t)["api"]; got.Action != "build" || got.Reason != "build inputs changed: revision" {
 		t.Fatalf("new commit: %+v", got)
 	}
+	// the one that shares the image has the old one while this is compared
+	f.model = strings.Replace(f.model, `"db":{"image":"db:1"}`, `"db":{"image":"api:1"}`, 1)
+	f.containers[0]["image"] = "id-api"
+	if got := f.changes(t)["db"]; got.Action != "recreate" || !strings.Contains(got.Reason, "built again for another") {
+		t.Fatalf("shared image: %+v", got)
+	}
 }
 
 func TestPlanWithoutDockerOrWithErrorsShowsNoChanges(t *testing.T) {
@@ -211,54 +217,11 @@ func TestDockerPlanMatchesWhatComposeDeployed(t *testing.T) {
 	if os.Getenv("GITSI_E2E_DEVSTACK_DOCKER") != "1" {
 		t.Skip("set GITSI_E2E_DEVSTACK_DOCKER=1 to run the disposable Docker lab")
 	}
-	project := fmt.Sprintf("gitsi-plan-%x", time.Now().UnixNano())
-	work := t.TempDir()
+	project, work := dockerProject(t)
 	revision := func(digest, readme, conf, value string) Engine {
-		e := Engine{Work: work, Run: Exec, Env: "dev", Source: filepath.Join(work, "registry", "snapshots", strings.Repeat(digest, 64))}
-		e.Manifest = Manifest{Project: project, Mode: "hub", Compose: map[string]Group{"stack": {Name: project, Files: []string{"compose.yml"}}},
-			Environments: map[string]Environment{"dev": {}},
-			Components: map[string]Component{"web": {Group: "stack", Service: "web"}, "side": {Group: "stack", Service: "side"},
-				"init": {Group: "stack", Service: "init", Kind: "job"}}}
-		writeFile(t, filepath.Join(e.Source, "README.md"), readme)
-		writeFile(t, filepath.Join(e.Source, "devstack.yml"), `x-devstack:
-  version: 1
-  project: `+project+`
-  mode: hub
-  compose:
-    stack: {name: `+project+`, files: [compose.yml]}
-  environments:
-    dev: {}
-  components:
-    web: {group: stack, service: web}
-    side: {group: stack, service: side}
-    init: {group: stack, service: init, kind: job}
-`)
-		writeFile(t, filepath.Join(e.Source, "web.conf"), conf)
-		writeFile(t, filepath.Join(e.Source, "compose.yml"), `services:
-  web:
-    image: busybox:1.37
-    command: ["sh", "-c", "trap exit TERM; sleep 600 & wait"]
-    volumes: ["./web.conf:/web.conf:ro"]
-  side:
-    image: busybox:1.37
-    profiles: [extra]
-    command: ["sh", "-c", "trap exit TERM; sleep 600 & wait"]
-    environment: {VALUE: '`+value+`'}
-  init:
-    image: busybox:1.37
-    command: ["cat", "/web.conf"]
-    volumes: ["./web.conf:/web.conf:ro"]
-`)
-		return e
+		return dockerRevision(t, project, work, digest, readme, conf, value, "sleep 600 & wait")
 	}
 	roots := []string{"init", "side", "web"}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if _, err := Exec(ctx, work, nil, nil, "docker", "compose", "-p", project, "down", "-v", "-t", "1"); err != nil {
-			t.Error(err)
-		}
-	})
 	expect := func(name string, e Engine, want string) {
 		t.Helper()
 		s, err := e.Status()
@@ -299,4 +262,143 @@ func TestDockerPlanMatchesWhatComposeDeployed(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("applied again", one, "")
+}
+
+// dockerProject names a disposable Compose project and removes it when the test ends.
+func dockerProject(t *testing.T) (project, work string) {
+	t.Helper()
+	project, work = fmt.Sprintf("gitsi-plan-%x", time.Now().UnixNano()), t.TempDir()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if _, err := Exec(ctx, work, nil, nil, "docker", "compose", "-p", project, "down", "-v", "-t", "1"); err != nil {
+			t.Error(err)
+		}
+	})
+	return project, work
+}
+
+// dockerRevision is a registered revision of a project with two services (one in a profile) and a job.
+func dockerRevision(t *testing.T, project, work, digest, readme, conf, value, webRuns string) Engine {
+	t.Helper()
+	e := Engine{Work: work, Run: Exec, Env: "dev", Source: filepath.Join(work, "registry", "snapshots", strings.Repeat(digest, 64))}
+	e.Manifest = Manifest{Project: project, Mode: "hub", Compose: map[string]Group{"stack": {Name: project, Files: []string{"compose.yml"}}},
+		Environments: map[string]Environment{"dev": {}},
+		Components: map[string]Component{"web": {Group: "stack", Service: "web"}, "side": {Group: "stack", Service: "side"},
+			"init": {Group: "stack", Service: "init", Kind: "job"}}}
+	writeFile(t, filepath.Join(e.Source, "README.md"), readme)
+	writeFile(t, filepath.Join(e.Source, "devstack.yml"), `x-devstack:
+  version: 1
+  project: `+project+`
+  mode: hub
+  compose:
+    stack: {name: `+project+`, files: [compose.yml]}
+  environments:
+    dev: {}
+  components:
+    web: {group: stack, service: web}
+    side: {group: stack, service: side}
+    init: {group: stack, service: init, kind: job}
+`)
+	writeFile(t, filepath.Join(e.Source, "web.conf"), conf)
+	writeFile(t, filepath.Join(e.Source, "compose.yml"), `services:
+  web:
+    image: busybox:1.37
+    command: ["sh", "-c", "trap exit TERM; `+webRuns+`"]
+    volumes: ["./web.conf:/web.conf:ro"]
+  side:
+    image: busybox:1.37
+    profiles: [extra]
+    command: ["sh", "-c", "trap exit TERM; sleep 600 & wait"]
+    environment: {VALUE: '`+value+`'}
+  init:
+    image: busybox:1.37
+    command: ["cat", "/web.conf"]
+    volumes: ["./web.conf:/web.conf:ro"]
+`)
+	return e
+}
+
+func TestDockerUpTouchesOnlyWhatChanged(t *testing.T) {
+	if os.Getenv("GITSI_E2E_DEVSTACK_DOCKER") != "1" {
+		t.Skip("set GITSI_E2E_DEVSTACK_DOCKER=1 to run the disposable Docker lab")
+	}
+	project, work := dockerProject(t)
+	const runs = "sleep 600 & wait"
+	roots := []string{"init", "side", "web"}
+	ups := map[string]bool{} // the services Compose was asked to start
+	ids := func() map[string]string {
+		t.Helper()
+		found := map[string]string{}
+		for _, service := range []string{"web", "side"} {
+			out, err := Exec(t.Context(), work, nil, nil, "docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service="+service)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found[service] = strings.TrimSpace(string(out))
+		}
+		return found
+	}
+	apply := func(e Engine) (State, error) {
+		clear(ups)
+		e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
+			if i := slices.Index(args, "up"); i >= 0 {
+				for _, service := range []string{"web", "side"} {
+					if slices.Contains(args[i:], service) {
+						ups[service] = true
+					}
+				}
+			}
+			return Exec(ctx, dir, env, in, args...)
+		}
+		return e.Apply(t.Context(), roots, false)
+	}
+	first := dockerRevision(t, project, work, "a", "one", "one", "x", runs)
+	s, err := apply(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, before := s.Jobs["init"], ids()
+	step := func(name string, e Engine, wantUps int, replaced ...string) {
+		t.Helper()
+		s, err := apply(e)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		after := ids()
+		for service := range after {
+			if changed := after[service] != before[service]; changed != slices.Contains(replaced, service) {
+				t.Errorf("%s: %s replaced=%v", name, service, changed)
+			}
+		}
+		if len(ups) != wantUps {
+			t.Errorf("%s: compose up for %v, want %d", name, ups, wantUps)
+		}
+		if s.Jobs["init"] != job {
+			t.Errorf("%s: the job ran again", name)
+		}
+		before = after
+	}
+	step("nothing", first, 0)
+	step("a file nobody mounts", dockerRevision(t, project, work, "b", "two", "one", "x", runs), 0)
+	step("a value", dockerRevision(t, project, work, "c", "two", "one", "y", runs), 1, "side")
+	if _, err := Exec(t.Context(), work, nil, nil, "docker", "compose", "-p", project, "kill", "web"); err != nil {
+		t.Fatal(err)
+	}
+	last := dockerRevision(t, project, work, "c", "two", "one", "y", runs)
+	step("stopped by hand", last, 1)
+	last.Force = true
+	step("force", last, 2)
+
+	// what fails is put back as it was, and the rest is not touched
+	if _, err := apply(dockerRevision(t, project, work, "d", "two", "one", "y", "exit 3")); err == nil || !strings.Contains(err.Error(), "web") {
+		t.Fatalf("a service that ends at once was accepted: %v", err)
+	}
+	if after := ids(); after["side"] != before["side"] {
+		t.Error("the failure of one service replaced another")
+	}
+	found, err := last.containers(t.Context())
+	if err != nil || !allRunning(found[project+"/web"]) || !allRunning(found[project+"/side"]) {
+		t.Errorf("after the rollback: %+v, %v", found, err)
+	}
 }

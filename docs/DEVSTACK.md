@@ -402,9 +402,11 @@ Keep runtime-only Compose files and variables out of native build inputs. For ex
 Compose file and the Dockerfile, remove the Compose entry once you have verified that the recipe uses it only for runtime.
 The native Maven and Docker recipes already track their Dockerfiles.
 
-When the applied selection and its builds match, Gitsi asks Compose to reconcile and check service health without building.
-Compose keeps healthy containers whose configuration and image are unchanged. Gitsi also activates and verifies the
-listeners for the current edge. Changes to the deployment go through the full rollout, where valid images are still reused.
+`up` makes the comparison that `devstack plan` shows and deploys only what differs: it builds, recreates or starts those
+components, and does not touch the rest, not even to check it. Its output names each one with the reason. It always activates and
+verifies the listeners for the current edge, and warns when a service it left alone stopped in the meantime. Everything is rolled
+out when there is nothing to compare with (the first `up`, or one that continues a failed one with `-keep-on-failure`), when
+Docker cannot answer, and with `-force`. Valid images are reused in every case.
 
 In a registered project, a file or folder that a service mounts read-only (and a Compose `configs` or `secrets` file) is mounted
 from a copy named after its content. Editing it recreates the services that mount it; editing anything else recreates none. A

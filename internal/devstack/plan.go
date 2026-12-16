@@ -76,13 +76,15 @@ type Engine struct {
 	Proxy string // URL of the build proxy on this machine's loopback, if the edge offers one
 	// KeepOnFailure leaves what a failed up already started, instead of rolling back.
 	KeepOnFailure bool
-	Verbose       bool // report each process started and finished; processes.log records them either way
+	// Force rolls out every component, whatever the comparison with what runs says.
+	Force   bool
+	Verbose bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
 	// Transient: Source is a temporary copy of a revision, outside the workspace.
 	Transient  bool
 	images     map[string]string // image IDs read at once, while nothing is built
-	buildSlots chan struct{} // the turns of what compiles while images are built; nil: no limit
+	buildSlots chan struct{}     // the turns of what compiles while images are built; nil: no limit
 }
 
 func (e Engine) report(message string) {

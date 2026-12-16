@@ -8,13 +8,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
 // selectionFingerprint identifies everything an applied selection was deployed from: the manifest, the Compose files and build
-// inputs, the repositories' commits, the values and this build of Gitsi. It holds no value itself, only a hash. Any input it
-// cannot read makes it empty, and an empty one never matches.
+// inputs, the repositories' commits and the values. It holds no value itself, only a hash. Any input it cannot read makes it
+// empty, and an empty one never matches.
 func (e Engine) selectionFingerprint(p Plan) string {
 	return fingerprint(e.selectionParts(p))
 }
@@ -75,7 +73,6 @@ func (e Engine) selectionParts(p Plan) map[string]string {
 	values := [2]map[string]string{{}, {}} // nil and empty must hash alike
 	maps.Copy(values[0], e.Private)
 	maps.Copy(values[1], e.EdgeValues)
-	parts["version"] = version.Version
 	parts["manifest"] = shortHash(e.Manifest)
 	parts["compose files"] = shortHash(composeHash)
 	parts["plan"] = shortHash(p)
@@ -154,10 +151,10 @@ func (e Engine) deployedFingerprint(ctx context.Context, p *Plan) string {
 	return fingerprint(parts)
 }
 
-// resume re-attaches a selection that is already applied and unchanged: it checks the services with Compose and
-// reattaches listeners to the current edge. A changed or unfinished selection falls through to the full rollout.
+// resume re-attaches a selection that is already applied and unchanged: it starts what stopped and reattaches the listeners to
+// the current edge. A changed or unfinished selection falls through to the rollout.
 func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resolveStarted time.Time) bool {
-	if s.Applied == nil || s.Fingerprint == "" || s.Pending != nil || s.Stage != "" || s.change != nil || s.Applied.Environment != e.Env {
+	if e.Force || s.Applied == nil || s.Fingerprint == "" || s.Pending != nil || s.Stage != "" || s.change != nil || s.Applied.Environment != e.Env {
 		return false
 	}
 	for _, v := range s.Applied.Services {
@@ -169,11 +166,11 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 		return false
 	}
 	if p.fingerprint = fingerprint(p.fingerprintParts); p.fingerprint != s.Fingerprint {
-		e.report("Redeploying, what changed since the last up" + changedParts(s.FingerprintParts, p.fingerprintParts))
 		return false
 	}
 	resolved := time.Since(resolveStarted)
-	if err := e.buildImages(ctx, *p, s, true); err != nil {
+	changes, err := e.changes(ctx, *p, s)
+	if err != nil || slices.ContainsFunc(changes, func(c Change) bool { return c.Action != "none" && c.Action != "start" }) {
 		return false
 	}
 	e.report(fmt.Sprintf("Resolve completed in %s", resolved.Round(time.Millisecond)))
@@ -193,9 +190,9 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 		e.report("Redeploying, a service did not come back as it was: " + firstLine(err))
 		return false
 	}
-	changes, err := e.prepareListeners(ctx, old, s.Applied, p, false)
+	listeners, err := e.prepareListeners(ctx, old, s.Applied, p, false)
 	if err == nil {
-		err = e.changeListeners(ctx, old, changes, "activate")
+		err = e.changeListeners(ctx, old, listeners, "activate")
 	}
 	if err != nil { // the full rollout takes its own snapshot of the listeners
 		e.report("Redeploying, the listeners could not be reattached: " + firstLine(err))

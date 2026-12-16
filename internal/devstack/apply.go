@@ -562,25 +562,18 @@ func buildParallel() int {
 	return min(max(runtime.NumCPU()/2, 2), 4)
 }
 
-func (e Engine) build(ctx context.Context, p Plan, s *State) error {
-	return e.buildImages(ctx, p, s, false)
-}
-
 // mavenLocks makes Maven processes that run at once lock the repository they share, artifact by artifact, and wait up to 6 s for a
 // lock file another one holds (by default they give up after a quarter of a second). Maven ignores a name it does not know, so
 // a mistake here shows only as "after 5 attempts; giving up" in a build's log.
 const mavenLocks = "-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav" +
 	" -Daether.named.file-lock.attempts=60 -Daether.named.file-lock.sleepMillis=100 -Daether.named.file-lock.deleteLockFiles=false"
 
-var errBuildRequired = errors.New("at least one image needs a build")
-
-func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly bool) error {
+// build builds the images whose inputs changed and records them.
+func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 	started := time.Now()
 	var built, reused, held int
 	defer func() {
-		if !checkOnly || built+reused+held > 0 {
-			e.report(fmt.Sprintf("Images: %d reused, %d built, %d held in %s", reused, built, held, time.Since(started).Round(time.Millisecond)))
-		}
+		e.report(fmt.Sprintf("Images: %d reused, %d built, %d held in %s", reused, built, held, time.Since(started).Round(time.Millisecond)))
 	}()
 	var mu sync.Mutex // the progress lines, and the state while builds run
 	if progress := e.Progress; progress != nil {
@@ -607,6 +600,11 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 		}
 	}
 	inputHashes := map[string]string{}
+	// read at once to decide; what is built afterwards is looked up again
+	known := e
+	if len(builds) > 1 {
+		known.images, _ = e.localImages(ctx)
+	}
 	for i, item := range builds {
 		c := e.Manifest.Components[item.Name]
 		if c.Build == nil && p.Services[item.Name].Hold {
@@ -615,13 +613,10 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 		}
 		if c.Build == nil {
 			image, key := e.composeBuildIdentity(ctx, c, composeModels)
-			reason := e.composeReason(ctx, s, item.Name, image, key, checkOnly)
+			reason := known.composeReason(ctx, s, item.Name, image, key, false)
 			if reason == "" {
 				reused++
 				continue
-			}
-			if checkOnly {
-				return errBuildRequired
 			}
 			e.report(fmt.Sprintf("Build %d/%d: %s (Docker Compose) - %s", i+1, len(builds), item.Name, reason))
 			args := append(append([]string{"build"}, e.proxyBuildArgs()...), c.Service)
@@ -648,12 +643,9 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			continue
 		}
 		job.number = i + 1
-		if job.reason = e.jobReason(ctx, s, job, checkOnly); job.reason == "" {
+		if job.reason = known.jobReason(ctx, s, job, false); job.reason == "" {
 			reused++
 			continue
-		}
-		if checkOnly {
-			return errBuildRequired
 		}
 		if n, ok := byRepo[c.Repo]; ok && c.Repo != "" {
 			groups[n] = append(groups[n], job)
@@ -791,6 +783,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		return s, err
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
+	changed := e.changed(ctx, p, &s)
 	for _, message := range e.outsideHosts(p) {
 		e.report("Warning: " + message)
 	}
@@ -802,7 +795,11 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		if s.retry {
 			return e.continueKept(ctx, old, &s)
 		}
-		return e.begin(ctx, old, &s)
+		if s.Applied == nil {
+			return e.begin(ctx, old, &s)
+		}
+		affected := slices.DeleteFunc(slices.Clone(s.Applied.Components), func(item Planned) bool { return !changed(item.Name) })
+		return e.begin(ctx, old, &s, affected...)
 	}); err != nil {
 		return s, err
 	}
@@ -814,7 +811,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err := e.stateStage(&s, "prepare", func() error { return e.prepare(ctx, &p, roots, old, &s) }); err != nil {
 		return s, err
 	}
-	return s, e.rollout(ctx, &p, old, previousPending, previousSource, &s)
+	return s, e.rollout(ctx, &p, old, previousPending, previousSource, &s, changed)
 }
 
 func (s State) legacyPending() (*Plan, string) {

@@ -68,8 +68,32 @@ func (e Engine) prepare(ctx context.Context, p *Plan, roots []string, old Engine
 	return e.initRoutes()
 }
 
+// changed compares the selection with what runs and answers which components the rollout has to touch. When it cannot compare,
+// and for a first deployment, the continuation of a failed one or Force, that is all of them.
+func (e Engine) changed(ctx context.Context, p Plan, s *State) func(string) bool {
+	all := func(string) bool { return true }
+	if pending, _ := s.legacyPending(); e.Force || s.Applied == nil || s.retry || pending != nil && s.change != nil || s.Applied.Environment != e.Env {
+		return all
+	}
+	changes, err := e.changes(ctx, p, s)
+	if err != nil {
+		e.report("Redeploying everything: " + firstLine(err))
+		return all
+	}
+	affected := map[string]bool{}
+	for _, c := range changes {
+		if c.Action != "none" && c.Action != "keep" {
+			affected[c.Component] = true
+			e.report(fmt.Sprintf("Redeploying %s (%s): %s", c.Component, c.Action, c.Reason))
+		}
+	}
+	e.report(fmt.Sprintf("Redeploying %d of %d components", len(affected), len(changes)))
+	return func(name string) bool { return affected[name] }
+}
+
 // rollout starts infrastructure, switches listeners and routes, starts the services and stops what the new selection retires.
-func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPending *Plan, previousSource string, s *State) error {
+// It leaves alone the components that did not change.
+func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPending *Plan, previousSource string, s *State, changed func(string) bool) error {
 	early := p.early()
 	effective := s.change.Effective
 	preserve := map[string]bool{}
@@ -82,7 +106,7 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	}
 	if err := e.stateStage(s, "infrastructure and jobs", func() error {
 		for _, item := range p.Components {
-			if item.Compose != "" && early[item.Name] {
+			if item.Compose != "" && early[item.Name] && (item.Kind == "job" || changed(item.Name)) { // a job knows if it ran
 				if err := e.touch(s, item); err != nil {
 					return err
 				}
@@ -115,7 +139,7 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	}
 	if err := e.stateStage(s, "update infrastructure", func() error {
 		for _, item := range p.Components {
-			if item.Compose != "" && item.Kind != "job" && early[item.Name] && preserve[e.identity(item)] {
+			if item.Compose != "" && item.Kind != "job" && early[item.Name] && preserve[e.identity(item)] && changed(item.Name) {
 				if err := e.start(ctx, item, s, false, effective); err != nil {
 					return err
 				}
@@ -132,7 +156,7 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		var services []Planned
 		ready := map[string]bool{}
 		for _, item := range p.Components {
-			if item.Kind == "service" && !early[item.Name] {
+			if item.Kind == "service" && !early[item.Name] && (changed(item.Name) || item.Compose == "") {
 				services = append(services, item)
 			} else {
 				ready[item.Name] = true
@@ -167,7 +191,21 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	}); err != nil {
 		return err
 	}
+	e.reportStopped(ctx, *p)
 	return e.commitSelection(ctx, s, p, s.change.Effective)
+}
+
+// reportStopped warns about what the rollout left alone and stopped in the meantime. It does not undo a good deployment for it.
+func (e Engine) reportStopped(ctx context.Context, p Plan) {
+	containers, err := e.containers(ctx)
+	if err != nil {
+		return
+	}
+	for _, item := range p.Components {
+		if found := containers[e.identity(item)]; item.Compose != "" && item.Kind != "job" && len(found) > 0 && !allRunning(found) {
+			e.report(fmt.Sprintf("Warning: %s: %s; run up again to start it", item.Name, notRunning(found)))
+		}
+	}
 }
 
 // rollbackOnError restores the previous state when a stage failed. With KeepOnFailure, what already runs stays: the

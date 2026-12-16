@@ -41,6 +41,7 @@ type request struct {
 	Proxy       string                               `json:"proxy,omitempty"`
 	Values      map[string]string                    `json:"values,omitempty"` // devstack.setvalues only; never logged
 	Keep        bool                                 `json:"keep_on_failure,omitempty"`
+	Force       bool                                 `json:"force,omitempty"` // up: roll out what did not change too
 	Verbose     bool                                 `json:"verbose,omitempty"`
 	TLSNames    map[string]string                    `json:"tls_names,omitempty"` // devstack.doctor: what the edge verified
 }
@@ -368,7 +369,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			}
 		}
 	}
-	req.Verb, req.Keep, req.Verbose = "up", keep, env.Verbose
+	req.Verb, req.Keep, req.Force, req.Verbose = "up", keep, force, env.Verbose
 	var stopProxy func()
 	req.Proxy, stopProxy, err = buildProxy(bound, env, false, nil)
 	if err != nil {
@@ -437,7 +438,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy, Verbose: r.Verbose, CheckedTLSNames: r.TLSNames,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	if r.Verb == "up" {
-		e.KeepOnFailure = r.Keep
+		e.KeepOnFailure, e.Force = r.Keep, r.Force
 		// Forward the Apply stage lifecycle so the edge can render Compose-style phase rows, like a local up.
 		e.Stage = func(stage string) func(*error) {
 			emit(hubop.Event{Type: "stage", Message: stage})

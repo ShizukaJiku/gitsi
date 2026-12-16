@@ -59,13 +59,13 @@ func TestApplyChecksBuildIdentityBeforeResuming(t *testing.T) {
 	}
 	apply("db", "api")
 	apply()
-	if !strings.Contains(strings.Join(progress, "\n"), "2 reused, 0 built") {
-		t.Fatalf("reuse was not reported: %v", progress)
-	}
 	if err := os.WriteFile(filepath.Join(e.Source, "compose.yaml"), []byte("# runtime only"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	apply()
+	if !strings.Contains(strings.Join(progress, "\n"), "2 reused, 0 built") {
+		t.Fatalf("reuse was not reported: %v", progress)
+	}
 	if err := os.WriteFile(filepath.Join(e.Source, "artifact.txt"), []byte("two"), 0o600); err != nil {
 		t.Fatal(err)
 	}

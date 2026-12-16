@@ -55,6 +55,7 @@ func (e Engine) changes(ctx context.Context, p Plan, s *State) ([]Change, error)
 	hashes := map[string]map[string]string{}
 	composeModels := map[string]composeModel{}
 	inputHashes := map[string]string{}
+	images, rebuilt := map[string]string{}, map[string]bool{} // the image of each component, and which are built again
 	result := []Change{}
 	for _, item := range p.Components {
 		if item.Compose == "" {
@@ -93,6 +94,10 @@ func (e Engine) changes(ctx context.Context, p Plan, s *State) ([]Change, error)
 		if err != nil || service == nil {
 			return nil, componentFailure(item.Name, errors.New("is absent from the effective Compose configuration"))
 		}
+		images[item.Name] = serviceImage(service, e.identity(item))
+		if build != "" {
+			rebuilt[images[item.Name]] = true
+		}
 		before, _ := applied[c.Group].service(c.Service)
 		want := hashes[c.Group][c.Service]
 		switch {
@@ -121,6 +126,15 @@ func (e Engine) changes(ctx context.Context, p Plan, s *State) ([]Change, error)
 			add("start", notRunning(running))
 		}
 		result = append(result, change)
+	}
+	for i, change := range result {
+		// compared before anything is built: who shares an image that is built again gets it too
+		if image, ok := images[change.Component]; ok && rebuilt[image] && (change.Action == "none" || change.Action == "start") {
+			result[i].Action, result[i].Reason = "recreate", "its image is built again for another component"
+			if slices.ContainsFunc(p.Components, func(item Planned) bool { return item.Name == change.Component && item.Kind == "job" }) {
+				result[i].Action = "run"
+			}
+		}
 	}
 	if s.Applied != nil && s.Applied.Environment == p.Environment {
 		for _, item := range s.Applied.Components {
@@ -222,15 +236,22 @@ func (e Engine) localImages(ctx context.Context) (map[string]string, error) {
 	return images, nil
 }
 
+// serviceImage is the image a service runs; Compose names the ones it builds itself <project>-<service>.
+func serviceImage(service map[string]json.RawMessage, identity string) string {
+	var image string
+	_ = json.Unmarshal(service["image"], &image)
+	if image == "" {
+		return strings.Replace(identity, "/", "-", 1)
+	}
+	return image
+}
+
 // sameImage reports whether the container runs what its image name means now. An image built again with the same content gets
 // another ID; what Compose records in the container, and compares, is the manifest of its platform.
 func (e Engine) sameImage(ctx context.Context, service map[string]json.RawMessage, c container) bool {
-	var image, platform string
-	_ = json.Unmarshal(service["image"], &image)
+	var platform string
 	_ = json.Unmarshal(service["platform"], &platform)
-	if image == "" { // Compose names what it builds itself
-		image = c.Project + "-" + c.Service
-	}
+	image := serviceImage(service, c.Project+"/"+c.Service)
 	id := e.imageID(ctx, image)
 	if id == "" || id == c.Image || id == c.Manifest {
 		return id != ""
