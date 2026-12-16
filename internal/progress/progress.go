@@ -231,7 +231,8 @@ func (r *Reporter) Transfer(label string, total int64, after string) func(done, 
 
 // Steps renders Compose-style phase rows: one row per phase (Build, Infra, Services...), each ending with a state word and the
 // time it took. On a console the active row is rewritten in place with a live timer; on a pipe or log one line is written when
-// the row closes, so it never floods a log. It is silent with Quiet. Safe for concurrent use.
+// the row closes, and one every stepsHeartbeat meanwhile. Every line that stays starts with the time of day. It is silent with
+// Quiet. Safe for concurrent use.
 type Steps struct {
 	r       *Reporter
 	mu      sync.Mutex
@@ -245,17 +246,28 @@ type Steps struct {
 	stopped chan struct{}
 }
 
+// stepsHeartbeat is how often the row in progress is written without a console, so that a slow phase is not mistaken for a hung one.
+// A variable for tests.
+var stepsHeartbeat = 30 * time.Second
+
+// clock is the time of day that starts every line that stays: a pause between two of them can then be seen.
+func (s *Steps) clock() string { return s.r.opt.Now().Format("15:04:05") }
+
 // Steps starts a phase-row reporter on this reporter's output. Close it when the work ends.
 func (r *Reporter) Steps() *Steps {
 	s := &Steps{r: r}
-	if r == nil || r.opt.Quiet || !r.opt.TTY {
+	if r == nil || r.opt.Quiet {
 		return s
+	}
+	every := time.Second
+	if !r.opt.TTY {
+		every = stepsHeartbeat
 	}
 	s.done, s.stopped = make(chan struct{}), make(chan struct{})
 	done := s.done
 	go func() {
 		defer close(s.stopped)
-		t := time.NewTicker(time.Second)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -263,6 +275,11 @@ func (r *Reporter) Steps() *Steps {
 				return
 			case <-t.C:
 				s.mu.Lock()
+				if s.open && !r.opt.TTY {
+					r.mu.Lock()
+					r.write(s.clock()+s.row(s.detail, false), true)
+					r.mu.Unlock()
+				}
 				s.redraw()
 				s.mu.Unlock()
 			}
@@ -298,7 +315,7 @@ func (s *Steps) Detail(text string) {
 	if !s.open {
 		s.r.mu.Lock()
 		s.r.endLive()
-		fmt.Fprintln(s.r.opt.Out, "  "+text)
+		fmt.Fprintln(s.r.opt.Out, s.clock()+"  "+text)
 		s.r.mu.Unlock()
 		return
 	}
@@ -315,7 +332,7 @@ func (s *Steps) Note(message string) {
 	defer s.mu.Unlock()
 	s.r.mu.Lock()
 	s.r.endLive()
-	s.r.write("  "+message, true)
+	s.r.write(s.clock()+"  "+message, true)
 	s.r.mu.Unlock()
 	s.redraw()
 }
@@ -366,7 +383,7 @@ func (s *Steps) flush() {
 		state = "failed"
 	}
 	s.r.mu.Lock()
-	s.r.write(s.row(state, true), true)
+	s.r.write(s.clock()+s.row(state, true), true)
 	s.r.mu.Unlock()
 	s.open = false
 }

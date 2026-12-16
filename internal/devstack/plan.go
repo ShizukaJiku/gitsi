@@ -79,6 +79,7 @@ type Engine struct {
 	Verbose       bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
+	buildSlots      chan struct{} // the turns of what compiles while images are built; nil: no limit
 }
 
 func (e Engine) report(message string) {

@@ -17,10 +17,13 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - `devstack up` from an edge asks the origin for each branch once, not twice. The first time went one repository after another and showed nothing: with dozens of them over a VPN it took minutes. When a mirror fails, the error now says why.
+- `devstack up` starts compiling the next service while the jar of the previous one is being put in its image. What compiles at once is still `GITSI_DEVSTACK_PARALLEL`.
+- Every line `devstack up` leaves on screen starts with the time of day, and without a console the phase in progress is written every 30 seconds.
 - `setup hub` adds an edge to the ones the firewall already admits, instead of replacing them.
 - `setup edge` asks before turning a hub into an edge (`-yes` skips the question) and refuses this machine's own address.
 
 ### Fixed
+- Maven builds that run at once failed with `Could not open file channel ... after 5 attempts` and started over: gitsi asked Maven to wait longer for a lock with names Maven does not read.
 - `gitsi policy set <feature> on` without a terminal (over SSH, in a script) waited forever for an answer. It now fails at once and says to add `-yes`; a `y` sent through a pipe no longer confirms it.
 - On Windows, `setup edge`, `config set` and `uninstall` left `~/.ssh/config` with the folder's permissions, and `ssh` refused it when they let in another account. A key refused for that reason is no longer reported as not registered on the hub.
 - On Windows, a command that started right while another gitsi saved the configuration could run as if this machine had not been set up.

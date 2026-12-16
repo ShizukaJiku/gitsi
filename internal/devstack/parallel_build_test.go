@@ -87,7 +87,8 @@ func TestBuildRunsRepositoriesInParallelAndOneRepositoryInTurn(t *testing.T) {
 	}
 	s = State{Builds: map[string]string{}}
 	err := e.build(context.Background(), p, &s)
-	if err == nil || !strings.HasPrefix(err.Error(), "one: ") || len(built) > 3 || s.Builds["one"] != "" {
+	// two turns: the failed one is not given back, so at most the neighbour of "one" lets another start, never the last
+	if err == nil || !strings.HasPrefix(err.Error(), "one: ") || slices.Contains(built, "five") || s.Builds["one"] != "" {
 		t.Fatalf("a failure stops the rest and is reported by name: err=%v built=%v", err, built)
 	}
 }

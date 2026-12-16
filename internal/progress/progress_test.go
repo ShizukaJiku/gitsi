@@ -44,9 +44,26 @@ func TestStepsWithoutConsoleWritesOneLinePerPhaseOnClose(t *testing.T) {
 		t.Fatalf("expected %d lines, got %d:\n%s", len(want), len(got), out)
 	}
 	for i := range want {
-		if fields := strings.Fields(got[i]); !slices.Equal(fields, want[i]) {
+		fields := strings.Fields(got[i])
+		if _, err := time.Parse(time.TimeOnly, fields[0]); err != nil || !slices.Equal(fields[1:], want[i]) {
 			t.Errorf("line %d:\n got %v\nwant %v", i, fields, want[i])
 		}
+	}
+}
+
+// A row that takes long says so without a console too: in silence it looks hung.
+func TestStepsWithoutConsoleShowsThatASlowPhaseGoesOn(t *testing.T) {
+	old := stepsHeartbeat
+	stepsHeartbeat = 5 * time.Millisecond
+	defer func() { stepsHeartbeat = old }()
+	r, out, _ := newRep(false)
+	s := r.Steps()
+	s.Begin("Mirrors", "verified")
+	s.Detail("3/40 api")
+	time.Sleep(100 * time.Millisecond)
+	s.Close()
+	if !strings.Contains(out.String(), "3/40 api") {
+		t.Fatalf("no sign of life: %q", out)
 	}
 }
 
