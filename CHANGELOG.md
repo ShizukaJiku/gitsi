@@ -7,6 +7,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - `devstack plan` says what an `up` would do to what runs now: which images it would build, which containers it would recreate or start and which jobs it would run, each with its reason (the names of the variables or mounts that changed, never a value). `-all` shows the whole selection, as before; with `--json` the comparison is in `changes`.
+- `gitsi devstack connect` keeps the edge's destinations open on their own for what runs, so `up` ends when it is done and closing its terminal does not cut them.
 - `gitsi run` hands what is piped into it to the remote command, as ssh does: `Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'` (#33). In a loop that reads its own input, give `gitsi run` an empty one.
 - `gitsi --json status` has each row's values in `data`: the hub's address and version, how many items and jobs, the repo's branch and what is left to send or receive (#38).
 - `gitsi --json` works with `version`, `policy` and `update -check`, and `gitsi update -check` names both versions (#36, #39).

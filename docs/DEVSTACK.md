@@ -270,7 +270,10 @@ requires both `exec` and `send`. Both forms validate against the hub's private v
 and the applied selection as they were.
 
 When needed, devstack starts an edge gateway within the current foreground session and authenticates it using the paired public
-key. Keep that session open while the remote selection runs. A project can reuse a hub gateway container with a declared
+key. Keep that session open while the remote selection runs, or keep the destinations open on their own with
+`gitsi devstack connect --project my-shop --env dev`, in another terminal of the edge: an `up` that finds them open uses them and
+ends when it is done, and closing its terminal no longer cuts them. `connect` changes nothing on the hub; it needs a selection that
+already runs, and says which destinations changed since the last `up`. When an `up` still holds the destinations, close it first. A project can reuse a hub gateway container with a declared
 `routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
 available through private hub listeners.
 

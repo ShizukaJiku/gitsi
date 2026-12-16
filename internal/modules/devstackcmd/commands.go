@@ -55,6 +55,7 @@ func (m mod) Commands() []module.Command {
 		{"routes", "Show what each consumer of a remote destination resolves, live, after up", false, true},
 		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
+		{"connect", "Keep the edge's destinations open for what runs, apart from up", false, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
 		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
 		{"stop", "Stop selected roots and preserve shared dependencies and volumes", true, false},
@@ -82,7 +83,10 @@ func (m mod) Commands() []module.Command {
 		if def.name == "watch" {
 			roles = module.Hub
 		}
-		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, JSON: def.name != "watch", Roles: roles, Flags: flags,
+		if def.name == "connect" {
+			roles = module.Edge
+		}
+		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, JSON: def.name != "watch" && def.name != "connect", Roles: roles, Flags: flags,
 			Run: func(ctx context.Context, env *module.Env, args []string) error {
 				return m.run(ctx, env, def.name, def.services, def.json, args)
 			}})
@@ -213,7 +217,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return err
 	}
 	run, dockerContext := devstack.ExecOn(string(env.Config.Role)), "default"
-	if (verb == "up" || verb == "plan" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
+	if (verb == "up" || verb == "plan" || verb == "connect" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
 		if _, err := run(ctx, filepath.Dir(path), nil, nil, "docker", "compose", "version"); err != nil {
 			run, dockerContext, err = prepareDocker(ctx, env)
 			if err != nil {
@@ -266,7 +270,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
 			return err
 		}
-		if verb == "up" || verb == "plan" || verb == "doctor" {
+		if verb == "up" || verb == "plan" || verb == "doctor" || verb == "connect" {
 			e.Work, err = workspace(env, manifest.Project, false)
 			if err != nil {
 				return err
@@ -274,13 +278,16 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 			if err := e.LoadEdgeValues(); err != nil {
 				return err
 			}
-			if verb == "up" || verb == "plan" && revision == "" {
+			if verb == "up" || (verb == "plan" || verb == "connect") && revision == "" {
 				if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
 					return err
 				}
 			}
 		}
 		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, update, force, keep, all)
+	}
+	if verb == "connect" {
+		return errors.New("connect keeps an edge's destinations open for a hub: this devstack runs on this machine")
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {

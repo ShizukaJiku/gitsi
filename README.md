@@ -162,7 +162,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
-| `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
+| `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `connect` (edge) `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker`, `uninstall`, `version` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and

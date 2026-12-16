@@ -124,7 +124,7 @@ func disconnected(environment string, destinations map[string]string) string {
 		return ""
 	}
 	slices.Sort(down)
-	return "the edge gateway is not connected: " + strings.Join(down, ", ") + " cannot be reached from the stack; run `gitsi devstack up --env " +
+	return "the edge gateway is not connected: " + strings.Join(down, ", ") + " cannot be reached from the stack; run `gitsi devstack connect --env " +
 		environment + "` on the edge and leave that window open"
 }
 
@@ -293,6 +293,32 @@ func waitGateway(ctx context.Context, done <-chan error, check func(context.Cont
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// connected keeps the destinations of the applied selection open until Ctrl+C or until nothing uses them. An up that finds
+// them open uses them and ends when it is done.
+func connected(ctx context.Context, env *module.Env, r request, edge edgeGateway) error {
+	var state devstack.State
+	r.Verb, r.Observe = "status", true
+	if err := remote(ctx, env, r, &state); err != nil {
+		return err
+	}
+	var changed []string
+	for name, status := range state.Destinations {
+		if status != edgeAvailable {
+			changed = append(changed, name)
+		}
+	}
+	slices.Sort(changed)
+	if len(changed) > 0 {
+		fmt.Fprintf(env.Stderr, "Open, but what runs does not use them yet because they changed: %s. Apply them from another terminal: gitsi devstack up --env %s\n", strings.Join(changed, ", "), r.Environment)
+	}
+	if edge.watch == nil {
+		fmt.Fprintln(env.Stdout, "The destinations are already open in another terminal.")
+		return nil
+	}
+	fmt.Fprintf(env.Stdout, "%d destinations open for %s (%s). Ctrl+C closes them.\n", len(edge.candidates), r.Project, r.Environment)
+	return supervise(ctx, env, r.Project, edge)
 }
 
 func supervise(ctx context.Context, env *module.Env, project string, edge edgeGateway) error {

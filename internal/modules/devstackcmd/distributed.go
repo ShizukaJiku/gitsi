@@ -294,8 +294,19 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		}
 	}()
 	req.Verb = "recover"
+	if verb == "connect" {
+		req.Verb = "status" // it changes nothing on the hub
+	}
 	if err := remote(bound, env, req, &state); err != nil {
 		return err
+	}
+	if verb == "connect" {
+		if state.Applied == nil || state.Applied.Environment != e.Env {
+			return fmt.Errorf("nothing runs with --env %s: start it with gitsi devstack up", e.Env)
+		}
+		if !hasRemote(state.Applied) {
+			return errors.New("nothing that runs uses a destination of this edge")
+		}
 	}
 	roots = state.Roots(e.Env, roots)
 	p, err := e.Resolve(bound, roots)
@@ -320,9 +331,11 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			return err
 		}
 	}
-	req.Verb = "check"
-	if err := remote(bound, env, req, nil); err != nil {
-		return err
+	if verb != "connect" {
+		req.Verb = "check"
+		if err := remote(bound, env, req, nil); err != nil {
+			return err
+		}
 	}
 	// What keeps its commit skips the mirror/origin sync below, the slow part over the VPN.
 	pins := map[string]string{}
@@ -358,6 +371,11 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if err != nil {
 			return err
 		}
+	}
+	if verb == "connect" {
+		release()
+		release = nil
+		return connected(ctx, env, req, edge)
 	}
 	req.Candidates = edge.candidates
 	if len(pins) > 0 {
