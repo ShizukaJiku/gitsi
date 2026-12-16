@@ -63,7 +63,7 @@ var runKeyscan = func(ctx context.Context, args ...string) ([]byte, error) {
 
 // SystemScanner uses the system's ssh-keyscan, without authentication and with a deadline.
 func SystemScanner(ctx context.Context, host string, port int) (string, error) {
-	args := []string{"-t", "ed25519", "-T", "8"}
+	args := []string{"-t", "ed25519", "-T", "3"} // the Windows one always waits all of it, even with the key in hand
 	if port != 0 {
 		args = append(args, "-p", strconv.Itoa(port))
 	}
@@ -206,7 +206,9 @@ func pairingGuidance(fingerprint, hubIP, user string) string {
 	if fingerprint == "" {
 		return nl + "On the edge, run:" + nl + cmd + nl
 	}
-	return nl + "This hub's fingerprint: " + fingerprint + nl + nl + "On the edge, run:" + nl + cmd + " -hostkey " + fingerprint + nl
+	return nl + "This hub's fingerprint: " + fingerprint + nl + nl +
+		"If 'gitsi setup edge' is waiting on the edge, it finishes on its own: check that it shows this fingerprint." + nl +
+		"Otherwise, on the edge, run (with its -key and -alias, if it used them):" + nl + cmd + " -hostkey " + fingerprint + nl
 }
 
 // EnsureHubDirs creates gitsi's folders on the hub (repos, mailbox, jobs) when missing.

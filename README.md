@@ -41,10 +41,25 @@ See the [TCP gateway guide](docs/GATEWAY.md) and the [project philosophy](docs/P
 
 ## Install
 
+One line, without administrator rights. On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/ShizukaJiku/gitsi/releases/latest/download/install.ps1 | iex
+```
+
+On Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/ShizukaJiku/gitsi/releases/latest/download/install.sh | sh
+```
+
+It downloads the latest release for the machine, checks its SHA256 and puts gitsi in `%LOCALAPPDATA%\gitsi\bin`, which it adds to
+the account's PATH, or in `~/.local/bin`. Run it again to update. `GITSI_VERSION` in the environment chooses another version.
+
 ### Linux and macOS preview
 
-Build with `go build -o gitsi ./cmd/gitsi`. On a Unix hub, run `./gitsi setup hub -dry-run` to preview the paths,
-then `./gitsi setup hub` as the account that will accept SSH connections. This creates the hub folders and publishes
+On a Unix hub, run `gitsi setup hub -dry-run` to preview the paths,
+then `gitsi setup hub` as the account that will accept SSH connections. This creates the hub folders and publishes
 `~/.gitsi/gitsi`. Configure SSH, authorized keys and the firewall separately. Windows SSH setup flags are rejected.
 If using a custom `-home`, put the published executable on the non-interactive SSH session's PATH.
 
@@ -54,7 +69,7 @@ file lists. macOS uses pbcopy and pbpaste for text, plus the built-in osascript 
 The tray and shared clipboard watcher still require Windows.
 See the [roadmap](docs/ROADMAP.md) for remaining compatibility work.
 
-### Windows installation
+### Windows, by hand
 
 Download `gitsi-<version>-windows-amd64.zip` (or `arm64`) from the [releases](https://github.com/ShizukaJiku/gitsi/releases),
 check it against `SHA256SUMS.txt`, and put `gitsi.exe` in a folder on your PATH:
@@ -70,30 +85,48 @@ Both machines must run the same gitsi version: from 2.0 the edge asks the hub's 
 refuses a hub on 1.x (it says so and what to do). To upgrade a pair, install 2.0 on the hub, run `gitsi update -publish` there and
 then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
 
-Only the hub needs a download: once paired, the edge gets the exact same binary from the hub with `gitsi update` (copy it by any
-means for the very first run). To build from source, see [Development](#development).
+Once paired, the edge gets the exact same binary from the hub with `gitsi update`. To build from source, see [Development](#development).
 
 ## Quick start
-The pairing ends with the exact command the hub prints, including the **hub's fingerprint** to verify and pin. The hub decides its
-own folder layout (repos, mailbox, jobs, binary) and announces it: the edge never configures hub paths.
+One command on each machine. The hub decides its own folder layout (repos, mailbox, jobs, binary) and announces it: the edge never
+configures hub paths.
 
 ```powershell
-# 1. EDGE: creates the key ~/.ssh/gitsi_ed25519 and the ~/.ssh/config block. Until the hub is set up the login fails;
-#    when the hub answers but does not know the key yet, it prints the exact 'gitsi setup hub' command to run there.
+# 1. EDGE: creates the key ~/.ssh/gitsi_ed25519 and the ~/.ssh/config block, prints the exact command for the hub and waits.
 gitsi setup edge -host <hub-ip> -user <user-on-the-hub>
 
-# 2. HUB (as administrator): installs and hardens OpenSSH (key only, local forwarding only), firewall limited to the edge.
-#    The public key is the edge's ~/.ssh/gitsi_ed25519.pub (as a file or as text with -public-key "ssh-ed25519 ...").
-gitsi setup hub -edge-ip <edge-ip> -public-key-file .\gitsi_ed25519.pub -user <user-on-the-hub> [-dry-run]
-#    ...creates its folders, publishes itself in its home and prints:  gitsi setup edge -host <hub-ip> -user <user> -hostkey SHA256:...
+# 2. HUB (as administrator): the line step 1 printed. It installs and hardens OpenSSH (key only, local forwarding only),
+#    registers the edge's key and admits its address in the firewall. On a machine without the -host address it changes nothing.
+gitsi setup hub -host <hub-ip> -edge <user@machine> -edge-ip <edge-ip> -public-key "ssh-ed25519 ..." -user <user-on-the-hub> [-dry-run]
 
-# 3. EDGE: verifies and pins the hub's fingerprint, tests the login and discovers the hub's layout
-gitsi setup edge -host <hub-ip> -user <user-on-the-hub> -hostkey SHA256:...
+# 3. EDGE: step 1 finishes on its own. Compare the hub's fingerprint it shows with the one step 2 printed.
 gitsi check                                   # end-to-end report
 ```
 
-Without `-hostkey` the fingerprint is shown so you can compare it; with `-hostkey`, a different fingerprint aborts **before**
-anything is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to
+A hub admits several edges: repeat both steps for each; the ones already admitted stay. `gitsi setup hub ls` lists them, with their
+addresses and keys, and `gitsi setup hub rm <name>` removes one. `setup hub` and `gitsi check` warn when another firewall rule opens
+the same port.
+
+To use another machine as the hub, prepare it with `setup hub` and run `gitsi setup move` on the current one:
+
+```powershell
+gitsi setup move -host <new-hub-ip> -user <user-on-it> -dry-run   # what would be copied, and what the new hub lacks to build
+gitsi setup move -host <new-hub-ip> -user <user-on-it>            # copies it and checks the copy; run it again to copy what changed
+gitsi setup move -finish                                          # as Administrator: this machine becomes an edge of the new hub
+gitsi setup move -undo                                            # as Administrator: it becomes the hub again, with what it held
+```
+
+It copies the bridge repos with every branch and mirror, the registered devstack projects with their private values, the folders of
+this machine those values name, the proxy's CAs and the agents' hosts. The current hub keeps working. On the new one no branch is
+overwritten, and a file that was different goes to `~/.gitsi/before-move`.
+
+`-finish` closes this machine's SSH server, copies what changed since and the waiting mailbox items, and sets the hub's state aside
+in `~/.gitsi/hub-<date>`; the bridge repos stay where they are and nothing is deleted. It refuses while a job, a deployment or a
+devstack's containers are running, and if a step fails everything goes back as it was. Then each other edge runs `setup edge` with the
+new hub. `-undo` lists first what was done on the new hub, which it does not bring. Both accept `-dry-run`.
+
+With `-hostkey SHA256:...`, `setup edge` compares the fingerprint itself, pins it, and a different one aborts before the configuration
+is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to
 it. The role is saved in `~/.gitsi/config.json` during setup; it is never detected.
 
 ## Tab completion
@@ -383,9 +416,18 @@ gitsi config get hub.user          # one value
 gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects the connection, also updates the ~/.ssh/config block git uses
 gitsi config path                  # where the file is
 ```
-Edge keys: `hub.host`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. **Hub-only** keys: `home`,
+Edge keys: `hub.host`, `hub.addresses`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. **Hub-only** keys: `home`,
 `repos_dir` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
 by hand: `setup edge` learns it from the hub's greeting.
+
+A hub that changes network has an address on each one: list them in `hub.addresses`, or run `setup edge` once on each network. When the
+one in use stops answering, gitsi changes to the first of the others that presents the same host key, and updates `hub.host` and the
+block git uses:
+
+```powershell
+gitsi config set hub.addresses 10.0.0.9,192.168.137.1
+```
+Plain `git` does not look for the hub: after changing network, run any gitsi command that talks to it, or keep `gitsi watch` running.
 
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):

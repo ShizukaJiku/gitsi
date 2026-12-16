@@ -1,0 +1,360 @@
+package provision
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
+)
+
+const (
+	keyA = "ssh-ed25519 AAAAC3NzAAAA gitsi"
+	keyB = "ssh-ed25519 AAAAC3NzBBBB gitsi"
+)
+
+var remoteAddressRe = regexp.MustCompile(`-RemoteAddress '([^ ]+)'`)
+
+// firewallSystem is a hub whose firewall rule keeps its addresses between commands, listed the way Windows does.
+type firewallSystem struct {
+	fakeSystem
+	admitted []string
+	others   string
+	readErr  error
+}
+
+func (f *firewallSystem) PowerShell(ctx context.Context, s string) (string, error) {
+	switch s {
+	case winps.SSHRuleAddresses:
+		return strings.Join(f.admitted, "\r\n"), f.readErr
+	case winps.SSHRulePort:
+		return "22\r\n", nil
+	case winps.OtherSSHRules:
+		return f.others, nil
+	}
+	if strings.Contains(s, "Remove-NetFirewallRule") {
+		f.admitted = nil
+		if m := remoteAddressRe.FindStringSubmatch(s); m != nil {
+			f.admitted = strings.Split(m[1], "','")
+		}
+	}
+	return f.fakeSystem.PowerShell(ctx, s)
+}
+
+type testHub struct {
+	sys  *firewallSystem
+	env  *module.Env
+	out  *bytes.Buffer
+	keys string // where sshd reads the keys
+}
+
+func newTestHub(t *testing.T) *testHub {
+	t.Helper()
+	home := t.TempDir()
+	programData := filepath.Join(home, "ProgramData")
+	for k, v := range map[string]string{"HOME": home, "USERPROFILE": home, "ProgramData": programData, "SystemRoot": home, "USERNAME": "builder"} {
+		t.Setenv(k, v)
+	}
+	sys := &firewallSystem{fakeSystem: fakeSystem{
+		files:     map[string]string{filepath.Join(programData, "ssh", "sshd_config"): stockSSHD},
+		adminResp: "False",
+	}}
+	old := localAddresses
+	localAddresses = func() []net.IP { return []net.IP{net.ParseIP("192.0.2.1")} }
+	t.Cleanup(func() { localAddresses = old })
+	out := &bytes.Buffer{}
+	return &testHub{sys: sys, out: out, keys: filepath.Join(home, ".ssh", "authorized_keys"),
+		env: &module.Env{Config: config.Default(), Stdin: strings.NewReader(""), Stdout: out, Stderr: out}}
+}
+
+func (h *testHub) setup(args ...string) error {
+	h.out.Reset()
+	return setupHubForOSWith(context.Background(), h.env, append([]string{"-user", "builder"}, args...), "windows", func() bool { return true }, h.sys)
+}
+
+func (h *testHub) edges(args ...string) error {
+	h.out.Reset()
+	return hubEdgesWith(context.Background(), h.env, args, "windows", func() bool { return true }, h.sys)
+}
+
+func (h *testHub) admit(t *testing.T, name, ip, key string) {
+	t.Helper()
+	if err := h.setup("-host", "192.0.2.1", "-edge", name, "-edge-ip", ip, "-public-key", key); err != nil {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+}
+
+func TestSetupHubAdmitsASecondEdgeWithoutLosingTheFirst(t *testing.T) {
+	h := newTestHub(t)
+	h.sys.admitted = []string{"198.51.100.0/255.255.255.0", "192.0.2.7"} // a hub set up by an earlier gitsi, which registered nobody
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.admit(t, "ana@laptop", "192.0.2.9,203.0.113.0/24", keyB)
+	want := []string{"198.51.100.0/24", "192.0.2.7", "192.0.2.8", "192.0.2.9", "203.0.113.0/24"}
+	if !slices.Equal(h.sys.admitted, want) {
+		t.Fatalf("admitted = %v, want %v", h.sys.admitted, want)
+	}
+	if got := h.sys.files[h.keys]; got != keyA+"\n"+keyB+"\n" {
+		t.Fatalf("authorized keys = %q", got)
+	}
+	if !strings.Contains(h.out.String(), "only from "+strings.Join(want, ", ")) {
+		t.Errorf("it must say everybody the firewall admits:\n%s", h.out)
+	}
+	if len(h.env.Config.Edges) != 2 {
+		t.Fatalf("edges = %+v", h.env.Config.Edges)
+	}
+	// the same edge from another network: its entry grows, it is not repeated
+	h.admit(t, "ana@pc", "192.0.2.50", keyA)
+	if e := h.env.Config.Edges; len(e) != 2 || !slices.Equal(e[0].Addresses, []string{"192.0.2.8", "192.0.2.50"}) {
+		t.Fatalf("edges = %+v", e)
+	}
+}
+
+func TestSetupHubRefusesWithoutChangingAnything(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		prepare    func(*testHub)
+		args       []string
+	}{
+		{"on another machine", "Nothing was changed", nil, []string{"-host", "192.0.2.99", "-edge-ip", "192.0.2.8", "-public-key", keyA}},
+		{"firewall that cannot be read", "already admits", func(h *testHub) { h.sys.readErr = errors.New("denied") }, []string{"-edge-ip", "192.0.2.8", "-public-key", keyA}},
+		{"name with another key", "setup hub rm ana@pc", func(h *testHub) {
+			h.env.Config.Edges = []config.Edge{{Name: "ana@pc", Key: "SHA256:old"}}
+		}, []string{"-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA}},
+		{"bad name", "invalid -edge", nil, []string{"-edge", "a b", "-edge-ip", "192.0.2.8", "-public-key", keyA}},
+		{"bad second address", "separated by commas", nil, []string{"-edge-ip", "192.0.2.8,999.1.1.1", "-public-key", keyA}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestHub(t)
+			h.sys.admitted = []string{"192.0.2.7"}
+			if tc.prepare != nil {
+				tc.prepare(h)
+			}
+			if err := h.setup(tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if len(h.sys.files) != 1 || len(h.sys.scripts) != 0 || len(h.sys.runs) != 0 || !slices.Equal(h.sys.admitted, []string{"192.0.2.7"}) || h.env.Config.Role == config.RoleHub {
+				t.Fatalf("something changed: files %v, scripts %v, admitted %v", keys(h.sys.files), h.sys.scripts, h.sys.admitted)
+			}
+		})
+	}
+}
+
+func TestSetupHubWarnsAboutOtherRulesThatOpenThePort(t *testing.T) {
+	h := newTestHub(t)
+	h.sys.others = "sshd\r\nit's mine\r\n"
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	for _, want := range []string{"Disable-NetFirewallRule -Name 'sshd'", "Disable-NetFirewallRule -Name 'it''s mine'"} {
+		if !strings.Contains(h.out.String(), want) {
+			t.Errorf("missing %q:\n%s", want, h.out)
+		}
+	}
+}
+
+func TestSetupHubRemovesOneEdgeAndKeepsTheRest(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8,198.51.100.0/24", keyA)
+	h.admit(t, "ana@laptop", "192.0.2.9,198.51.100.0/24", keyB)
+	if err := h.edges("rm", "ANA@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"198.51.100.0/24", "192.0.2.9"}; !slices.Equal(h.sys.admitted, want) { // the shared network stays
+		t.Fatalf("admitted = %v, want %v", h.sys.admitted, want)
+	}
+	if got := h.sys.files[h.keys]; got != keyB+"\n" {
+		t.Fatalf("authorized keys = %q", got)
+	}
+	if e := h.env.Config.Edges; len(e) != 1 || e[0].Name != "ana@laptop" {
+		t.Fatalf("edges = %+v", e)
+	}
+	if err := h.edges("rm", "ana@laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sys.admitted) != 0 || !strings.Contains(h.out.String(), "admits no machine") {
+		t.Fatalf("admitted = %v\n%s", h.sys.admitted, h.out)
+	}
+	if err := h.edges("rm", "ana@laptop"); err == nil || !strings.Contains(err.Error(), "setup hub ls") {
+		t.Fatalf("an unknown edge: %v", err)
+	}
+}
+
+func TestSetupHubListsAndRemovesKeysWithoutAName(t *testing.T) {
+	h := newTestHub(t)
+	h.env.Config.Role = config.RoleHub
+	h.sys.admitted = []string{"192.0.2.7"}
+	h.sys.files[h.keys] = keyA + "\r\n" + keyB + "\r\n"
+	h.env.JSON = true
+	if err := h.edges("ls"); err != nil {
+		t.Fatal(err)
+	}
+	var rows []edgeRow
+	if err := json.Unmarshal(h.out.Bytes(), &rows); err != nil || len(rows) != 2 || rows[0].Name != "gitsi" {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	if err := h.edges("rm", "gitsi"); err == nil || !strings.Contains(err.Error(), "fingerprint") {
+		t.Fatalf("two keys with the same name must not be guessed: %v", err)
+	}
+	if err := h.edges("rm", rows[0].Key); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sys.files[h.keys]; got != keyB+"\r\n" || !slices.Equal(h.sys.admitted, []string{"192.0.2.7"}) {
+		t.Fatalf("keys = %q, admitted = %v", got, h.sys.admitted)
+	}
+	if !strings.Contains(h.out.String(), "still admits: 192.0.2.7") {
+		t.Errorf("it must say what it could not remove:\n%s", h.out)
+	}
+}
+
+// An edge paired by an earlier gitsi has no name, and nobody knows its address: removing another one must not lock it out.
+func TestRemovingAnEdgeKeepsTheAddressAnUnnamedOneMayUse(t *testing.T) {
+	h := newTestHub(t)
+	h.sys.admitted = []string{"192.0.2.8"}
+	h.sys.files[h.keys] = keyB + "\n"
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	if err := h.edges("rm", "ana@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.sys.admitted, []string{"192.0.2.8"}) || h.sys.files[h.keys] != keyB+"\n" || !strings.Contains(h.out.String(), "still admits 192.0.2.8") {
+		t.Fatalf("admitted = %v, keys = %q\n%s", h.sys.admitted, h.sys.files[h.keys], h.out)
+	}
+}
+
+// An edge that changed its key keeps logging in with the new one: removing the old entry must not say it lost access.
+func TestSetupHubSaysWhenTheRemovedKeyWasNotThere(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.sys.files[h.keys] = keyB + "\n"
+	if err := h.edges("ls"); err != nil || !strings.Contains(h.out.String(), "no longer authorized") {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	if err := h.edges("rm", "ana@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if h.sys.files[h.keys] != keyB+"\n" || strings.Contains(h.out.String(), "no longer logs in") || !strings.Contains(h.out.String(), "by its fingerprint") {
+		t.Fatalf("%s", h.out)
+	}
+}
+
+func withInteractive(t *testing.T, on bool) {
+	t.Helper()
+	old, wait, poll := interactive, pairingWait, pairingPoll
+	interactive = func(*module.Env) bool { return on }
+	pairingWait, pairingPoll = 5*time.Second, time.Millisecond
+	t.Cleanup(func() { interactive, pairingWait, pairingPoll = old, wait, poll })
+}
+
+// A script runs setup edge with an empty input and reads its output: it must get the answer, not a wait.
+func TestAnEmptyInputIsNotInteractive(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	if interactive(&module.Env{Stdin: null, Stdout: &bytes.Buffer{}}) {
+		t.Fatal("it would wait for the hub with nobody in front")
+	}
+}
+
+func TestSetupEdgeWaitsUntilTheHubAdmitsIt(t *testing.T) {
+	env, out, _ := edgeEnv(t)
+	withInteractive(t, true)
+	tries := 0
+	// the scan fails while the firewall ignores this machine, and works once it is admitted
+	withScanner(t, func(context.Context, string, int) (string, error) {
+		if tries < 3 {
+			return "", errors.New("timeout")
+		}
+		return "hub.example " + edPub, nil
+	})
+	previous := initConnectionCheck
+	t.Cleanup(func() { initConnectionCheck = previous })
+	initConnectionCheck = func(_ context.Context, tr *transport.SSHExec) (transport.Result, error) {
+		tries++
+		switch tries {
+		case 1:
+			return transport.Result{}, fault.New(fault.Unreachable, "no answer", "")
+		case 2:
+			return transport.Result{}, fault.New(fault.Auth, "rejected", "")
+		}
+		tr.Binary = filepath.Join(t.TempDir(), "no-ssh") // what follows must not reach a real ssh
+		return transport.Result{Stdout: "gitsi-ok"}, nil
+	}
+	if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "2222"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"does not answer", "gitsi setup hub -host 192.0.2.1 -edge ", " -port 2222", "Waiting for the hub", "Connection to the hub: OK", "Hub fingerprint: " + edFP} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out.String(), "gitsi setup hub -host") != 1 {
+		t.Errorf("the command must be printed once:\n%s", out)
+	}
+}
+
+func TestSetupEdgeSaysHowToGoOnWhenTheWaitIsCancelled(t *testing.T) {
+	env, _, _ := edgeEnv(t)
+	withInteractive(t, true)
+	pairingPoll = time.Minute
+	withScanner(t, scanner("", errors.New("timeout")))
+	ctx, cancel := context.WithCancel(context.Background())
+	previous := initConnectionCheck
+	t.Cleanup(func() { initConnectionCheck = previous })
+	initConnectionCheck = func(context.Context, *transport.SSHExec) (transport.Result, error) {
+		cancel()
+		return transport.Result{}, fault.New(fault.Auth, "rejected", "")
+	}
+	err := initCmd(ctx, env, []string{"-host", "192.0.2.1", "-user", "ana"})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "run the same command again") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestSetupEdgeStopsWaitingOnAnotherCause(t *testing.T) {
+	env, _, _ := edgeEnv(t)
+	withInteractive(t, true)
+	withScanner(t, scanner("", errors.New("timeout")))
+	previous := initConnectionCheck
+	t.Cleanup(func() { initConnectionCheck = previous })
+	tries := 0
+	initConnectionCheck = func(context.Context, *transport.SSHExec) (transport.Result, error) {
+		if tries++; tries == 1 {
+			return transport.Result{}, fault.New(fault.Auth, "rejected", "")
+		}
+		return transport.Result{}, fault.New(fault.HostKey, "another machine", "stop")
+	}
+	err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", "ana"})
+	if fe, ok := fault.As(err); !ok || fe.Kind != fault.HostKey || tries != 2 {
+		t.Fatalf("after %d tries: %v", tries, err)
+	}
+}
+
+func TestSetupEdgeProtectsAHub(t *testing.T) {
+	old := localAddresses
+	localAddresses = func() []net.IP { return []net.IP{net.ParseIP("192.0.2.1")} }
+	t.Cleanup(func() { localAddresses = old })
+
+	env, _, home := edgeEnv(t)
+	if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", "ana"}); err == nil || !strings.Contains(err.Error(), "is this machine") {
+		t.Fatalf("its own address: %v", err)
+	}
+	env.Config.Role = config.RoleHub
+	if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.2", "-user", "ana"}); err == nil || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("a hub must not become an edge without asking: %v", err)
+	}
+	if exists(filepath.Join(home, ".ssh")) || env.Config.Role != config.RoleHub {
+		t.Fatal("something changed")
+	}
+}

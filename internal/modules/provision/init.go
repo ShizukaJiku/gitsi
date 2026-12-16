@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -8,13 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 // initCmd sets this machine up as an edge: key, ~/.ssh/config, gitsi's config and a connection test.
@@ -26,6 +30,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	key := fs.String("key", "", "private key (default ~/.ssh/gitsi_ed25519; created when missing)")
 	alias := fs.String("alias", "gitsi-hub", "SSH alias git uses")
 	hostKey := fs.String("hostkey", "", "the hub's SHA256 fingerprint (shown by 'gitsi setup hub'): verified and pinned in known_hosts")
+	yes := fs.Bool("yes", false, "on a hub, do not ask before turning it into an edge")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -43,6 +48,15 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		return fmt.Errorf("invalid port: %d (0-65535; 0 = 22)", *port)
 	}
 
+	if ip := net.ParseIP(*host); (ip == nil || !ip.IsLoopback()) && !strings.EqualFold(*host, "localhost") && isThisMachine(ctx, *host) {
+		return fmt.Errorf("%s is this machine: run 'setup edge' on the machine that will use it as its hub. Nothing was changed", *host)
+	}
+	if cfg.Role == config.RoleHub && !*yes {
+		if err := confirmNoLongerHub(env); err != nil {
+			return err
+		}
+	}
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -53,17 +67,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// 1. Key: the given one or ~/.ssh/gitsi_ed25519 (created when missing).
-	keyFile := *key
-	if keyFile == "" {
-		keyFile = filepath.Join(sshDir, "gitsi_ed25519")
-	}
-	if !exists(keyFile) {
-		fmt.Fprintf(env.Stdout, "Generating SSH key in %s\n", keyFile)
-		if err := sshKeygen(ctx, keyFile); err != nil {
-			return fmt.Errorf("could not create the key: %w", err)
-		}
-	} else {
-		fmt.Fprintf(env.Stdout, "Key: %s\n", keyFile)
+	keyFile, err := ensureKey(ctx, env, *key)
+	if err != nil {
+		return err
 	}
 
 	// 2. ~/.ssh/config (only gitsi's block is replaced)
@@ -88,8 +94,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 3. gitsi's configuration
 	err = cfg.Update(func(c *config.Config) error {
-		c.Role = config.RoleEdge
-		c.Hub = config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
+		now := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
+		now.Addresses = keepAddresses(filepath.Join(sshDir, "known_hosts"), c.Hub, now, hk.Fingerprint)
+		c.Role, c.Hub = config.RoleEdge, now
 		if c.RemoteName == "" {
 			c.RemoteName = "hub"
 		}
@@ -101,26 +108,20 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	p, _ := config.Path()
 	fmt.Fprintf(env.Stdout, "Configuration saved in %s\n", p)
 
-	// 4. Test the connection
+	// 4. Test the connection. Until the hub admits this machine, its firewall ignores it or sshd rejects its key.
 	t := &transport.SSHExec{Host: *host, User: *user, Port: *port, KeyFile: keyFile}
-	res, err := initConnectionCheck(ctx, t)
-	if err == nil && strings.Contains(res.Stdout, "gitsi-ok") {
+	res, err := waitAdmitted(ctx, env, t)
+	if err != nil && ctx.Err() != nil {
+		return err
+	}
+	if loggedIn(res, err) {
 		fmt.Fprintln(env.Stdout, "Connection to the hub: OK")
-		// The folder layout is decided by the hub: it is asked and cached (no foreign paths in this configuration).
-		res := &hubview.Resolver{Transport: t, Config: cfg}
-		if lay, a, lerr := res.Announce(ctx); lerr == nil {
-			hubVer := a.Version
-			fmt.Fprintf(env.Stdout, "Hub layout (decided by the hub%s):\n", map[bool]string{true: "; its gitsi is " + hubVer, false: ""}[hubVer != ""])
-			printLayout(env.Stdout, lay)
-			if a.OS != "" {
-				// how later commands start in the hub's shell (PowerShell or sh); a failure only means it is learned again next setup
-				if err := cfg.Update(func(c *config.Config) error { c.Hub.OS = a.OS; return nil }); err != nil {
-					fmt.Fprintf(env.Stderr, "could not save the hub's system (%s): %v\n", a.OS, err)
-				}
+		if herr != nil { // it could not be read before the hub admitted this machine
+			if hk, err := VerifyHostKey(ctx, hostScanner, *host, *port, "", ""); err == nil {
+				fmt.Fprintf(env.Stdout, "Hub fingerprint: %s\n  (check that it is the one 'gitsi setup hub' showed)\n", hk.Fingerprint)
 			}
-		} else {
-			fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", describe(lerr))
 		}
+		learnHub(ctx, env, t)
 		return nil
 	}
 	// Network, host key or configuration: reported with their cause, action and exit code (the config is already saved).
@@ -128,20 +129,144 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		return fe
 	}
 	// Unregistered key (or no recognized cause): what is missing is pairing this machine with the hub.
-	fmt.Fprintln(env.Stdout, "\nCould not log in yet: this machine's key still has to be registered on the hub.")
-	pubText := "<public key>"
-	if pub, err := os.ReadFile(keyFile + ".pub"); err == nil {
-		pubText = strings.TrimSpace(string(pub))
-		fmt.Fprintf(env.Stdout, "\nPublic key (copy it to the hub):\n%s\n", pubText)
+	if !awaitsHub(err) || !interactive(env) { // otherwise it was printed before waiting
+		printHubCommand(env, err, *host, *port, *user, keyFile)
 	}
-	fmt.Fprintf(env.Stdout, "\nOn the hub, as Administrator:\n  gitsi setup hub -edge-ip %s -public-key \"%s\" -user %s\n", localIPToward(*host, *port), pubText, *user)
-	fmt.Fprintln(env.Stdout, "\nWhen it finishes, repeat on this machine the command the hub prints (it includes the fingerprint).")
+	fmt.Fprintln(env.Stdout, "\nWhen it finishes, repeat on this machine the same command.")
 	if err != nil {
 		fmt.Fprintf(env.Stdout, "Details: %v\n", err)
 	} else if s := strings.TrimSpace(res.Stderr); s != "" {
 		fmt.Fprintf(env.Stdout, "Details: %s\n", s)
 	}
 	return nil
+}
+
+// ensureKey returns the key to log in with: the given one or ~/.ssh/gitsi_ed25519, created when missing.
+func ensureKey(ctx context.Context, env *module.Env, keyFile string) (string, error) {
+	if keyFile == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		keyFile = filepath.Join(home, ".ssh", "gitsi_ed25519")
+	}
+	if exists(keyFile) {
+		fmt.Fprintf(env.Stdout, "Key: %s\n", keyFile)
+		return keyFile, nil
+	}
+	fmt.Fprintf(env.Stdout, "Generating SSH key in %s\n", keyFile)
+	if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
+		return "", err
+	}
+	if err := sshKeygen(ctx, keyFile); err != nil {
+		return "", fmt.Errorf("could not create the key: %w", err)
+	}
+	return keyFile, nil
+}
+
+// waitAdmitted tries to log in. While the hub does not admit this machine and somebody is in front, it prints the command for
+// the hub and waits for it.
+func waitAdmitted(ctx context.Context, env *module.Env, t *transport.SSHExec) (transport.Result, error) {
+	res, err := initConnectionCheck(ctx, t)
+	if loggedIn(res, err) || !awaitsHub(err) || !interactive(env) {
+		return res, err
+	}
+	printHubCommand(env, err, t.Host, t.Port, t.User, t.KeyFile)
+	fmt.Fprintln(env.Stdout, "\nWaiting for the hub to admit this machine (Ctrl+C to stop; the same command goes on later)...")
+	for deadline := time.Now().Add(pairingWait); !loggedIn(res, err) && awaitsHub(err) && time.Now().Before(deadline); {
+		select {
+		case <-ctx.Done():
+			return res, fmt.Errorf("stopped waiting (%w): once the hub admits this machine, run the same command again", ctx.Err())
+		case <-time.After(pairingPoll):
+		}
+		res, err = initConnectionCheck(ctx, t)
+	}
+	return res, err
+}
+
+// How long setup edge waits for the hub to admit it. The pause is long enough not to look like an attack to an sshd that
+// penalizes failed logins (OpenSSH 9.8 and later). Variables so tests do not wait.
+var (
+	pairingWait = 15 * time.Minute
+	pairingPoll = 10 * time.Second
+)
+
+// interactive reports whether somebody is in front of the command: only then setup edge waits. Both ends count,
+// because on Windows an empty input (NUL) also looks like a console. A variable for tests.
+var interactive = func(env *module.Env) bool {
+	in, ok := env.Stdin.(*os.File)
+	return ok && progress.IsTerminal(in) && progress.IsTerminal(env.Stdout)
+}
+
+func loggedIn(res transport.Result, err error) bool {
+	return err == nil && strings.Contains(res.Stdout, "gitsi-ok")
+}
+
+// awaitsHub reports whether err is what a hub that does not admit this machine yet looks like.
+func awaitsHub(err error) bool {
+	fe, ok := fault.As(err)
+	return ok && (fe.Kind == fault.Auth || fe.Kind == fault.Unreachable)
+}
+
+// printHubCommand gives the exact command that admits this machine, to run on the hub.
+func printHubCommand(env *module.Env, cause error, host string, port int, user, keyFile string) {
+	if fe, ok := fault.As(cause); ok && fe.Kind == fault.Unreachable {
+		fmt.Fprintf(env.Stdout, "\n%s does not answer: it may be off or on another network, or its firewall may not admit this machine yet.\n", host)
+	} else {
+		fmt.Fprintln(env.Stdout, "\nCould not log in yet: this machine's key still has to be registered on the hub.")
+	}
+	pubText := "<public key>"
+	if pub, err := os.ReadFile(keyFile + ".pub"); err == nil {
+		pubText = strings.TrimSpace(string(pub))
+	}
+	machine, account := watch.LocalIdentity()
+	portFlag := ""
+	if port != 0 {
+		portFlag = fmt.Sprintf(" -port %d", port)
+	}
+	fmt.Fprintf(env.Stdout, "\nOn the hub (%s), as Administrator:\n  gitsi setup hub -host %s -edge %s@%s -edge-ip %s -public-key \"%s\" -user %s%s\n",
+		host, host, account, machine, localIPToward(host, port), pubText, user, portFlag)
+}
+
+// learnHub asks the hub for its folder layout, which the hub decides, and caches it (no foreign paths in this configuration).
+func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
+	r := &hubview.Resolver{Transport: t, Config: env.Config}
+	lay, a, err := r.Announce(ctx)
+	if err != nil {
+		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", describe(err))
+		return
+	}
+	version := ""
+	if a.Version != "" {
+		version = "; its gitsi is " + a.Version
+	}
+	fmt.Fprintf(env.Stdout, "Hub layout (decided by the hub%s):\n", version)
+	printLayout(env.Stdout, lay)
+	if a.OS != "" {
+		// how later commands start in the hub's shell (PowerShell or sh); a failure only means it is learned again next setup
+		if err := env.Config.Update(func(c *config.Config) error { c.Hub.OS = a.OS; return nil }); err != nil {
+			fmt.Fprintf(env.Stderr, "could not save the hub's system (%s): %v\n", a.OS, err)
+		}
+	}
+}
+
+// confirmNoLongerHub asks before turning a hub into an edge: its edges would stop finding it.
+func confirmNoLongerHub(env *module.Env) error {
+	if !ask(env, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nTo take what it holds to the new hub: gitsi setup move.\nContinue?") {
+		return errors.New("cancelled: nothing was changed (with -yes it does not ask)")
+	}
+	return nil
+}
+
+// ask asks a yes/no question; anything but yes is no.
+func ask(env *module.Env, question string) bool {
+	fmt.Fprint(env.Stdout, question+" (y/N): ")
+	line := ""
+	if env.Stdin != nil {
+		line, _ = bufio.NewReader(env.Stdin).ReadString('\n')
+	}
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
 }
 
 func exists(p string) bool {

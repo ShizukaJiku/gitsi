@@ -16,7 +16,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
-	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -51,10 +50,14 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 		hubHome = filepath.FromSlash(lay.Home)
 		keep = append(keep, filepath.FromSlash(lay.Repos))
 	}
+	if u.cfg.Move.Aside != "" { // a hub that handed over: its repos stayed
+		keep = append(keep, filepath.FromSlash(layout.ForHub(u.cfg, u.home).Repos))
+	}
 	for _, root := range []string{own, hubHome} {
 		if root != "" {
 			copies, _ := filepath.Glob(filepath.Join(root, "devstack", "*", "worktrees"))
-			keep = append(keep, copies...)
+			aside, _ := filepath.Glob(filepath.Join(root, "*", "devstack", "*", "worktrees")) // set aside by setup move
+			keep = append(append(keep, copies...), aside...)
 		}
 	}
 	within := func(dir, p string) bool {
@@ -270,7 +273,7 @@ func removeSSHBlock(file string) error {
 	if inside {
 		return fmt.Errorf("%s: gitsi's block has no closing line %q: remove it by hand", file, blockEnd)
 	}
-	return fsx.WriteFileAtomic(file, []byte(strings.Join(kept, "\n")), 0o600)
+	return writeOwnOnly(file, []byte(strings.Join(kept, "\n")))
 }
 
 func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) error {

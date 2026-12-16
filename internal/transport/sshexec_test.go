@@ -25,6 +25,10 @@ func TestForwardArgsLoopbackOnly(t *testing.T) {
 	if !strings.Contains(joined, "-L 127.0.0.1:5432:127.0.0.1:5432") || !strings.Contains(joined, "-L 127.0.0.1:6379:127.0.0.1:6379") {
 		t.Fatalf("the expected -L are missing: %s", joined)
 	}
+	// IgnoreUnknown only covers what comes after it
+	if !strings.Contains(joined, "-o IgnoreUnknown=ObscureKeystrokeTiming -o ObscureKeystrokeTiming=no") {
+		t.Fatalf("the tunnel must turn off the keystroke delay, also with an older ssh: %s", joined)
+	}
 	if args[len(args)-1] != "user@192.0.2.10" {
 		t.Fatalf("the target must go last: %v", args)
 	}
@@ -170,5 +174,26 @@ func TestFetchAsksTheVersionOnlyForPathsWithSpaces(t *testing.T) {
 	version = "OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2"
 	if got := fetch("C:/a b/gitsi.exe"); asked != 2 || !strings.Contains(got, `-- "u@h:C:/a b/gitsi.exe" dst`) {
 		t.Fatalf("sftp: asked=%d args=%s", asked, got)
+	}
+}
+
+// A hub that moved is looked for before every connection, so a watch or a tunnel that reconnects finds it too.
+func TestEveryConnectionSettlesTheAddress(t *testing.T) {
+	calls := 0
+	s := &SSHExec{Host: "192.0.2.1", User: "ana", Binary: "gitsi-no-such-ssh", SCPBinary: "gitsi-no-such-scp",
+		Locate: func(_ context.Context, current string) string {
+			if calls++; calls == 1 && current != "192.0.2.1" {
+				t.Errorf("current address: %s", current)
+			}
+			return "192.0.2.2"
+		}}
+	ctx := context.Background()
+	_, _ = s.Run(ctx, "x")
+	_, _ = s.Stream(ctx, "x")
+	_, _ = s.Forward(ctx, []Forward{{LocalPort: 1, RemotePort: 1}})
+	_ = s.Fetch(ctx, "a", "b")
+	_, _ = s.Exec(ctx, "x", nil, nil)
+	if calls != 5 || s.target() != "ana@192.0.2.2" {
+		t.Errorf("%d looks, target %s", calls, s.target())
 	}
 }

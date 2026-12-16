@@ -100,3 +100,32 @@ func TestStartTreeStopsTheGrandchildren(t *testing.T) {
 		t.Fatal("the child must end when the tree stops")
 	}
 }
+
+// However long the child takes to enter the job, it neither ends nor starts processes outside it.
+func TestTheChildRunsOnlyInsideTheJob(t *testing.T) {
+	beforeJob = func() { time.Sleep(300 * time.Millisecond) }
+	defer func() { beforeJob = func() {} }()
+
+	var out bytes.Buffer
+	quick := Background(exec.Command("cmd.exe", "/c", "echo hi"))
+	quick.Stdout = &out
+	tr, err := newTree(quick)
+	if err != nil {
+		t.Fatalf("a child that ends at once: %v", err)
+	}
+	if err := quick.Wait(); err != nil || !strings.Contains(out.String(), "hi") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	tr.stop()
+
+	c := Background(exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul"))
+	if tr, err = newTree(c); err != nil {
+		t.Fatal(err)
+	}
+	defer tr.stop()
+	for deadline := time.Now().Add(5 * time.Second); tr.active() < 2; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the grandchild must be in the job: %d process(es)", tr.active())
+		}
+	}
+}

@@ -29,8 +29,8 @@ func TestSystemScannerBoundsAndParsesCommandOutput(t *testing.T) {
 		port int
 		want []string
 	}{
-		{0, []string{"-t", "ed25519", "-T", "8", "hub.example"}},
-		{2222, []string{"-t", "ed25519", "-T", "8", "-p", "2222", "hub.example"}},
+		{0, []string{"-t", "ed25519", "-T", "3", "hub.example"}},
+		{2222, []string{"-t", "ed25519", "-T", "3", "-p", "2222", "hub.example"}},
 	} {
 		runKeyscan = func(ctx context.Context, args ...string) ([]byte, error) {
 			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 13*time.Second {

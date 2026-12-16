@@ -59,7 +59,7 @@ func TestAuthorizedKeysPathAndAddKeyLine(t *testing.T) {
 	if p := AuthorizedKeysPath(false, `C:\ProgramData`, "user"); p != `C:\Users\user\.ssh\authorized_keys` {
 		t.Fatal(p)
 	}
-	lines, added := AddKeyLine([]string{"ssh-ed25519 AAA other", ""}, "ssh-ed25519 BBB edge")
+	lines, added := AddKeyLine([]string{"ssh-ed25519 AAAA other", ""}, "ssh-ed25519 BBB edge")
 	if !added || len(lines) != 2 || lines[1] != "ssh-ed25519 BBB edge" {
 		t.Fatalf("%v %v", lines, added)
 	}
@@ -69,7 +69,7 @@ func TestAuthorizedKeysPathAndAddKeyLine(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
-	ok := HubOptions{EdgeIP: "192.0.2.7", PublicKey: "ssh-ed25519 AAAAC3 edge", User: "user", Port: 22}
+	ok := HubOptions{EdgeIP: "192.0.2.7", PublicKey: "ssh-ed25519 AAAAC3Nz edge", User: "user", Port: 22}
 	if err := ok.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestValidate(t *testing.T) {
 		"ip with a quote":  func(o *HubOptions) { o.EdgeIP = "1.2.3.4'; calc" },
 		"private key":      func(o *HubOptions) { o.PublicKey = "-----BEGIN OPENSSH PRIVATE KEY-----" },
 		"odd key":          func(o *HubOptions) { o.PublicKey = "hello" },
-		"key with newline": func(o *HubOptions) { o.PublicKey = "ssh-ed25519 AAA\nssh-ed25519 BBB" },
+		"key with newline": func(o *HubOptions) { o.PublicKey = "ssh-ed25519 AAAA\nssh-ed25519 BBB" },
 		"bad user":         func(o *HubOptions) { o.User = "a;b" },
 		"bad port":         func(o *HubOptions) { o.Port = 0 },
 	}
@@ -124,7 +124,7 @@ func (f *fakeSystem) WriteFile(p string, d []byte) error { f.files[p] = string(d
 func (f *fakeSystem) Logf(string, ...any)                {}
 
 func opts() HubOptions {
-	return HubOptions{EdgeIP: "192.0.2.7", PublicKey: "ssh-ed25519 AAAAC3 edge", User: "user", Port: 22,
+	return HubOptions{EdgeIP: "192.0.2.7", PublicKey: "ssh-ed25519 AAAAC3Nz edge", User: "user", Port: 22,
 		ProgramData: `C:\ProgramData`, SSHDBinary: `C:\Windows\System32\OpenSSH\sshd.exe`}
 }
 
@@ -142,7 +142,7 @@ func TestSetupHubAdminUser(t *testing.T) {
 		t.Error("sshd_config was not hardened")
 	}
 	// key in the administrators file (the localized group name case)
-	if ak := f.files[`C:\ProgramData\ssh\administrators_authorized_keys`]; !strings.Contains(ak, "ssh-ed25519 AAAAC3 edge") {
+	if ak := f.files[`C:\ProgramData\ssh\administrators_authorized_keys`]; !strings.Contains(ak, "ssh-ed25519 AAAAC3Nz edge") {
 		t.Errorf("the key is not in administrators_authorized_keys: %v", f.files)
 	}
 	all := strings.Join(f.scripts, "\n") + "\n" + strings.Join(f.runs, "\n")
@@ -165,7 +165,7 @@ func TestSetupHubNonAdminUserAndIdempotent(t *testing.T) {
 		}
 	}
 	ak := f.files[`C:\Users\user\.ssh\authorized_keys`]
-	if strings.Count(ak, "ssh-ed25519 AAAAC3 edge") != 1 {
+	if strings.Count(ak, "ssh-ed25519 AAAAC3Nz edge") != 1 {
 		t.Fatalf("the key must appear only once: %q", ak)
 	}
 }

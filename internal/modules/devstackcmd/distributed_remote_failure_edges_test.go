@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
 func TestDistributedReturnsRemoteReadAndPreflightErrors(t *testing.T) {
@@ -175,5 +178,59 @@ func TestSendBundleReturnsMailboxStoreFailure(t *testing.T) {
 	env.Transport = bundleTransport{hubFake: fake, store: &mailbox.Store{Root: root}}
 	if _, err := sendBundle(t.Context(), env, source, manifest, false); err == nil {
 		t.Fatal("mailbox storage failure was ignored")
+	}
+}
+
+// The mirror sync already asks the origin of every repository, several at a time and with a counter. Asking before it too, one by
+// one, cost minutes over a VPN without showing anything.
+func TestDistributedUpAsksTheOriginOnlyInTheMirrorSync(t *testing.T) {
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	source := filepath.Join(t.TempDir(), "devstack.yml")
+	const content = `{"services":{"api":{"image":"api"}},"x-devstack":{"version":1,"project":"shop","mode":"hub","environments":{"dev":{}},"compose":{"apps":{"files":["devstack.yml"]}},"repositories":{"api-repo":{"origin":"https://example.com/api.git","branch":"main"}},"components":{"api":{"kind":"service","group":"apps","service":"api","image":"api","repo":"api-repo","build":{"command":["build"]}}},"selections":{"default":["api"]}}}`
+	if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := devstack.Read(t.Context(), func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+		return []byte(content), nil
+	}, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := strings.Repeat("a", 40)
+	h := &hubFake{ops: map[string]hubop.Handler{
+		"devstack.recover": answer(devstack.State{Stage: "idle"}),
+		"devstack.check":   answer(nil),
+		"devstack.up": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+			var req request
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			if req.Versions["api-repo"] != commit {
+				t.Errorf("the hub must deploy the commit the sync confirmed: %v", req.Versions)
+			}
+			return devstack.State{Stage: "ready", Applied: &devstack.Plan{Project: "shop", Environment: "dev", Requested: []string{"api"}}}, nil
+		},
+	}}
+	env, _, _ := edgeEnv(h)
+	env.Quiet = true
+	env.Config.Policy.Audit = false
+	env.Transport = bundleTransport{hubFake: h, store: &mailbox.Store{Root: t.TempDir()}}
+	run := func(_ context.Context, _ string, _ map[string]string, _ io.Reader, argv ...string) ([]byte, error) {
+		if slices.Contains(argv, "ls-remote") {
+			t.Errorf("the origin was asked outside the sync: %v", argv)
+			return []byte(commit + "\trefs/heads/main\n"), nil
+		}
+		return []byte(content), nil
+	}
+	synced := 0
+	m := mod{sync: func(_ context.Context, _ *module.Env, repos []config.MirrorRepo) (map[string]string, error) {
+		synced += len(repos)
+		return map[string]string{"api-repo": commit}, nil
+	}}
+	if err := m.distributed(t.Context(), env, "up", source, "", devstack.Engine{Env: "dev", Manifest: manifest, Run: run}, []string{"api"}, false, fixMode{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if synced != 1 {
+		t.Errorf("repositories synchronized: %d", synced)
 	}
 }

@@ -165,9 +165,12 @@ in the registry without expanding `%VARIABLES%` or duplicating entries.
 ## Machines
 
 **D17 - Provisioning.** `setup hub` (administrator) installs and hardens OpenSSH (key only, only the given user, local forwarding
-only), limits the firewall to the edge's IP, registers the key and sets PowerShell as the SSH shell; it validates with `sshd -t` and,
-on failure, restores the previous configuration. `-dry-run` shows the plan. `setup edge` creates the key, writes the
-`~/.ssh/config` block and pins the hub's fingerprint when given. `setup key` changes the edge's key without cutting access at any
+only), limits the firewall to the edges' addresses, registers the key and sets PowerShell as the SSH shell; it validates with `sshd -t`
+and, on failure, restores the previous configuration. `-dry-run` shows the plan. It adds an edge and never drops another: `setup hub rm`
+does that. `config.edges` says whose each key and address is; `authorized_keys` and the firewall rule stay the ones that decide who
+gets in. `-host` makes the command harmless on the wrong machine. Rules of others that open the port are reported, not changed.
+`setup edge` creates the key, writes the `~/.ssh/config` block, pins the hub's fingerprint when given, and in a terminal waits for the
+hub to admit it; on a hub it asks first. `setup key` changes the edge's key without cutting access at any
 moment.
 
 **D18 - Updates from the hub.** The hub publishes its binary (`gitsi update -publish`, which also publishes the docker client); the
@@ -265,3 +268,7 @@ Devstack targets are checked only by built-in protocol checks: a manifest cannot
 **D43 - An agent session is the one way the hub asks the edge to run something, and opening it is the consent.** An agent that works on the hub needs, now and then, what only the edge has, and its user was copying commands and output between both. The edge's owner opens a session by hand, in a terminal, with the feature on (`gitsi agent open`, feature `agentexec`); while it stays open the hub's requests travel through it, each command is a new process with the owner's rights, and everything it starts ends with it. One consent per session, because asking for each command by default trains the owner to say yes without reading; asking for each one is an option of the session (`-ask`). What limits it: it is never started on its own, it is visible (every command and its output), it closes after a while without use, closing it stops what was running, and the edge records each command whole, because another machine wrote it. Accepted: while it is open, any process of the hub's user can do on the edge what its owner can. `watch` still carries no commands.
 
 **D44 - An agent on the edge goes out through the hub only toward what the hub lists; everything else goes out from the edge.** `gitsi agent chat` gives the agent a proxy on the edge's loopback that chooses by destination. What an agent starts (git, MCP servers) inherits the proxy, so sending everything through the hub would take from it what only the edge reaches. The hub keeps the list, empty at first, and checks it on every connection, because it is the hub that dials: it never becomes an open way out. It is a separate feature from D43 (`egress`): enabling one does not enable the other.
+
+**D45 - A hub hands over to another in two steps, and going back deletes nothing.** `setup move` only copies, so it can be repeated while the old hub keeps working; `-finish` closes SSH before the last copy, because a push that arrived after it would be lost. The old hub's state is set aside instead of deleted, and what `-undo` needs is saved before the first change, so a run that was cut can be undone too. `-undo` lists what was done on the new hub but does not merge it: choosing between two versions of a branch is the user's decision.
+
+**D46 - An address says where to look for the hub; its host key says who it is.** A portable hub answers on a different address on each network, so the edge keeps a list and, before each connection, checks that the current one answers. It changes only to an address that presents the key `known_hosts` already has for that hub: a new address is never trusted because it answered. The edge asks and the hub does not announce itself, so nothing new listens on either side.

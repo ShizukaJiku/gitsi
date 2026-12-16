@@ -16,6 +16,7 @@ func TestClassifyRealMessages(t *testing.T) {
 		want   Kind
 	}{
 		{"key rejected", "user@192.0.2.10: Permission denied (publickey,password,keyboard-interactive).", Auth},
+		{"key others can read", "WARNING: UNPROTECTED PRIVATE KEY FILE!\nLoad key \"k\": bad permissions\nana@192.0.2.10: Permission denied (publickey).", NotConfigured},
 		{"password retry", "Permission denied, please try again.", Auth},
 		{"timeout", "ssh: connect to host 192.0.2.10 port 22: Connection timed out", Unreachable},
 		{"refused", "ssh: connect to host 192.0.2.10 port 22: Connection refused", Unreachable},

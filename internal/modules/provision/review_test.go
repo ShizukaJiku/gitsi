@@ -102,7 +102,7 @@ func TestNonAdminKeyGoesToTheRealProfileFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := filepath.Join(o.UserProfile, ".ssh", "authorized_keys")
-	if !strings.Contains(f.files[want], "ssh-ed25519 AAAAC3 edge") {
+	if !strings.Contains(f.files[want], "ssh-ed25519 AAAAC3Nz edge") {
 		t.Fatalf("the key must go to %s; files: %v", want, keys(f.files))
 	}
 	if _, wrong := f.files[`C:\Users\user\.ssh\authorized_keys`]; wrong {
@@ -167,7 +167,7 @@ func setupWindowsHub(ctx context.Context, env *module.Env, args []string) error 
 
 func TestSetupHubDryRunShowsThePlanAndChangesNothing(t *testing.T) {
 	env, out, cfgPath := dryEnv(t)
-	err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3 edge", "-user", "other"})
+	err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3Nz edge", "-user", "other"})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -208,7 +208,7 @@ func TestSetupHubDryRunWithoutOpenSSHServerShowsThePlan(t *testing.T) {
 			}
 			want = def
 		}
-		err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3 edge", "-user", "other"})
+		err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "192.0.2.7", "-public-key", "ssh-ed25519 AAAAC3Nz edge", "-user", "other"})
 		if err != nil {
 			t.Fatalf("with default=%v: %v\n%s", withDefault, err, out)
 		}
@@ -238,7 +238,7 @@ func TestDryRunOnlyFallsBackWhenSSHDConfigIsMissing(t *testing.T) {
 func TestSetupHubReadsThePublicKeyFromAFile(t *testing.T) {
 	env, out, _ := dryEnv(t)
 	kf := filepath.Join(t.TempDir(), "edge.pub")
-	os.WriteFile(kf, []byte("\r\n\n  ssh-ed25519 AAAAC3 from-file  \n# other\n"), 0o644)
+	os.WriteFile(kf, []byte("\r\n\n  ssh-ed25519 AAAAC3Nz from-file  \n# other\n"), 0o644)
 	if err := setupWindowsHub(context.Background(), env, []string{"-dry-run", "-edge-ip", "10.0.0.5", "-public-key-file", kf, "-user", "other"}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -252,10 +252,10 @@ func TestSetupHubReadsThePublicKeyFromAFile(t *testing.T) {
 
 func TestSetupHubRejectsBadInputsWithUsageAndTouchesNothing(t *testing.T) {
 	for name, args := range map[string][]string{
-		"impossible ip": {"-dry-run", "-edge-ip", "999.1.1.1", "-public-key", "ssh-ed25519 AAAAC3 e", "-user", "u"},
+		"impossible ip": {"-dry-run", "-edge-ip", "999.1.1.1", "-public-key", "ssh-ed25519 AAAAC3Nz e", "-user", "u"},
 		"private key":   {"-dry-run", "-edge-ip", "10.0.0.5", "-public-key", "-----BEGIN OPENSSH PRIVATE KEY-----", "-user", "u"},
 		"no key":        {"-dry-run", "-edge-ip", "10.0.0.5", "-user", "u"},
-		"port":          {"-dry-run", "-edge-ip", "10.0.0.5", "-public-key", "ssh-ed25519 AAAAC3 e", "-user", "u", "-port", "70000"},
+		"port":          {"-dry-run", "-edge-ip", "10.0.0.5", "-public-key", "ssh-ed25519 AAAAC3Nz e", "-user", "u", "-port", "70000"},
 	} {
 		env, out, _ := dryEnv(t)
 		err := setupWindowsHub(context.Background(), env, args)
@@ -372,7 +372,7 @@ func TestSetupHubWithoutSSHDConfigFailsBeforeChangingAnything(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	for _, s := range fs.scripts {
-		if strings.Contains(s, "DefaultShell") || strings.Contains(s, "NetFirewallRule") {
+		if strings.Contains(s, "DefaultShell") || strings.Contains(s, "New-NetFirewallRule") {
 			t.Fatalf("without sshd_config it must not go on: %s", s)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,4 +133,32 @@ func TestLocalIPToward(t *testing.T) {
 	if ip := localIPToward("host.invalid.local.", 22); !strings.HasPrefix(ip, "<") {
 		t.Fatalf("without a route it must leave a placeholder, not invent: %q", ip)
 	}
+}
+
+// ssh on Windows refuses a config that another account may read: the file must not take what its folder lets in.
+func TestSSHConfigDoesNotTakeTheFoldersPermissions(t *testing.T) {
+	onlyWindows(t)
+	dir := t.TempDir()
+	if out, err := exec.Command("icacls", dir, "/grant", "*S-1-1-0:(OI)(CI)F").CombinedOutput(); err != nil { // Everyone
+		t.Fatalf("%v: %s", err, out)
+	}
+	file := filepath.Join(dir, "config")
+	check := func() {
+		t.Helper()
+		out, err := exec.Command("icacls", file).CombinedOutput()
+		if err != nil || strings.Contains(string(out), "(I)") {
+			t.Errorf("%v: it inherits permissions:\n%s", err, out)
+		}
+		if _, err := os.ReadFile(file); err != nil {
+			t.Errorf("its owner must read it: %v", err)
+		}
+	}
+	if err := writeSSHConfig(dir, &config.Config{Hub: config.Hub{Host: "192.0.2.2", User: "ana"}}); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := removeSSHBlock(file); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

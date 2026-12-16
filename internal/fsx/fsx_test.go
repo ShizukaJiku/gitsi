@@ -94,6 +94,18 @@ func TestWriteFileAtomicFailureLeavesNoTemp(t *testing.T) {
 	}
 }
 
+// On Windows a reader can find nothing for an instant while the file is replaced: it must not be told the file does not exist.
+func TestReadFileRetryWaitsForAFileBeingReplaced(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a rename is atomic for readers")
+	}
+	p := filepath.Join(t.TempDir(), "f")
+	time.AfterFunc(5*time.Millisecond, func() { _ = os.WriteFile(p, []byte("x"), 0o600) })
+	if b, err := ReadFileRetry(p); err != nil || string(b) != "x" {
+		t.Fatalf("%q %v", b, err)
+	}
+}
+
 func TestReadFileRetryMissingFileFailsAtOnce(t *testing.T) {
 	if _, err := ReadFileRetry(filepath.Join(t.TempDir(), "no")); !os.IsNotExist(err) {
 		t.Fatalf("%v", err)

@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 type mod struct{}
@@ -78,6 +80,10 @@ func run(_ context.Context, env *module.Env, args []string) error {
 	}
 	yes := len(args) > 3 && args[3] == "-yes"
 	if want && !*v && !yes {
+		// over ssh without a terminal the input stays open and nobody can answer: the question would wait forever
+		if in, ok := env.Stdin.(*os.File); ok && !progress.IsTerminal(in) {
+			return fmt.Errorf("enabling %q asks for confirmation, and there is no terminal here to answer in. It %s\nTo enable it without the question, add -yes at the end", args[1], policy.Effects[policy.Feature(args[1])])
+		}
 		fmt.Fprintf(env.Stdout, "Enable %q: it %s\nContinue? (y/N): ", args[1], policy.Effects[policy.Feature(args[1])])
 		line, _ := bufio.NewReader(env.Stdin).ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {

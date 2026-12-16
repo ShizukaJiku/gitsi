@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,14 @@ type Hub struct {
 	// OS is the hub's system as its greeting announced it to setup edge ("windows", "linux"...); empty before 2.0, when every
 	// hub ran Windows. It chooses how commands are started in the hub's shell.
 	OS string `json:"os,omitempty"`
+	// Addresses are all of the hub's when it moves between networks; Host is the one in use.
+	Addresses []string `json:"addresses,omitempty"`
+}
+
+// SameHub says whether o is the same hub with the same login, whatever address each one uses.
+func (h Hub) SameHub(o Hub) bool {
+	known := h.Host == o.Host || slices.Contains(h.Addresses, o.Host) || slices.Contains(o.Addresses, h.Host)
+	return known && h.User == o.User && h.Port == o.Port && h.KeyFile == o.KeyFile
 }
 
 // HostAlias returns the SSH alias git uses to reach the hub.
@@ -51,6 +60,11 @@ func (h Hub) HostAlias() string {
 func (h Hub) Validate() error {
 	if err := safe.Host(h.Host); err != nil {
 		return fmt.Errorf("hub.host: %w", err)
+	}
+	for _, a := range h.Addresses {
+		if err := safe.Host(a); err != nil {
+			return fmt.Errorf("hub.addresses: %w", err)
+		}
 	}
 	if err := safe.Name("user", h.User); err != nil {
 		return fmt.Errorf("hub.user: %w", err)
@@ -115,6 +129,25 @@ type Config struct {
 	// hub never supplies one.
 	Providers map[string][]string `json:"providers,omitempty"`
 	Agent     Agent               `json:"agent,omitzero"`
+	// Edges are, on the hub, the machines `setup hub` admitted.
+	Edges []Edge `json:"edges,omitempty"`
+	Move  Move   `json:"move,omitzero"`
+}
+
+// Move is the hub this one was copied to (gitsi setup move). Once -finish hands over to it, the rest is what -undo needs.
+type Move struct {
+	Hub      Hub      `json:"hub"`
+	Aside    string   `json:"aside,omitempty"` // folder, in this hub's home, that holds its state
+	PrevHub  Hub      `json:"prev_hub,omitzero"`
+	Admitted []string `json:"admitted,omitempty"` // what the firewall admitted
+	SSHPort  int      `json:"ssh_port,omitempty"`
+}
+
+// Edge says which authorized key and firewall addresses belong to one edge, so that it can be listed and removed on its own.
+type Edge struct {
+	Name      string   `json:"name"`      // user@machine, as it declares itself, or the name given to setup hub
+	Addresses []string `json:"addresses"` // what the firewall admits for it
+	Key       string   `json:"key"`       // SHA256 fingerprint of its public key
 }
 
 // Agent holds, on the hub, the hosts it reaches for an agent that runs on an edge (gitsi agent host add).

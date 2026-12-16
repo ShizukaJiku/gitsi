@@ -1,0 +1,134 @@
+package provision
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+)
+
+// A hub that moves between networks has an address on each (hub.addresses). The edge uses the current one while it answers;
+// otherwise it tries the rest and changes to the first that presents the host key known_hosts already has for this hub: an
+// address only says where to look, the key says who it is.
+//
+// shortcut: another machine that answers on the current address is not skipped, ssh stops at its key; check the key there too if
+// two networks with the same addresses turn up.
+
+// How long an address may take to answer: the current one, and the others once it did not.
+const (
+	currentAddressTimeout = 1500 * time.Millisecond
+	otherAddressTimeout   = 3 * time.Second
+)
+
+// LocateHub returns the address hub answers on, and saves it when it is another one. Without an answer it returns hub.Host, whose
+// error explains itself.
+func LocateHub(ctx context.Context, hub config.Hub) string {
+	if len(hub.Addresses) == 0 || answers(ctx, hub.Host, hub.Port, currentAddressTimeout) {
+		return hub.Host
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return hub.Host
+	}
+	sshDir := filepath.Join(home, ".ssh")
+	knownHosts := filepath.Join(sshDir, "known_hosts")
+	want := ""
+	for _, a := range union([]string{hub.Host}, hub.Addresses...) {
+		if want = knownFingerprint(knownHosts, a, hub.Port); want != "" {
+			break
+		}
+	}
+	if want == "" {
+		return hub.Host
+	}
+	others := slices.DeleteFunc(slices.Clone(hub.Addresses), func(a string) bool { return a == hub.Host })
+	up := make(chan string, len(others))
+	for _, a := range others {
+		go func() {
+			if !answers(ctx, a, hub.Port, otherAddressTimeout) {
+				a = ""
+			}
+			up <- a
+		}()
+	}
+	for range others {
+		a := <-up
+		if a == "" {
+			continue
+		}
+		if _, err := VerifyHostKey(ctx, hostScanner, a, hub.Port, want, knownHosts); err != nil {
+			continue
+		}
+		saveAddress(sshDir, hub, a)
+		return a
+	}
+	return hub.Host
+}
+
+// saveAddress leaves address as hub's in the configuration and in the ~/.ssh/config block git uses. It is best effort: this
+// command already knows where the hub is. Another configured hub is not touched.
+func saveAddress(sshDir string, hub config.Hub, address string) {
+	cfg, err := config.Load()
+	if err != nil {
+		return
+	}
+	changed := false
+	err = cfg.Update(func(c *config.Config) error {
+		if changed = c.Hub.SameHub(hub); changed {
+			c.Hub.Addresses = union(c.Hub.Addresses, c.Hub.Host)
+			c.Hub.Host = address
+		}
+		return nil
+	})
+	if err == nil && changed {
+		_ = writeSSHConfig(sshDir, cfg)
+	}
+}
+
+func answers(ctx context.Context, host string, port int, wait time.Duration) bool {
+	d := net.Dialer{Timeout: wait}
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(portOr22(port))))
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+// knownFingerprint is the fingerprint of the ed25519 key known_hosts has for host, or "".
+func knownFingerprint(path, host string, port int) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	if portOr22(port) != 22 {
+		host = "[" + host + "]:" + strconv.Itoa(port)
+	}
+	for line := range strings.Lines(string(b)) {
+		f := strings.Fields(line)
+		if len(f) >= 3 && f[1] == "ssh-ed25519" && slices.Contains(strings.Split(f[0], ","), host) {
+			if fp, err := Fingerprint(strings.Join(f[:3], " ")); err == nil {
+				return fp
+			}
+		}
+	}
+	return ""
+}
+
+// keepAddresses are the addresses of now, a hub just paired: those of before too when it is the same hub on another network,
+// that is, when before's host key is fingerprint.
+func keepAddresses(knownHosts string, before, now config.Hub, fingerprint string) []string {
+	if before.Host == "" || before.User != now.User || before.Port != now.Port || fingerprint == "" || knownFingerprint(knownHosts, before.Host, before.Port) != fingerprint {
+		return nil
+	}
+	if before.Host == now.Host {
+		return before.Addresses
+	}
+	return union(before.Addresses, before.Host, now.Host)
+}

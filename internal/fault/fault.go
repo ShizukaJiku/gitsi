@@ -127,12 +127,13 @@ var rules = []rule{
 	{rx(`identity file .* not accessible|no such identity|load key .*: no such file|could not open a connection to your authentication agent`), func(w Where, _ string) *Error {
 		return New(NotConfigured, "the configured SSH key cannot be found", "check 'gitsi config show' or run again: gitsi setup edge -host <hub-ip> -user <user>")
 	}},
-	{rx(`permission denied \((publickey|password|keyboard)|permission denied, please try again|too many authentication failures`), func(w Where, _ string) *Error {
-		return New(Auth, "the hub rejected this machine's key",
-			"the key ("+orUnknown(w.KeyFile, "the configured one")+") is not registered on the hub. On the hub: gitsi setup hub -edge-ip <this-machine-ip> -public-key-file <key.pub> -user <user>")
-	}},
+	// before the next one: ssh skips a key others can read and then says "permission denied" too
 	{rx(`bad owner or permissions on|unprotected private key file|bad permissions`), func(Where, string) *Error {
 		return New(NotConfigured, "ssh refused a file because of unsafe permissions", "only your user may read your key and your ~/.ssh/config")
+	}},
+	{rx(`permission denied \((publickey|password|keyboard)|permission denied, please try again|too many authentication failures`), func(w Where, _ string) *Error {
+		return New(Auth, "the hub rejected this machine's key",
+			"the key ("+orUnknown(w.KeyFile, "the configured one")+") is not registered on the hub. Run gitsi setup edge again: it prints the exact 'gitsi setup hub' command to run there")
 	}},
 	{rx(`could not resolve hostname|name or service not known|no such host is known|nodename nor servname|temporary failure in name resolution`), func(w Where, _ string) *Error {
 		return New(NotConfigured, "the hub's name or alias does not resolve",

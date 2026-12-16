@@ -297,7 +297,7 @@ func (r *runtime) probe(e endpoint, consumer string, check *ProbeCheck) (map[str
 	if e.Edge == "" {
 		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", e.Address)
 	} else {
-		conn, err = r.open(ctx, e, consumer, newID(), true)
+		conn, err = r.open(ctx, e, consumer, newID(), check == nil) // the edge closes a probe at once: a check still has to talk
 	}
 	if err != nil {
 		return nil, fmt.Errorf("tcp check failed: %w", err)

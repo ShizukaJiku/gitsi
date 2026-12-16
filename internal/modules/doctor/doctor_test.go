@@ -12,6 +12,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 const netstatSample = `
@@ -190,13 +191,16 @@ func TestHubChecks(t *testing.T) {
 			if strings.Contains(args[len(args)-1], "Get-Service") {
 				return "Running\r\n", nil
 			}
+			if args[len(args)-1] == winps.OtherSSHRules {
+				return "sshd\r\n", nil
+			}
 			return "True\r\n", nil
 		}
 		return netstatSample, nil
 	}
 	rs := HubChecks(context.Background(), cfg(), d)
 	l := levels(rs)
-	if l["sshd service"] != Pass || l["firewall"] != Pass || l["sshd"] != Pass {
+	if l["sshd service"] != Pass || l["firewall"] != Pass || l["sshd"] != Pass || l["other firewall rule"] != Warn {
 		t.Fatalf("%+v", rs)
 	}
 }

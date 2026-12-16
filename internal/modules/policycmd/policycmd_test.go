@@ -3,8 +3,10 @@ package policycmd
 import (
 	"bytes"
 	"context"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -37,6 +39,31 @@ func TestEnableNeedsConfirmation(t *testing.T) {
 	c, _ := config.Load()
 	if !c.Policy.AllowServices {
 		t.Fatal("it was not saved")
+	}
+}
+
+// `gitsi run` and ssh without a terminal leave the input open: asking there would hang.
+func TestEnableWithoutATerminalSaysHowInsteadOfWaiting(t *testing.T) {
+	e, _ := env(t, "")
+	in, open, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	defer open.Close()
+	e.Stdin = in
+	done := make(chan error, 1)
+	go func() { done <- run(context.Background(), e, []string{"set", "clip", "on"}) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "-yes") || e.Config.Policy.AllowClip {
+			t.Fatalf("it must refuse and name -yes: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("it waits for an answer nobody can give")
+	}
+	if err := run(context.Background(), e, []string{"set", "clip", "on", "-yes"}); err != nil || !e.Config.Policy.AllowClip {
+		t.Fatalf("with -yes: %v", err)
 	}
 }
 

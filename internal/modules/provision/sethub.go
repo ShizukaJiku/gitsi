@@ -43,7 +43,7 @@ type System interface {
 
 // HubOptions are setup hub's data.
 type HubOptions struct {
-	EdgeIP      string // edge IP (or CIDR): the only one with firewall access
+	EdgeIP      string // edge IPs (or CIDRs), separated by commas: the firewall admits them besides the ones it already did
 	PublicKey   string // the edge's public key
 	User        string // hub user allowed to log in
 	Port        int
@@ -52,10 +52,21 @@ type HubOptions struct {
 	SSHDBinary  string // path of sshd.exe
 }
 
+// addresses splits EdgeIP.
+func (o HubOptions) addresses() []string {
+	var list []string
+	for _, a := range strings.Split(o.EdgeIP, ",") {
+		list = append(list, strings.TrimSpace(a))
+	}
+	return list
+}
+
 // Validate checks the inputs, which end up inside PowerShell scripts.
 func (o HubOptions) Validate() error {
-	if !validEdgeAddr(o.EdgeIP) {
-		return fmt.Errorf("-edge-ip must be an IP or a CIDR range (e.g. 192.168.1.7 or 192.168.1.0/24): %q", o.EdgeIP)
+	for _, a := range o.addresses() {
+		if !validEdgeAddr(a) {
+			return fmt.Errorf("-edge-ip must be an IP or a CIDR range (e.g. 192.168.1.7 or 192.168.1.0/24), or several separated by commas: %q", a)
+		}
 	}
 	k := strings.TrimSpace(o.PublicKey)
 	if privateRe.MatchString(k) {
@@ -92,6 +103,12 @@ func SetupHub(ctx context.Context, sys System, o HubOptions) error {
 	cfgPath := filepath.Join(o.ProgramData, "ssh", "sshd_config")
 	bakPath := cfgPath + ".gitsi.bak"
 
+	// Before touching anything: without knowing who is already admitted, writing the rule would lock the other edges out.
+	admitted, err := admittedAddresses(ctx, sys)
+	if err != nil {
+		return err
+	}
+
 	// 1. OpenSSH Server
 	sys.Logf("Installing/verifying OpenSSH Server...")
 	if _, err := sys.PowerShell(ctx, `$cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
@@ -127,16 +144,11 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 		return err
 	}
 
-	// 4. Public key. By SID, because the group's name is localized ("Administradores" on a Spanish Windows).
+	// 4. Public key
 	sys.Logf("Registering the edge's public key...")
-	out, err := sys.PowerShell(ctx, fmt.Sprintf(`(Get-LocalGroupMember -SID 'S-1-5-32-544' | Where-Object { $_.Name -like '*\%s' }) -ne $null`, o.User))
+	akPath, isAdmin, err := authorizedKeysFile(ctx, sys, o)
 	if err != nil {
-		return fmt.Errorf("could not read the Administrators group: %w", err)
-	}
-	isAdmin := strings.EqualFold(strings.TrimSpace(out), "True")
-	akPath := AuthorizedKeysPath(isAdmin, o.ProgramData, o.User)
-	if !isAdmin && o.UserProfile != "" { // the profile folder is not always named after the user
-		akPath = filepath.Join(o.UserProfile, ".ssh", "authorized_keys")
+		return err
 	}
 	var existing []string
 	if b, err := sys.ReadFile(akPath); err == nil {
@@ -161,10 +173,10 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	}
 	sys.Logf("  administrator user: %v  file: %s  new key: %v", isAdmin, akPath, added)
 
-	// 5. Firewall: only the edge can reach the SSH port
-	sys.Logf("Firewall: port %d only from %s...", o.Port, o.EdgeIP)
-	if _, err := sys.PowerShell(ctx, fmt.Sprintf(`Get-NetFirewallRule -Name 'gitsi-ssh','OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' -Direction Inbound -Protocol TCP -LocalPort %d -Action Allow -RemoteAddress '%s' -Profile Any | Out-Null`, o.Port, o.EdgeIP)); err != nil {
+	// 5. Firewall: only the edges can reach the SSH port; the ones already admitted stay
+	admitted = union(admitted, o.addresses()...)
+	sys.Logf("Firewall: port %d only from %s...", o.Port, strings.Join(admitted, ", "))
+	if _, err := sys.PowerShell(ctx, admitScript(o.Port, admitted)); err != nil {
 		return err
 	}
 
@@ -242,7 +254,14 @@ func (d dryRun) ReadFile(p string) ([]byte, error) {
 	return []byte(defaultSSHDConfig), nil
 }
 
-func (d dryRun) PowerShell(_ context.Context, script string) (string, error) {
+func (d dryRun) PowerShell(ctx context.Context, script string) (string, error) {
+	if script == winps.SSHRuleAddresses { // it only reads, and the plan must show the edges that stay
+		out, err := d.realSystem.PowerShell(ctx, script)
+		if err != nil {
+			fmt.Fprintln(d.out, "  [dry-run] could not read which machines the firewall already admits; the real run needs it")
+		}
+		return out, nil
+	}
 	fmt.Fprintf(d.out, "  [dry-run] PowerShell:\n    %s\n", strings.ReplaceAll(script, "\n", "\n    "))
 	return "", nil
 }
@@ -257,6 +276,9 @@ func (d dryRun) WriteFile(p string, data []byte) error {
 
 // setupHubCmd is the `gitsi setup hub` command.
 func setupHubCmd(ctx context.Context, env *module.Env, args []string) error {
+	if len(args) > 0 && (args[0] == "ls" || args[0] == "rm") {
+		return hubEdgesCmd(ctx, env, args)
+	}
 	return setupHubForOS(ctx, env, args, runtime.GOOS)
 }
 
@@ -323,7 +345,9 @@ func setupHubForOS(ctx context.Context, env *module.Env, args []string, platform
 // without elevating or changing the host.
 func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, platform string, isAdmin func() bool, machine System) error {
 	fs := module.NewFlagSet("setup hub", env.Stderr)
-	edgeIP := fs.String("edge-ip", "", "edge IP (or CIDR), the only one with firewall access")
+	edgeIP := fs.String("edge-ip", "", "edge IP (or CIDR) to admit in the firewall; several, separated by commas. The ones already admitted stay")
+	edge := fs.String("edge", "", "name for the edge in 'setup hub ls' (default: its IP)")
+	host := fs.String("host", "", "this hub's address, as the edge knows it: on any other machine nothing is changed")
 	pub := fs.String("public-key", "", "the edge's public key (line 'ssh-ed25519 ...')")
 	pubFile := fs.String("public-key-file", "", ".pub file with the edge's public key")
 	user := fs.String("user", os.Getenv("USERNAME"), "user of this machine allowed to log in over SSH")
@@ -363,22 +387,26 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 			}
 		}
 	}
-	opts := HubOptions{
-		EdgeIP: *edgeIP, PublicKey: *pub, User: *user, Port: *port,
-		ProgramData: os.Getenv("ProgramData"),
-		SSHDBinary:  filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "sshd.exe"),
-	}
-	if opts.ProgramData == "" {
-		opts.ProgramData = `C:\ProgramData`
-	}
-	// When the allowed user is the one running this, their real profile is the one Windows already knows (not guessed from the name).
-	if strings.EqualFold(opts.User, os.Getenv("USERNAME")) {
-		if h, err := os.UserHomeDir(); err == nil {
-			opts.UserProfile = h
-		}
-	}
+	opts := hubUserOptions(*user)
+	opts.EdgeIP, opts.PublicKey, opts.Port = *edgeIP, *pub, *port
+	opts.SSHDBinary = filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "sshd.exe")
 	if err := opts.Validate(); err != nil {
 		return fmt.Errorf("%w\nusage: gitsi setup hub -edge-ip <ip> -public-key \"ssh-ed25519 ...\" [-user <user>] [-dry-run]", err)
+	}
+
+	fingerprint, err := Fingerprint(opts.PublicKey)
+	if err != nil {
+		return err
+	}
+	if *edge != "" && !edgeNameRe.MatchString(*edge) {
+		return fmt.Errorf("invalid -edge: %q (letters, digits, dot, dash, underscore and @)", *edge)
+	}
+	if err := checkEdge(env.Config, *edge, fingerprint); err != nil {
+		return err
+	}
+	if *host != "" && !isThisMachine(ctx, *host) {
+		name, _ := os.Hostname()
+		return fmt.Errorf("this command is for the machine at %s, and this one (%s) does not have that address: run it there. Nothing was changed", *host, name)
 	}
 
 	var sys System = realSystem{out: env.Stdout}
@@ -415,6 +443,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 			c.ReposDir = *reposDir
 		}
 		c.Role = config.RoleHub
+		recordEdge(c, *edge, fingerprint, opts.addresses())
 		return EnsureHubDirs(layout.ForHub(c, userHome)) // the folders before the role that announces them
 	})
 	if err != nil {
@@ -432,17 +461,28 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	}
 
 	ips, _ := sys.PowerShell(ctx, `Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | ForEach-Object { $_.IPAddress }`)
+	admitted, aerr := admittedAddresses(ctx, sys)
+	if aerr != nil || len(admitted) == 0 {
+		admitted = opts.addresses()
+	}
 	fmt.Fprintf(env.Stdout, "\nDone. This machine is now a hub.\n  Allowed user: %s\n  Port: %d (only from %s)\n  This machine's IP(s): %s\n",
-		opts.User, opts.Port, opts.EdgeIP, strings.Join(strings.Fields(ips), ", "))
+		opts.User, opts.Port, strings.Join(admitted, ", "), strings.Join(strings.Fields(ips), ", "))
 	fmt.Fprintln(env.Stdout, "Layout (decided by this hub and announced to the edges):")
 	printLayout(env.Stdout, lay)
 	if published != "" {
 		fmt.Fprintln(env.Stdout, "  gitsi published in that folder (SHA256 "+published[:12]+"): the edges can now connect and update")
 	}
+	if _, err := exec.LookPath("gitsi"); err != nil {
+		fmt.Fprintf(env.Stdout, "Warning: gitsi is not on this account's PATH, so a new terminal will not find it. Add this folder to it: %s\n", filepath.Dir(filepath.FromSlash(lay.Binary)))
+	}
 	fmt.Fprintln(env.Stdout, "Recommended: pin this IP in the router (DHCP reservation) so it does not change.")
 
 	// Pairing ends on the edge: the exact command is printed, with the hub's fingerprint for it to verify and pin.
-	hubIP := pickIP(strings.Fields(ips), opts.EdgeIP)
+	warnOpenRules(ctx, env, sys)
+	hubIP := *host
+	if hubIP == "" {
+		hubIP = pickIP(strings.Fields(ips), opts.addresses()[0])
+	}
 	fp, _ := hubHostFingerprint(sys, opts.ProgramData) // when it cannot be read, the command is printed without a fingerprint
 	fmt.Fprint(env.Stdout, pairingGuidance(fp, hubIP, opts.User))
 	return nil

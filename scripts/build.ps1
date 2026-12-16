@@ -9,7 +9,8 @@
      reproducible; the date is the commit's, not today's, for the same reason. The symbol table is kept on purpose: it makes
      the binary more transparent to security tooling (see docs/SECURITY-REVIEW.md).
   3) -Publish runs 'gitsi update -publish' (on the HUB) so the edge can download it with 'gitsi update'.
-  4) -Dist builds amd64 and arm64 archives for Windows (.zip), Linux and macOS (.tar.gz) with SHA256SUMS.txt.
+  4) -Dist builds amd64 and arm64 archives for Windows (.zip), Linux and macOS (.tar.gz) with SHA256SUMS.txt, and adds the
+     install scripts.
      Use -Platform to package only selected systems and -DistDir to choose the output directory.
 
 .EXAMPLE
@@ -147,6 +148,7 @@ if ($Dist) {
     }
   }
   [IO.File]::WriteAllText((Join-Path $output "SHA256SUMS.txt"), (($sums -join "`n") + "`n"))
+  Copy-Item scripts\install.ps1, scripts\install.sh $output # they read SHA256SUMS.txt and the archives' names from the release
   return
 }
 

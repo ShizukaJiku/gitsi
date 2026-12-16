@@ -529,6 +529,12 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 	return e.buildImages(ctx, p, s, false)
 }
 
+// mavenLocks makes Maven processes that run at once lock the repository they share, artifact by artifact, and wait up to 6 s for a
+// lock file another one holds (by default they give up after a quarter of a second). Maven ignores a name it does not know, so
+// a mistake here shows only as "after 5 attempts; giving up" in a build's log.
+const mavenLocks = "-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav" +
+	" -Daether.named.file-lock.attempts=60 -Daether.named.file-lock.sleepMillis=100 -Daether.named.file-lock.deleteLockFiles=false"
+
 var errBuildRequired = errors.New("at least one image needs a build")
 
 func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly bool) error {
@@ -641,9 +647,12 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 	for _, g := range groups {
 		jobs += len(g)
 	}
+	// Compiling needs this machine's processor and memory; putting a finished jar in an image hardly does. A Maven build gives its
+	// turn back as soon as the jar exists, so up to half as many images more are in progress.
+	e.buildSlots = make(chan struct{}, limit)
 	live := newLiveSet(jobs, "built")
 	defer live.watch(e.report)()
-	return par.Each(ctx, limit, len(groups), func(ctx context.Context, g int) error {
+	return par.Each(ctx, limit+limit/2, len(groups), func(ctx context.Context, g int) error {
 		dir := e.Source
 		first := groups[g][0]
 		if first.c.Repo != "" {
@@ -680,7 +689,7 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			e.proxyEnv(env)
 			if limit > 1 {
 				// Maven processes share the local repository: lock it per artifact (Maven 3.9; older ones ignore it)
-				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav -Daether.syncContext.named.factory.file-lock.attempts=60 -Daether.syncContext.named.factory.file-lock.sleepMillis=100 -Daether.syncContext.named.factory.file-lock.deleteLockFiles=false")
+				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " " + mavenLocks)
 			}
 			if err := e.runBuild(ctx, c.Build, env); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("build of %s failed: %w", c.Image, err))

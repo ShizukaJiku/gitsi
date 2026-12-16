@@ -1,6 +1,6 @@
 // Package provision sets the machines up: `setup edge` configures the edge and `setup hub` provisions the hub (OpenSSH, a
 // firewall rule limited to the edge, the public key, PowerShell as the default shell, local AllowTcpForwarding). It also holds
-// `setup key`, `config` and `uninstall`.
+// `setup move`, `setup key`, `config` and `uninstall`.
 package provision
 
 import (
@@ -20,8 +20,9 @@ func (mod) Name() string { return "provision" }
 
 func (m mod) Commands() []module.Command {
 	return []module.Command{
-		{Group: "setup", Name: "hub", Summary: "Set this machine up as the hub (-dry-run to preview)", Roles: module.Both, Run: setupHubCmd, Flags: []string{"-dry-run", "-edge-ip", "-home", "-port", "-public-key", "-public-key-file", "-repos-dir", "-user"}},
-		{Group: "setup", Name: "edge", Summary: "Set this machine up as an edge (-host, -user)", Roles: module.Both, Run: initCmd, Flags: []string{"-alias", "-host", "-hostkey", "-key", "-port", "-user"}},
+		{Group: "setup", Name: "hub", Summary: "Set this machine up as the hub or admit an edge; ls, rm: its edges", Roles: module.Both, Run: setupHubCmd, Flags: []string{"-dry-run", "-edge", "-edge-ip", "-home", "-host", "-port", "-public-key", "-public-key-file", "-repos-dir", "-user"}},
+		{Group: "setup", Name: "edge", Summary: "Set this machine up as an edge (-host, -user)", Roles: module.Both, Run: initCmd, Flags: []string{"-alias", "-host", "-hostkey", "-key", "-port", "-user", "-yes"}},
+		{Group: "setup", Name: "move", Summary: "Copy this hub to another one; -finish hands over to it, -undo", Roles: module.Both, Run: setupMoveCmd, Flags: []string{"-dry-run", "-finish", "-host", "-key", "-port", "-undo", "-user", "-yes"}},
 		{Group: "setup", Name: "key", Summary: "Change the edge's SSH key without losing access", Roles: module.Edge, NeedsHub: true, Run: setupKeyCmd, Flags: []string{"-key", "-old", "-retire-old"}},
 		{Name: "config", Summary: "Show or change the configuration (show, get, set, path)", Roles: module.Both, Run: configCmd, Complete: completeConfig},
 		{Name: "uninstall", Summary: "Remove gitsi from this machine (asks first; -dry-run)", Roles: module.Both, Run: m.uninstallCmd, Flags: []string{"-dry-run", "-yes"}},

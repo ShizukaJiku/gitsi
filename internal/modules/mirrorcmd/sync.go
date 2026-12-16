@@ -13,6 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/par"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
@@ -75,8 +76,17 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 	st := loadState()
 	res := syncResult{CheckedAt: now()}
 	url := bridgeFor(env)
-	for _, r := range repos {
-		rr := syncRepo(ctx, r, url)
+	// several at a time: one after another, a cycle over dozens of repos behind a VPN takes minutes and keeps the lock from devstack
+	results := make([]repoResult, len(repos))
+	stopped := par.Each(ctx, syncParallel, len(repos), func(ctx context.Context, n int) error {
+		results[n] = syncRepo(ctx, repos[n], url) // a failure is that repo's alone
+		return nil
+	})
+	for n, r := range repos {
+		rr := results[n]
+		if rr.Name == "" { // interrupted before its turn
+			continue
+		}
 		record(env, st, r, rr, res.CheckedAt)
 		switch {
 		case rr.Error != "":
@@ -88,6 +98,9 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	if err := st.save(); err != nil {
 		return err
+	}
+	if stopped != nil {
+		return stopped
 	}
 	if env.Transport != nil {
 		res.Warning = report(ctx, env, st, res.CheckedAt)

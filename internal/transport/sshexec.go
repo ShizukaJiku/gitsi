@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +31,26 @@ type SSHExec struct {
 	Trace func(line string)
 	// OS is the hub's system (config hub.os; "" = not known, tried as Windows first).
 	OS string
+	// Locate, when not nil, says before each connection where the hub answers now, given the address used last.
+	Locate func(ctx context.Context, current string) string
+
+	mu sync.Mutex // guards Host once Locate may change it
+}
+
+// Settle returns the address to connect to now.
+func (s *SSHExec) Settle(ctx context.Context) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Locate != nil {
+		s.Host = s.Locate(ctx, s.Host)
+	}
+	return s.Host
+}
+
+func (s *SSHExec) host() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Host
 }
 
 var _ Transport = (*SSHExec)(nil)
@@ -79,7 +100,17 @@ func (s *SSHExec) commonOptions(portFlag string, extra ...string) []string {
 	return a
 }
 
-func (s *SSHExec) target() string { return s.User + "@" + s.Host }
+func (s *SSHExec) target() string { return s.User + "@" + s.host() }
+
+// GitSSHCommand is the GIT_SSH_COMMAND that makes git log in to this hub as gitsi does, without an alias in ~/.ssh/config.
+// git runs it with sh: single quotes keep each argument whole.
+func (s *SSHExec) GitSSHCommand() string {
+	words := []string{"ssh"}
+	for _, a := range s.options() {
+		words = append(words, "'"+strings.ReplaceAll(filepath.ToSlash(a), "'", `'\''`)+"'")
+	}
+	return strings.Join(words, " ")
+}
 
 // ConfigArgs are the arguments of `ssh -G` with the same options gitsi's runs use, so the options it prints are the real ones.
 func (s *SSHExec) ConfigArgs() []string {
@@ -104,7 +135,7 @@ func (s *SSHExec) trace(what, command string, start time.Time, outcome string) {
 
 // classify turns ssh/scp stderr into a failure with a cause and an action (nil when it does not recognize it).
 func (s *SSHExec) classify(stderr string) *fault.Error {
-	return fault.Classify(stderr, fault.Where{Host: s.Host, KeyFile: s.KeyFile})
+	return fault.Classify(stderr, fault.Where{Host: s.host(), KeyFile: s.KeyFile})
 }
 
 // lockedBuffer is a bytes.Buffer safe between the goroutine copying the process's stderr and whoever reads it.
@@ -181,7 +212,10 @@ func (s *SSHExec) forwardArgs(forwards []Forward) ([]string, error) {
 	if len(forwards) == 0 {
 		return nil, errors.New("no tunnels to open")
 	}
-	a := append(s.options(), "-N", "-o", "ExitOnForwardFailure=yes")
+	a := append(s.options(), "-N", "-o", "ExitOnForwardFailure=yes",
+		// ssh 9.5 and later delays small packets to hide typing rhythm, about 60 ms per database query; a tunnel carries no typing.
+		// An older ssh does not know the option and would refuse to start without IgnoreUnknown.
+		"-o", "IgnoreUnknown=ObscureKeystrokeTiming", "-o", "ObscureKeystrokeTiming=no")
 	for _, f := range forwards {
 		if f.LocalPort <= 0 || f.RemotePort <= 0 {
 			return nil, fmt.Errorf("invalid port in tunnel: %+v", f)
@@ -197,6 +231,7 @@ func (s *SSHExec) forwardArgs(forwards []Forward) ([]string, error) {
 
 // Run implements Transport.
 func (s *SSHExec) Run(ctx context.Context, command string) (Result, error) {
+	s.Settle(ctx)
 	start := time.Now()
 	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
 	var out, errb bytes.Buffer
@@ -266,6 +301,7 @@ func (st *sshStream) Close() error {
 
 // Stream implements Transport.
 func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
+	s.Settle(ctx)
 	s.trace("ssh (channel)", command, time.Now(), "open")
 	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
 	in, err := cmd.StdinPipe()
@@ -308,6 +344,7 @@ func (t *sshTunnel) Close() error {
 
 // Forward implements Transport.
 func (s *SSHExec) Forward(ctx context.Context, forwards []Forward) (Tunnel, error) {
+	s.Settle(ctx)
 	var desc []string
 	for _, f := range forwards {
 		desc = append(desc, fmt.Sprintf("127.0.0.1:%d->%d", f.LocalPort, f.RemotePort))
@@ -366,6 +403,7 @@ var sshVersion = func(ctx context.Context, bin string) string {
 
 // Fetch implements Fetcher with the system's scp.exe.
 func (s *SSHExec) Fetch(ctx context.Context, remotePath, localPath string) error {
+	s.Settle(ctx)
 	bin := s.SCPBinary
 	if bin == "" {
 		bin = "scp"
@@ -399,6 +437,7 @@ func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Wr
 
 // Call implements Caller. A nil stdin is an empty input.
 func (s *SSHExec) Call(ctx context.Context, command string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
+	s.Settle(ctx)
 	start := time.Now()
 	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
 	cmd.Stdin = stdin

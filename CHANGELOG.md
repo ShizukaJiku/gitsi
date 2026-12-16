@@ -3,6 +3,36 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.8.0] - 2026-12-16
+
+### Added
+- Pairing takes one command on each machine: `gitsi setup edge` prints the exact line for the hub, waits, and finishes on its own when the hub admits it.
+- `gitsi setup hub ls` lists the edges a hub admits and `gitsi setup hub rm <name>` removes one. `setup hub` takes `-edge` (its name), several addresses in `-edge-ip`, and `-host`: on a machine that does not have that address it changes nothing.
+- `gitsi setup move` copies what a hub holds to another hub and checks the copy: bridge repos, registered projects, their private values with the folders they name, the proxy's CAs and the agents' hosts. The current hub keeps working; `-dry-run` shows what would be copied and which tools the new hub lacks.
+- `gitsi setup move -finish` hands over to the hub that was copied to: it closes this machine's SSH server, copies what is left with the waiting mailbox items, sets the hub's state aside without deleting anything and makes this machine an edge. A failure half-way puts everything back, and `gitsi setup move -undo` does it later.
+- `hub.addresses`: an edge keeps every address of a hub that changes network and uses the one that answers with the same host key. `setup edge` adds them on its own when it finds the same hub elsewhere.
+- gitsi installs with one line, without administrator rights: `install.ps1` (Windows) and `install.sh` (Linux and macOS) come with each release. They check the SHA256, put gitsi on the account's PATH on Windows, and update it when run again, also while it is open.
+- `setup hub` warns when `gitsi` is not on the account's PATH, and `setup move -finish` says that the new hub also needs the shared clipboard turned on.
+- `setup hub` and, on the hub, `gitsi check` warn about other firewall rules that open the SSH port to any machine.
+
+### Changed
+- `devstack up` from an edge asks the origin for each branch once, not twice. The first time went one repository after another and showed nothing: with dozens of them over a VPN it took minutes. When a mirror fails, the error now says why.
+- `devstack up` starts compiling the next service while the jar of the previous one is being put in its image. What compiles at once is still `GITSI_DEVSTACK_PARALLEL`.
+- `gitsi mirror sync`, and so the cycle of `watch`, synchronizes eight repositories at a time instead of one after another.
+- Every line `devstack up` leaves on screen starts with the time of day, and without a console the phase in progress is written every 30 seconds.
+- `setup hub` adds an edge to the ones the firewall already admits, instead of replacing them.
+- `setup edge` asks before turning a hub into an edge (`-yes` skips the question) and refuses this machine's own address.
+
+### Fixed
+- Maven builds that run at once failed with `Could not open file channel ... after 5 attempts` and started over: gitsi asked Maven to wait longer for a lock with names Maven does not read.
+- `gitsi policy set <feature> on` without a terminal (over SSH, in a script) waited forever for an answer. It now fails at once and says to add `-yes`; a `y` sent through a pipe no longer confirms it.
+- On Windows, `setup edge`, `config set` and `uninstall` left `~/.ssh/config` with the folder's permissions, and `ssh` refused it when they let in another account. A key refused for that reason is no longer reported as not registered on the hub.
+- On Windows, a command that started right while another gitsi saved the configuration could run as if this machine had not been set up.
+- `devstack up` stopped everything at its last step when a remote destination behind the edge declared a check with an exchange (`postgres`, `sftp`, `smtp`, or its own `send`/`expect`): the edge closed the connection before the question reached it.
+- `devstack up` failed when the cycle of `watch` was synchronizing the mirrors for more than 30 seconds. It now says who it waits for and goes on when the cycle ends.
+- On Windows, with the machine under load, a process started by an `agent run` command could outlive it, also after its timeout, and a command that ended at once could be reported as not started (`Access is denied`).
+- Tunnels (`svc up`, `devstack debug` from an edge) answered slowly with OpenSSH 9.5 and later, which delays small packets to hide typing rhythm. Over Wi-Fi, a query on an open connection went from 63 ms to 5 ms.
+
 ## [3.7.0] - 2026-12-15
 
 ### Added

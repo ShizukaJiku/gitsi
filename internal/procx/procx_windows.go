@@ -1,9 +1,11 @@
 package procx
 
 import (
+	"fmt"
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -14,6 +16,7 @@ var (
 	procAssignProcessToJobObject  = kernel32.NewProc("AssignProcessToJobObject")
 	procTerminateJobObject        = kernel32.NewProc("TerminateJobObject")
 	procQueryInformationJobObject = kernel32.NewProc("QueryInformationJobObject")
+	procNtResumeProcess           = syscall.NewLazyDLL("ntdll.dll").NewProc("NtResumeProcess")
 )
 
 const (
@@ -22,6 +25,8 @@ const (
 	jobObjectLimitKillOnJobClose        = 0x2000
 	processSetQuota                     = 0x0100
 	processTerminate                    = 0x0001
+	processSuspendResume                = 0x0800
+	createSuspended                     = 0x00000004
 )
 
 // jobLimits is JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
@@ -60,9 +65,15 @@ type tree struct {
 	once sync.Once
 }
 
+// stopWait is how long stop waits for the processes to be gone: Windows ends them after TerminateJobObject returns.
+const stopWait = 2 * time.Second
+
 func (t *tree) stop() {
 	t.once.Do(func() {
 		procTerminateJobObject.Call(t.job, 1)
+		for deadline := time.Now().Add(stopWait); t.active() > 0 && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
 		syscall.CloseHandle(syscall.Handle(t.job))
 	})
 }
@@ -85,6 +96,10 @@ func startTree(cmd *exec.Cmd) (func(), error) {
 	return t.stop, nil
 }
 
+// beforeJob runs between the start of the child and its entry in the job; a variable so tests can widen that gap.
+var beforeJob = func() {}
+
+// newTree starts cmd suspended and lets it run once it is in the job: a running child could start processes, or end, before that.
 func newTree(cmd *exec.Cmd) (*tree, error) {
 	job, _, err := procCreateJobObjectW.Call(0, 0)
 	if job == 0 {
@@ -96,20 +111,28 @@ func newTree(cmd *exec.Cmd) (*tree, error) {
 		syscall.CloseHandle(syscall.Handle(job))
 		return nil, err
 	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= createSuspended
 	if err := cmd.Start(); err != nil {
 		syscall.CloseHandle(syscall.Handle(job))
 		return nil, err
 	}
-	h, err := syscall.OpenProcess(processSetQuota|processTerminate, false, uint32(cmd.Process.Pid))
+	beforeJob()
+	h, err := syscall.OpenProcess(processSetQuota|processTerminate|processSuspendResume, false, uint32(cmd.Process.Pid))
 	if err == nil {
 		r, _, aerr := procAssignProcessToJobObject.Call(job, uintptr(h))
-		syscall.CloseHandle(h)
 		if r == 0 {
 			err = aerr
+		} else if status, _, _ := procNtResumeProcess.Call(uintptr(h)); status != 0 {
+			err = fmt.Errorf("the process could not be resumed (NTSTATUS %#x)", status)
 		}
+		syscall.CloseHandle(h)
 	}
 	if err != nil {
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		syscall.CloseHandle(syscall.Handle(job))
 		return nil, err
 	}

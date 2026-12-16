@@ -21,6 +21,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 type mod struct{}
@@ -299,7 +300,13 @@ func HubChecks(ctx context.Context, cfg *config.Config, d Deps) []Result {
 		add(&rs, Fail, "sshd service", "not running (%q); run 'gitsi setup hub'", st)
 	}
 	if ps("[bool](Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue)") == "True" {
-		add(&rs, Pass, "firewall", "gitsi-ssh rule present (edge's IP only)")
+		add(&rs, Pass, "firewall", "gitsi-ssh rule present (only the edges' IPs)")
+		for _, name := range strings.Split(ps(winps.OtherSSHRules), "\n") {
+			if name = strings.TrimSpace(name); name != "" {
+				add(&rs, Warn, "other firewall rule", "'%s' also opens the SSH port and may admit any machine; to close it, as Administrator: Disable-NetFirewallRule -Name '%s'",
+					name, strings.ReplaceAll(name, "'", "''"))
+			}
+		}
 	} else {
 		add(&rs, Warn, "firewall", "the gitsi-ssh rule does not exist; run 'gitsi setup hub'")
 	}
