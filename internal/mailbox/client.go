@@ -26,6 +26,11 @@ type Client struct {
 	// Abort, when not nil, closes the channel. Put calls it when an upload is cancelled or rejected by the hub: if the hub stopped
 	// reading, a pending write never returns on its own and only closing the channel unblocks it. It must be safe to call twice.
 	Abort func()
+	// Who is this edge (user@machine): with the shared mailbox the hub lists and takes for it. Share and To make Put a user's
+	// send (gitsi send) for the machines in To (none = everyone else); without Share it goes to the hub's inbox.
+	Who   string
+	Share bool
+	To    []string
 
 	broken atomic.Bool // an upload failed with answers still pending: the channel is not reliable
 }
@@ -88,7 +93,7 @@ const Window = 8
 // and repeat (the hub resumes from what it stored).
 func (c *Client) Put(ctx context.Context, it Item, src io.ReaderAt, prog Progress) (Item, error) {
 	var begin PutBeginResp
-	if err := c.call(proto.KindPutBegin, PutBeginReq{Item: it}, &begin); err != nil {
+	if err := c.call(proto.KindPutBegin, PutBeginReq{Item: it, Share: c.Share, Who: c.Who, To: c.To}, &begin); err != nil {
 		return Item{}, err
 	}
 	if begin.Complete {
@@ -213,7 +218,7 @@ func (c *Client) sendChunks(ctx context.Context, it Item, start int64, src io.Re
 // List returns the outbox items.
 func (c *Client) List() ([]Item, error) {
 	var r ListResp
-	if err := c.call(proto.KindList, ListReq{Box: Outbox}, &r); err != nil {
+	if err := c.call(proto.KindList, ListReq{Box: Outbox, Who: c.Who}, &r); err != nil {
 		return nil, err
 	}
 	return r.Items, nil
@@ -287,7 +292,7 @@ func (c *Client) Get(ctx context.Context, id string, offset int64, w io.Writer, 
 
 // Delete removes an outbox item (after receiving and verifying it).
 func (c *Client) Delete(id string) error {
-	return c.call(proto.KindDelete, DeleteReq{Box: Outbox, ID: id}, nil)
+	return c.call(proto.KindDelete, DeleteReq{Box: Outbox, ID: id, Who: c.Who}, nil)
 }
 
 // Verify checks that r's content has the item's size and SHA256.

@@ -234,6 +234,15 @@ gitsi take -show 1                         # view a text without taking it out o
 gitsi take -rm 2 3                         # discard without bringing them
 ```
 
+**Shared mailbox (several edges).** With `gitsi config set mailbox.shared on` on the hub, what any machine sends reaches every
+other one: edge A's `send` is taken by edge B and by the hub, never by A again. Each machine takes an item for itself, and it goes
+once every machine it was for took it (or after 14 days). `take -list` says who sent each item.
+```powershell
+gitsi send report.pdf                      # for every other machine: the hub and the other edges
+gitsi send -to hub log.txt                 # only the hub (what an agent or watch.report sends to the hub uses it)
+gitsi send -to user@machine notes.txt      # only that edge (gitsi setup hub ls on the hub lists them)
+```
+
 ## Guide: hub services through local tunnels (opt-in)
 The edge sees the service on `127.0.0.1`; it never exposes anything.
 ```powershell
@@ -270,7 +279,7 @@ gitsi agent ls                                # HUB: which edges have a session 
 gitsi agent run -- gh pr list --json title    # HUB: live output and the command's exit code
 gitsi agent run -shell powershell "Get-ChildItem | Select-Object -First 5"
 ```
-Files travel by the mailbox: `gitsi agent run -- gitsi send <file>` on the hub and then `gitsi take -dir <folder> <id>`.
+Files travel by the mailbox: `gitsi agent run -- gitsi send -to hub <file>` on the hub and then `gitsi take -dir <folder> <id>`.
 
 The other way around, an agent that runs on the edge can go out through the hub, only toward the hosts the hub lists:
 ```powershell

@@ -134,6 +134,8 @@ func settings() []setting {
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Notify, v) }, false, false},
 		{"watch.mirror", "(edge) watch keeps the origin branches mirrored on the bridge up to date: on | off", func(c *config.Config) string { return onOff(c.Watch.Mirror) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Mirror, v) }, false, false},
+		{"mailbox.shared", "(hub) what any machine sends reaches every other one (or those given with send -to), and each takes it for itself: on | off", func(c *config.Config) string { return onOff(c.Mailbox.Shared) },
+			func(c *config.Config, v string) error { return setOnOff(&c.Mailbox.Shared, v) }, false, false},
 		{"clip.hotkey", "hotkey that sends what is copied to the other machine (e.g. ctrl+shift+alt+c)", func(c *config.Config) string { return c.Clip.HotkeyOrDefault() },
 			func(c *config.Config, v string) error {
 				if _, _, err := desktop.ParseHotkey(v); err != nil {
@@ -277,6 +279,9 @@ func setSetting(env *module.Env, key, value string) error {
 	if s.hubOnly && env.Config.Role != config.RoleHub {
 		return fmt.Errorf("%s is decided by the hub (its folder layout): run 'gitsi config set %s <path>' on the hub; the edges discover it on their own", key, key)
 	}
+	if key == "mailbox.shared" && env.Config.Role != config.RoleHub {
+		return errors.New("mailbox.shared is decided by the hub, so every machine agrees: run 'gitsi config set mailbox.shared on' on the hub")
+	}
 	var old string
 	if err := env.Config.Update(func(c *config.Config) error { old = s.get(c); return s.set(c, value) }); err != nil {
 		return err
@@ -288,6 +293,14 @@ func setSetting(env *module.Env, key, value string) error {
 		lay := layout.ForHub(env.Config, home)
 		fmt.Fprintln(env.Stdout, "This hub's new layout: repos "+lay.Repos+" | mailbox "+lay.Mailbox+" | gitsi "+lay.Binary)
 		fmt.Fprintln(env.Stdout, "The edges discover it on their own (up to 10 min because of their cache). Move your existing folders to the new paths and run 'gitsi update -publish'.")
+	}
+	if key == "mailbox.shared" {
+		if env.Config.Mailbox.Shared {
+			fmt.Fprintln(env.Stdout, "What any machine sends now reaches every other one; 'gitsi send -to hub' (or -to user@machine) narrows it. Each machine takes an item for itself.")
+		} else {
+			fmt.Fprintln(env.Stdout, "What an edge sends goes to the hub again, and what the hub leaves reaches every edge. Items already addressed stay until taken.")
+		}
+		_ = policy.Audit(env.Config.Policy, "config.mailbox.shared", onOff(env.Config.Mailbox.Shared))
 	}
 	if key == "watch.notify" {
 		if env.Config.Watch.Notify {

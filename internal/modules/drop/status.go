@@ -7,6 +7,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -20,14 +21,14 @@ func (m mod) pending(ctx context.Context, env *module.Env) (string, any, error) 
 	var items []mailbox.Item
 	var err error
 	if env.Config.Role == config.RoleHub {
-		items, err = store(env.Config).List(mailbox.Inbox)
+		items, err = mailview.HubItems(env.Config)
 	} else {
 		var sess *session
 		if sess, err = m.open(ctx, env); err != nil {
 			return "", nil, err
 		}
 		defer sess.Close()
-		items, err = mailbox.NewClient(sess.RW).List()
+		items, err = mailview.Client(sess.RW).List()
 	}
 	if err != nil {
 		return "", nil, err

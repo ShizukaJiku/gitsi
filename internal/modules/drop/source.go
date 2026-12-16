@@ -45,6 +45,29 @@ type excludeFlag []string
 func (e *excludeFlag) String() string     { return strings.Join(*e, ",") }
 func (e *excludeFlag) Set(v string) error { *e = append(*e, v); return nil }
 
+// toFlag is send -to: the machines an item is for (hub or user@machine), repeatable or separated by commas.
+type toFlag []string
+
+func (t *toFlag) String() string { return strings.Join(*t, ",") }
+func (t *toFlag) Set(v string) error {
+	for _, who := range strings.Split(v, ",") {
+		who = strings.TrimSpace(who)
+		if !mailbox.ValidMachine(who) {
+			return fmt.Errorf("-to %q: give hub or user@machine (gitsi setup hub ls on the hub lists the edges)", who)
+		}
+		*t = append(*t, who)
+	}
+	return nil
+}
+
+// forWhom says who an item was sent to, for send's report.
+func forWhom(to []string) string {
+	if len(to) == 0 {
+		return ""
+	}
+	return "  to " + strings.Join(to, ", ")
+}
+
 func (s *source) Close() {
 	if s.cleanup != nil {
 		s.cleanup()

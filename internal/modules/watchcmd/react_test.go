@@ -54,7 +54,7 @@ func TestAutoUpdateInstallsReportsAndAsksToRestart(t *testing.T) {
 		t.Fatalf("update and then the report: %v", f.calls)
 	}
 	send := f.calls[1]
-	if send[3] != "-name" || send[4] != "watch-update.txt" || !strings.Contains(send[2], "install version 0.12.0: OK") || !strings.Contains(send[2], "u@WORKSTATION") {
+	if send[1] != "-to" || send[2] != "hub" || send[5] != "-name" || send[6] != "watch-update.txt" || !strings.Contains(send[4], "install version 0.12.0: OK") || !strings.Contains(send[4], "u@WORKSTATION") {
 		t.Fatalf("report: %q", send)
 	}
 	if !strings.Contains(out.String(), "restarting watch") {
@@ -71,7 +71,7 @@ func TestFailedUpdateDoesNotRestartAndIsReported(t *testing.T) {
 	if r.react(context.Background(), upd) {
 		t.Fatal("when it fails there is no restart")
 	}
-	if !strings.Contains(f.calls[1][2], "FAILED") || !strings.Contains(out.String(), "this version is not retried") {
+	if !strings.Contains(f.calls[1][4], "FAILED") || !strings.Contains(out.String(), "this version is not retried") {
 		t.Fatalf("%v %s", f.calls, out)
 	}
 }

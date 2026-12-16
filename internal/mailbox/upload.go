@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +26,12 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := readMeta(s.dir(b, it.ID)); err == nil {
+	if old, err := readMeta(s.dir(b, it.ID)); err == nil {
+		if old.From != it.From || !slices.Equal(old.To, it.To) || len(old.TakenBy) > 0 {
+			if _, err := s.readdress(b, old, it.From, it.To); err != nil { // sent again: a new delivery of the same content
+				return 0, false, err
+			}
+		}
 		return it.Size, true, nil // already received: uploading again is idempotent
 	}
 	s.pruneParts(b, it.ID)
@@ -148,7 +154,7 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 		_ = os.RemoveAll(pd)
 		return Item{}, ErrHash
 	}
-	if it.N, err = s.nextNumber(b); err != nil {
+	if it.N, err = s.nextNumber(); err != nil {
 		return Item{}, err
 	}
 	mb, _ := json.Marshal(it)

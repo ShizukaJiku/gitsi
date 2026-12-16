@@ -59,7 +59,7 @@ gitsi --json agent run -- git status              # one JSON object
 Through the mailbox, which needs the edge's `send` (to bring) and `take` (to take) features:
 
 ```powershell
-gitsi agent run -- gitsi send report.pdf          # prints the item's id
+gitsi agent run -- gitsi send -to hub report.pdf  # prints the item's id; -to hub: not for the other edges
 gitsi take -dir C:\tmp <id>
 
 gitsi send patch.diff                             # on the hub

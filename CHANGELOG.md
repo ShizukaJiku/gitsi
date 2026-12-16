@@ -11,6 +11,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi run` hands what is piped into it to the remote command, as ssh does: `Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'` (#33). In a loop that reads its own input, give `gitsi run` an empty one.
 - `gitsi --json status` has each row's values in `data`: the hub's address and version, how many items and jobs, the repo's branch and what is left to send or receive (#38).
 - `gitsi --json` works with `version`, `policy` and `update -check`, and `gitsi update -check` names both versions (#36, #39).
+- Shared mailbox between several edges (opt-in, decided by the hub): with `gitsi config set mailbox.shared on`, what any machine sends reaches every other one, each machine takes it for itself, and `take -list` says who sent it. `send -to hub|user@machine` narrows it; `watch.report`, `run -repo -get` and `job get` address only who needs it. It becomes the default in the next major version (#59, #48).
 
 ### Fixed
 - `gitsi repo get` of a repository that only has origin mirrors checks out the mirror of its default branch, or the only one, instead of leaving an empty folder, and later fetches bring the mirrors (#30).

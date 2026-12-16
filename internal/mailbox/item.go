@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -51,6 +53,54 @@ type Item struct {
 	// N is the item's number in its box, given when it is stored: it does not change while the item lives and is not given again
 	// after it goes, so `take 2` or `take -rm 2` reach the item a list showed even if others came or went in between.
 	N int `json:"n,omitempty"`
+	// From, To and TakenBy address an item of the shared mailbox (mailbox.shared on the hub): who sent it (user@machine, or Hub),
+	// the machines it is for (none = every machine but the sender) and those that already took it. An item without From was left
+	// by the hub.
+	From    string   `json:"from,omitempty"`
+	To      []string `json:"to,omitempty"`
+	TakenBy []string `json:"taken_by,omitempty"`
+	// Box is the box the item was listed from; it is not stored.
+	Box Box `json:"-"`
+}
+
+// Hub is the name the hub has as sender or recipient in the shared mailbox; edges are user@machine.
+const Hub = "hub"
+
+// Sender is who sent the item: From, or the hub for an item without it.
+func (it Item) Sender() string {
+	if it.From == "" {
+		return Hub
+	}
+	return it.From
+}
+
+// For reports whether the item is for machine who and who has not taken it yet: a machine never gets back what it sent.
+func (it Item) For(who string) bool {
+	return !SameMachine(who, it.Sender()) && (len(it.To) == 0 || among(it.To, who)) && !among(it.TakenBy, who)
+}
+
+// SameMachine compares machine names as `setup hub` does: without case (Windows names a machine in capitals or not).
+func SameMachine(a, b string) bool { return strings.EqualFold(a, b) }
+
+func among(list []string, who string) bool {
+	return slices.ContainsFunc(list, func(x string) bool { return SameMachine(x, who) })
+}
+
+// recipients is who the item is for: To, or everyone but the sender; nil when everyone is not known.
+func (it Item) recipients(everyone []string) []string {
+	if len(it.To) > 0 {
+		return it.To
+	}
+	if everyone == nil {
+		return nil
+	}
+	var out []string
+	for _, who := range everyone {
+		if !SameMachine(who, it.Sender()) {
+			out = append(out, who)
+		}
+	}
+	return out
 }
 
 // EncGzip marks a Dir item whose tar travels gzip-compressed.

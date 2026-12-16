@@ -19,7 +19,7 @@ func TestRunGetHubResultEdgeCases(t *testing.T) {
 	cases := []struct {
 		name    string
 		list    func(context.Context, *module.Env) ([]Job, error)
-		send    func(context.Context, string, string) (string, error)
+		send    func(context.Context, string, string, string) (string, error)
 		args    getArgs
 		wantID  string
 		wantErr string
@@ -28,21 +28,21 @@ func TestRunGetHubResultEdgeCases(t *testing.T) {
 		{
 			name:   "missing path is a normal result",
 			list:   listJobs,
-			send:   func(context.Context, string, string) (string, error) { return "", os.ErrNotExist },
+			send:   func(context.Context, string, string, string) (string, error) { return "", os.ErrNotExist },
 			args:   getArgs{Repo: "project", Path: "TestResults"},
 			noPath: true,
 		},
 		{
 			name:    "unparseable outbox response",
 			list:    listJobs,
-			send:    func(context.Context, string, string) (string, error) { return "unexpected response", nil },
+			send:    func(context.Context, string, string, string) (string, error) { return "unexpected response", nil },
 			args:    getArgs{Repo: "project", Path: "TestResults"},
 			wantErr: "could not leave it in the outbox",
 		},
 		{
 			name: "valid response returns id even with send error",
 			list: listJobs,
-			send: func(_ context.Context, _ string, path string) (string, error) {
+			send: func(_ context.Context, _ string, path, _ string) (string, error) {
 				target = path
 				return "id 0123456789abcdef", errors.New("send reported a warning")
 			},
@@ -52,7 +52,7 @@ func TestRunGetHubResultEdgeCases(t *testing.T) {
 		{
 			name: "job listing error propagates",
 			list: func(context.Context, *module.Env) ([]Job, error) { return nil, errors.New("listing failed") },
-			send: func(context.Context, string, string) (string, error) {
+			send: func(context.Context, string, string, string) (string, error) {
 				t.Fatal("send after listing error")
 				return "", nil
 			},
@@ -62,7 +62,7 @@ func TestRunGetHubResultEdgeCases(t *testing.T) {
 		{
 			name: "job without its own working folder",
 			list: func(context.Context, *module.Env) ([]Job, error) { return []Job{{ID: "01234567"}}, nil },
-			send: func(context.Context, string, string) (string, error) {
+			send: func(context.Context, string, string, string) (string, error) {
 				t.Fatal("send for job without folder")
 				return "", nil
 			},

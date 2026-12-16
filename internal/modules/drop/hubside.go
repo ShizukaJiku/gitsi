@@ -8,13 +8,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -44,10 +48,11 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 		return errors.New("-last does not combine with ids: choose one of the two")
 	}
 	st := store(env.Config)
-	items, err := st.List(mailbox.Inbox)
+	items, err := mailview.HubItems(env.Config)
 	if err != nil {
 		return err
 	}
+	took := func(it mailbox.Item) error { return mailview.Taken(env.Config, it) }
 	switch {
 	case *show:
 		it, err := pickOne(items, ids)
@@ -56,7 +61,7 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 		}
 		return showItem(env, it, localFetch(st, it))
 	case *rm:
-		return discard(env, items, ids, func(it mailbox.Item) error { return st.Remove(mailbox.Inbox, it.ID) })
+		return discard(env, items, ids, took)
 	}
 	if *list {
 		printItems(env, items)
@@ -79,7 +84,7 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 			return fmt.Errorf("-clip copies a single item and there are %d in the inbox: use -last or give its id", len(items))
 		}
 		it := items[0]
-		return m.takeToClipboard(ctx, env, it, *keep, localFetch(st, it), func() error { return st.Remove(mailbox.Inbox, it.ID) })
+		return m.takeToClipboard(ctx, env, it, *keep, localFetch(st, it), func() error { return took(it) })
 	}
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
 		return err
@@ -93,7 +98,7 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 			fmt.Fprintf(env.Stdout, "Received: %s -> %s\n", it.Name, dest)
 		}
 		if !*keep {
-			if err := st.Remove(mailbox.Inbox, it.ID); err != nil {
+			if err := took(it); err != nil {
 				return err
 			}
 		}
@@ -104,7 +109,11 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 // localFetch copies an item from this hub's mailbox to dir/.gitsi-<id>.part verifying its hash (what is stored may be damaged).
 func localFetch(st *mailbox.Store, it mailbox.Item) fetchFunc {
 	return func(dir string) (string, error) {
-		src, _, err := st.Open(mailbox.Inbox, it.ID)
+		box := it.Box
+		if box == "" {
+			box = mailbox.Inbox
+		}
+		src, _, err := st.Open(box, it.ID)
 		if err != nil {
 			return "", err
 		}
@@ -139,8 +148,13 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 	clip := fs.Bool("clip", false, "leave the clipboard: files or folders copied in Explorer, an image or a text. It is what plain 'gitsi send' does")
 	var exclude excludeFlag
 	fs.Var(&exclude, "exclude", "when leaving a folder, leave out what matches this pattern (e.g. node_modules, *.log); repeatable")
+	var to toFlag
+	fs.Var(&to, "to", "only for these edges (user@machine), repeatable (with mailbox.shared; default: every edge)")
 	paths, err := module.ParseInterleaved(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := checkRecipients(env.Config, to); err != nil {
 		return err
 	}
 	if len(args) == 0 {
@@ -193,13 +207,33 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 		func() {
 			defer s.Close()
 			var it mailbox.Item
-			it, err = st.AddEnc(mailbox.Outbox, s.Kind, s.Enc, s.Name, newSectionReader(s))
+			it, err = st.AddFor(mailbox.Outbox, s.Kind, s.Enc, s.Name, newSectionReader(s), mailbox.Hub, to)
 			if err == nil {
-				fmt.Fprintf(env.Stdout, "Left for the edge: %s (%s, %s)  id %s\n", it.Name, it.Kind, human(it.Size), it.ID)
+				fmt.Fprintf(env.Stdout, "Left for the edges: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(to))
 			}
 		}()
 		if err != nil {
 			return fmt.Errorf("%s: %w", s.Name, err)
+		}
+	}
+	return nil
+}
+
+// checkRecipients validates send -to on the hub: it needs the shared mailbox, and names an admitted edge.
+func checkRecipients(cfg *config.Config, to []string) error {
+	if len(to) == 0 {
+		return nil
+	}
+	if !cfg.Mailbox.Shared {
+		return mailbox.ErrNotShared
+	}
+	known := mailview.Machines(cfg)
+	for _, who := range to {
+		if who == mailbox.Hub {
+			return errors.New("-to hub: this is the hub; what it leaves is for the edges")
+		}
+		if known != nil && !slices.ContainsFunc(known, func(k string) bool { return mailbox.SameMachine(k, who) }) {
+			return fmt.Errorf("-to %s: not an edge of this hub (%s)", who, strings.Join(known[1:], ", "))
 		}
 	}
 	return nil

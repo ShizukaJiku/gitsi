@@ -244,7 +244,7 @@ func (r *reactor) report(ctx context.Context, name, what, out string, err error)
 	if len(text) > 8000 {
 		text = text[:8000] + "\n..."
 	}
-	if sout, serr := r.self(ctx, "send", "-text", text, "-name", name); serr != nil {
+	if sout, serr := r.self(ctx, "send", "-to", "hub", "-text", text, "-name", name); serr != nil { // for the hub only, also with the shared mailbox
 		r.printf("could not leave the report on the hub: %s", lastLine(sout, serr))
 	}
 }

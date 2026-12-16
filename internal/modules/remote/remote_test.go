@@ -86,7 +86,7 @@ func (h hubOver) Call(ctx context.Context, _ string, stdin io.Reader, stdout, st
 		}
 		return r.Stdout, err
 	}
-	send := func(ctx context.Context, bin, target string) (string, error) {
+	send := func(ctx context.Context, bin, target, _ string) (string, error) {
 		return ps(ctx, "'"+bin+"' send $p '"+target+"'")
 	}
 	list := func(ctx context.Context, env *module.Env) ([]Job, error) {

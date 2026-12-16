@@ -75,6 +75,10 @@ func printItems(env *module.Env, items []mailbox.Item) {
 		return
 	}
 	for i, it := range items {
-		fmt.Fprintf(env.Stdout, "[%d] %-6s %-10s %s  (%s)  %s\n", number(items, i), it.Kind, human(it.Size), it.Name, it.Created.Local().Format("2006-01-02 15:04"), it.ID)
+		from := ""
+		if it.From != "" { // sent by an edge through the shared mailbox; without it, the hub left it
+			from = "  from " + it.From
+		}
+		fmt.Fprintf(env.Stdout, "[%d] %-6s %-10s %s  (%s)  %s%s\n", number(items, i), it.Kind, human(it.Size), it.Name, it.Created.Local().Format("2006-01-02 15:04"), it.ID, from)
 	}
 }

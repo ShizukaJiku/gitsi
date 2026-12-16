@@ -11,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
@@ -25,6 +26,8 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 	clip := fs.Bool("clip", false, "send the clipboard: files or folders copied in Explorer, an image (PNG) or text. It is what plain 'gitsi send' does")
 	var exclude excludeFlag
 	fs.Var(&exclude, "exclude", "when sending a folder, leave out what matches this pattern (e.g. node_modules, *.log); repeatable")
+	var to toFlag
+	fs.Var(&to, "to", "only for these machines: hub or user@machine, repeatable (with the hub's mailbox.shared; default: every other machine)")
 	paths, err := module.ParseInterleaved(fs, args)
 	if err != nil {
 		return err
@@ -75,8 +78,9 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	defer sess.Close()
-	c := mailbox.NewClient(sess.RW)
+	c := mailview.Client(sess.RW)
 	c.Abort = sess.Close
+	c.Share, c.To = true, to
 
 	var srcs []*source
 	if clipContent != nil {
@@ -123,7 +127,7 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 			return fmt.Errorf("%s: %w (the command can be repeated: it resumes)", s.Name, err)
 		}
 		_ = policy.Audit(env.Config.Policy, "send", fmt.Sprintf("kind=%s name=%s size=%d id=%s", it.Kind, it.Name, it.Size, it.ID))
-		fmt.Fprintf(env.Stdout, "Sent: %s (%s, %s)  id %s\n", it.Name, it.Kind, human(it.Size), it.ID)
+		fmt.Fprintf(env.Stdout, "Sent: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(to))
 	}
 	return nil
 }

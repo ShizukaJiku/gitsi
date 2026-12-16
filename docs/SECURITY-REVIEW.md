@@ -140,7 +140,9 @@ Windows API calls, all to the system's own DLLs through Go's standard library (n
 (tunnels), `clip` (shared clipboard), `gateway` (approved TCP destinations), `agentexec` (the hub runs commands on the edge) and
 `egress` (an agent on the edge goes out through the hub). Only Git works from the start. They are enabled one by one, explicitly (`gitsi policy set <feature> on`, or answering "y"
 when gitsi asks at the terminal on first use), and are **audited** in `audit.log` (action, name, size; never content). `gitsi
-watch`'s automatic reactions come disabled and are enabled separately.
+watch`'s automatic reactions come disabled and are enabled separately. When the hub shares its mailbox (`mailbox.shared`), what
+reaches an edge may come from another edge of the same user, not only from the hub; with `watch.auto_take` it lands in its
+folder automatically, as what the hub leaves does.
 
 ## 6. If a security tool flags it
 Data that would help understand why (usually only visible in the security console):
