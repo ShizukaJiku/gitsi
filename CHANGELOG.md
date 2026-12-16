@@ -24,6 +24,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi run -cwd` and `gitsi job start -cwd` take a folder of a Windows hub written with `\`, as Explorer copies it; on another hub the error says to use `/` (#50).
 - `agent run` no longer waits for a Git Credential Manager window on the edge when a credential expired: git fails at once with its own message (#55).
 - `gitsi setup edge -hostkey` checks the hub's key before it writes anything: a key that does not match no longer leaves `~/.ssh/config` pointing the alias to that machine (#42).
+- `gitsi setup edge -hostkey` with a hub that does not answer reports it as unreachable (exit 11), with what ssh-keyscan said and what to check, instead of "ssh-keyscan: exit status 1" (#43).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).

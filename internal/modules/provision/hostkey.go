@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
@@ -54,6 +55,9 @@ func NormalizeFingerprint(s string) string {
 	return s
 }
 
+// ErrUnreadableKey marks a hub whose host key could not be read: it did not answer, or answered without a key.
+var ErrUnreadableKey = errors.New("the hub's host key could not be read")
+
 // Scanner gets the public key a hub presents (ssh-keyscan). It is injected to test without a network.
 type Scanner func(ctx context.Context, host string, port int) (string, error)
 
@@ -89,7 +93,7 @@ func SystemScanner(ctx context.Context, host string, port int) (string, error) {
 		}
 	}
 	if err != nil && len(out) == 0 {
-		return "", fmt.Errorf("ssh-keyscan: %w", err)
+		return "", fmt.Errorf("ssh-keyscan: %w%s", err, keyscanStderr(err))
 	}
 	for _, l := range strings.Split(string(out), "\n") {
 		l = strings.TrimSpace(l)
@@ -98,6 +102,29 @@ func SystemScanner(ctx context.Context, host string, port int) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("the hub presented no ed25519 key (is sshd running on %s:%d?)", host, portOr22(port))
+}
+
+// keyscanStderr is what ssh-keyscan said on failing ("Connection refused", "timed out"...), cleaned for one line.
+func keyscanStderr(err error) string {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return ""
+	}
+	var lines []string
+	for _, l := range strings.Split(string(exit.Stderr), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return ": " + strings.Map(func(r rune) rune { // it comes from outside and ends up on the terminal
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.Join(lines, "; "))
 }
 
 func unsupportedKEX(err error) bool {
@@ -123,7 +150,7 @@ type HostKeyResult struct {
 func VerifyHostKey(ctx context.Context, scan Scanner, host string, port int, expected, knownHosts string) (HostKeyResult, error) {
 	line, err := scan(ctx, host, port)
 	if err != nil {
-		return HostKeyResult{}, err
+		return HostKeyResult{}, fmt.Errorf("%w: %w", ErrUnreadableKey, err)
 	}
 	fp, err := Fingerprint(line)
 	if err != nil {

@@ -298,10 +298,17 @@ func localIPToward(host string, port int) string {
 	return "<this-machine-ip>"
 }
 
-// hostKeyFailure is the error of a -hostkey check that did not pass: a different fingerprint, or one that could not be verified.
-func hostKeyFailure(err error, host string, _ int) error {
+// hostKeyFailure is the error of a -hostkey check that did not pass. A key that could not be read means the hub did not answer:
+// it is reported as unreachable, with ssh-keyscan's own words, instead of a bare exit status.
+func hostKeyFailure(err error, host string, port int) error {
 	if _, ok := fault.As(err); ok {
-		return err
+		return err // a different fingerprint, or another key already pinned for that host
+	}
+	if errors.Is(err, ErrUnreadableKey) {
+		return &fault.Error{Kind: fault.Unreachable, Err: err,
+			Msg: fmt.Sprintf("could not read the host key of the hub at %s:%d: %v", host, portOr22(port), strings.TrimPrefix(err.Error(), ErrUnreadableKey.Error()+": ")),
+			Hint: "check that the hub is on, that sshd runs there ('gitsi setup hub' starts it), that it is reachable from this network " +
+				"(a VPN may hide the local network) and that its firewall admits this machine; nothing was saved. Details: gitsi check"}
 	}
 	if fe := fault.Classify(err.Error(), fault.Where{Host: host}); fe != nil {
 		return fe
