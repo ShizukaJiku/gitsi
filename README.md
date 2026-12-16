@@ -1,7 +1,7 @@
 # gitsi
 
 [![CI](https://github.com/ShizukaJiku/gitsi/actions/workflows/ci.yml/badge.svg)](https://github.com/ShizukaJiku/gitsi/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 A single Go binary that connects two machines with a deliberate asymmetry: a **hub** that *serves* and an **edge** that *initiates connections*. Git repos, files, clipboard, services and remote execution, always started by the edge, over plain SSH.
 
@@ -485,8 +485,9 @@ Go (version in `go.mod`), standard library only.
 ```
 `build.ps1 -Publish` makes the new binary available to edges (`gitsi update`); `-Dist` builds the release archives and checksums
 in `dist\`. `e2e-ssh.ps1` does not touch the system's sshd service, the firewall or `authorized_keys`; with `-RealClipboard` it
-also tests `send -clip` (it overwrites your session's clipboard). The CI runs vet and tests on Windows, Linux (with the race detector) and macOS, the cross-compilation of every target, the
-end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it cannot prove is in
+also tests `send -clip` (it overwrites your session's clipboard). The CI runs vet, tests and the built binary on Windows, Linux
+(with the race detector) and macOS, the build of every target, the CLI contracts over OpenSSH, the end-to-end suite over a real
+sshd on Windows, fuzzing, `staticcheck`, CodeQL and `govulncheck`; what it cannot prove is in
 [`docs/RELEASE-CHECK.md`](docs/RELEASE-CHECK.md). Contribution rules are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Documentation
@@ -507,4 +508,6 @@ end-to-end suite over a real sshd on Windows, fuzzing and `govulncheck`; what it
 - [`CHANGELOG.md`](CHANGELOG.md) - release notes
 
 ## License
-[MIT](LICENSE) © 2026 Shizuka
+[GNU Affero General Public License v3.0](LICENSE) © 2026 Shizuka. You may use, study, change and share gitsi; if you distribute a
+modified version, or let others use it over a network, you must offer its complete source under the same license. Versions up to
+3.9.0 were released under the MIT license and remain so.
