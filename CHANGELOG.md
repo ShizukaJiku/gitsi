@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.10.0] - 2026-12-16
+
+### Changed
+- gitsi is now licensed under the GNU Affero General Public License v3.0. Versions up to 3.9.0 were released under the MIT license and remain so. `CONTRIBUTING.md` says under which terms contributions are accepted, and `SECURITY.md` which versions get fixes and how disclosure works.
+- Only current releases stay published: install a specific version with `GITSI_VERSION` only for those listed on the releases page.
+- CI: the release reuses main's CI run on the tagged commit instead of repeating it; the built binary is run on each system's own job instead of separate smoke jobs; the cross-compile job only builds (vet runs natively on each system); the Windows OpenSSH setup is one shared action; CodeQL cancels superseded pull-request runs. The compatibility tests build gitsi 1.9.0 by its commit.
+
 ## [3.9.0] - 2026-12-16
 
 ### Added
