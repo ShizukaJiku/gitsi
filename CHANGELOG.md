@@ -17,6 +17,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - On Windows, a command that started right while another gitsi saved the configuration could run as if this machine had not been set up.
+- `devstack up` stopped everything at its last step when a remote destination behind the edge declared a check with an exchange (`postgres`, `sftp`, `smtp`, or its own `send`/`expect`): the edge closed the connection before the question reached it.
 - Tunnels (`svc up`, `devstack debug` from an edge) answered slowly with OpenSSH 9.5 and later, which delays small packets to hide typing rhythm. Over Wi-Fi, a query on an open connection went from 63 ms to 5 ms.
 
 ## [3.7.0] - 2026-12-15
