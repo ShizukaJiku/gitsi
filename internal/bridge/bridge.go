@@ -28,4 +28,7 @@ type EnsureArgs struct {
 type EnsureResult struct {
 	Created  bool     `json:"created"`
 	Branches []string `json:"branches,omitempty"`
+	// Roots are the first commits of what the existing repo holds (all its refs, mirrors included): share compares them with
+	// its own so that two unrelated projects with the same name never end up in one bridge repo.
+	Roots []string `json:"roots,omitempty"`
 }

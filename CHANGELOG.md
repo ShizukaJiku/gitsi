@@ -28,6 +28,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi sync` on an edge never falls back to `origin`, the target repo: in a repo not shared with the hub it says to run `gitsi share` instead of pushing the branch to GitHub. `-remote origin` still does it on purpose, and an `origin` that is the bridge is used as before (#45).
 - A mailbox item keeps the number `take -list` shows while it lives, and the number is not given again: `take 2` or `take -rm 2` can no longer reach another item when something was taken, discarded or sent in between (#47).
 - `gitsi setup hub` on a hub that works no longer stops sshd: admitting one more edge leaves the other edges' sessions (`watch`, tunnels, agent sessions) open, and sshd is restarted at the end only when its configuration changed. A step that fails puts the previous `sshd_config` back, and `sshd_config` and the authorized keys are written whole (#44).
+- `gitsi share` refuses a bridge repo with the same name that belongs to another project (no history in common) before setting the remote or pushing, and says to use `-name` (#46).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).

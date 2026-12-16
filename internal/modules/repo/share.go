@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/bridge"
@@ -72,6 +73,13 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	if err := env.CallHub(ctx, bridge.EnsureOp, bridge.EnsureArgs{Name: *name, Branch: *branch}, &made, nil); err != nil {
 		return err
 	}
+	if len(made.Roots) > 0 {
+		mine, _ := g.Out(ctx, "rev-list", "--max-parents=0", "--all")
+		if !slices.ContainsFunc(strings.Fields(mine), func(r string) bool { return slices.Contains(made.Roots, r) }) {
+			return fmt.Errorf("the hub already has %s with branches %s, from another project (no history in common with this repo); "+
+				"nothing was changed: share it under another name with 'gitsi share -name <other-name>'", bare, strings.Join(made.Branches, ", "))
+		}
+	}
 	onHub := "the repo " + bare + " already existed"
 	switch {
 	case made.Created:
@@ -130,7 +138,8 @@ func hubEnsureBare(ctx context.Context, env *module.Env, raw json.RawMessage, _ 
 		if err != nil {
 			return nil, err
 		}
-		return bridge.EnsureResult{Branches: strings.Fields(out)}, nil
+		roots, _ := g.Out(ctx, "-c", "safe.directory=*", "--git-dir", bare, "rev-list", "--max-parents=0", "--all")
+		return bridge.EnsureResult{Branches: strings.Fields(out), Roots: strings.Fields(roots)}, nil
 	}
 	if _, err := g.Out(ctx, "init", "--bare", "--quiet", "-b", a.Branch, bare); err != nil {
 		return nil, err
