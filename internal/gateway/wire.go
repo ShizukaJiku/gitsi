@@ -157,15 +157,21 @@ func localKey(dir string, create bool) (string, error) {
 	return key, closeErr
 }
 
+// ErrNotRunning is a gateway that is not running on this machine: a state, which status reports, not a failure.
+var ErrNotRunning = errors.New("the gateway is not running on this machine: start it with gitsi gateway up")
+
 // Call invokes an authenticated CLI operation on the gateway running on this machine.
 func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) {
 	key, err := localKey(o.Directory, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotRunning
+	}
 	if err != nil {
-		return nil, fmt.Errorf("read gateway control key (is the gateway running?): %w", err)
+		return nil, fmt.Errorf("read gateway control key: %w", err)
 	}
 	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", o.Control)
 	if err != nil {
-		return nil, fmt.Errorf("connect to local gateway: %w", err)
+		return nil, fmt.Errorf("%w (%v)", ErrNotRunning, err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })

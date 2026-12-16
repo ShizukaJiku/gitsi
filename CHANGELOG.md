@@ -30,6 +30,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi setup hub` on a hub that works no longer stops sshd: admitting one more edge leaves the other edges' sessions (`watch`, tunnels, agent sessions) open, and sshd is restarted at the end only when its configuration changed. A step that fails puts the previous `sshd_config` back, and `sshd_config` and the authorized keys are written whole (#44).
 - `gitsi share` refuses a bridge repo with the same name that belongs to another project (no history in common) before setting the remote or pushing, and says to use `-name` (#46).
 - `devstack doctor` and `config template` ask for a free loopback address on the edge (e.g. `127.0.0.1:18090`) for a destination served by a provider, instead of a host reachable over the VPN (#57).
+- `gitsi gateway status` where the gateway is not running says so (`"running": false`), with the policy and how to start it, and exits 0; `gateway logs` reads the connection history without the process; `gateway connection` and `gateway target` alone list (#54).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).

@@ -3,6 +3,7 @@ package gatewaycmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -158,6 +159,19 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 		return usage(env, "-profile applies to a hub listener")
 	}
 	value, err := gateway.Call(ctx, local, cmd)
+	if errors.Is(err, gateway.ErrNotRunning) {
+		switch cmd.Verb {
+		case "status": // a state, not a failure
+			feature := "off"
+			if env.Config.Policy.AllowGateway {
+				feature = "on"
+			}
+			return env.PrintJSON(map[string]any{"running": false, "role": string(env.Config.Role), "gateway_feature": feature,
+				"start": "gitsi gateway up"})
+		case "logs": // connections.log is the history: it is read without the process
+			return env.PrintJSON(gateway.ReadLog(local.Directory, cmd.Name))
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -190,11 +204,19 @@ func parsePositionals(cmd *gateway.Command, pos []string) error {
 			return nil
 		}
 	case "config", "connection":
+		if len(pos) == 0 && cmd.Verb == "connection" { // bare, it lists
+			cmd.Action = "list"
+			return nil
+		}
 		if len(pos) == 1 {
 			cmd.Action = pos[0]
 			return nil
 		}
 	case "listener", "target", "edge", "revision":
+		if len(pos) == 0 { // bare, it lists
+			cmd.Action = "list"
+			return nil
+		}
 		if len(pos) == 1 && pos[0] == "list" {
 			cmd.Action = pos[0]
 			return nil
