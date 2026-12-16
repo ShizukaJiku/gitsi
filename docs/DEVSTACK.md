@@ -384,7 +384,21 @@ component with its destinations and required values; `--json` always has them, a
 
 ### Incremental up
 
-On the edge, `up` compares each selected origin branch with its mirror on the hub. Matching tips are reported as up to date
+What is deployed keeps its commit: editing a value or a file never brings other people's changes with it.
+
+~~~powershell
+gitsi devstack up                             # only your changes; each repository keeps its commit
+gitsi devstack up -update                     # also the new commits of every branch
+gitsi devstack up -update -only orders-api    # the new commits of this service's repository only
+gitsi devstack plan -update                   # what that would change
+~~~
+
+A repository that was never deployed in this environment, or whose branch changed in the manifest, is taken from the tip of its
+branch. After a failed `up`, the next one tries the same commits. When the hub's mirror has other commits, `up` ends by naming
+the repositories. This needs 3.9.0 on the hub and the edge; with an older one every `up` brings the new commits. In local mode,
+`up` always builds what the clones have.
+
+For the commits it brings, `up` compares the origin branch with its mirror on the hub. Matching tips are reported as up to date
 and require no object transfer. A changed mirror branch is confirmed again after synchronization.
 
 The hub records build inputs and the Docker image ID for each completed build, even if deployment later fails. When the

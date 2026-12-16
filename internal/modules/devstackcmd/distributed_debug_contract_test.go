@@ -142,7 +142,7 @@ func TestDistributedDoctorChecksAnUnregisteredManifestLocally(t *testing.T) {
 		Environments: map[string]devstack.Environment{"local": {}},
 		Components:   map[string]devstack.Component{"api": {Kind: "virtual"}},
 	}}
-	if err := (mod{}).distributed(t.Context(), env, "doctor", "", "", engine, nil, false, fixMode{}, false, false, false); err != nil {
+	if err := (mod{}).distributed(t.Context(), env, "doctor", "", "", engine, nil, false, fixMode{}, updateMode{}, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(hub.calls) != 0 {

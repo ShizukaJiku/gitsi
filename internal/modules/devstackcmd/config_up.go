@@ -1,68 +1,88 @@
 package devstackcmd
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 )
 
-// lastAttempt is what the last up deployed or tried to deploy. A failed up leaves its plan, with the commits it resolved, in
-// Pending: retrying it with a corrected value is the usual reason to run up again.
-func lastAttempt(s devstack.State) *devstack.Plan {
-	if s.Pending != nil {
-		return s.Pending
-	}
-	return s.Applied
+// updateMode says whose commits an up brings from the origin: nobody's, everybody's (all), or only those of some services.
+type updateMode struct {
+	all  bool
+	only []string
 }
 
-// configOnlyUp reports whether this up changes only runtime values, not the deployed code or the selection, so the applied
-// revisions can be reused instead of resolving branches against origin (the slow mirror/origin check). It compares the freshly
-// resolved plan with what is applied: same environment, same selection, same components, repositories and branches, and no
-// worktree override. Only the value sources may differ; Compose recreates the containers whose configuration changed. A push to
-// origin is NOT picked up on this path (it redeploys the applied commit): --force forces a full resolution and rollout.
-func configOnlyUp(p devstack.Plan, applied *devstack.Plan, worktrees int) bool {
-	if applied == nil || worktrees > 0 || len(applied.Worktrees) > 0 {
-		return false
+func (u updateMode) validate(m devstack.Manifest) error {
+	if len(u.only) > 0 && !u.all {
+		return fmt.Errorf("-only says whose new commits -update brings: use it with -update")
 	}
-	if applied.Environment != p.Environment || !equalSet(p.Requested, applied.Requested) || len(p.Components) != len(applied.Components) {
-		return false
+	for _, name := range u.only {
+		if c, ok := m.Components[name]; !ok || c.Repo == "" {
+			return fmt.Errorf("-only %s: it is not a service with a repository in this project", name)
+		}
 	}
-	prev := make(map[string]devstack.Planned, len(applied.Components))
-	for _, c := range applied.Components {
-		prev[c.Name] = c
+	return nil
+}
+
+// pinnedVersions is the commit each repository of the plan keeps: the one the last up deployed or, when it failed, tried to
+// deploy. What is missing is resolved from its branch: a repository never deployed in this environment, one whose branch changed
+// or that ran from a worktree, and what update asks for.
+func pinnedVersions(p devstack.Plan, s devstack.State, update updateMode) (map[string]string, error) {
+	fresh := map[string]bool{}
+	for _, name := range update.only {
+		i := slices.IndexFunc(p.Components, func(c devstack.Planned) bool { return c.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("-only %s: it is not in the selection; add it with --service %s", name, name)
+		}
+		fresh[p.Components[i].Repo] = true
 	}
+	pins := map[string]string{}
+	if update.all && len(update.only) == 0 {
+		return pins, nil
+	}
+	branches := repoBranches(p)
+	for _, previous := range []*devstack.Plan{s.Applied, s.Pending} { // the failed attempt, when there is one, has the last word
+		if previous == nil || previous.Environment != p.Environment {
+			continue
+		}
+		before := repoBranches(*previous)
+		for repo := range p.Revisions {
+			_, worktree := previous.Worktrees[repo]
+			if commit := previous.Revisions[repo]; commit != "" && !worktree && !fresh[repo] && before[repo] == branches[repo] {
+				pins[repo] = commit
+			}
+		}
+		for _, c := range previous.Components { // devstack follow moves one service on, not the record of its repository
+			if v := previous.Services[c.Name]; pins[c.Repo] != "" && !v.Hold && v.Commit != "" {
+				pins[c.Repo] = v.Commit
+			}
+		}
+	}
+	return pins, nil
+}
+
+func repoBranches(p devstack.Plan) map[string]string {
+	branches := map[string]string{}
 	for _, c := range p.Components {
-		if old, ok := prev[c.Name]; !ok || !sameStructure(c, old) {
-			return false
+		if c.Repo != "" {
+			branches[c.Repo] = c.Branch
 		}
 	}
-	for repo := range p.Revisions {
-		if applied.Revisions[repo] == "" { // a repository with no applied commit must be resolved
-			return false
-		}
+	return branches
+}
+
+// describePins says which commits an up keeps, for its progress.
+func describePins(pins map[string]string, total int) string {
+	if len(pins) == total {
+		return "Keeping the deployed commits (-update brings new ones)"
 	}
-	return true
+	return fmt.Sprintf("Keeping the deployed commits of %d of %d repositories", len(pins), total)
 }
 
-// sameStructure compares everything about a component that decides what is deployed, except its value sources (the env part this
-// path lets change).
-func sameStructure(a, b devstack.Planned) bool {
-	return a.Kind == b.Kind && a.Compose == b.Compose && a.Repo == b.Repo && a.Branch == b.Branch &&
-		a.Image == b.Image && a.Action == b.Action && slices.Equal(a.Requires, b.Requires)
-}
-
-// appliedVersions is the applied commit of each repository in the plan, to pin the deployment without touching origin.
-func appliedVersions(p devstack.Plan, applied *devstack.Plan) map[string]string {
-	versions := make(map[string]string, len(p.Revisions))
-	for repo := range p.Revisions {
-		versions[repo] = applied.Revisions[repo]
-	}
-	return versions
-}
-
-func equalSet(a, b []string) bool {
-	a, b = slices.Clone(a), slices.Clone(b)
-	slices.Sort(a)
-	slices.Sort(b)
-	return slices.Equal(a, b)
+// missing are the repositories of the plan without a pinned commit, sorted.
+func missing(p devstack.Plan, pins map[string]string) []string {
+	repos := slices.Sorted(maps.Keys(p.Revisions))
+	return slices.DeleteFunc(repos, func(repo string) bool { return pins[repo] != "" })
 }

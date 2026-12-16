@@ -26,23 +26,6 @@ func TestResolveVersionsValidatesRemoteBranchAndPinnedMirror(t *testing.T) {
 		}
 	})
 
-	t.Run("mirror must still match the planned commit", func(t *testing.T) {
-		e := fixture(t)
-		e.Bridge = t.TempDir()
-		e.Manifest.Mode = "hub"
-		e.Manifest.Repositories = map[string]Repository{"api": {Origin: "https://example.invalid/api", Branch: "main"}}
-		e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
-			if !slices.Contains(args, "--git-dir") || !slices.Contains(args, "refs/gitsi/mirror/main^{commit}") {
-				t.Fatalf("mirror lookup command = %v", args)
-			}
-			return []byte(second + "\n"), nil
-		}
-		p := Plan{Revisions: map[string]string{"api": first}}
-		if err := e.ResolveVersions(t.Context(), &p); err == nil || !strings.Contains(err.Error(), "mirror branch main changed during selection") {
-			t.Fatalf("changed mirror error = %v", err)
-		}
-	})
-
 	t.Run("hub lookup restricts git transport protocols", func(t *testing.T) {
 		e := fixture(t)
 		e.Manifest.Mode = "hub"

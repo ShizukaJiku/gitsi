@@ -121,7 +121,7 @@ versions, errors and events are exactly the ones above; only the carrier changes
 | `devstack.plan` | `project`, `environment`, `roots`, `versions` (the commits an up would bring), `item` (16 hex, an uploaded bundle) or `revision` | the `Plan`, with problems in `errors` and what an up would do in `changes` | exec |
 | `devstack.check` | as plan | none: an error when a prerequisite is missing | exec |
 | `devstack.recover` | `project`, `environment` | the `State` after finishing an interrupted change | exec |
-| `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback), `keep_on_failure`, `verbose` | the applied `State`; progress as `progress` events | exec |
+| `devstack.up` | as plan, plus `versions`, `candidates`, `proxy` (the edge's build proxy on the hub's loopback), `keep_on_failure`, `force`, `verbose` | the applied `State`; progress as `progress` events | exec |
 | `devstack.stop` | `project`, `environment`, `roots` | the `State` after stopping | exec |
 | `devstack.gateway` | `project`, `environment`, `command` (a gateway command) | the gateway's JSON answer | exec |
 | `devstack.develop` | `action` (`debug`, `undo`, `follow`), `repos` (names the edge's repository goes by), `edge`, `project`?, `service`?, `base` (a mirrored commit), `patch` (mailbox item, `git diff --binary`, at most 32 MiB), `port`, `via`, `no_proxy`, `resolve` | `candidates` when several services match; else the chosen `project`/`service`, the mirror's `mirror` commit (`resolve`) or the deployed `port`, `commit` and `dirty`; progress as `progress` events | exec |
@@ -129,11 +129,10 @@ versions, errors and events are exactly the ones above; only the carrier changes
 The devstack operations run the hub's devstack engine with the request validated (project and environment names, bundle
 ID, proxy URL); an `up` whose answer is lost is followed by a `devstack.status`, never by a second `up`.
 
-When an `up` changes only runtime values (same selection, components and branches, no `--worktree`), the edge reuses the
-commit of each repository from the last `up` (even a failed one) instead of resolving branches against origin, which skips the per-repo mirror/origin check
-(the slow part over the VPN). A push to origin is therefore **not** picked up by such an `up`: it redeploys that
-commit, and Compose recreates only the containers whose configuration changed. Run `devstack up --force` to resolve from
-origin and roll out fully.
+The edge sends in `versions` the commit each repository keeps, from the last `up` of that environment (even a failed one), and
+resolves against origin only what has none or what `-update` asks for. A hub that can deploy a commit its mirror's branch moved on
+from says so with `keeps_commits` in the answers of `devstack.status` and `devstack.recover`; with another one, the edge
+synchronizes every repository, as before 3.9.0.
 
 The hub derives every folder from its own layout or its own job record, never from the request. `repo.ensure-bare` creates
 the repo in Go. The hub calls Git directly for `run.prepare` and its published gitsi executable for `run.get`.

@@ -612,6 +612,9 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		}
 		if e.Bridge != "" {
 			mirror, ref := e.mirrorLocation(name)
+			if pinned := p.Revisions[name]; pinned != "" { // the branch may be ahead of it, or have left it behind
+				ref = pinned
+			}
 			args = []string{"--git-dir", mirror, "rev-parse", "--verify", ref + "^{commit}"}
 		} else if e.Manifest.Mode == "local" && repo.Path != "" {
 			args = []string{"-C", filepath.Join(e.Source, repo.Path), "rev-parse", "--verify", ref + "^{commit}"}
@@ -624,6 +627,9 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		cancel()
 		fields := strings.Fields(string(out))
 		if err != nil || len(fields) == 0 || !commitPattern.MatchString(fields[0]) {
+			if pinned := p.Revisions[name]; pinned != "" {
+				return fmt.Errorf("%s: commit %.8s is no longer in its mirror on the hub; bring the branch again with gitsi devstack up -update", name, pinned)
+			}
 			if e.Bridge != "" {
 				return fmt.Errorf("%s: mirrored branch %s is unavailable on the hub", name, repo.Branch)
 			}
@@ -632,9 +638,6 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		if e.Bridge == "" && !(e.Manifest.Mode == "local" && repo.Path != "") &&
 			(len(fields) != 2 || fields[1] != ref) {
 			return fmt.Errorf("%s: origin did not return the selected branch %s", name, repo.Branch)
-		}
-		if expected := p.Revisions[name]; expected != "" && expected != fields[0] {
-			return fmt.Errorf("%s: mirror branch %s changed during selection", name, repo.Branch)
 		}
 		tips[i] = fields[0]
 		return nil
@@ -645,6 +648,26 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		p.Revisions[name] = tips[i]
 	}
 	return nil
+}
+
+// ReportNewer says which repositories have commits in their mirror that the deployment does not use. It asks no origin.
+func (e Engine) ReportNewer(ctx context.Context, s State) {
+	if e.Bridge == "" || s.Applied == nil {
+		return
+	}
+	var newer []string
+	for _, name := range sortedKeys(s.Applied.Revisions) {
+		if _, local := s.Applied.Worktrees[name]; local {
+			continue
+		}
+		tip := Plan{Revisions: map[string]string{name: ""}}
+		if e.ResolveVersions(ctx, &tip) == nil && tip.Revisions[name] != s.Applied.Revisions[name] {
+			newer = append(newer, name)
+		}
+	}
+	if len(newer) > 0 {
+		e.report("Warning: the hub has other commits of " + strings.Join(newer, ", ") + "; gitsi devstack up -update deploys them")
+	}
 }
 
 // ValidateTargets checks that every selected edge destination is configured.

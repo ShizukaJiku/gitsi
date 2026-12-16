@@ -70,13 +70,13 @@ func (m mod) Commands() []module.Command {
 			flags = append(flags, "-worktree")
 		}
 		if def.name == "plan" {
-			flags = append(flags, "-all")
+			flags = append(flags, "-all", "-update", "-only")
 		}
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
 		if def.name == "up" {
-			flags = append(flags, "-force", "-keep-on-failure")
+			flags = append(flags, "-update", "-only", "-force", "-keep-on-failure")
 		}
 		roles := module.Both
 		if def.name == "watch" {
@@ -158,6 +158,11 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		fix.ask = verb == "up"
 	}
 	var force, keep, all bool
+	var update updateMode
+	if verb == "up" || verb == "plan" {
+		fs.BoolVar(&update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
+		fs.Var((*selection)(&update.only), "only", "with -update, bring new commits only for this service (repeatable)")
+	}
 	if verb == "plan" {
 		fs.BoolVar(&all, "all", false, "show every selected component, not only the ones that change")
 	}
@@ -226,6 +231,10 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
 		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Force: force, Verbose: env.Verbose}
+	if err := update.validate(manifest); err != nil {
+		return err
+	}
+	update.all = update.all || force // force deploys everything again, from the branches
 	if verb == "inspect" {
 		info, err := e.Inspect(ctx, pos[0])
 		if err != nil {
@@ -268,7 +277,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force, keep, all)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, update, force, keep, all)
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {
@@ -319,6 +328,9 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err != nil {
 			return err
 		}
+		if err := keepCommits(ctx, &e, roots, s, update); err != nil {
+			return err
+		}
 		p, err := e.Preview(ctx, roots, s)
 		p.Report(err)
 		if err == nil {
@@ -359,7 +371,18 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 					return errors.New("start this remote selection from the paired edge")
 				}
 			}
+			prior, err := e.Status()
+			if err != nil {
+				return err
+			}
+			if err := keepCommits(bound, &e, roots, prior, update); err != nil {
+				return err
+			}
 			s, err = e.Apply(bound, roots, false)
+			if err != nil {
+				return err
+			}
+			e.ReportNewer(bound, s)
 		} else {
 			s, err = e.Stop(bound, roots)
 		}
@@ -374,6 +397,24 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return nil
 	}
 	return errors.New("unknown devstack command")
+}
+
+// keepCommits fixes, on the hub, the commits that stay deployed. In local mode every up builds what the clones have now.
+func keepCommits(ctx context.Context, e *devstack.Engine, roots []string, s devstack.State, update updateMode) error {
+	if e.Manifest.Mode != "hub" {
+		return nil
+	}
+	p, err := e.Resolve(ctx, s.Roots(e.Env, roots))
+	if err != nil {
+		return nil // reported by what follows
+	}
+	if e.Versions, err = pinnedVersions(p, s, update); err != nil {
+		return err
+	}
+	for repo := range e.Worktrees {
+		delete(e.Versions, repo)
+	}
+	return nil
 }
 
 // planChanges adds to the plan what an up would do. Without it the plan still shows the whole selection.

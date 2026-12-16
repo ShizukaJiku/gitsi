@@ -9,9 +9,12 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `devstack plan` says what an `up` would do to what runs now: which images it would build, which containers it would recreate or start and which jobs it would run, each with its reason (the names of the variables or mounts that changed, never a value). `-all` shows the whole selection, as before; with `--json` the comparison is in `changes`.
 
 ### Fixed
+- `devstack up` no longer fails with "mirror branch changed during selection" when `watch` brings a commit to the mirror while the deployment keeps the previous one.
+- `devstack up` after `devstack follow` keeps the commit that was followed.
 - `agent run` returns once the processes its command left behind are gone on Windows. 3.8.0 waited for a count that Windows lowers before they end, so they could still finish a write.
 
 ### Changed
+- **`devstack up` keeps the deployed commits** in hub mode. New ones come with `-update`, for every repository or only for the services named with `-only`; `-force` brings them too. Until now every `up` of a registered project brought them. `up` says which repositories have other commits in the hub's mirrors. It needs 3.9.0 on both machines; otherwise `up` works as before.
 - Before deploying, the edge checks each destination once instead of twice, and all of them at the same time; `devstack plan` asks the origins for their branches at the same time too.
 - `devstack up` deploys only what differs from what runs, as `devstack plan` shows it: the components that did not change are not sent to Compose again, and their health is not waited for. A new version of gitsi no longer causes a full rollout. `-force` rolls out everything.
 - On a registered project, `devstack up` recreates a container only when something it uses changed. Every edit, even to a file nobody mounts, used to recreate all the services that mount a file of the project, and to run the initialization jobs again. The first `up` with this version recreates those services and runs the jobs once.

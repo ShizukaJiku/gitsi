@@ -295,7 +295,8 @@ CMD ["httpd", "-f", "-p", "8080", "-h", "/www"]
 		t.Fatalf("edge synced %s, want %s", sha, second)
 	}
 	origin.Close()
-	assertApplied(hub(append([]string{"up"}, selection...)...), second)
+	assertApplied(hub(append([]string{"up"}, selection...)...), first) // the deployment keeps its commit until it is asked
+	assertApplied(hub(append([]string{"up", "-update"}, selection...)...), second)
 	assertQuery("second Orders revision")
 	if got := run(compose(ctx, "exec", "-T", "api", "cat", "/state/marker")); got != "fixture-data" {
 		t.Fatalf("the offline hub build lost the volume marker: %q", got)

@@ -39,6 +39,7 @@ type State struct {
 	Kept             bool                         `json:"kept,omitempty"` // a failed up left its deployment running: see KeptFor
 	retry            bool                         // this run continues a kept deployment
 	Destinations     map[string]string            `json:"destinations,omitempty"`
+	KeepsCommits     bool                         `json:"keeps_commits,omitempty"` // set by a hub that deploys a commit its mirror's branch moved on from
 	MirrorNotices    map[string]MirrorRef         `json:"mirror_notices,omitempty"`
 	Updated          time.Time                    `json:"updated,omitzero"`
 	Source           string                       `json:"-"`
@@ -453,7 +454,12 @@ func (e Engine) checkout(ctx context.Context, name, commit string) (string, erro
 	if _, err := git("init", "--quiet"); err != nil {
 		return "", err
 	}
-	if _, err := git("fetch", "--quiet", "--no-tags", "--", origin, ref); err != nil {
+	fetch := []string{"fetch", "--quiet", "--no-tags"}
+	if e.Bridge != "" { // the branch of the mirror may be ahead of the commit this deployment keeps
+		ref = commit
+		fetch = append(fetch, "--upload-pack", "git -c uploadpack.allowAnySHA1InWant=true upload-pack")
+	}
+	if _, err := git(append(fetch, "--", origin, ref)...); err != nil {
 		return "", fmt.Errorf("%s: cannot fetch %s: %w", name, ref, err)
 	}
 	if head, err := git("rev-parse", "--verify", "FETCH_HEAD^{commit}"); err != nil || strings.TrimSpace(string(head)) != commit {

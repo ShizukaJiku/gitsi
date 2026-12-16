@@ -317,7 +317,7 @@ the VPN, keeps a proxy open for builds that need the company's network. Each edg
 
 1. On the VPN edge, keep the proxy open in its own terminal: `gitsi devstack proxy` (policy `gateway`; Ctrl+C closes it). On the
    hub, `gitsi devstack proxies` lists it.
-2. Bring the stack up once from any edge: `gitsi devstack up`.
+2. Bring the stack up once from any edge: `gitsi devstack up` (later, `-update` brings new commits).
 3. On the development PC, in the service's repository: `gitsi devstack debug` (add `--project` and `--service` when several
    services use that repository, `--via <edge>` when several edges keep a proxy open).
 4. It prints the local port of the debugger and, with an `.idea` folder, writes the IntelliJ Remote JVM Debug configuration.
