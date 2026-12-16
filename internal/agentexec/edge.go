@@ -169,12 +169,14 @@ func (r *Runner) run(ctx context.Context, n int, req Request, emit func(Event)) 
 	}
 	stdout := shellcmd.NewDecoder(writer(func(s string) { emit(Event{Type: EventOut, Data: s}) }))
 	stderr := shellcmd.NewDecoder(writer(func(s string) { emit(Event{Type: EventErr, Data: s}) }))
-	// Stdin stays empty: what asks for data fails instead of hanging. git would still ask on the console nobody sees.
+	// Stdin stays empty: what asks for data fails instead of hanging. git would still ask on the console nobody sees, and Git
+	// Credential Manager would open a window on the edge's desktop (it ignores GIT_TERMINAL_PROMPT): an expired credential
+	// must fail at once with git's message, not wait for the timeout while the owner finds a sign-in dialog.
 	cmd.Dir, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = cwd, stdout, stderr, waitDelay
 	if cmd.Env == nil {
 		cmd.Env = winps.Env(os.Environ())
 	}
-	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
 
 	start := time.Now()
 	stop, err := procx.StartTree(procx.Background(cmd))

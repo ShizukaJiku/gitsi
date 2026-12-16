@@ -47,7 +47,9 @@ gitsi --json agent run -- git status              # one JSON object
   the script is one argument, or `-` to read it from the input. On Windows `bash` and `sh` are the ones of Git for Windows, never
   WSL's. `cmd` takes a single line.
 - **Each command is a new process**: nothing is kept between them (folder, variables). Their input is empty, so a program that asks
-  for data fails instead of waiting. When a command ends, whatever it left running ends too.
+  for data fails instead of waiting. git does not ask for credentials either, not even in Git Credential Manager's window: they
+  must already be valid on the edge, and when one expires its owner signs in again there, in a terminal. When a command ends,
+  whatever it left running ends too.
 - **Output is live**, as UTF-8 text with LF line ends. It is text: bring a binary file with the mailbox.
 - For something long, leave `gitsi agent run` in the background the way any other program is; up to 8 run at once. Stopping it stops
   the command on the edge.
