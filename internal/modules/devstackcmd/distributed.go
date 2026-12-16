@@ -301,15 +301,10 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	if err := remote(bound, env, req, nil); err != nil {
 		return err
 	}
-	// A config-only up reuses the revisions of the last attempt, so it skips both the per-repo branch resolution here and the mirror/origin
-	// sync below (the slow part over the VPN). The DEV destination and gateway checks still run: a value change can repoint a host.
+	// A config-only up reuses the revisions of the last attempt, so it skips the mirror/origin sync below, which is
+	// what resolves each branch (the slow part over the VPN). The DEV destination and gateway checks still run: a value change can repoint a host.
 	previous := lastAttempt(state)
 	configOnly := revision == "" && !force && configOnlyUp(p, previous, len(e.Worktrees))
-	if !configOnly {
-		if err := e.ResolveVersions(bound, &p); err != nil {
-			return err
-		}
-	}
 	var edge edgeGateway
 	watchCtx, stopWatch := context.WithCancel(ctx)
 	defer func() {

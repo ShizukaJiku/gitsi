@@ -180,7 +180,7 @@ func syncSelected(ctx context.Context, env *module.Env, reposDir string, repo co
 	}
 	result := syncRepo(ctx, repo, bridgeFor(env))
 	if result.Error != "" {
-		return result, "", fmt.Errorf("%s: mirror of %s failed", repo.Name, strings.Join(repo.Branches, ", "))
+		return result, "", fmt.Errorf("%s: mirror of %s failed: %s", repo.Name, strings.Join(repo.Branches, ", "), result.Error)
 	}
 	if len(result.Branches) != 1 || result.Branches[0].Tip == "" {
 		return result, "", fmt.Errorf("%s: expected one confirmed branch", repo.Name)

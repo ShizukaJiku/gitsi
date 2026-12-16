@@ -16,6 +16,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `setup hub` and, on the hub, `gitsi check` warn about other firewall rules that open the SSH port to any machine.
 
 ### Changed
+- `devstack up` from an edge asks the origin for each branch once, not twice. The first time went one repository after another and showed nothing: with dozens of them over a VPN it took minutes. When a mirror fails, the error now says why.
 - `setup hub` adds an edge to the ones the firewall already admits, instead of replacing them.
 - `setup edge` asks before turning a hub into an edge (`-yes` skips the question) and refuses this machine's own address.
 
