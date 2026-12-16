@@ -21,11 +21,13 @@ var (
 
 const (
 	jobObjectBasicAccountingInformation = 1
+	jobObjectBasicProcessIDList         = 3
 	jobObjectExtendedLimitInformation   = 9
 	jobObjectLimitKillOnJobClose        = 0x2000
 	processSetQuota                     = 0x0100
 	processTerminate                    = 0x0001
 	processSuspendResume                = 0x0800
+	processSynchronize                  = 0x00100000
 	createSuspended                     = 0x00000004
 )
 
@@ -59,6 +61,13 @@ type jobAccounting struct {
 	totalTerminatedProcesses  uint32
 }
 
+// jobProcesses is JOBOBJECT_BASIC_PROCESS_ID_LIST with room for what a command may hold.
+type jobProcesses struct {
+	assigned uint32
+	listed   uint32
+	ids      [1024]uintptr
+}
+
 // tree is a started process and the job object that holds it and its descendants.
 type tree struct {
 	job  uintptr
@@ -70,12 +79,29 @@ const stopWait = 2 * time.Second
 
 func (t *tree) stop() {
 	t.once.Do(func() {
+		deadline := time.Now().Add(stopWait)
+		// the job stops counting a process when it is told to end, not when it has: wait for the processes themselves
+		processes := t.processes()
 		procTerminateJobObject.Call(t.job, 1)
-		for deadline := time.Now().Add(stopWait); t.active() > 0 && time.Now().Before(deadline); {
-			time.Sleep(5 * time.Millisecond)
+		for _, h := range processes {
+			_, _ = syscall.WaitForSingleObject(h, uint32(max(time.Until(deadline), 0).Milliseconds()))
+			syscall.CloseHandle(h)
 		}
 		syscall.CloseHandle(syscall.Handle(t.job))
 	})
+}
+
+// processes opens what the job holds now, to wait for it; the caller closes the handles.
+func (t *tree) processes() []syscall.Handle {
+	var list jobProcesses // when there are more, Windows fails but still fills it
+	procQueryInformationJobObject.Call(t.job, jobObjectBasicProcessIDList, uintptr(unsafe.Pointer(&list)), unsafe.Sizeof(list), 0)
+	var handles []syscall.Handle
+	for _, id := range list.ids[:min(int(list.listed), len(list.ids))] {
+		if h, err := syscall.OpenProcess(processSynchronize, false, uint32(id)); err == nil {
+			handles = append(handles, h)
+		}
+	}
+	return handles
 }
 
 // active is how many processes the job holds now.

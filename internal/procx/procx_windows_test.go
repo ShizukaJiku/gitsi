@@ -129,3 +129,28 @@ func TestTheChildRunsOnlyInsideTheJob(t *testing.T) {
 		}
 	}
 }
+
+// stop returns once the processes are gone: until then they can still finish a write.
+func TestStopWaitsUntilTheProcessesAreGone(t *testing.T) {
+	alive := 0
+	for range 30 {
+		tr, err := newTree(Background(exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(5 * time.Second); len(tr.processes()) < 2 && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		handles := tr.processes()
+		tr.stop()
+		for _, h := range handles {
+			if state, _ := syscall.WaitForSingleObject(h, 0); state != syscall.WAIT_OBJECT_0 {
+				alive++
+			}
+			syscall.CloseHandle(h)
+		}
+	}
+	if alive > 0 {
+		t.Fatalf("%d processes were still alive after stop", alive)
+	}
+}
