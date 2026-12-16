@@ -48,6 +48,21 @@ func settings() []setting {
 				c.Hub.Host = v
 				return nil
 			}, true, false},
+		{name: "hub.addresses", summary: "every address of a hub that changes network, separated by commas", get: func(c *config.Config) string { return strings.Join(c.Hub.Addresses, ",") },
+			set: func(c *config.Config, v string) error {
+				var list []string
+				for a := range strings.SplitSeq(v, ",") {
+					if a = strings.TrimSpace(a); a == "" {
+						continue
+					}
+					if err := safe.Host(a); err != nil {
+						return err
+					}
+					list = union(list, a)
+				}
+				c.Hub.Addresses = list
+				return nil
+			}},
 		{"hub.user", "user on the hub", func(c *config.Config) string { return c.Hub.User },
 			func(c *config.Config, v string) error {
 				if err := safe.Name("user", v); err != nil {

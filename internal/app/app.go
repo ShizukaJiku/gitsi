@@ -157,6 +157,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return exitCode(res.display, err, stderr)
 		}
 	}
+	if ssh, ok := env.Transport.(*transport.SSHExec); ok && (cmd.NeedsHub || cmd.Name == "check" || res.display == "status") {
+		cfg.Hub.Host = ssh.Settle(ctx) // before anything names the hub
+	}
 	if err := cmd.Run(ctx, env, res.rest); err != nil {
 		return exitCode(res.display, err, stderr)
 	}
@@ -178,13 +181,21 @@ func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode 
 	// a hand-edited config.json with an invalid value gets no transport: authorize explains it (and 'gitsi config set' fixes it)
 	if cfg.Role == config.RoleEdge && cfg.Hub.Host != "" && cfg.Hub.Validate() == nil {
 		ssh := &transport.SSHExec{Host: cfg.Hub.Host, User: cfg.Hub.User, Port: cfg.Hub.Port, KeyFile: cfg.Hub.KeyFile, OS: cfg.Hub.OS}
+		if hub := cfg.Hub; len(hub.Addresses) > 0 {
+			ssh.Locate = func(ctx context.Context, current string) string {
+				hub := hub
+				hub.Host = current
+				return provision.LocateHub(ctx, hub)
+			}
+		}
 		if env.Verbose {
 			ssh.Trace = func(line string) { fmt.Fprintln(stderr, "[ssh] "+line) }
 		}
 		env.Transport = ssh
 		if dir, err := opsrelay.DefaultDir(); err == nil { // a running watch's session carries the quick operations (S1)
-			hub := opsrelay.HubID(cfg.Hub)
-			env.Relay = func(c transport.Caller) transport.Caller { return &opsrelay.Via{Inner: c, Dir: dir, Hub: hub} }
+			env.Relay = func(c transport.Caller) transport.Caller {
+				return &opsrelay.Via{Inner: c, Dir: dir, Hub: opsrelay.HubID(cfg.Hub)}
+			}
 		}
 		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf}
 		env.LayoutFn = res.Layout

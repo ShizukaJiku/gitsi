@@ -94,8 +94,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 3. gitsi's configuration
 	err = cfg.Update(func(c *config.Config) error {
-		c.Role = config.RoleEdge
-		c.Hub = config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
+		now := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
+		now.Addresses = keepAddresses(filepath.Join(sshDir, "known_hosts"), c.Hub, now, hk.Fingerprint)
+		c.Role, c.Hub = config.RoleEdge, now
 		if c.RemoteName == "" {
 			c.RemoteName = "hub"
 		}

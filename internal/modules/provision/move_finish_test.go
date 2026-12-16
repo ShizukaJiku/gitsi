@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -88,7 +89,7 @@ func (f *finishTest) waiting(root string, box mailbox.Box) (names []string) {
 func (f *finishTest) isHub() {
 	f.Helper()
 	saved, err := config.Load()
-	if err != nil || saved.Role != config.RoleHub || saved.Hub != (config.Hub{}) || saved.Move.Aside != "" || saved.Move.Hub.Host == "" {
+	if err != nil || saved.Role != config.RoleHub || saved.Hub.Host != "" || saved.Move.Aside != "" || saved.Move.Hub.Host == "" {
 		f.Errorf("configuration: %+v, %v", saved, err)
 	}
 	if !f.sys.running || !slices.Equal(f.sys.admitted, []string{"192.0.2.7", "192.0.2.8"}) {
@@ -129,7 +130,7 @@ func TestFinishHandsOverAndUndoBringsTheHubBack(t *testing.T) {
 		t.Fatalf("%v\n%s", err, f.out)
 	}
 	saved, err := config.Load()
-	if err != nil || saved.Role != config.RoleEdge || saved.Hub != f.env.Config.Move.Hub || saved.RemoteName == "" {
+	if err != nil || saved.Role != config.RoleEdge || !reflect.DeepEqual(saved.Hub, f.env.Config.Move.Hub) || saved.RemoteName == "" {
 		t.Fatalf("configuration: %+v, %v", saved, err)
 	}
 	if f.sys.running || f.sys.admitted != nil {

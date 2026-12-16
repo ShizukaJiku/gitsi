@@ -402,9 +402,18 @@ gitsi config get hub.user          # one value
 gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects the connection, also updates the ~/.ssh/config block git uses
 gitsi config path                  # where the file is
 ```
-Edge keys: `hub.host`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. **Hub-only** keys: `home`,
+Edge keys: `hub.host`, `hub.addresses`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. **Hub-only** keys: `home`,
 `repos_dir` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
 by hand: `setup edge` learns it from the hub's greeting.
+
+A hub that changes network has an address on each one: list them in `hub.addresses`, or run `setup edge` once on each network. When the
+one in use stops answering, gitsi changes to the first of the others that presents the same host key, and updates `hub.host` and the
+block git uses:
+
+```powershell
+gitsi config set hub.addresses 10.0.0.9,192.168.137.1
+```
+Plain `git` does not look for the hub: after changing network, run any gitsi command that talks to it, or keep `gitsi watch` running.
 
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):

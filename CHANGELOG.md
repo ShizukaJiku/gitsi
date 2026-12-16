@@ -10,6 +10,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi setup hub ls` lists the edges a hub admits and `gitsi setup hub rm <name>` removes one. `setup hub` takes `-edge` (its name), several addresses in `-edge-ip`, and `-host`: on a machine that does not have that address it changes nothing.
 - `gitsi setup move` copies what a hub holds to another hub and checks the copy: bridge repos, registered projects, their private values with the folders they name, the proxy's CAs and the agents' hosts. The current hub keeps working; `-dry-run` shows what would be copied and which tools the new hub lacks.
 - `gitsi setup move -finish` hands over to the hub that was copied to: it closes this machine's SSH server, copies what is left with the waiting mailbox items, sets the hub's state aside without deleting anything and makes this machine an edge. A failure half-way puts everything back, and `gitsi setup move -undo` does it later.
+- `hub.addresses`: an edge keeps every address of a hub that changes network and uses the one that answers with the same host key. `setup edge` adds them on its own when it finds the same hub elsewhere.
 - `setup hub` and, on the hub, `gitsi check` warn about other firewall rules that open the SSH port to any machine.
 
 ### Changed

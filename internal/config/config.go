@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,14 @@ type Hub struct {
 	// OS is the hub's system as its greeting announced it to setup edge ("windows", "linux"...); empty before 2.0, when every
 	// hub ran Windows. It chooses how commands are started in the hub's shell.
 	OS string `json:"os,omitempty"`
+	// Addresses are all of the hub's when it moves between networks; Host is the one in use.
+	Addresses []string `json:"addresses,omitempty"`
+}
+
+// SameHub says whether o is the same hub with the same login, whatever address each one uses.
+func (h Hub) SameHub(o Hub) bool {
+	known := h.Host == o.Host || slices.Contains(h.Addresses, o.Host) || slices.Contains(o.Addresses, h.Host)
+	return known && h.User == o.User && h.Port == o.Port && h.KeyFile == o.KeyFile
 }
 
 // HostAlias returns the SSH alias git uses to reach the hub.
@@ -51,6 +60,11 @@ func (h Hub) HostAlias() string {
 func (h Hub) Validate() error {
 	if err := safe.Host(h.Host); err != nil {
 		return fmt.Errorf("hub.host: %w", err)
+	}
+	for _, a := range h.Addresses {
+		if err := safe.Host(a); err != nil {
+			return fmt.Errorf("hub.addresses: %w", err)
+		}
 	}
 	if err := safe.Name("user", h.User); err != nil {
 		return fmt.Errorf("hub.user: %w", err)

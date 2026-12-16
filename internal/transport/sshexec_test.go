@@ -176,3 +176,24 @@ func TestFetchAsksTheVersionOnlyForPathsWithSpaces(t *testing.T) {
 		t.Fatalf("sftp: asked=%d args=%s", asked, got)
 	}
 }
+
+// A hub that moved is looked for before every connection, so a watch or a tunnel that reconnects finds it too.
+func TestEveryConnectionSettlesTheAddress(t *testing.T) {
+	calls := 0
+	s := &SSHExec{Host: "192.0.2.1", User: "ana", Binary: "gitsi-no-such-ssh", SCPBinary: "gitsi-no-such-scp",
+		Locate: func(_ context.Context, current string) string {
+			if calls++; calls == 1 && current != "192.0.2.1" {
+				t.Errorf("current address: %s", current)
+			}
+			return "192.0.2.2"
+		}}
+	ctx := context.Background()
+	_, _ = s.Run(ctx, "x")
+	_, _ = s.Stream(ctx, "x")
+	_, _ = s.Forward(ctx, []Forward{{LocalPort: 1, RemotePort: 1}})
+	_ = s.Fetch(ctx, "a", "b")
+	_, _ = s.Exec(ctx, "x", nil, nil)
+	if calls != 5 || s.target() != "ana@192.0.2.2" {
+		t.Errorf("%d looks, target %s", calls, s.target())
+	}
+}
