@@ -86,14 +86,16 @@ func TestForwardsOnlyLoopbackOfHub(t *testing.T) {
 	}
 }
 
-func TestProbe(t *testing.T) {
-	svcs := []config.Service{{Name: "pg", RemotePort: 5432, LocalPort: 5432}, {Name: "r", RemotePort: 6379, LocalPort: 6379}}
-	if c := hubProbeCmd(svcs); !strings.Contains(c, "$p=5432") || !strings.Contains(c, "$p=6379") {
-		t.Fatal(c)
+func TestProbeOpChecksTheHubLoopback(t *testing.T) {
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer l.Close()
+	open, closed := l.Addr().(*net.TCPAddr).Port, freeLocalPort()
+	got, err := probe(context.Background(), []int{open, closed})
+	if err != nil || len(got) != 1 || got[0] != open {
+		t.Fatalf("%v %v", got, err)
 	}
-	m := parseProbe("5432=up\r\n6379=down\r\nnoise\r\n")
-	if !m[5432] || m[6379] {
-		t.Fatalf("%v", m)
+	if _, err := probe(context.Background(), []int{0}); err == nil {
+		t.Fatal("an invalid port must be refused")
 	}
 }
 

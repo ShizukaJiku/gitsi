@@ -17,7 +17,7 @@ func TestListeningCountsOnlyEdgesWithARecentPing(t *testing.T) {
 	cfg := config.Default()
 	cfg.Role, cfg.Home = config.RoleHub, t.TempDir()
 	env := &module.Env{Config: cfg}
-	if got, err := Listening(context.Background(), env); err != nil || got != "no edge listening (on the edge: gitsi watch)" {
+	if got, _, err := Listening(context.Background(), env); err != nil || got != "no edge listening (on the edge: gitsi watch)" {
 		t.Fatalf("%q %v", got, err)
 	}
 	dir := stateDir(cfg)
@@ -28,7 +28,7 @@ func TestListeningCountsOnlyEdgesWithARecentPing(t *testing.T) {
 	}
 	put("ana", time.Now())
 	put("bea", time.Now().Add(-time.Hour)) // the session died without closing: it does not count
-	if got, _ := Listening(context.Background(), env); got != "1 edge listening (gitsi edges)" {
+	if got, _, _ := Listening(context.Background(), env); got != "1 edge listening (gitsi edges)" {
 		t.Fatalf("%q", got)
 	}
 }

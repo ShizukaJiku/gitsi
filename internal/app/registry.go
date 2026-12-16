@@ -13,7 +13,7 @@ import (
 
 // Command groups: each one is a workflow. A command belongs to a group through module.Command.Group.
 var (
-	groupOrder   = []string{"setup", "repo", "mirror", "svc", "job", "agent", "devstack"}
+	groupOrder   = []string{"setup", "repo", "mirror", "svc", "job", "agent", "devstack", "gateway", "provider"}
 	groupSummary = map[string]string{
 		"setup":    "Set this machine up as an edge or a hub and see its role",
 		"repo":     "Git repos through the hub's bridge",
@@ -126,13 +126,13 @@ func (r *registry) resolve(args []string) resolution {
 }
 
 func roleLine(role config.Role, configured bool) string {
-	what := "EDGE (only consumes: starts every connection)"
+	what := "an EDGE (only consumes: starts every connection)"
 	if role == config.RoleHub {
-		what = "HUB (serves: keeps repos, mailbox and services)"
+		what = "a HUB (serves: keeps repos, mailbox and services)"
 	}
-	s := "this machine is a " + what
+	s := "this machine is " + what
 	if !configured {
-		s = "this machine is not set up yet (default role: " + what + ")\n  -> gitsi setup edge   (the one that consumes)   |   gitsi setup hub   (the one that serves)"
+		s = "this machine is not set up yet (by default it is " + what + ")\n  -> gitsi setup edge   (the one that consumes)   |   gitsi setup hub   (the one that serves)"
 	}
 	return s
 }
@@ -151,6 +151,12 @@ func (g *group) visibleSubs(role config.Role) []entry {
 
 func (r *registry) help(w io.Writer, role config.Role, configured bool) {
 	fmt.Fprintf(w, "gitsi %s\n%s\n\nUsage: gitsi <group> <command> [options]   or a shortcut   (gitsi <group> lists its commands)\n\nGroups:\n", version.Version, roleLine(role, configured))
+	nameWidth, summaryWidth := 0, 0
+	for _, name := range groupOrder {
+		if g := r.groups[name]; g != nil && len(g.visibleSubs(role)) > 0 {
+			nameWidth, summaryWidth = max(nameWidth, len(name)), max(summaryWidth, len(groupSummary[name]))
+		}
+	}
 	for _, name := range groupOrder {
 		g := r.groups[name]
 		if g == nil {
@@ -164,7 +170,7 @@ func (r *registry) help(w io.Writer, role config.Role, configured bool) {
 		for _, e := range subs {
 			names = append(names, e.cmd.Name)
 		}
-		fmt.Fprintf(w, "  %-7s %-52s %s\n", name, groupSummary[name], strings.Join(names, " "))
+		fmt.Fprintf(w, "  %-*s  %-*s  %s\n", nameWidth, name, summaryWidth, groupSummary[name], strings.Join(names, " "))
 	}
 
 	var shortcuts []string

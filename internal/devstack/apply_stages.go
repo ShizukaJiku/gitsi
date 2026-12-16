@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/par"
 )
 
 // The stages of Apply, one method each so a stage can be read and tested on its own.
@@ -68,15 +71,34 @@ func (e Engine) prepare(ctx context.Context, p *Plan, roots []string, old Engine
 	return e.initRoutes()
 }
 
-// rollout starts infrastructure, switches listeners and routes, starts the services and stops what the new selection retires.
-func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPending *Plan, previousSource string, s *State) error {
-	early := p.early()
-	runtimeSnapshot := func(item Planned) string {
-		if p.Services[item.Name].Hold {
-			return s.change.Effective
-		}
-		return ""
+// changed compares the selection with what runs and answers which components the rollout has to touch. When it cannot compare,
+// and for a first deployment, the continuation of a failed one or Force, that is all of them.
+func (e Engine) changed(ctx context.Context, p Plan, s *State) func(string) bool {
+	all := func(string) bool { return true }
+	if pending, _ := s.legacyPending(); e.Force || s.Applied == nil || s.retry || pending != nil && s.change != nil || s.Applied.Environment != e.Env {
+		return all
 	}
+	changes, err := e.changes(ctx, p, s)
+	if err != nil {
+		e.report("Redeploying everything: " + firstLine(err))
+		return all
+	}
+	affected := map[string]bool{}
+	for _, c := range changes {
+		if c.Action != "none" && c.Action != "keep" {
+			affected[c.Component] = true
+			e.report(fmt.Sprintf("Redeploying %s (%s): %s", c.Component, c.Action, c.Reason))
+		}
+	}
+	e.report(fmt.Sprintf("Redeploying %d of %d components", len(affected), len(changes)))
+	return func(name string) bool { return affected[name] }
+}
+
+// rollout starts infrastructure, switches listeners and routes, starts the services and stops what the new selection retires.
+// It leaves alone the components that did not change.
+func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPending *Plan, previousSource string, s *State, changed func(string) bool) error {
+	early := p.early()
+	effective := s.change.Effective
 	preserve := map[string]bool{}
 	if s.Applied != nil {
 		for _, item := range s.Applied.Components {
@@ -86,22 +108,13 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		}
 	}
 	if err := e.stateStage(s, "infrastructure and jobs", func() error {
+		var items []Planned
 		for _, item := range p.Components {
-			if item.Compose != "" && early[item.Name] {
-				if err := e.touch(s, item); err != nil {
-					return err
-				}
-				e.report("Now: " + item.Name)
-				begin := time.Now()
-				if err := e.start(ctx, item, s, preserve[e.identity(item)], runtimeSnapshot(item)); err != nil {
-					return err
-				}
-				if took := time.Since(begin); took >= 3*time.Second { // only what made the row wait
-					e.report(fmt.Sprintf("Infra %-30s ready %4.0f s", item.Name, took.Seconds()))
-				}
+			if item.Compose != "" && early[item.Name] && (item.Kind == "job" || changed(item.Name)) { // a job knows if it ran
+				items = append(items, item)
 			}
 		}
-		return nil
+		return e.startInfra(ctx, items, s, func(item Planned) bool { return preserve[e.identity(item)] }, effective)
 	}); err != nil {
 		return err
 	}
@@ -119,14 +132,13 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		return err
 	}
 	if err := e.stateStage(s, "update infrastructure", func() error {
+		var items []Planned
 		for _, item := range p.Components {
-			if item.Compose != "" && item.Kind != "job" && early[item.Name] && preserve[e.identity(item)] {
-				if err := e.start(ctx, item, s, false, runtimeSnapshot(item)); err != nil {
-					return err
-				}
+			if item.Compose != "" && item.Kind != "job" && early[item.Name] && preserve[e.identity(item)] && changed(item.Name) {
+				items = append(items, item)
 			}
 		}
-		return nil
+		return e.startInfra(ctx, items, s, func(Planned) bool { return false }, effective)
 	}); err != nil {
 		return err
 	}
@@ -137,13 +149,13 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		var services []Planned
 		ready := map[string]bool{}
 		for _, item := range p.Components {
-			if item.Kind == "service" && !early[item.Name] {
+			if item.Kind == "service" && !early[item.Name] && (changed(item.Name) || item.Compose == "") {
 				services = append(services, item)
 			} else {
 				ready[item.Name] = true
 			}
 		}
-		return e.startWaves(ctx, services, ready, s, false, runtimeSnapshot)
+		return e.startWaves(ctx, services, ready, s, false, func(Planned) string { return effective })
 	}); err != nil {
 		return err
 	}
@@ -172,7 +184,63 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	}); err != nil {
 		return err
 	}
+	e.reportStopped(ctx, *p)
 	return e.commitSelection(ctx, s, p, s.change.Effective)
+}
+
+// startInfra starts items in their order; those that do not require each other start together, as many as the manifest's parallel
+// allows. A job runs alone: it can use anything that comes before it.
+func (e Engine) startInfra(ctx context.Context, items []Planned, s *State, preserve func(Planned) bool, effective string) error {
+	if progress := e.Progress; progress != nil {
+		var out sync.Mutex
+		e.Progress = func(message string) {
+			out.Lock()
+			defer out.Unlock()
+			progress(message)
+		}
+	}
+	for len(items) > 0 {
+		n := 1
+		for items[0].Kind != "job" && n < len(items) && items[n].Kind != "job" &&
+			!slices.ContainsFunc(items[:n], func(before Planned) bool { return slices.Contains(items[n].Requires, before.Name) }) {
+			n++
+		}
+		batch := items[:n]
+		items = items[n:]
+		for _, item := range batch {
+			if err := e.touch(s, item); err != nil {
+				return err
+			}
+		}
+		if err := par.Each(ctx, max(e.Manifest.Parallel, 1), n, func(ctx context.Context, i int) error {
+			item := batch[i]
+			e.report("Now: " + item.Name)
+			begin := time.Now()
+			if err := e.start(ctx, item, s, preserve(item), effective); err != nil {
+				return err
+			}
+			if took := time.Since(begin); took >= 3*time.Second { // only what made the row wait
+				e.report(fmt.Sprintf("Infra %-30s ready %4.0f s", item.Name, took.Seconds()))
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reportStopped warns about what the rollout left alone and stopped in the meantime. It does not undo a good deployment for it.
+func (e Engine) reportStopped(ctx context.Context, p Plan) {
+	containers, err := e.containers(ctx)
+	if err != nil {
+		return
+	}
+	for _, item := range p.Components {
+		if found := containers[e.identity(item)]; item.Compose != "" && item.Kind != "job" && len(found) > 0 && !allRunning(found) {
+			e.report(fmt.Sprintf("Warning: %s: %s; run up again to start it", item.Name, notRunning(found)))
+		}
+	}
 }
 
 // rollbackOnError restores the previous state when a stage failed. With KeepOnFailure, what already runs stays: the

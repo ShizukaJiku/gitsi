@@ -128,11 +128,26 @@ type composeSnapshot struct {
 const declaredServices = "x-gitsi-declared-services"
 
 func (e Engine) readServiceModel(c Component, effective string) (composeSnapshot, error) {
-	model := composeSnapshot{}
-	data, err := os.ReadFile(filepath.Join(e.Work, effective, c.Group+".json"))
+	model, err := e.readGroup(c.Group, effective)
 	if err != nil {
 		return model, err
 	}
+	if len(model.Services[c.Service]) == 0 {
+		return model, fmt.Errorf("service %s is absent from the applied Compose configuration", c.Service)
+	}
+	return model, nil
+}
+
+func (e Engine) readGroup(group, effective string) (composeSnapshot, error) {
+	data, err := os.ReadFile(filepath.Join(e.Work, effective, group+".json"))
+	if err != nil {
+		return composeSnapshot{}, err
+	}
+	return parseSnapshot(data)
+}
+
+func parseSnapshot(data []byte) (composeSnapshot, error) {
+	model := composeSnapshot{}
 	if err := json.Unmarshal(data, &model.Fields); err != nil {
 		return model, err
 	}
@@ -144,13 +159,13 @@ func (e Engine) readServiceModel(c Component, effective string) (composeSnapshot
 			return model, err
 		}
 	}
-	if len(model.Services[c.Service]) == 0 {
-		return model, fmt.Errorf("service %s is absent from the applied Compose configuration", c.Service)
-	}
 	return model, nil
 }
 
 func (m composeSnapshot) service(name string) (map[string]json.RawMessage, error) {
+	if len(m.Services[name]) == 0 {
+		return nil, nil
+	}
 	var service map[string]json.RawMessage
 	err := json.Unmarshal(m.Services[name], &service)
 	return service, err

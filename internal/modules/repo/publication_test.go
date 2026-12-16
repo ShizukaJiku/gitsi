@@ -164,8 +164,11 @@ func TestPublishAgain(t *testing.T) {
 	if err := repoStatus(context.Background(), r.env, nil); err != nil || !strings.Contains(r.out.String(), "1 to send, 0 to receive") {
 		t.Fatalf("%v\n%s", err, r.out)
 	}
-	if err := syncCmd(context.Background(), r.env, nil); err == nil || !strings.Contains(err.Error(), "gitsi publish") {
+	if err := syncCmd(context.Background(), r.env, nil); err == nil || !strings.Contains(err.Error(), "gitsi share") {
 		t.Fatalf("sync against origin: %v", err)
+	}
+	if err := syncCmd(context.Background(), r.env, []string{"-remote", "origin"}); err == nil || !strings.Contains(err.Error(), "gitsi publish") {
+		t.Fatalf("sync -remote origin of a published branch: %v", err)
 	}
 	r.ok()
 	r.pr("t|t|one")

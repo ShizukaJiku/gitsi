@@ -6,17 +6,66 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
 // Handler is the hub side of the mailbox protocol (it implements hub.Handler). There is one per session.
 //
-// Fixed direction: the edge only writes to the inbox and only reads from or deletes in the outbox.
+// Fixed direction: the edge only writes to the inbox and only reads from or deletes in the outbox. With Shared (mailbox.shared on
+// the hub) what an edge sends with `gitsi send` goes to the outbox, addressed, and each machine lists and takes only what is for
+// it: the outbox is the shared mailbox.
 type Handler struct {
-	Store *Store
+	Store  *Store
+	Shared bool
+	// Everyone names the machines that share the mailbox (Hub and the admitted edges), so an item goes once each one it is for
+	// took it; nil leaves it to the retention.
+	Everyone func() []string
 
-	active string // id of the upload in progress in this session
+	active    string // id of the upload in progress in this session
+	activeBox Box
+}
+
+// ErrNotShared is what sending to a given machine answers when the hub does not share its mailbox.
+var ErrNotShared = errors.New("sending to another machine needs the shared mailbox: on the hub, gitsi config set mailbox.shared on")
+
+// ValidMachine reports whether s can name a machine of the shared mailbox: Hub or user@machine.
+func ValidMachine(s string) bool { return s == Hub || machineRe.MatchString(s) }
+
+var machineRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$`)
+
+// destination is the box an upload goes to, and its addressing.
+func (h *Handler) destination(req PutBeginReq) (Box, Item, error) {
+	it := req.Item
+	it.From, it.To, it.TakenBy = "", nil, nil // the addressing is the request's, never the item's
+	if !req.Share || (len(req.To) == 1 && req.To[0] == Hub) {
+		return Inbox, it, nil
+	}
+	if !h.Shared {
+		if len(req.To) > 0 {
+			return "", it, ErrNotShared
+		}
+		return Inbox, it, nil
+	}
+	if !ValidMachine(req.Who) || req.Who == Hub {
+		return "", it, errors.New("the edge did not say who it is (user@machine): update gitsi on it")
+	}
+	for _, to := range req.To {
+		if !ValidMachine(to) {
+			return "", it, fmt.Errorf("invalid recipient %q: hub or user@machine", to)
+		}
+	}
+	it.From, it.To = req.Who, slices.Compact(slices.Sorted(slices.Values(req.To)))
+	return Outbox, it, nil
+}
+
+func (h *Handler) everyone() []string {
+	if h.Everyone == nil {
+		return nil
+	}
+	return h.Everyone()
 }
 
 // Handles reports the mailbox frames (to share the session with other handlers, hub.Mux).
@@ -36,11 +85,15 @@ func (h *Handler) Handle(ctx context.Context, f proto.Frame, w io.Writer) error 
 		if err := json.Unmarshal(f.Payload, &req); err != nil {
 			return fmt.Errorf("invalid PutBegin: %w", err)
 		}
-		off, done, err := h.Store.Begin(Inbox, req.Item)
+		box, it, err := h.destination(req)
 		if err != nil {
 			return err
 		}
-		h.active = req.Item.ID
+		off, done, err := h.Store.Begin(box, it)
+		if err != nil {
+			return err
+		}
+		h.active, h.activeBox = it.ID, box
 		if done {
 			h.active = ""
 		}
@@ -54,7 +107,7 @@ func (h *Handler) Handle(ctx context.Context, f proto.Frame, w io.Writer) error 
 		if err != nil {
 			return err
 		}
-		n, err := h.Store.Append(Inbox, h.active, off, data)
+		n, err := h.Store.Append(h.activeBox, h.active, off, data)
 		if err != nil {
 			return err
 		}
@@ -66,7 +119,7 @@ func (h *Handler) Handle(ctx context.Context, f proto.Frame, w io.Writer) error 
 		}
 		id := h.active
 		h.active = ""
-		it, err := h.Store.Commit(Inbox, id)
+		it, err := h.Store.Commit(h.activeBox, id)
 		if err != nil {
 			return err
 		}
@@ -83,6 +136,12 @@ func (h *Handler) Handle(ctx context.Context, f proto.Frame, w io.Writer) error 
 		items, err := h.Store.List(Outbox)
 		if err != nil {
 			return err
+		}
+		if h.Shared {
+			if !ValidMachine(req.Who) || req.Who == Hub {
+				return errors.New("the edge did not say who it is (user@machine): update gitsi on it")
+			}
+			items = slices.DeleteFunc(items, func(it Item) bool { return !it.For(req.Who) })
 		}
 		return proto.WriteJSON(w, proto.KindOK, ListResp{Items: items})
 
@@ -104,7 +163,14 @@ func (h *Handler) Handle(ctx context.Context, f proto.Frame, w io.Writer) error 
 		if req.Box != Outbox {
 			return errors.New("the edge can only delete from the outbox")
 		}
-		if err := h.Store.Remove(Outbox, req.ID); err != nil {
+		if h.Shared {
+			if !ValidMachine(req.Who) || req.Who == Hub {
+				return errors.New("the edge did not say who it is (user@machine): update gitsi on it")
+			}
+			if _, err := h.Store.Taken(Outbox, req.ID, req.Who, h.everyone()); err != nil {
+				return err
+			}
+		} else if err := h.Store.Remove(Outbox, req.ID); err != nil {
 			return err
 		}
 		return proto.WriteFrame(w, proto.Frame{Kind: proto.KindOK})

@@ -12,11 +12,16 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
 
-func sendResult(ctx context.Context, bin, target string) (string, error) {
+// sendResult leaves target in the outbox with the hub's gitsi: for the edge to, when given (the shared mailbox), or every edge.
+func sendResult(ctx context.Context, bin, target, to string) (string, error) {
 	if _, err := os.Stat(target); err != nil {
 		return "", err
 	}
-	out, err := procx.Background(exec.CommandContext(ctx, bin, "send", target)).CombinedOutput()
+	args := []string{"send", target}
+	if to != "" {
+		args = []string{"send", "-to", to, target}
+	}
+	out, err := procx.Background(exec.CommandContext(ctx, bin, args...)).CombinedOutput()
 	return string(out), err
 }
 

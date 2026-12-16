@@ -51,7 +51,7 @@ func TestApplyResumesAnUnchangedSelection(t *testing.T) {
 	if _, err := e.Apply(t.Context(), []string{"api"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if count("config") < 2 || !strings.Contains(strings.Join(calls[len(calls)-1], " "), "--wait") {
+	if count("config") < 2 || count("--wait") == 0 {
 		t.Fatalf("a changed Compose file must not resume: %v", calls)
 	}
 	if s, _ := e.Status(); s.Fingerprint == "" {

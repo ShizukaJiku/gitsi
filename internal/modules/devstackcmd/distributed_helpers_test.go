@@ -2,6 +2,7 @@ package devstackcmd
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,10 +30,14 @@ func TestDistributedReadAndStopOperations(t *testing.T) {
 				revision = "0123456789abcdef"
 			}
 			if err := (mod{}).distributed(context.Background(), env, runVerb, "", revision,
-				devstack.Engine{Env: "local", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{}, false, false); err != nil {
+				devstack.Engine{Env: "local", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{}, updateMode{}, false, false, false); err != nil {
 				t.Fatal(err)
 			}
-			if len(h.calls) != 1 || h.calls[0] != "devstack."+verb {
+			want := []string{"devstack." + verb}
+			if verb == "plan" { // it needs what is deployed to ask for the commits
+				want = []string{"devstack.status", "devstack.plan"}
+			}
+			if !slices.Equal(h.calls, want) {
 				t.Fatalf("hub calls = %v", h.calls)
 			}
 			if verb == "routes" && !strings.Contains(stdout.String(), "api") {

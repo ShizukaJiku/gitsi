@@ -39,11 +39,11 @@ func TestDistributedReturnsRemoteReadAndPreflightErrors(t *testing.T) {
 			env, _, _ := edgeEnv(h)
 			env.Quiet = true
 			err := (mod{}).distributed(t.Context(), env, tc.verb, "", revision,
-				devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{}, false, false)
+				devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, false, fixMode{}, updateMode{}, false, false, false)
 			if err == nil || !strings.Contains(err.Error(), want.Error()) {
 				t.Fatalf("distributed %s error = %v", tc.verb, err)
 			}
-			if len(h.calls) != 1 || h.calls[0] != tc.call {
+			if h.calls[len(h.calls)-1] != tc.call {
 				t.Fatalf("hub calls = %v, want [%s]", h.calls, tc.call)
 			}
 		})
@@ -64,7 +64,7 @@ func TestDistributedStopsWhenTheEdgeCannotResolveItsSelection(t *testing.T) {
 				Project: "shop", Environments: map[string]devstack.Environment{"dev": {}},
 				Components: map[string]devstack.Component{"api": {Kind: "virtual"}},
 			}}
-			err := (mod{}).distributed(t.Context(), env, verb, "", revision, engine, []string{"missing"}, false, fixMode{}, false, false)
+			err := (mod{}).distributed(t.Context(), env, verb, "", revision, engine, []string{"missing"}, false, fixMode{}, updateMode{}, false, false, false)
 			if err == nil || !strings.Contains(err.Error(), "missing") {
 				t.Fatalf("distributed %s invalid selection = %v", verb, err)
 			}
@@ -106,11 +106,11 @@ func TestDistributedPlansAnUploadedProjectBundle(t *testing.T) {
 	env.Quiet = true
 	env.Config.Policy.Audit = false
 	env.Transport = bundleTransport{hubFake: h, store: store}
-	err = (mod{}).distributed(t.Context(), env, "plan", source, "", devstack.Engine{Env: "dev", Manifest: manifest}, []string{"api"}, false, fixMode{}, false, false)
+	err = (mod{}).distributed(t.Context(), env, "plan", source, "", devstack.Engine{Env: "dev", Manifest: manifest}, []string{"api"}, false, fixMode{}, updateMode{}, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(h.calls, []string{"devstack.plan"}) {
+	if !slices.Equal(h.calls, []string{"devstack.status", "devstack.plan"}) {
 		t.Fatalf("hub calls = %v", h.calls)
 	}
 	if !strings.Contains(stdout.String(), "api") {
@@ -147,7 +147,7 @@ func TestDistributedUpUploadsBundleAndAppliesAResolvedVirtualSelection(t *testin
 	env.Quiet = true
 	env.Config.Policy.Audit = false
 	env.Transport = bundleTransport{hubFake: h, store: &mailbox.Store{Root: t.TempDir()}}
-	err = (mod{}).distributed(t.Context(), env, "up", source, "", devstack.Engine{Env: "local", Manifest: manifest}, []string{"api"}, false, fixMode{}, false, false)
+	err = (mod{}).distributed(t.Context(), env, "up", source, "", devstack.Engine{Env: "local", Manifest: manifest}, []string{"api"}, false, fixMode{}, updateMode{}, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestDistributedUpAsksTheOriginOnlyInTheMirrorSync(t *testing.T) {
 		synced += len(repos)
 		return map[string]string{"api-repo": commit}, nil
 	}}
-	if err := m.distributed(t.Context(), env, "up", source, "", devstack.Engine{Env: "dev", Manifest: manifest, Run: run}, []string{"api"}, false, fixMode{}, false, false); err != nil {
+	if err := m.distributed(t.Context(), env, "up", source, "", devstack.Engine{Env: "dev", Manifest: manifest, Run: run}, []string{"api"}, false, fixMode{}, updateMode{}, false, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if synced != 1 {

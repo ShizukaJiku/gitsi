@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/par"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
@@ -76,10 +77,15 @@ type Engine struct {
 	Proxy string // URL of the build proxy on this machine's loopback, if the edge offers one
 	// KeepOnFailure leaves what a failed up already started, instead of rolling back.
 	KeepOnFailure bool
-	Verbose       bool // report each process started and finished; processes.log records them either way
+	// Force rolls out every component, whatever the comparison with what runs says.
+	Force   bool
+	Verbose bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
-	buildSlots      chan struct{} // the turns of what compiles while images are built; nil: no limit
+	// Transient: Source is a temporary copy of a revision, outside the workspace.
+	Transient  bool
+	images     map[string]string // image IDs read at once, while nothing is built
+	buildSlots chan struct{}     // the turns of what compiles while images are built; nil: no limit
 }
 
 func (e Engine) report(message string) {
@@ -103,6 +109,7 @@ type Plan struct {
 	Services         map[string]ServiceVersion  `json:"service_versions,omitempty"`
 	Errors           []string                   `json:"errors,omitempty"`
 	Warnings         []string                   `json:"warnings,omitempty"`
+	Changes          []Change                   `json:"changes,omitempty"` // only in a plan: what an up would do
 	effectiveGroups  map[string]effectiveGroup
 	buildInputs      map[string]string
 	worktreeRefs     map[string]MirrorRef
@@ -566,6 +573,7 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 			return fmt.Errorf("%s: worktree override needs a repository in the selected plan", name)
 		}
 	}
+	var names []string
 	for _, name := range sortedKeys(p.Revisions) {
 		if dir, local := e.Worktrees[name]; local {
 			version, err := e.readWorktree(ctx, dir, "")
@@ -583,7 +591,6 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 			}
 			continue
 		}
-		repo := e.Manifest.Repositories[name]
 		if rev := p.Revisions[name]; rev != "" {
 			if !commitPattern.MatchString(rev) {
 				return fmt.Errorf("%s: invalid commit", name)
@@ -592,6 +599,12 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 				continue
 			}
 		}
+		names = append(names, name)
+	}
+	tips := make([]string, len(names))
+	if err := par.Each(ctx, 8, len(names), func(ctx context.Context, i int) error {
+		name := names[i]
+		repo := e.Manifest.Repositories[name]
 		ref := "refs/heads/" + repo.Branch
 		args := []string{"ls-remote", "--exit-code", "--", repo.Origin, ref}
 		if e.Manifest.Mode == "hub" {
@@ -599,6 +612,9 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		}
 		if e.Bridge != "" {
 			mirror, ref := e.mirrorLocation(name)
+			if pinned := p.Revisions[name]; pinned != "" { // the branch may be ahead of it, or have left it behind
+				ref = pinned
+			}
 			args = []string{"--git-dir", mirror, "rev-parse", "--verify", ref + "^{commit}"}
 		} else if e.Manifest.Mode == "local" && repo.Path != "" {
 			args = []string{"-C", filepath.Join(e.Source, repo.Path), "rev-parse", "--verify", ref + "^{commit}"}
@@ -611,6 +627,9 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		cancel()
 		fields := strings.Fields(string(out))
 		if err != nil || len(fields) == 0 || !commitPattern.MatchString(fields[0]) {
+			if pinned := p.Revisions[name]; pinned != "" {
+				return fmt.Errorf("%s: commit %.8s is no longer in its mirror on the hub; bring the branch again with gitsi devstack up -update", name, pinned)
+			}
 			if e.Bridge != "" {
 				return fmt.Errorf("%s: mirrored branch %s is unavailable on the hub", name, repo.Branch)
 			}
@@ -620,12 +639,35 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 			(len(fields) != 2 || fields[1] != ref) {
 			return fmt.Errorf("%s: origin did not return the selected branch %s", name, repo.Branch)
 		}
-		if expected := p.Revisions[name]; expected != "" && expected != fields[0] {
-			return fmt.Errorf("%s: mirror branch %s changed during selection", name, repo.Branch)
-		}
-		p.Revisions[name] = fields[0]
+		tips[i] = fields[0]
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i, name := range names {
+		p.Revisions[name] = tips[i]
 	}
 	return nil
+}
+
+// ReportNewer says which repositories have commits in their mirror that the deployment does not use. It asks no origin.
+func (e Engine) ReportNewer(ctx context.Context, s State) {
+	if e.Bridge == "" || s.Applied == nil {
+		return
+	}
+	var newer []string
+	for _, name := range sortedKeys(s.Applied.Revisions) {
+		if _, local := s.Applied.Worktrees[name]; local {
+			continue
+		}
+		tip := Plan{Revisions: map[string]string{name: ""}}
+		if e.ResolveVersions(ctx, &tip) == nil && tip.Revisions[name] != s.Applied.Revisions[name] {
+			newer = append(newer, name)
+		}
+	}
+	if len(newer) > 0 {
+		e.report("Warning: the hub has other commits of " + strings.Join(newer, ", ") + "; gitsi devstack up -update deploys them")
+	}
 }
 
 // ValidateTargets checks that every selected edge destination is configured.

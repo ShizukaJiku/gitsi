@@ -96,7 +96,8 @@ func (s *Sharer) Share(ctx context.Context, auto bool) error {
 	if auto && s.ownWrite() {
 		return nil
 	}
-	if auto && s.Private != nil && s.Private() {
+	private := s.Private != nil && s.Private()
+	if auto && private {
 		s.logf("not sent: the copy is marked as private (a password manager)")
 		return nil
 	}
@@ -119,6 +120,7 @@ func (s *Sharer) Share(ctx context.Context, auto bool) error {
 		s.fail("not sent", err)
 		return err
 	}
+	it.Private = private // the mark travels: the other machine keeps it private too
 	if auto && it.Kind == KindText && it.SHA256 == s.last().SHA256 {
 		return nil // the text just received, copied again (e.g. from the clipboard history)
 	}
@@ -242,6 +244,12 @@ func (s *Sharer) encode(c clipboard.Content) (Item, []byte, error) {
 // decode turns a received item into clipboard content. Files and images are left in FilesRoot/<id> (D19 deletes them after 7
 // days): files paste in Explorer, an image pastes both as an image and as a file.
 func (s *Sharer) decode(it Item, data []byte) (clipboard.Content, error) {
+	c, err := s.decodeContent(it, data)
+	c.Private = it.Private
+	return c, err
+}
+
+func (s *Sharer) decodeContent(it Item, data []byte) (clipboard.Content, error) {
 	switch it.Kind {
 	case KindText:
 		return clipboard.Content{Kind: clipboard.Text, Text: string(data)}, nil

@@ -22,7 +22,8 @@ type Probe struct {
 	// NeedsHub: on the edge, it queries the hub. When the hub does not answer, it is not attempted (each attempt would wait for
 	// its own deadline).
 	NeedsHub bool
-	Run      func(ctx context.Context, env *module.Env) (string, error)
+	// Run returns the text to show and the same as data, for --json (nil: there is none).
+	Run func(ctx context.Context, env *module.Env) (string, any, error)
 }
 
 // probeTimeout bounds each query: status is for a quick look, not for waiting.
@@ -38,6 +39,7 @@ func (mod) Name() string { return "status" }
 func (m mod) Commands() []module.Command {
 	return []module.Command{{
 		Name:     "status",
+		JSON:     true,
 		Shortcut: true,
 		Summary:  "State at a glance: hub, mailbox, jobs and current repo",
 		Roles:    module.Both,
@@ -50,6 +52,7 @@ func (m mod) Commands() []module.Command {
 type line struct {
 	Label string `json:"label"`
 	Text  string `json:"text,omitempty"`
+	Data  any    `json:"data,omitempty"`
 	Error string `json:"error,omitempty"`
 }
 
@@ -62,14 +65,12 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	var hubErr error
 	if role == config.RoleEdge {
 		l := line{Label: "hub"}
-		if text, err := hubLine(ctx, env); err != nil {
-			hubErr, l.Error = err, err.Error()
-		} else {
-			l.Text = text
+		if l.Text, l.Data, hubErr = hubLine(ctx, env); hubErr != nil {
+			l.Error = hubErr.Error()
 		}
 		lines = append(lines, l)
 	} else {
-		lines = append(lines, line{Label: "machine", Text: "hub, gitsi " + version.Version})
+		lines = append(lines, line{Label: "machine", Text: "hub, gitsi " + version.Version, Data: map[string]string{"role": "hub", "version": version.Version}})
 	}
 	for _, p := range m.probes {
 		if !p.Roles.Has(role) {
@@ -80,12 +81,12 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 			l.Error = "no hub"
 		} else {
 			pctx, cancel := context.WithTimeout(ctx, probeTimeout)
-			text, err := p.Run(pctx, env)
+			text, data, err := p.Run(pctx, env)
 			cancel()
 			if err != nil {
 				l.Error = err.Error()
 			} else {
-				l.Text = text
+				l.Text, l.Data = text, data
 			}
 		}
 		lines = append(lines, l)
@@ -106,21 +107,32 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	return hubErr // a hub that does not answer is a failure (network or authentication exit code); the rest is information
 }
 
+// hubData is the hub's row as data.
+type hubData struct {
+	Address      string `json:"address"`
+	Reachable    bool   `json:"reachable"`
+	Version      string `json:"version,omitempty"`
+	LocalVersion string `json:"local_version"`
+	SameVersion  bool   `json:"same_version"`
+}
+
 // hubLine asks the hub (without the cache) and compares its version with this machine's.
-func hubLine(ctx context.Context, env *module.Env) (string, error) {
+func hubLine(ctx context.Context, env *module.Env) (string, any, error) {
 	if env.RefreshLayoutFn == nil {
-		return "", errors.New("this machine has no hub configured")
+		return "", nil, errors.New("this machine has no hub configured")
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	_, v, err := env.RefreshLayoutFn(ctx)
+	data := hubData{Address: env.Config.Hub.Host, LocalVersion: version.Version}
 	if err != nil {
-		return "", err
+		return "", data, err
 	}
 	// the hub announces its full version ("1.0.0 (commit ..., built ...)"): only the number is shown and compared
 	if f := strings.Fields(v); len(f) > 0 {
 		v = f[0]
 	}
+	data.Reachable, data.Version, data.SameVersion = true, v, v == version.Version
 	text := fmt.Sprintf("%s answers, gitsi %s", env.Config.Hub.Host, v)
 	switch {
 	case v == version.Version:
@@ -128,5 +140,5 @@ func hubLine(ctx context.Context, env *module.Env) (string, error) {
 	case v != "":
 		text += fmt.Sprintf(" and this machine %s (gitsi update)", version.Version)
 	}
-	return text, nil
+	return text, data, nil
 }

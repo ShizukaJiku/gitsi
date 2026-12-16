@@ -3,6 +3,48 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.9.0] - 2026-12-16
+
+### Added
+- `devstack plan` says what an `up` would do to what runs now: which images it would build, which containers it would recreate or start and which jobs it would run, each with its reason (the names of the variables or mounts that changed, never a value). `-all` shows the whole selection, as before; with `--json` the comparison is in `changes`.
+- `gitsi devstack connect` keeps the edge's destinations open on their own for what runs, so `up` ends when it is done and closing its terminal does not cut them.
+- `gitsi run` hands what is piped into it to the remote command, as ssh does: `Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'` (#33). In a loop that reads its own input, give `gitsi run` an empty one.
+- `gitsi --json status` has each row's values in `data`: the hub's address and version, how many items and jobs, the repo's branch and what is left to send or receive (#38).
+- `gitsi --json` works with `version`, `policy` and `update -check`, and `gitsi update -check` names both versions (#36, #39).
+- Shared mailbox between several edges (opt-in, decided by the hub): with `gitsi config set mailbox.shared on`, what any machine sends reaches every other one, each machine takes it for itself, and `take -list` says who sent it. `send -to hub|user@machine` narrows it; `watch.report`, `run -repo -get` and `job get` address only who needs it. It becomes the default in the next major version (#59, #48).
+
+### Fixed
+- `gitsi repo get` of a repository that only has origin mirrors checks out the mirror of its default branch, or the only one, instead of leaving an empty folder, and later fetches bring the mirrors (#30).
+- `gitsi mirror add`, `sync` and `rm` wait for a cycle of `watch` that is running, as `devstack up` does, instead of failing after 30 seconds (#31). `mirror add` says how to bring only the new repositories: `gitsi mirror sync <name>...` (#32).
+- The main help lists the `gateway` and `provider` groups (#35), and the README's table has every command (#40).
+- `gitsi --json provider ls` prints a list, with the built-in provider, instead of `null` (#37).
+- A command of the other role says how to run it from this machine (#41), and a devstack project given without `--project` gets the right command (#34).
+- `devstack up` no longer fails with "mirror branch changed during selection" when `watch` brings a commit to the mirror while the deployment keeps the previous one.
+- `devstack up` after `devstack follow` keeps the commit that was followed.
+- `agent run` returns once the processes its command left behind are gone on Windows. 3.8.0 waited for a count that Windows lowers before they end, so they could still finish a write.
+- `gitsi run -cwd` and `gitsi job start -cwd` take a folder of a Windows hub written with `\`, as Explorer copies it; on another hub the error says to use `/` (#50).
+- `agent run` no longer waits for a Git Credential Manager window on the edge when a credential expired: git fails at once with its own message (#55).
+- `gitsi setup edge -hostkey` checks the hub's key before it writes anything: a key that does not match no longer leaves `~/.ssh/config` pointing the alias to that machine (#42).
+- `gitsi setup edge -hostkey` with a hub that does not answer reports it as unreachable (exit 11), with what ssh-keyscan said and what to check, instead of "ssh-keyscan: exit status 1" (#43).
+- `gitsi sync` on an edge never falls back to `origin`, the target repo: in a repo not shared with the hub it says to run `gitsi share` instead of pushing the branch to GitHub. `-remote origin` still does it on purpose, and an `origin` that is the bridge is used as before (#45).
+- A mailbox item keeps the number `take -list` shows while it lives, and the number is not given again: `take 2` or `take -rm 2` can no longer reach another item when something was taken, discarded or sent in between (#47).
+- `gitsi setup hub` on a hub that works no longer stops sshd: admitting one more edge leaves the other edges' sessions (`watch`, tunnels, agent sessions) open, and sshd is restarted at the end only when its configuration changed. A step that fails puts the previous `sshd_config` back, and `sshd_config` and the authorized keys are written whole (#44).
+- `gitsi share` refuses a bridge repo with the same name that belongs to another project (no history in common) before setting the remote or pushing, and says to use `-name` (#46).
+- `devstack doctor` and `config template` ask for a free loopback address on the edge (e.g. `127.0.0.1:18090`) for a destination served by a provider, instead of a host reachable over the VPN (#57).
+- `gitsi gateway status` where the gateway is not running says so (`"running": false`), with the policy and how to start it, and exits 0; `gateway logs` reads the connection history without the process; `gateway connection` and `gateway target` alone list (#54).
+- `gitsi watch` in a terminal no longer leaves one waiting process per update: the first one starts each new version in turn, so there are never more than two (#52).
+- A copy a password manager marked as private, sent with the shared clipboard's hotkey, arrives marked as private too: the other machine keeps it out of its clipboard history, cloud sync and monitors (#53).
+- `gitsi svc ls` asks the hub which services answer with a hub operation, so it works on a hub of any OS, and shows `in use (not gitsi)` when something of the edge, not `svc up`, holds a service's local port (#51).
+
+### Changed
+- `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).
+- **`devstack up` keeps the deployed commits** in hub mode. New ones come with `-update`, for every repository or only for the services named with `-only`; `-force` brings them too. Until now every `up` of a registered project brought them. `up` says which repositories have other commits in the hub's mirrors. It needs 3.9.0 on both machines; otherwise `up` works as before.
+- Before deploying, the edge checks each destination once instead of twice, and all of them at the same time; `devstack plan` asks the origins for their branches at the same time too.
+- `devstack up` deploys only what differs from what runs, as `devstack plan` shows it: the components that did not change are not sent to Compose again, and their health is not waited for. A new version of gitsi no longer causes a full rollout. `-force` rolls out everything.
+- On a registered project, `devstack up` recreates a container only when something it uses changed. Every edit, even to a file nobody mounts, used to recreate all the services that mount a file of the project, and to run the initialization jobs again. The first `up` with this version recreates those services and runs the jobs once.
+- On an edge that does not reach a destination, `devstack doctor` and `up` name the edge that serves it (or served it, and until when) instead of asking for its addresses there; the hub's gateway shows each edge by the machine it runs on (user@machine) (#58).
+
+- `devstack status`, `doctor` and `routes` say which edge serves each remote destination and since when (`served by user@laptop since 10:31`), or until when one did, instead of "edge target available" (#56).
 ## [3.8.0] - 2026-12-16
 
 ### Added

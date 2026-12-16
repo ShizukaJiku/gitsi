@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ func TestFSSourceOutboxListsMailboxMetadataOnly(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("Outbox = %+v, %v", got, err)
 	}
-	if got[0] != (OutboxItem{ID: item.ID, Kind: string(item.Kind), Name: item.Name, Size: item.Size}) {
+	if !reflect.DeepEqual(got[0], OutboxItem{ID: item.ID, Kind: string(item.Kind), Name: item.Name, Size: item.Size}) {
 		t.Fatalf("Outbox metadata = %+v", got[0])
 	}
 }

@@ -139,7 +139,7 @@ func edgeFindings(ctx context.Context, env *module.Env, e devstack.Engine, p dev
 	if err := remote(ctx, env, req, &reply); err != nil {
 		return append(findings, devstack.Finding{Side: "hub", Level: "warning", Message: "the hub's checks could not run: " + strings.TrimSpace(err.Error())})
 	}
-	return append(reply.Findings, findings...)
+	return otherEdges(ctx, env, p, req, e.Manifest.Project, append(reply.Findings, findings...))
 }
 
 // fixMode says how a run may correct what the report finds: on (--fix or --env-file), the values file to take them from, and

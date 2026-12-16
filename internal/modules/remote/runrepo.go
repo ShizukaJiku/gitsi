@@ -8,12 +8,15 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -157,6 +160,7 @@ var getIDRe = regexp.MustCompile(`id ([0-9a-f]{16})`)
 // take. a names the folder (run -repo's working clone or a job's) and the path; work is that folder, for the messages.
 func getResult(ctx context.Context, env *module.Env, a getArgs, work string, take Taker) error {
 	var left leftItem
+	a.For = mailview.Me()
 	if err := env.CallHub(ctx, "run.get", a, &left, nil); err != nil {
 		return err
 	}
@@ -186,6 +190,8 @@ type (
 		Repo string `json:"repo,omitempty"`
 		Job  string `json:"job,omitempty"`
 		Path string `json:"path"` // relative to that folder
+		// For is the edge asking (user@machine): with the shared mailbox what the hub leaves is for it only.
+		For string `json:"for,omitempty"`
 	}
 	leftItem struct {
 		ID     string `json:"id,omitempty"` // the outbox item
@@ -193,7 +199,7 @@ type (
 	}
 )
 
-func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(context.Context, string, string) (string, error)) []module.HubOp {
+func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(ctx context.Context, bin, target, to string) (string, error)) []module.HubOp {
 	return []module.HubOp{
 		{Name: "run.prepare", Feature: policy.Exec, Run: func(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
 			var a prepareArgs
@@ -242,7 +248,14 @@ func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(co
 			if err := invalid(safe.Path("path to bring", target)); err != nil {
 				return nil, err
 			}
-			out, err := send(ctx, lay.Binary, target)
+			to := ""
+			// only to an admitted edge: send -to refuses any other, and -get must not fail for it (then it is for every edge)
+			if env.Config.Mailbox.Shared && slices.ContainsFunc(mailview.Machines(env.Config), func(m string) bool {
+				return m != mailbox.Hub && mailbox.SameMachine(m, a.For)
+			}) {
+				to = a.For
+			}
+			out, err := send(ctx, lay.Binary, target, to)
 			if os.IsNotExist(err) {
 				return leftItem{NoPath: true}, nil
 			}

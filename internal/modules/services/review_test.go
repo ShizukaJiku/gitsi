@@ -2,11 +2,11 @@ package services
 
 import (
 	"context"
+	"net"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
-	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // 'svc up pg pg' (a repeated name) would ask for two tunnels on the same local port: ssh fails with ExitOnForwardFailure.
@@ -23,43 +23,45 @@ func TestSelectIgnoresRepeatedNames(t *testing.T) {
 	}
 }
 
-// probeTr answers the hub's port query and records what it was asked.
-type probeTr struct {
-	fakeTr
-	out  string
-	code int
-	err  error
-	asks []string
-}
-
-func (p *probeTr) Run(_ context.Context, cmd string) (transport.Result, error) {
-	p.asks = append(p.asks, cmd)
-	return transport.Result{Stdout: p.out, ExitCode: p.code}, p.err
-}
-
+// The hub answers which ports listen on its loopback through a hub operation, on any OS, never a script built on the edge; and
+// a local port in use by something other than svc up is not shown as its tunnel (#51).
 func TestLsShowsTunnelAndHubState(t *testing.T) {
-	tr := &probeTr{out: "5432=up\r\n6379=down\r\n"}
+	up, _ := net.Listen("tcp", "127.0.0.1:0") // "postgres" on the hub
+	defer up.Close()
+	tr := &dockerTr{}
 	e, out := env(t, tr)
 	e.Config.Policy.AllowServices = true
-	busy := freeLocalPort()
-	Add(e.Config, "postgres", 5432, busy)
-	Add(e.Config, "redis", 0, freeLocalPort())
+	other, _ := net.Listen("tcp", "127.0.0.1:0") // something else on the edge holds this local port
+	defer other.Close()
+	Add(e.Config, "postgres", up.Addr().(*net.TCPAddr).Port, other.Addr().(*net.TCPAddr).Port)
+	Add(e.Config, "redis", freeLocalPort(), freeLocalPort())
 	if err := lsCmd(context.Background(), e, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := out.String()
-	for _, want := range []string{"Services policy: enabled", "postgres", "answers", "redis", "no answer", "closed"} {
+	for _, want := range []string{"Services policy: enabled", "postgres", "answers", "in use (not gitsi)", "redis", "no answer", "closed"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
 	}
-	if len(tr.asks) != 1 || !strings.Contains(tr.asks[0], "$p=5432") || !strings.Contains(tr.asks[0], "$p=6379") {
-		t.Fatalf("it must ask the hub about both ports in a single call: %q", tr.asks)
+	if strings.Join(tr.ops, ",") != "services.probe" {
+		t.Fatalf("it must ask the hub once, with a hub operation: %q", tr.ops)
+	}
+
+	// the tunnel svc up holds is open
+	release := recordTunnels([]int{other.Addr().(*net.TCPAddr).Port})
+	out.Reset()
+	if err := lsCmd(context.Background(), e, nil); err != nil || strings.Contains(out.String(), "not gitsi") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	release()
+	if ownTunnel(other.Addr().(*net.TCPAddr).Port) {
+		t.Fatal("closing svc up must forget its ports")
 	}
 }
 
 func TestLsWithoutHubAnswerShowsUnknownAndJSON(t *testing.T) {
-	tr := &probeTr{code: 1}
+	tr := &dockerTr{raw: "not a hub answer"}
 	e, out := env(t, tr)
 	Add(e.Config, "postgres", 0, freeLocalPort())
 	if err := lsCmd(context.Background(), e, nil); err != nil {
@@ -79,7 +81,7 @@ func TestLsWithoutHubAnswerShowsUnknownAndJSON(t *testing.T) {
 }
 
 func TestLsEmptyCatalog(t *testing.T) {
-	e, out := env(t, &probeTr{})
+	e, out := env(t, &dockerTr{})
 	if err := lsCmd(context.Background(), e, nil); err != nil || !strings.Contains(out.String(), "gitsi svc add postgres") {
 		t.Fatalf("%v %s", err, out)
 	}
@@ -91,7 +93,7 @@ func TestLsEmptyCatalog(t *testing.T) {
 }
 
 func TestAddRmCommandValidation(t *testing.T) {
-	e, _ := env(t, &probeTr{})
+	e, _ := env(t, &dockerTr{})
 	for _, args := range [][]string{{}, {"a", "1", "2"}, {"api", "xx"}} {
 		if err := addCmd(context.Background(), e, args); err == nil {
 			t.Errorf("add %q must fail", args)

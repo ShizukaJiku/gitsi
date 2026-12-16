@@ -39,16 +39,16 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Group: "agent", Name: "open", Summary: "Let the hub run commands on this edge while this terminal is open", Roles: module.Edge,
 			Feature: policy.AgentExec, NeedsHub: true, Run: openCmd, Flags: []string{"-ask", "-idle"}},
-		{Group: "agent", Name: "run", Summary: "Run a command on an edge with an agent session open", Roles: module.Hub,
+		{Group: "agent", Name: "run", JSON: true, Summary: "Run a command on an edge with an agent session open", Roles: module.Hub,
 			Run: runCmd, Flags: []string{"-cwd", "-edge", "-shell", "-timeout"}},
 		{Group: "agent", Name: "chat", Summary: "Run an agent here that goes out through the hub", Roles: module.Edge,
 			Feature: policy.Egress, NeedsHub: true, Run: chatCmd},
 		{Group: "agent", Name: "install", Summary: "Install here the agent the hub has (claude)", Roles: module.Edge,
 			Feature: policy.Egress, NeedsHub: true, Run: installCmd,
 			Complete: func(context.Context, *module.Env, []string) []string { return installable }},
-		{Group: "agent", Name: "host", Summary: "Hosts the hub reaches for an edge's agent: add, ls, rm", Roles: module.Hub,
+		{Group: "agent", Name: "host", JSON: true, Summary: "Hosts the hub reaches for an edge's agent: add, ls, rm", Roles: module.Hub,
 			Run: hostCmd, Complete: completeHost},
-		{Group: "agent", Name: "ls", Summary: "List the edges with an agent session open", Roles: module.Hub, Run: lsCmd},
+		{Group: "agent", Name: "ls", JSON: true, Summary: "List the edges with an agent session open", Roles: module.Hub, Run: lsCmd},
 	}
 }
 

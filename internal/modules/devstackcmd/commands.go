@@ -38,13 +38,13 @@ func (m mod) Commands() []module.Command {
 	result = append(result,
 		module.Command{Group: "devstack", Name: "proxy", Summary: "Keep this edge's build proxy open for the hub's builds", Roles: module.Edge,
 			Feature: policy.Gateway, NeedsHub: true, Run: proxy},
-		module.Command{Group: "devstack", Name: "proxies", Summary: "List the edges that keep a build proxy open", Roles: module.Hub,
+		module.Command{Group: "devstack", Name: "proxies", JSON: true, Summary: "List the edges that keep a build proxy open", Roles: module.Hub,
 			Run: proxies})
-	result = append(result, module.Command{Group: "devstack", Name: "register", Summary: "Register a public project snapshot on the hub",
+	result = append(result, module.Command{Group: "devstack", Name: "register", JSON: true, Summary: "Register a public project snapshot on the hub",
 		Roles: module.Hub, Flags: []string{"-manifest"}, Run: registerProject})
-	result = append(result, module.Command{Group: "devstack", Name: "checkout", Summary: "Create an editable Git checkout from the hub mirror",
+	result = append(result, module.Command{Group: "devstack", Name: "checkout", JSON: true, Summary: "Create an editable Git checkout from the hub mirror",
 		Roles: module.Hub, Flags: []string{"-manifest", "-project", "-service", "-path"}, Run: checkout})
-	result = append(result, module.Command{Group: "devstack", Name: "config", Summary: "List, prepare or import private devstack values on this machine",
+	result = append(result, module.Command{Group: "devstack", Name: "config", JSON: true, Summary: "List, prepare or import private devstack values on this machine",
 		Roles: module.Both, Flags: []string{"-manifest", "-project", "-env", "-service", "-file", "-out", "-format"}, Run: configValues})
 	for _, def := range []struct {
 		name, summary  string
@@ -55,6 +55,7 @@ func (m mod) Commands() []module.Command {
 		{"routes", "Show what each consumer of a remote destination resolves, live, after up", false, true},
 		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
+		{"connect", "Keep the edge's destinations open for what runs, apart from up", false, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
 		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
 		{"stop", "Stop selected roots and preserve shared dependencies and volumes", true, false},
@@ -69,17 +70,23 @@ func (m mod) Commands() []module.Command {
 		if def.name == "plan" || def.name == "up" {
 			flags = append(flags, "-worktree")
 		}
+		if def.name == "plan" {
+			flags = append(flags, "-all", "-update", "-only")
+		}
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
 		if def.name == "up" {
-			flags = append(flags, "-force", "-keep-on-failure")
+			flags = append(flags, "-update", "-only", "-force", "-keep-on-failure")
 		}
 		roles := module.Both
 		if def.name == "watch" {
 			roles = module.Hub
 		}
-		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, Roles: roles, Flags: flags,
+		if def.name == "connect" {
+			roles = module.Edge
+		}
+		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, JSON: def.name != "watch" && def.name != "connect", Roles: roles, Flags: flags,
 			Run: func(ctx context.Context, env *module.Env, args []string) error {
 				return m.run(ctx, env, def.name, def.services, def.json, args)
 			}})
@@ -154,10 +161,18 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
 		fix.ask = verb == "up"
 	}
-	var force, keep bool
+	var force, keep, all bool
+	var update updateMode
+	if verb == "up" || verb == "plan" {
+		fs.BoolVar(&update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
+		fs.Var((*selection)(&update.only), "only", "with -update, bring new commits only for this service (repeatable)")
+	}
+	if verb == "plan" {
+		fs.BoolVar(&all, "all", false, "show every selected component, not only the ones that change")
+	}
 	if verb == "up" {
 		fs.BoolVar(&keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
-		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out fully, even when only values changed")
+		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out every component, changed or not")
 	}
 	jsonOutput := env.JSON
 	if serviceFlag {
@@ -174,6 +189,9 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return errors.New("usage: gitsi devstack inspect <component>")
 	}
 	if verb != "inspect" && len(pos) != 0 {
+		if hint := projectHint(ctx, env, pos, verb, true); hint != nil {
+			return hint
+		}
 		return fmt.Errorf("unexpected operand %q; use --service for a component or saved selection", pos[0])
 	}
 	finishLoading := func() {}
@@ -199,7 +217,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return err
 	}
 	run, dockerContext := devstack.ExecOn(string(env.Config.Role)), "default"
-	if (verb == "up" || verb == "plan" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
+	if (verb == "up" || verb == "plan" || verb == "connect" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
 		if _, err := run(ctx, filepath.Dir(path), nil, nil, "docker", "compose", "version"); err != nil {
 			run, dockerContext, err = prepareDocker(ctx, env)
 			if err != nil {
@@ -219,7 +237,11 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return fmt.Errorf("unknown environment %q", *environment)
 	}
 	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
-		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Verbose: env.Verbose}
+		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Force: force, Verbose: env.Verbose}
+	if err := update.validate(manifest); err != nil {
+		return err
+	}
+	update.all = update.all || force // force deploys everything again, from the branches
 	if verb == "inspect" {
 		info, err := e.Inspect(ctx, pos[0])
 		if err != nil {
@@ -248,7 +270,7 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
 			return err
 		}
-		if verb == "up" || verb == "plan" || verb == "doctor" {
+		if verb == "up" || verb == "plan" || verb == "doctor" || verb == "connect" {
 			e.Work, err = workspace(env, manifest.Project, false)
 			if err != nil {
 				return err
@@ -256,13 +278,16 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 			if err := e.LoadEdgeValues(); err != nil {
 				return err
 			}
-			if verb == "up" || verb == "plan" && revision == "" {
+			if verb == "up" || (verb == "plan" || verb == "connect") && revision == "" {
 				if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
 					return err
 				}
 			}
 		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, force, keep)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, update, force, keep, all)
+	}
+	if verb == "connect" {
+		return errors.New("connect keeps an edge's destinations open for a hub: this devstack runs on this machine")
 	}
 	e.Work, err = workspace(env, manifest.Project, manifest.Mode == "hub")
 	if err != nil {
@@ -313,14 +338,18 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err != nil {
 			return err
 		}
+		if err := keepCommits(ctx, &e, roots, s, update); err != nil {
+			return err
+		}
 		p, err := e.Preview(ctx, roots, s)
 		p.Report(err)
 		if err == nil {
 			e.Progress("Resolving repository revisions")
 			p.Report(e.ResolveVersions(ctx, &p))
+			planChanges(ctx, e, &p, s)
 		}
 		stop()
-		return printPlanResult(env, p, jsonOutput)
+		return printPlanResult(env, p, jsonOutput, all)
 	case "up", "stop":
 		var stop func()
 		if verb == "up" {
@@ -352,7 +381,18 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 					return errors.New("start this remote selection from the paired edge")
 				}
 			}
+			prior, err := e.Status()
+			if err != nil {
+				return err
+			}
+			if err := keepCommits(bound, &e, roots, prior, update); err != nil {
+				return err
+			}
 			s, err = e.Apply(bound, roots, false)
+			if err != nil {
+				return err
+			}
+			e.ReportNewer(bound, s)
 		} else {
 			s, err = e.Stop(bound, roots)
 		}
@@ -369,8 +409,34 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 	return errors.New("unknown devstack command")
 }
 
-func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
-	if err := printPlan(env, p, jsonOutput, true); err != nil {
+// keepCommits fixes, on the hub, the commits that stay deployed. In local mode every up builds what the clones have now.
+func keepCommits(ctx context.Context, e *devstack.Engine, roots []string, s devstack.State, update updateMode) error {
+	if e.Manifest.Mode != "hub" {
+		return nil
+	}
+	p, err := e.Resolve(ctx, s.Roots(e.Env, roots))
+	if err != nil {
+		return nil // reported by what follows
+	}
+	if e.Versions, err = pinnedVersions(p, s, update); err != nil {
+		return err
+	}
+	for repo := range e.Worktrees {
+		delete(e.Versions, repo)
+	}
+	return nil
+}
+
+// planChanges adds to the plan what an up would do. Without it the plan still shows the whole selection.
+func planChanges(ctx context.Context, e devstack.Engine, p *devstack.Plan, s devstack.State) {
+	e.Progress("Comparing the plan with what runs")
+	if err := e.PlanChanges(ctx, p, s); err != nil {
+		p.Warnings = append(p.Warnings, "the changes are not shown, the whole selection is: "+err.Error())
+	}
+}
+
+func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput, all bool) error {
+	if err := printPlan(env, p, jsonOutput, all); err != nil {
 		return err
 	}
 	if len(p.Errors) > 0 {
@@ -379,17 +445,20 @@ func printPlanResult(env *module.Env, p devstack.Plan, jsonOutput bool) error {
 	return nil
 }
 
-// printPlan writes the plan; with path, each remote destination shows the way a consumer's connection takes to reach it (plan
-// only: doctor and up report what is wrong and what was done, not how the pieces connect).
-func printPlan(env *module.Env, p devstack.Plan, jsonOutput, path bool) error {
+// printPlan writes what an up would change, or with all (or when the changes are unknown) the whole selection, where each remote
+// destination shows the way a consumer's connection takes to reach it.
+func printPlan(env *module.Env, p devstack.Plan, jsonOutput, all bool) error {
 	if jsonOutput {
 		return env.PrintJSON(p)
 	}
-	fmt.Fprintf(env.Stdout, "%s (%s)\n", p.Project, p.Environment)
+	printChanges(env.Stdout, p)
 	for _, item := range p.Components {
+		if len(p.Changes) > 0 && !all {
+			break
+		}
 		fmt.Fprintf(env.Stdout, "  %s: %s (%s)\n", item.Name, item.Action, shortReasons(item.Reasons))
 		if item.Target != "" {
-			if path && item.Gateway != "" {
+			if item.Gateway != "" {
 				fmt.Fprintf(env.Stdout, "    %s: %s -> %s -> listener %s:%d -> %s\n", item.Protocol, shortReasons(item.Consumers), item.Gateway, item.Network, item.Port, item.Target)
 			} else {
 				fmt.Fprintf(env.Stdout, "    %s via %s (listener %s:%d)\n", item.Protocol, item.Target, item.Network, item.Port)

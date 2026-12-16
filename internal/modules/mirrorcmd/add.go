@@ -54,7 +54,7 @@ func add(ctx context.Context, env *module.Env, args []string) error {
 		}
 	}
 
-	release, err := lock()
+	release, err := lock(ctx, env)
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,11 @@ func add(ctx context.Context, env *module.Env, args []string) error {
 	if err := register(env.Config, want); err != nil {
 		return err
 	}
-	fmt.Fprintf(env.Stdout, "Added %d mirror(s). First cycle: gitsi mirror sync. To keep them up to date while watch runs: gitsi config set watch.mirror on\n", len(want))
+	names := make([]string, len(want))
+	for i, r := range want {
+		names[i] = r.Name
+	}
+	fmt.Fprintf(env.Stdout, "Added %d mirror(s). First cycle: gitsi mirror sync %s. To keep them up to date while watch runs: gitsi config set watch.mirror on\n", len(want), strings.Join(names, " "))
 	return nil
 }
 

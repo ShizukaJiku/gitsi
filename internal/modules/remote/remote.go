@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -29,7 +31,7 @@ func (m mod) Commands() []module.Command {
 		{Name: "run", Summary: "Run a command on the hub with live output",
 			Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: m.run, Flags: []string{"-cwd", "-get", "-repo"}},
 		{Group: "job", Name: "start", Summary: "Start a command in the background on the hub", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: startCmd, Flags: []string{"-cwd", "-repo"}},
-		{Group: "job", Name: "ls", Summary: "List the hub's jobs", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: jobsCmd},
+		{Group: "job", Name: "ls", JSON: true, Summary: "List the hub's jobs", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: jobsCmd},
 		{Group: "job", Name: "logs", Summary: "A job's output: <n|id> [-f] [-tail N]", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: logsCmd, Flags: []string{"-f", "-tail"}},
 		{Group: "job", Name: "stop", Summary: "Stop a job: <n|id>", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: stopCmd},
 		{Group: "job", Name: "get", Summary: "Get a path from a job's folder: <n|id> <path>", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: m.jobGet},
@@ -104,9 +106,11 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 		*cwd, name = work, n
 	}
 	if *cwd != "" {
-		if err := safe.Path("cwd", *cwd); err != nil {
+		c, err := hubCwd(transport.OSOf(env.Transport), *cwd)
+		if err != nil {
 			return err
 		}
+		*cwd = c
 	}
 	ex, ok := env.Transport.(transport.Executor)
 	if !ok {
@@ -118,7 +122,14 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 	}
 	_ = policy.Audit(env.Config.Policy, "run", fmt.Sprintf("exe=%s cwd=%s", strings.Fields(command)[0], *cwd))
 
-	code, err := ex.Exec(ctx, shellCommand(transport.OSOf(env.Transport), *cwd, command), env.Stdout, env.Stderr)
+	line := shellCommand(transport.OSOf(env.Transport), *cwd, command)
+	var code int
+	var err error
+	if caller, ok := env.Transport.(transport.Caller); ok && redirected(env.Stdin) {
+		code, err = caller.Call(ctx, line, env.Stdin, env.Stdout, env.Stderr)
+	} else {
+		code, err = ex.Exec(ctx, line, env.Stdout, env.Stderr)
+	}
 	if err != nil {
 		return fmt.Errorf("could not run ssh: %w", err)
 	}
@@ -135,6 +146,17 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 		return &module.ExitError{Code: code}
 	}
 	return nil
+}
+
+// redirected reports whether the input is a pipe or a file, which run hands to the remote command as ssh does. A terminal is
+// not: the remote command would wait for someone to type.
+func redirected(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice == 0
 }
 
 // startCmd is `job start`: it starts the command in the background on the hub (in the foreground, with live output, it is `run`).
@@ -157,9 +179,23 @@ func startCmd(ctx context.Context, env *module.Env, args []string) error {
 		*cwd = work
 	}
 	if *cwd != "" {
-		if err := safe.Path("cwd", *cwd); err != nil {
+		c, err := hubCwd(transport.OSOf(env.Transport), *cwd)
+		if err != nil {
 			return err
 		}
+		*cwd = c
 	}
 	return runBG(ctx, env, *cwd, strings.Join(rest, " "))
+}
+
+// hubCwd validates a working folder on the hub. A Windows hub takes / as well as \, so a path copied from Explorer is turned
+// into the form safe.Path accepts; on another hub \ is not a separator, and the error says which one to use.
+func hubCwd(hubOS, p string) (string, error) {
+	if transport.IsWindows(hubOS) {
+		p = strings.ReplaceAll(p, `\`, "/")
+	}
+	if err := safe.Path("cwd", p); err != nil {
+		return "", fmt.Errorf("%w: give a folder of the hub with / as the separator, e.g. C:/Users/me/app or /home/me/app", err)
+	}
+	return p, nil
 }

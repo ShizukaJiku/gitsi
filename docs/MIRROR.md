@@ -41,6 +41,7 @@ origin                                                      working clone: git f
 - **Never waiting for a person.** `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, and git runs without a console, so neither
   ssh nor the credential manager can ask: an expired credential is that repo's error.
 - **One at a time.** A named mutex per profile: a manual `mirror sync` and watch's cycle never push the same branch twice.
+  `mirror add`, `sync` and `rm` wait for a cycle in progress up to 15 minutes, as `devstack up` does, and say who has it.
 - **Report.** After each cycle (and each `rm`) the edge sends the hub its whole state in a `KindMirror` frame, over a session of its
   own, behind the `mirror` capability: per branch, the tip, when it changed, when it was checked and the last error; the origin's
   host, not its URL. A hub without the capability (older) only produces a warning. This is the cycle's only connection to the hub

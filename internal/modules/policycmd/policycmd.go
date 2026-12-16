@@ -24,6 +24,7 @@ func (mod) Name() string { return "policy" }
 func (mod) Commands() []module.Command {
 	return []module.Command{{
 		Name:    "policy",
+		JSON:    true,
 		Summary: "Optional features: show them, or policy set <feature> on|off",
 		Roles:   module.Both,
 		Run:     run,
@@ -54,6 +55,14 @@ func onOff(b bool) string {
 
 func run(_ context.Context, env *module.Env, args []string) error {
 	p := &env.Config.Policy
+	if len(args) == 0 && env.JSON {
+		state := map[string]bool{"audit": p.Audit}
+		for _, f := range policy.All {
+			v, _ := policy.Field(p, f)
+			state[string(f)] = *v
+		}
+		return env.PrintJSON(state)
+	}
 	if len(args) == 0 {
 		for _, f := range policy.All {
 			v, _ := policy.Field(p, f)

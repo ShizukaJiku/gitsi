@@ -42,7 +42,7 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "watch", Summary: "Hub notices and the shared clipboard, in a terminal or the tray", Roles: module.Both, NeedsHub: true,
 			Run: watchCmd, Flags: []string{"-autostart", "-tray"}},
-		{Name: "edges", Summary: "(hub) Edges listening with 'gitsi watch'", Roles: module.Hub, Run: edgesCmd},
+		{Name: "edges", JSON: true, Summary: "(hub) Edges listening with 'gitsi watch'", Roles: module.Hub, Run: edgesCmd},
 	}
 }
 

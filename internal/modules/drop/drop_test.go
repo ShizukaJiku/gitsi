@@ -994,11 +994,25 @@ func TestTakeAcceptsListNumbers(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].ID != b.ID || got[1].ID != a.ID {
 		t.Fatalf("%v %+v", err, got)
 	}
-	if _, err := pick(items, []string{"3"}); err == nil || !strings.Contains(err.Error(), "there are 2") {
+	if _, err := pick(items, []string{"3"}); err == nil || !strings.Contains(err.Error(), "no item number 3") {
 		t.Fatalf("number outside the list: %v", err)
 	}
 	if err := r.m.take(context.Background(), r.edge, []string{"-show", "2"}); err != nil || !strings.Contains(r.eOut.String(), "second") {
 		t.Fatalf("%v %s", err, r.eOut)
+	}
+	// Another machine takes the first one: the second keeps its number, and the first one's is not given to anything else (#47).
+	if err := store(r.hubEnv.Config).Remove(mailbox.Outbox, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.eOut.Reset()
+	if err := r.m.take(context.Background(), r.edge, []string{"-list"}); err != nil || !strings.Contains(r.eOut.String(), "[2] text") || strings.Contains(r.eOut.String(), "[1]") {
+		t.Fatalf("%v %s", err, r.eOut)
+	}
+	if err := r.m.take(context.Background(), r.edge, []string{"-rm", "1"}); err == nil || !strings.Contains(err.Error(), "no item number 1") {
+		t.Fatalf("-rm of a number whose item went must not reach another one: %v", err)
+	}
+	if items, _ := store(r.hubEnv.Config).List(mailbox.Outbox); len(items) != 1 || items[0].ID != b.ID {
+		t.Fatalf("%+v", items)
 	}
 }
 

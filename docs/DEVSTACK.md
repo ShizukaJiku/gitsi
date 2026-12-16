@@ -26,7 +26,7 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `repositories`, `build` | Repositories name an `origin` and `branch`. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile (`skip_test_compile: true` builds with `-Dmaven.test.skip=true`, so the tests are not even compiled: faster, but it breaks a module whose test jar another one needs), `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
 | `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
 | `always` | Components every selection includes, in addition to what it names. |
-| `parallel`, `components.*.starts_after` | With `parallel: N` (1 to 32) services start without waiting for the services they require, at most N at a time; infrastructure and jobs keep their order. A service that cannot start without one of its `requires` names it in `starts_after`. Without `parallel`, each level of `requires` waits for the one below. |
+| `parallel`, `components.*.starts_after` | With `parallel: N` (1 to 32) services start without waiting for the services they require, at most N at a time; infrastructure that does not require each other also starts together, and a job waits for what comes before it. A service that cannot start without one of its `requires` names it in `starts_after`. Without `parallel`, each level of `requires` waits for the one below. |
 | `failure_patterns` | Regular expressions for the log lines that explain why a service of this project failed, best first (for a JVM: `APPLICATION FAILED TO START`, `Caused by:`). Lines with `ERROR`, `FATAL`, `PANIC`, `panic:` or `Exception` are tried after them. |
 | `environments.*.extends`, `local` | An environment starts from another (values, private file, overrides, variables, required keys, targets); what it declares replaces or adds per key. `local` lists targets of the base that are not remote here, so a hybrid profile is `extends: dev` plus `local: [redis-sesion, db-canal]`. Hand-written overrides carry over from the base: put settings that only apply while a dependency is remote in the dependency's `env` instead. |
 | `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, optional `protocol` (a label; defaults to the check kind, or TCP) and optional `consumers` (without it, the components of the selection that require the destination). A target may set `provider` (`azd-token`, or a command defined on the edge with `gitsi provider add`; see GATEWAY.md) so the edge answers it itself instead of dialing `address_var`, which must then be a loopback address. Set `check.kind` to `http`, `https`, `postgres`, `oracle`, `redis-tls`, `sftp`, `mail` or `tcp` (the connection opening is the check; for protocols that stay silent until a valid client speaks, such as IBM MQ). The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. A protocol that has no kind is declared as data: `check: {tls: true, send: "PING\r\n", expect: ["+PONG", "-NOAUTH "]}` (TLS first if `tls`, then `send`, and the reply must start with one `expect`; without `expect` the connection opening is the check). `postgres`, `redis-tls`, `sftp`, `smtp`, `smtps` and `tcp` are shortcuts for those fields, and explicit fields win. The check is built in: a manifest cannot supply a command for the edge to run. |
@@ -123,7 +123,13 @@ An empty answer skips that key. What is not a value (an unreachable destination,
 `doctor` also warns, host by host, about variables of the selected services that point outside the stack: not a service, container
 or alias of the stack, not the gateway or this machine, and not injected by a dependency. It reads the effective Compose model,
 so `env_file` contents are included; it shows host names and variable names, never values. `plan` and `up` print the same
-warnings. When the applied selection has remote destinations and no edge is answering them, `doctor` and `status` say so. On an
+warnings. When the applied selection has remote destinations and no edge is answering them, `doctor` and `status` say so.
+`status`, `doctor` and `routes` show the same line for each remote destination: `served by <edge> since 10:31`, or
+`no edge serves it; <edge> served it until 10:42` once that edge stops offering it (it does after a minute without use, or
+when its `up` or `connect` ends). With several edges, the one that reaches the destinations (on the VPN) keeps their addresses:
+on another edge, `doctor` and `up` name that edge for each destination it serves or served (`orders-db: served by me@vpn-laptop
+since 10:31: its values are on me@vpn-laptop...`) instead of asking for its values, since typing them there would not make them
+reachable. Run `up` on that edge. On an
 edge it blocks `up` when a destination's check verified a TLS name (`tls_name_var`) that none of the server names injected into
 its consumers matches.
 
@@ -270,7 +276,10 @@ requires both `exec` and `send`. Both forms validate against the hub's private v
 and the applied selection as they were.
 
 When needed, devstack starts an edge gateway within the current foreground session and authenticates it using the paired public
-key. Keep that session open while the remote selection runs. A project can reuse a hub gateway container with a declared
+key. Keep that session open while the remote selection runs, or keep the destinations open on their own with
+`gitsi devstack connect --project my-shop --env dev`, in another terminal of the edge: an `up` that finds them open uses them and
+ends when it is done, and closing its terminal no longer cuts them. `connect` changes nothing on the hub; it needs a selection that
+already runs, and says which destinations changed since the last `up`. When an `up` still holds the destinations, close it first. A project can reuse a hub gateway container with a declared
 `routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
 available through private hub listeners.
 
@@ -358,9 +367,47 @@ skips it. The file goes away when the session closes, and records whose port no 
 
 If the answer is lost the edge shows the hub's state and does not run it again. Every use is in the audit log.
 
+### What an up would change
+
+`devstack plan` compares the selection with the containers that run on the hub and lists only what an `up` would touch, with the
+reason. It writes nothing.
+
+~~~text
+my-shop (dev): 2 to change, 41 unchanged
+
+ Changes (2)
+   orders-api  recreate  variables ORDER_LIMIT
+   payments    build     build inputs changed: revision
+~~~
+
+| Action | What `up` does |
+|---|---|
+| `build` | builds the image (a new commit, or another build input) and replaces the container |
+| `recreate` | replaces the container: its configuration, mounts or image changed, or it was replaced by hand |
+| `start` | starts a container that is missing, stopped or unhealthy |
+| `run` | runs an initialization job |
+| `stop` | stops a service that left the selection |
+
+Reasons name variables and mount paths, never values. What cannot be compared counts as changed. `-all` adds every selected
+component with its destinations and required values; `--json` always has them, and the comparison in `changes`.
+
 ### Incremental up
 
-On the edge, `up` compares each selected origin branch with its mirror on the hub. Matching tips are reported as up to date
+What is deployed keeps its commit: editing a value or a file never brings other people's changes with it.
+
+~~~powershell
+gitsi devstack up                             # only your changes; each repository keeps its commit
+gitsi devstack up -update                     # also the new commits of every branch
+gitsi devstack up -update -only orders-api    # the new commits of this service's repository only
+gitsi devstack plan -update                   # what that would change
+~~~
+
+A repository that was never deployed in this environment, or whose branch changed in the manifest, is taken from the tip of its
+branch. After a failed `up`, the next one tries the same commits. When the hub's mirror has other commits, `up` ends by naming
+the repositories. This needs 3.9.0 on the hub and the edge; with an older one every `up` brings the new commits. In local mode,
+`up` always builds what the clones have.
+
+For the commits it brings, `up` compares the origin branch with its mirror on the hub. Matching tips are reported as up to date
 and require no object transfer. A changed mirror branch is confirmed again after synchronization.
 
 The hub records build inputs and the Docker image ID for each completed build, even if deployment later fails. When the
@@ -378,9 +425,18 @@ Keep runtime-only Compose files and variables out of native build inputs. For ex
 Compose file and the Dockerfile, remove the Compose entry once you have verified that the recipe uses it only for runtime.
 The native Maven and Docker recipes already track their Dockerfiles.
 
-When the applied selection and its builds match, Gitsi asks Compose to reconcile and check service health without building.
-Compose keeps healthy containers whose configuration and image are unchanged. Gitsi also activates and verifies the
-listeners for the current edge. Changes to the deployment go through the full rollout, where valid images are still reused.
+`up` makes the comparison that `devstack plan` shows and deploys only what differs: it builds, recreates or starts those
+components, and does not touch the rest, not even to check it. Its output names each one with the reason. It always activates and
+verifies the listeners for the current edge, and warns when a service it left alone stopped in the meantime. Everything is rolled
+out when there is nothing to compare with (the first `up`, or one that continues a failed one with `-keep-on-failure`), when
+Docker cannot answer, and with `-force`. Valid images are reused in every case.
+
+In a registered project, a file or folder that a service mounts read-only (and a Compose `configs` or `secrets` file) is mounted
+from a copy named after its content. Editing it recreates the services that mount it; editing anything else recreates none. A
+service that mounts a whole folder of the project is recreated by any edit in that folder, so mount only what it needs. Writable
+mounts, and folders that hold links, still come from the registered revision and are recreated with each one.
+
+An initialization job runs again when its own definition (its values and mounts included), its image or the environment changes.
 
 ### One operation per project
 

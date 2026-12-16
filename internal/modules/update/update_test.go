@@ -123,7 +123,7 @@ func TestApplyUpToDateAndCheck(t *testing.T) {
 	if err := apply(context.Background(), env, ft, self, true); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(self); string(b) != "stale" || !strings.Contains(out.String(), "different version") {
+	if b, _ := os.ReadFile(self); string(b) != "stale" || !strings.Contains(out.String(), "The hub publishes another gitsi; this machine has ") {
 		t.Fatal("-check must change nothing")
 	}
 }

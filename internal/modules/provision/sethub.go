@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -109,15 +110,19 @@ func SetupHub(ctx context.Context, sys System, o HubOptions) error {
 		return err
 	}
 
-	// 1. OpenSSH Server
+	// 1. OpenSSH Server. A hub that already works keeps sshd running: stopping it would cut every session the other edges hold
+	// (watch, tunnels, agent sessions), and admitting one more edge changes nothing sshd reads at start. A fresh one is started
+	// once, so that it creates sshd_config and its host keys, and stopped until it is hardened: the stock configuration takes
+	// passwords.
 	sys.Logf("Installing/verifying OpenSSH Server...")
-	if _, err := sys.PowerShell(ctx, `$cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
+	state, err := sys.PowerShell(ctx, `$cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
 if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
 Set-Service -Name sshd -StartupType Automatic
-if ((Get-Service sshd).Status -ne 'Running') { Start-Service sshd }
-Stop-Service sshd`); err != nil {
+if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Start-Service sshd; Stop-Service sshd; 'stopped' }`)
+	if err != nil {
 		return fmt.Errorf("installing OpenSSH Server: %w", err)
 	}
+	running := strings.TrimSpace(state) == "running"
 
 	// 2. hardened sshd_config (with a backup of the original)
 	sys.Logf("Hardening sshd_config (key only, only %s, local forwarding only)...", o.User)
@@ -132,34 +137,50 @@ Stop-Service sshd`); err != nil {
 	} else if err != nil {
 		return fmt.Errorf("could not verify OpenSSH configuration backup %s: %w", bakPath, err)
 	}
-	hardened := HardenSSHD(strings.Split(strings.ReplaceAll(string(orig), "\r\n", "\n"), "\n"), o.User, o.Port)
-	if err := sys.WriteFile(cfgPath, []byte(strings.Join(hardened, "\n")+"\n")); err != nil {
-		return err
+	hardened := []byte(strings.Join(HardenSSHD(strings.Split(strings.ReplaceAll(string(orig), "\r\n", "\n"), "\n"), o.User, o.Port), "\n") + "\n")
+	// Line ends and trailing blank lines do not count: sshd reads the same, and they would make every run look like a change.
+	norm := func(b []byte) string { return strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") }
+	changed := norm(hardened) != norm(orig)
+	if changed {
+		if err := sys.WriteFile(cfgPath, hardened); err != nil {
+			return err
+		}
+	}
+	// restore puts back, after a failure, the configuration there was when THIS run started (the one that worked), not the
+	// factory backup: on a second run the backup is the original, unhardened sshd_config.
+	restore := func(cause error) error {
+		if !changed {
+			return cause
+		}
+		if err := sys.WriteFile(cfgPath, orig); err != nil {
+			return errors.Join(cause, fmt.Errorf("restore previous sshd_config: %w", err))
+		}
+		return cause
 	}
 
 	// 3. PowerShell as SSH's default shell (with cmd.exe Git fails on the single quotes)
 	sys.Logf("Setting PowerShell as SSH's default shell...")
 	if _, err := sys.PowerShell(ctx, `New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
 New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null`); err != nil {
-		return err
+		return restore(err)
 	}
 
 	// 4. Public key
 	sys.Logf("Registering the edge's public key...")
 	akPath, isAdmin, err := authorizedKeysFile(ctx, sys, o)
 	if err != nil {
-		return err
+		return restore(err)
 	}
 	var existing []string
 	if b, err := sys.ReadFile(akPath); err == nil {
 		existing = strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("could not read existing authorized keys %s: %w", akPath, err)
+		return restore(fmt.Errorf("could not read existing authorized keys %s: %w", akPath, err))
 	}
 	lines, added := AddKeyLine(existing, o.PublicKey)
 	if added || existing == nil {
 		if err := sys.WriteFile(akPath, []byte(strings.Join(lines, "\n")+"\n")); err != nil {
-			return err
+			return restore(err)
 		}
 	}
 	grant := []string{akPath, "/inheritance:r", "/grant", "SYSTEM:F"}
@@ -169,7 +190,7 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 		grant = append(grant, "/grant", o.User+":F")
 	}
 	if _, err := sys.Run(ctx, "icacls", grant...); err != nil {
-		return fmt.Errorf("permissions of %s: %w", akPath, err)
+		return restore(fmt.Errorf("permissions of %s: %w", akPath, err))
 	}
 	sys.Logf("  administrator user: %v  file: %s  new key: %v", isAdmin, akPath, added)
 
@@ -177,20 +198,32 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	admitted = union(admitted, o.addresses()...)
 	sys.Logf("Firewall: port %d only from %s...", o.Port, strings.Join(admitted, ", "))
 	if _, err := sys.PowerShell(ctx, admitScript(o.Port, admitted)); err != nil {
-		return err
+		return restore(err)
 	}
 
-	// 6. Validate and start (if the config is invalid, the backup is restored)
+	// 6. Validate and (re)start, only what needs it: a new key and the firewall take effect without a restart.
+	if running && !changed {
+		sys.Logf("sshd keeps running: its configuration did not change.")
+		return nil
+	}
 	sys.Logf("Validating and starting sshd...")
 	if _, err := sys.Run(ctx, o.SSHDBinary, "-t"); err != nil {
-		// It goes back to the configuration there was when THIS run started (the working one), not to the factory backup: on a
-		// second run the backup is the original, unhardened sshd_config.
-		if restoreErr := sys.WriteFile(cfgPath, orig); restoreErr != nil {
-			return errors.Join(fmt.Errorf("invalid sshd_config: %w", err), fmt.Errorf("restore previous sshd_config: %w", restoreErr))
+		what := "sshd stays stopped until you fix it"
+		if running {
+			what = "sshd keeps running with it"
 		}
-		return fmt.Errorf("invalid sshd_config, the previous configuration was restored (sshd stays stopped until you fix it): %w", err)
+		if changed {
+			if rerr := sys.WriteFile(cfgPath, orig); rerr != nil {
+				return errors.Join(fmt.Errorf("invalid sshd_config: %w", err), fmt.Errorf("restore previous sshd_config: %w", rerr))
+			}
+		}
+		return fmt.Errorf("invalid sshd_config, the previous configuration was restored (%s): %w", what, err)
 	}
-	if _, err := sys.PowerShell(ctx, `Start-Service sshd`); err != nil {
+	start := `Start-Service sshd`
+	if running {
+		start = `Restart-Service sshd`
+	}
+	if _, err := sys.PowerShell(ctx, start); err != nil {
 		return err
 	}
 	return nil
@@ -221,7 +254,7 @@ func (s realSystem) WriteFile(p string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o644)
+	return fsx.WriteFileAtomic(p, data, 0o644) // whole or not at all: sshd must never read half a configuration or key list
 }
 func (s realSystem) Logf(f string, a ...any) { fmt.Fprintf(s.out, f+"\n", a...) }
 

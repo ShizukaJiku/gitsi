@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/clip"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -21,6 +22,14 @@ import (
 type OutboxItem struct {
 	ID, Kind, Name string
 	Size           int64
+	// From, To and TakenBy address it in the shared mailbox (mailbox.Item): an edge hears only of what is for it.
+	From        string
+	To, TakenBy []string
+}
+
+// forEdge reports whether the item is for the edge (always, for an item the hub left without the shared mailbox).
+func (it OutboxItem) forEdge(edgeID string) bool {
+	return mailbox.Item{From: it.From, To: it.To, TakenBy: it.TakenBy}.For(edgeID)
 }
 
 // Source is the watched hub state. The real implementation looks at files (FSSource); tests use a fake one.
@@ -178,7 +187,9 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 			seenHeads[k] = c
 		}
 		for _, it := range items {
-			b.Outbox = append(b.Outbox, it.ID)
+			if it.forEdge(edgeID) {
+				b.Outbox = append(b.Outbox, it.ID)
+			}
 			seenOutbox[it.ID] = true
 		}
 		for id := range jobs {
@@ -211,7 +222,7 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 		}
 		if items, err := h.Source.Outbox(); err == nil {
 			for _, it := range items {
-				if !seenOutbox[it.ID] {
+				if !seenOutbox[it.ID] && it.forEdge(edgeID) {
 					if err := send(Event{Type: EvOutbox, ID: it.ID, Kind: it.Kind, Name: it.Name, Size: it.Size}); err != nil {
 						return err
 					}

@@ -39,6 +39,7 @@ type State struct {
 	Kept             bool                         `json:"kept,omitempty"` // a failed up left its deployment running: see KeptFor
 	retry            bool                         // this run continues a kept deployment
 	Destinations     map[string]string            `json:"destinations,omitempty"`
+	KeepsCommits     bool                         `json:"keeps_commits,omitempty"` // set by a hub that deploys a commit its mirror's branch moved on from
 	MirrorNotices    map[string]MirrorRef         `json:"mirror_notices,omitempty"`
 	Updated          time.Time                    `json:"updated,omitzero"`
 	Source           string                       `json:"-"`
@@ -287,7 +288,7 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 		if err == nil {
 			result.decodeErr = json.Unmarshal(out, &result.model)
 			if p.effectiveGroups != nil && len(services) == len(selected[c.Group]) {
-				p.effectiveGroups[c.Group] = readEffectiveGroup(out)
+				p.effectiveGroups[c.Group] = e.readEffectiveGroup(out)
 			}
 		}
 		return result
@@ -453,7 +454,12 @@ func (e Engine) checkout(ctx context.Context, name, commit string) (string, erro
 	if _, err := git("init", "--quiet"); err != nil {
 		return "", err
 	}
-	if _, err := git("fetch", "--quiet", "--no-tags", "--", origin, ref); err != nil {
+	fetch := []string{"fetch", "--quiet", "--no-tags"}
+	if e.Bridge != "" { // the branch of the mirror may be ahead of the commit this deployment keeps
+		ref = commit
+		fetch = append(fetch, "--upload-pack", "git -c uploadpack.allowAnySHA1InWant=true upload-pack")
+	}
+	if _, err := git(append(fetch, "--", origin, ref)...); err != nil {
 		return "", fmt.Errorf("%s: cannot fetch %s: %w", name, ref, err)
 	}
 	if head, err := git("rev-parse", "--verify", "FETCH_HEAD^{commit}"); err != nil || strings.TrimSpace(string(head)) != commit {
@@ -516,6 +522,43 @@ type buildJob struct {
 	reason   string
 }
 
+// newBuildJob identifies the image a component's own recipe would build for the plan.
+func (e Engine) newBuildJob(p Plan, item Planned, hashes map[string]string) (buildJob, error) {
+	c := e.Manifest.Components[item.Name]
+	input, err := e.buildInputHash(c.Build, hashes)
+	if err != nil {
+		return buildJob{}, err
+	}
+	job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo]}
+	job.tree, job.local = p.Worktrees[c.Repo]
+	job.parts = map[string]string{"recipe": shortHash(c.Build), "image": c.Image, "revision": job.revision, "branch": item.Branch, "inputs": input}
+	for name, value := range e.buildToolInputs(c.Build) {
+		job.parts["tool "+name] = shortHash(value)
+	}
+	if job.local {
+		job.parts["worktree"] = shortHash(job.tree)
+	}
+	job.key = fingerprint(job.parts)
+	return job, nil
+}
+
+// jobReason says why the image has to be built, "" when the recorded one still serves.
+func (e Engine) jobReason(ctx context.Context, s *State, job buildJob, checkOnly bool) string {
+	reason := e.buildReason(ctx, s, job.item.Name, job.c.Image, job.key, checkOnly)
+	if reason == "build inputs changed" {
+		reason += changedParts(s.BuildParts[job.item.Name], job.parts)
+	}
+	return reason
+}
+
+// composeReason is jobReason for an image that Compose builds; without a key its inputs are unknown.
+func (e Engine) composeReason(ctx context.Context, s *State, name, image, key string, checkOnly bool) string {
+	if key == "" {
+		return "build context cannot be fingerprinted"
+	}
+	return e.buildReason(ctx, s, name, image, key, checkOnly)
+}
+
 // buildParallel is how many images are built at once on this machine (GITSI_DEVSTACK_PARALLEL).
 func buildParallel() int {
 	if n, err := strconv.Atoi(os.Getenv("GITSI_DEVSTACK_PARALLEL")); err == nil && n >= 1 && n <= 16 {
@@ -525,25 +568,18 @@ func buildParallel() int {
 	return min(max(runtime.NumCPU()/2, 2), 4)
 }
 
-func (e Engine) build(ctx context.Context, p Plan, s *State) error {
-	return e.buildImages(ctx, p, s, false)
-}
-
 // mavenLocks makes Maven processes that run at once lock the repository they share, artifact by artifact, and wait up to 6 s for a
 // lock file another one holds (by default they give up after a quarter of a second). Maven ignores a name it does not know, so
 // a mistake here shows only as "after 5 attempts; giving up" in a build's log.
 const mavenLocks = "-Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav" +
 	" -Daether.named.file-lock.attempts=60 -Daether.named.file-lock.sleepMillis=100 -Daether.named.file-lock.deleteLockFiles=false"
 
-var errBuildRequired = errors.New("at least one image needs a build")
-
-func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly bool) error {
+// build builds the images whose inputs changed and records them.
+func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 	started := time.Now()
 	var built, reused, held int
 	defer func() {
-		if !checkOnly || built+reused+held > 0 {
-			e.report(fmt.Sprintf("Images: %d reused, %d built, %d held in %s", reused, built, held, time.Since(started).Round(time.Millisecond)))
-		}
+		e.report(fmt.Sprintf("Images: %d reused, %d built, %d held in %s", reused, built, held, time.Since(started).Round(time.Millisecond)))
 	}()
 	var mu sync.Mutex // the progress lines, and the state while builds run
 	if progress := e.Progress; progress != nil {
@@ -570,6 +606,11 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 		}
 	}
 	inputHashes := map[string]string{}
+	// read at once to decide; what is built afterwards is looked up again
+	known := e
+	if len(builds) > 1 {
+		known.images, _ = e.localImages(ctx)
+	}
 	for i, item := range builds {
 		c := e.Manifest.Components[item.Name]
 		if c.Build == nil && p.Services[item.Name].Hold {
@@ -578,16 +619,10 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 		}
 		if c.Build == nil {
 			image, key := e.composeBuildIdentity(ctx, c, composeModels)
-			reason := "build context cannot be fingerprinted"
-			if key != "" {
-				reason = e.buildReason(ctx, s, item.Name, image, key, checkOnly)
-				if reason == "" {
-					reused++
-					continue
-				}
-			}
-			if checkOnly {
-				return errBuildRequired
+			reason := known.composeReason(ctx, s, item.Name, image, key, false)
+			if reason == "" {
+				reused++
+				continue
 			}
 			e.report(fmt.Sprintf("Build %d/%d: %s (Docker Compose) - %s", i+1, len(builds), item.Name, reason))
 			args := append(append([]string{"build"}, e.proxyBuildArgs()...), c.Service)
@@ -602,37 +637,21 @@ func (e Engine) buildImages(ctx context.Context, p Plan, s *State, checkOnly boo
 			}
 			continue
 		}
-		input, err := e.buildInputHash(c.Build, inputHashes)
+		job, err := e.newBuildJob(p, item, inputHashes)
 		if err != nil {
 			return fmt.Errorf("%s: %w", item.Name, err)
 		}
 		if p.buildInputs != nil && c.Repo != "" {
-			p.buildInputs[item.Name] = input
+			p.buildInputs[item.Name] = job.parts["inputs"]
 		}
 		if p.Services[item.Name].Hold {
 			held++
 			continue
 		}
-		job := buildJob{item: item, c: c, revision: p.Revisions[c.Repo], number: i + 1}
-		job.tree, job.local = p.Worktrees[c.Repo]
-		job.parts = map[string]string{"recipe": shortHash(c.Build), "image": c.Image, "revision": job.revision, "branch": item.Branch, "inputs": input}
-		for name, value := range e.buildToolInputs(c.Build) {
-			job.parts["tool "+name] = shortHash(value)
-		}
-		if job.local {
-			job.parts["worktree"] = shortHash(job.tree)
-		}
-		job.key = fingerprint(job.parts)
-		job.reason = e.buildReason(ctx, s, item.Name, c.Image, job.key, checkOnly)
-		if job.reason == "build inputs changed" {
-			job.reason += changedParts(s.BuildParts[item.Name], job.parts)
-		}
-		if job.reason == "" {
+		job.number = i + 1
+		if job.reason = known.jobReason(ctx, s, job, false); job.reason == "" {
 			reused++
 			continue
-		}
-		if checkOnly {
-			return errBuildRequired
 		}
 		if n, ok := byRepo[c.Repo]; ok && c.Repo != "" {
 			groups[n] = append(groups[n], job)
@@ -770,6 +789,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		return s, err
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
+	changed := e.changed(ctx, p, &s)
 	for _, message := range e.outsideHosts(p) {
 		e.report("Warning: " + message)
 	}
@@ -781,7 +801,11 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		if s.retry {
 			return e.continueKept(ctx, old, &s)
 		}
-		return e.begin(ctx, old, &s)
+		if s.Applied == nil {
+			return e.begin(ctx, old, &s)
+		}
+		affected := slices.DeleteFunc(slices.Clone(s.Applied.Components), func(item Planned) bool { return !changed(item.Name) })
+		return e.begin(ctx, old, &s, affected...)
 	}); err != nil {
 		return s, err
 	}
@@ -793,7 +817,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if err := e.stateStage(&s, "prepare", func() error { return e.prepare(ctx, &p, roots, old, &s) }); err != nil {
 		return s, err
 	}
-	return s, e.rollout(ctx, &p, old, previousPending, previousSource, &s)
+	return s, e.rollout(ctx, &p, old, previousPending, previousSource, &s, changed)
 }
 
 func (s State) legacyPending() (*Plan, string) {
@@ -863,6 +887,13 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	return nil
 }
 
+// jobKey identifies what a job runs with: its environment, its definition with the values in it, and its image's build.
+func (e Engine) jobKey(service map[string]json.RawMessage, item Planned, s *State) string {
+	service = maps.Clone(service)
+	delete(service, "build") // it names the project's folder
+	return fingerprint([]any{e.Env, service, s.Builds[item.Name]})
+}
+
 func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool, effective string) error {
 	c := e.Manifest.Components[item.Name]
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
@@ -874,7 +905,15 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 		return e.compose(ctx, c, args...)
 	}
 	if item.Kind == "job" {
-		key := fingerprint([]any{e.Env, e.Source, item, s.Builds[item.Name]})
+		model, err := e.readServiceModel(c, effective)
+		if err != nil {
+			return componentFailure(item.Name, err)
+		}
+		service, err := model.service(c.Service)
+		if err != nil {
+			return componentFailure(item.Name, err)
+		}
+		key := e.jobKey(service, item, s)
 		if s.Jobs[item.Name] == key {
 			return nil
 		}

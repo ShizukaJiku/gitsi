@@ -8,12 +8,18 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -31,7 +37,7 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Group: "svc", Name: "add", Summary: "Add a service: <name> [hub-port] [-local N]", Roles: module.Edge, Run: addCmd, Flags: []string{"-local"}},
 		{Group: "svc", Name: "rm", Summary: "Remove a service: <name>", Roles: module.Edge, Run: rmCmd, Complete: completeNames(false)},
-		{Group: "svc", Name: "ls", Summary: "Services: local tunnel and whether they answer on the hub", Roles: module.Edge, Run: lsCmd},
+		{Group: "svc", Name: "ls", JSON: true, Summary: "Services: local tunnel and whether they answer on the hub", Roles: module.Edge, Run: lsCmd},
 		{Group: "svc", Name: "up", Summary: "Open the tunnels in the foreground (Ctrl+C closes them)", Roles: module.Edge, Feature: policy.Services, NeedsHub: true, Run: upCmd, Complete: completeNames(true), Flags: []string{"-docker"}},
 	}
 }
@@ -170,28 +176,106 @@ func rmCmd(_ context.Context, env *module.Env, args []string) error {
 	return nil
 }
 
-// hubProbeCmd builds the PowerShell command that checks, on the hub, whether each port accepts local connections.
-func hubProbeCmd(svcs []config.Service) string {
-	var b strings.Builder
-	for _, s := range svcs {
-		fmt.Fprintf(&b, "$p=%d;try{$c=New-Object Net.Sockets.TcpClient('127.0.0.1',$p);$c.Close();\"$p=up\"}catch{\"$p=down\"};", s.RemotePort)
-	}
-	return b.String()
+// probeArgs is what services.probe asks the hub: which of its loopback ports answer.
+type probeArgs struct {
+	Ports []int `json:"ports"`
 }
 
-// parseProbe reads "5432=up" per line.
-func parseProbe(out string) map[int]bool {
-	m := map[int]bool{}
-	for _, l := range strings.Split(out, "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(l), "=")
-		if !ok {
-			continue
-		}
-		if p, err := strconv.Atoi(k); err == nil {
-			m[p] = v == "up"
+// maxProbe caps the ports one probe checks: a catalog is a handful of services.
+const maxProbe = 64
+
+// probe dials the hub's loopback on each port, all at the same time, and returns the ones that answer. It runs in the hub's own
+// gitsi on any OS: the edge sends no script.
+func probe(ctx context.Context, ports []int) ([]int, error) {
+	if len(ports) > maxProbe {
+		return nil, fmt.Errorf("at most %d ports", maxProbe)
+	}
+	for _, p := range ports {
+		if p <= 0 || p > 65535 {
+			return nil, fmt.Errorf("invalid port %d", p)
 		}
 	}
-	return m
+	up := make([]bool, len(ports))
+	var wg sync.WaitGroup
+	for i, p := range ports {
+		wg.Go(func() {
+			d := net.Dialer{Timeout: 500 * time.Millisecond}
+			if c, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
+				c.Close()
+				up[i] = true
+			}
+		})
+	}
+	wg.Wait()
+	answer := []int{}
+	for i, p := range ports {
+		if up[i] {
+			answer = append(answer, p)
+		}
+	}
+	return answer, nil
+}
+
+// tunnelsDir is where svc up records, while it runs, the local ports its tunnels hold: a port in use without that record is
+// something else of this machine (a local database on the same port), not the tunnel. A variable in tests.
+var tunnelsDir = func() string {
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(d, "gitsi", "svc")
+}
+
+// recordTunnels records ports as held by this process; release forgets them.
+func recordTunnels(ports []int) (release func()) {
+	dir := tunnelsDir()
+	if dir == "" || os.MkdirAll(dir, 0o700) != nil {
+		return func() {}
+	}
+	var files []string
+	for _, p := range ports {
+		f := filepath.Join(dir, strconv.Itoa(p))
+		if fsx.WriteFileAtomic(f, []byte(strconv.Itoa(os.Getpid())), 0o600) == nil {
+			files = append(files, f)
+		}
+	}
+	return func() {
+		for _, f := range files {
+			_ = os.Remove(f)
+		}
+	}
+}
+
+// ownTunnel reports whether a running svc up holds the local port. A record whose process ended (svc up was killed) is removed.
+func ownTunnel(port int) bool {
+	dir := tunnelsDir()
+	if dir == "" {
+		return false
+	}
+	f := filepath.Join(dir, strconv.Itoa(port))
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err == nil && processAlive(pid) {
+		return true
+	}
+	_ = os.Remove(f)
+	return false
+}
+
+// processAlive reports whether a process with that id runs. On Windows finding it opens it, which fails once it is gone.
+func processAlive(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		_ = p.Release()
+		return true
+	}
+	return p.Signal(syscall.Signal(0)) == nil
 }
 
 func lsCmd(ctx context.Context, env *module.Env, _ []string) error {
@@ -209,8 +293,15 @@ func lsCmd(ctx context.Context, env *module.Env, _ []string) error {
 	if env.Transport != nil {
 		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if res, err := env.Transport.Run(pctx, hubProbeCmd(svcs)); err == nil && res.ExitCode == 0 {
-			hub = parseProbe(res.Stdout)
+		var ports, answer []int
+		for _, s := range svcs {
+			ports = append(ports, s.RemotePort)
+		}
+		if err := env.CallHub(pctx, "services.probe", probeArgs{Ports: ports}, &answer, nil); err == nil {
+			hub = map[int]bool{}
+			for _, p := range answer {
+				hub[p] = true
+			}
 		}
 	}
 	enabled := "off"
@@ -219,13 +310,16 @@ func lsCmd(ctx context.Context, env *module.Env, _ []string) error {
 	}
 	var rows []svcRow
 	if !env.JSON {
-		fmt.Fprintf(env.Stdout, "Services policy: %s\n\n%-14s %-26s %-10s %s\n", enabled, "NAME", "LOCAL -> HUB", "TUNNEL", "SERVICE ON THE HUB")
+		fmt.Fprintf(env.Stdout, "Services policy: %s\n\n%-14s %-26s %-18s %s\n", enabled, "NAME", "LOCAL -> HUB", "TUNNEL", "SERVICE ON THE HUB")
 	}
 	for _, s := range svcs {
 		tun := "closed"
 		if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(s.LocalPort)), 300*time.Millisecond); err == nil {
 			c.Close()
 			tun = "open"
+			if !ownTunnel(s.LocalPort) {
+				tun = "in use (not gitsi)" // svc up would refuse the port, and a client there reaches something of this machine
+			}
 		}
 		hs := "?"
 		if hub != nil {
@@ -233,7 +327,7 @@ func lsCmd(ctx context.Context, env *module.Env, _ []string) error {
 		}
 		rows = append(rows, svcRow{Name: s.Name, LocalPort: s.LocalPort, RemotePort: s.RemotePort, Tunnel: tun, Hub: hs})
 		if !env.JSON {
-			fmt.Fprintf(env.Stdout, "%-14s %-26s %-10s %s\n", s.Name, fmt.Sprintf("127.0.0.1:%d -> :%d", s.LocalPort, s.RemotePort), tun, hs)
+			fmt.Fprintf(env.Stdout, "%-14s %-26s %-18s %s\n", s.Name, fmt.Sprintf("127.0.0.1:%d -> :%d", s.LocalPort, s.RemotePort), tun, hs)
 		}
 	}
 	if env.JSON {
@@ -247,7 +341,7 @@ type svcRow struct {
 	Name       string `json:"name"`
 	LocalPort  int    `json:"local_port"`
 	RemotePort int    `json:"remote_port"`
-	Tunnel     string `json:"tunnel"` // open | closed
+	Tunnel     string `json:"tunnel"` // open | closed | in use (not gitsi)
 	Hub        string `json:"hub"`    // answers | no answer | ?
 }
 
@@ -304,6 +398,11 @@ func upCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("could not open the tunnels: %w", err)
 	}
+	var held []int
+	for _, s := range svcs {
+		held = append(held, s.LocalPort)
+	}
+	defer recordTunnels(held)() // svc ls tells these tunnels from something else on the same port
 	var names []string
 	for _, s := range svcs {
 		names = append(names, fmt.Sprintf("%s:%d->%d", s.Name, s.LocalPort, s.RemotePort))

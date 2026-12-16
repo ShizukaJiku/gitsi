@@ -175,6 +175,41 @@ func TestShareThenGetRoundTrip(t *testing.T) {
 	}
 }
 
+// A bridge repo that only holds origin mirrors still gets a checkout: from the default branch's mirror, or the only one.
+func TestGetOfAMirrorOnlyRepoChecksOutAMirror(t *testing.T) {
+	r := newHubRig(t)
+	src := project(t, "trunk")
+	for name, tc := range map[string]struct {
+		mirrors []string
+		branch  string
+		says    string
+	}{
+		"default": {[]string{"main", "trunk"}, "main", "created 'main' from mirror/main"},
+		"only":    {[]string{"release/1"}, "release/1", "created 'release/1' from mirror/release/1"},
+		"unclear": {[]string{"a", "b"}, "", "only has origin mirrors: a, b"},
+	} {
+		bare := r.repos + "/" + name + ".git"
+		gitCmd(t, src, "init", "-q", "--bare", "-b", "main", bare)
+		for _, m := range tc.mirrors {
+			gitCmd(t, src, "push", "-q", bare, "HEAD:refs/gitsi/mirror/"+m)
+		}
+		dst := filepath.Join(t.TempDir(), name)
+		r.out.Reset()
+		if err := get(t.Context(), r.env, []string{name, "-dest", dst}); err != nil || !strings.Contains(r.out.String(), tc.says) {
+			t.Fatalf("%s: %v\n%s", name, err, r.out)
+		}
+		if !strings.Contains(gitCmd(t, dst, "config", "--get-all", "remote.hub.fetch"), mirrorRefspec) {
+			t.Errorf("%s: a later fetch would not bring the mirrors", name)
+		}
+		if _, err := os.Stat(filepath.Join(dst, "a.txt")); (err == nil) != (tc.branch != "") {
+			t.Errorf("%s: checkout: %v", name, err)
+		}
+		if tc.branch != "" && gitCmd(t, dst, "branch", "--show-current") != tc.branch {
+			t.Errorf("%s: not on %s", name, tc.branch)
+		}
+	}
+}
+
 // recorded reports whether internal/workdirs holds that folder for that repo.
 func recorded(t *testing.T, repo, dir string) bool {
 	t.Helper()
@@ -370,4 +405,44 @@ func mustFault(t *testing.T, err error) *fault.Error {
 		t.Fatalf("not a fault: %v", err)
 	}
 	return fe
+}
+
+// Two unrelated folders with the same name never end up in the same bridge repo: share stops before setting the remote and
+// pushing, says what the hub holds and how to share under another name (#46). A clone of the same project goes on.
+func TestShareRefusesABridgeRepoOfAnotherProject(t *testing.T) {
+	r := newHubRig(t)
+	src := project(t, "main")
+	t.Chdir(src)
+	if err := share(context.Background(), r.env, []string{"-yes"}); err != nil {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	bare := r.repos + "/demo.git"
+	before := gitCmd(t, bare, "for-each-ref")
+
+	other := filepath.Join(t.TempDir(), "demo")
+	gitCmd(t, filepath.Dir(other), "init", "-q", "-b", "develop", other)
+	if err := os.WriteFile(filepath.Join(other, "b.txt"), []byte("another project"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, other, "add", ".")
+	gitCmd(t, other, "commit", "-qm", "another project")
+	t.Chdir(other)
+	r.out.Reset()
+	err := share(context.Background(), r.env, []string{"-yes"})
+	if err == nil || !strings.Contains(err.Error(), "-name") || !strings.Contains(err.Error(), "main") {
+		t.Fatalf("%v\n%s", err, r.out)
+	}
+	if after := gitCmd(t, bare, "for-each-ref"); after != before {
+		t.Fatalf("the other project's bridge repo changed:\n%s\n%s", before, after)
+	}
+	if _, err := gitxOut(other, "config", "--get", "remote.hub.url"); err == nil {
+		t.Fatal("the remote must not be set")
+	}
+
+	clone := filepath.Join(t.TempDir(), "demo")
+	gitCmd(t, filepath.Dir(clone), "clone", "-q", src, clone)
+	t.Chdir(clone)
+	if err := share(context.Background(), r.env, []string{"-yes"}); err != nil {
+		t.Fatalf("a clone of the same project shares into the same repo: %v\n%s", err, r.out)
+	}
 }

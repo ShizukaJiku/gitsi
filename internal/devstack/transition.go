@@ -87,6 +87,9 @@ func (e Engine) saveEffective(ctx context.Context, p *Plan, prior string, old En
 		if err != nil {
 			return "", componentFailure(group, fmt.Errorf("cannot save effective Compose configuration: %w", err))
 		}
+		if model, err = e.contentMounts(model, true); err != nil {
+			return "", componentFailure(group, fmt.Errorf("cannot copy what its services mount: %w", err))
+		}
 		if err := os.WriteFile(filepath.Join(dir, group+".json"), model, 0o600); err != nil {
 			return "", err
 		}
@@ -258,7 +261,7 @@ func (e Engine) begin(ctx context.Context, old Engine, s *State, affected ...Pla
 		return err
 	}
 	s.change = &transition{Touched: map[string]bool{}, Images: images}
-	if len(affected) == 0 && s.Applied != nil {
+	if affected == nil && s.Applied != nil { // none given: all of them; an empty list is none of them
 		affected = s.Applied.Components
 	}
 	for _, item := range affected {
@@ -363,10 +366,13 @@ func (e Engine) restoreService(ctx context.Context, item Planned, effective stri
 }
 
 func (e Engine) composeEffective(ctx context.Context, c Component, effective string, args ...string) ([]byte, error) {
-	base := filepath.Join(e.Source, filepath.Dir(e.Manifest.Compose[c.Group].Files[0]))
-	command := append(e.docker(), "compose", "--project-directory", base, "-p", e.composeProject(c.Group),
-		"-f", filepath.Join(e.Work, effective, c.Group+".json"))
-	return e.Run(ctx, e.Source, nil, nil, append(command, args...)...)
+	return e.Run(ctx, e.Source, nil, nil, append(e.effectiveArgs(c.Group, filepath.Join(e.Work, effective, c.Group+".json")), args...)...)
+}
+
+// effectiveArgs is the Compose command for a group on an already rendered model.
+func (e Engine) effectiveArgs(group, model string) []string {
+	base := filepath.Join(e.Source, filepath.Dir(e.Manifest.Compose[group].Files[0]))
+	return append(e.docker(), "compose", "--project-directory", base, "-p", e.composeProject(group), "-f", model)
 }
 
 func (e Engine) recover(ctx context.Context, s *State) error {

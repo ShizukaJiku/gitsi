@@ -16,6 +16,12 @@ type (
 	// PutBeginReq starts or resumes an upload (always to the inbox).
 	PutBeginReq struct {
 		Item Item `json:"item"`
+		// Share marks what a user sends with `gitsi send`: with the shared mailbox it is for the machines in To (none =
+		// everyone else) and Who sent it. Without Share, or To only the hub, it goes to the hub's inbox, as uploads that are
+		// transport for a hub command (devstack, move, doctor) always do.
+		Share bool     `json:"share,omitempty"`
+		Who   string   `json:"who,omitempty"`
+		To    []string `json:"to,omitempty"`
 	}
 	// PutBeginResp says where to continue from.
 	PutBeginResp struct {
@@ -28,7 +34,8 @@ type (
 	}
 	// ListReq asks for the items of a box.
 	ListReq struct {
-		Box Box `json:"box"`
+		Box Box    `json:"box"`
+		Who string `json:"who,omitempty"` // the edge listing: with the shared mailbox, only what is for it
 	}
 	// ListResp lists items.
 	ListResp struct {
@@ -44,6 +51,7 @@ type (
 	DeleteReq struct {
 		Box Box    `json:"box"`
 		ID  string `json:"id"`
+		Who string `json:"who,omitempty"` // with the shared mailbox it is taken for this edge, not deleted for every machine
 	}
 )
 

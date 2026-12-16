@@ -44,6 +44,10 @@ func helper(mode string, args []string) {
 	case "pwd":
 		wd, _ := os.Getwd()
 		fmt.Println(wd)
+	case "env":
+		for _, name := range args {
+			fmt.Printf("%s=%s\n", name, os.Getenv(name))
+		}
 	case "big":
 		n, _ := strconv.Atoi(args[0])
 		line := strings.Repeat("x", 99) + "\n"
@@ -208,6 +212,16 @@ func TestRunReturnsOutputAndExitCode(t *testing.T) {
 		if !strings.Contains(log, want) {
 			t.Errorf("the audit misses %q:\n%s", want, log)
 		}
+	}
+}
+
+// Nothing an agent runs may wait for an answer nobody on the edge sees: neither git's prompt nor Git Credential Manager's
+// window, which ignores GIT_TERMINAL_PROMPT (#55).
+func TestRunNeverPromptsForCredentials(t *testing.T) {
+	r := newRig(t)
+	got := r.run(t, context.Background(), Request{Argv: self("env", "GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE")})
+	if got.out != "GIT_TERMINAL_PROMPT=0\nGCM_INTERACTIVE=never\n" {
+		t.Fatalf("%+v", got)
 	}
 }
 

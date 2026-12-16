@@ -28,7 +28,7 @@ func TestGetPathMustStayInsideTheWorkingClone(t *testing.T) {
 }
 
 func TestSendResultMissingPath(t *testing.T) {
-	if _, err := sendResult(context.Background(), "unused", filepath.Join(t.TempDir(), "missing")); !os.IsNotExist(err) {
+	if _, err := sendResult(context.Background(), "unused", filepath.Join(t.TempDir(), "missing"), ""); !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 }

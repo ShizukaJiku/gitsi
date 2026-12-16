@@ -154,7 +154,7 @@ the machine where it runs, and ends by naming the program file to delete.
 ## Commands at a glance
 | Group | Purpose | Commands |
 |---|---|---|
-| `setup` | prepare the machine and set its role | `edge`, `hub`, `key` (change the edge's key without cutting access), `completion` (Tab in PowerShell) |
+| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `completion` (Tab in PowerShell) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |
@@ -162,11 +162,11 @@ the machine where it runs, and ends by naming the program file to delete.
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
-| `devstack` | a versioned Compose selection on the hub | `inspect` `plan` `up` `status` `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` (see [the guide](#guide-compose-devstack-devstack)) |
-| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker` |
+| `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `connect` (edge) `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
+| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker`, `uninstall`, `version` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and
-`gitsi <command> -h` shows its options.
+`gitsi <command> -h` shows its options. `gitsi --json <command>` prints JSON, or fails with code 2 when the command has no JSON form.
 
 ## Guide: repos through the bridge
 ```powershell
@@ -198,7 +198,7 @@ of the bridge repo (`refs/gitsi/mirror/<branch>`), apart from the branches share
 ```powershell
 gitsi mirror add app https://github.com/acme/app.git -branch development   # EDGE: follow a branch (repeat -branch for more)
 gitsi mirror add -list repos.txt     # EDGE: several, one "<name> <origin-url> <branch>..." per line; shows them and asks
-gitsi mirror sync                    # EDGE: bring what changed now (only the branches whose tip moved travel)
+gitsi mirror sync [<name>...]        # EDGE: bring what changed now, of all or of those repos (only the branches whose tip moved travel)
 gitsi mirror ls                      # EDGE: what it follows, the last check and the last error of each
 gitsi mirror rm app [-branch dev]    # EDGE: stop following it (the bridge repo stays)
 gitsi mirror ls                      # HUB: what each edge mirrors, its last cycle and errors; STALE when it stopped checking
@@ -234,6 +234,15 @@ gitsi take -show 1                         # view a text without taking it out o
 gitsi take -rm 2 3                         # discard without bringing them
 ```
 
+**Shared mailbox (several edges).** With `gitsi config set mailbox.shared on` on the hub, what any machine sends reaches every
+other one: edge A's `send` is taken by edge B and by the hub, never by A again. Each machine takes an item for itself, and it goes
+once every machine it was for took it (or after 14 days). `take -list` says who sent each item.
+```powershell
+gitsi send report.pdf                      # for every other machine: the hub and the other edges
+gitsi send -to hub log.txt                 # only the hub (what an agent or watch.report sends to the hub uses it)
+gitsi send -to user@machine notes.txt      # only that edge (gitsi setup hub ls on the hub lists them)
+```
+
 ## Guide: hub services through local tunnels (opt-in)
 The edge sees the service on `127.0.0.1`; it never exposes anything.
 ```powershell
@@ -250,6 +259,7 @@ gitsi svc rm api                           # removes a service from the catalog
 ```powershell
 gitsi policy set exec on
 gitsi run -cwd <path-on-the-hub> docker compose up -d      # live output; returns the remote command's exit code
+Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'   # what is piped in is the remote command's input
 gitsi run -repo npm test                                   # from a shared repo: the folder as it is (uncommitted changes too)
                                                            # goes to the hub's working clone and the command runs there
 gitsi run -repo -get TestResults dotnet test               # when it ends (even on failure) brings that path to Downloads\gitsi
@@ -269,7 +279,7 @@ gitsi agent ls                                # HUB: which edges have a session 
 gitsi agent run -- gh pr list --json title    # HUB: live output and the command's exit code
 gitsi agent run -shell powershell "Get-ChildItem | Select-Object -First 5"
 ```
-Files travel by the mailbox: `gitsi agent run -- gitsi send <file>` on the hub and then `gitsi take -dir <folder> <id>`.
+Files travel by the mailbox: `gitsi agent run -- gitsi send -to hub <file>` on the hub and then `gitsi take -dir <folder> <id>`.
 
 The other way around, an agent that runs on the edge can go out through the hub, only toward the hosts the hub lists:
 ```powershell
@@ -293,7 +303,7 @@ mounts a hub folder.
 
 ## Guide: Compose devstack (`devstack`)
 
-`gitsi devstack inspect` shows the dependencies of a component. `gitsi devstack plan` shows the versions and startup order.
+`gitsi devstack inspect` shows the dependencies of a component. `gitsi devstack plan` shows what an `up` would change, and why (`-all`: the whole selection).
 `gitsi devstack routes` shows what each consumer of a remote destination resolves, live. `gitsi devstack doctor` reports, read-only and all at once, what would stop `up` and the command that fixes each.
 `gitsi devstack up` prepares the selected services, `gitsi devstack status` reports progress, and `gitsi devstack stop`
 stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.md) for the manifest and the local example.
@@ -317,7 +327,7 @@ the VPN, keeps a proxy open for builds that need the company's network. Each edg
 
 1. On the VPN edge, keep the proxy open in its own terminal: `gitsi devstack proxy` (policy `gateway`; Ctrl+C closes it). On the
    hub, `gitsi devstack proxies` lists it.
-2. Bring the stack up once from any edge: `gitsi devstack up`.
+2. Bring the stack up once from any edge: `gitsi devstack up` (later, `-update` brings new commits).
 3. On the development PC, in the service's repository: `gitsi devstack debug` (add `--project` and `--service` when several
    services use that repository, `--via <edge>` when several edges keep a proxy open).
 4. It prints the local port of the debugger and, with an `.idea` folder, writes the IntelliJ Remote JVM Debug configuration.

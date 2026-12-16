@@ -10,10 +10,10 @@ import (
 )
 
 // Listening summarizes, on the hub, which edges listen to its notices, for `gitsi status`.
-func Listening(_ context.Context, env *module.Env) (string, error) {
+func Listening(_ context.Context, env *module.Env) (string, any, error) {
 	es, err := watch.Edges(stateDir(env.Config), time.Now(), staleAfter)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	n := 0
 	for _, e := range es {
@@ -21,11 +21,12 @@ func Listening(_ context.Context, env *module.Env) (string, error) {
 			n++
 		}
 	}
+	data := map[string]int{"listening": n}
 	switch n {
 	case 0:
-		return "no edge listening (on the edge: gitsi watch)", nil
+		return "no edge listening (on the edge: gitsi watch)", data, nil
 	case 1:
-		return "1 edge listening (gitsi edges)", nil
+		return "1 edge listening (gitsi edges)", data, nil
 	}
-	return fmt.Sprintf("%d edges listening (gitsi edges)", n), nil
+	return fmt.Sprintf("%d edges listening (gitsi edges)", n), data, nil
 }

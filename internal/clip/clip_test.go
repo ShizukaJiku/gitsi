@@ -410,3 +410,26 @@ func TestOwnWriteIsRecognizedByTheCounterBeforeReading(t *testing.T) {
 		t.Fatalf("a real copy is read: %d", reads)
 	}
 }
+
+// A private copy sent with the hotkey stays private on the other machine: the item carries the mark and the receiver writes
+// it with the markers password managers set, so clipboard history, cloud sync and auto mode there leave it alone (#53).
+func TestPrivateCopyArrivesPrivate(t *testing.T) {
+	a := &fakeClip{}
+	a.copy(clipboard.Content{Kind: clipboard.Text, Text: "s3cret"})
+	sa, out, _ := newSharer(t, a)
+	sa.Private = func() bool { return true }
+	if err := sa.Share(context.Background(), false); err != nil || len(*out) != 1 || !(*out)[0].it.Private {
+		t.Fatalf("%v %+v", err, *out)
+	}
+	b := &fakeClip{}
+	sb, _, _ := newSharer(t, b)
+	if err := sb.Receive(context.Background(), (*out)[0].it, (*out)[0].data); err != nil || !b.c.Private || b.c.Text != "s3cret" {
+		t.Fatalf("%v %+v", err, b.c)
+	}
+	a.copy(clipboard.Content{Kind: clipboard.Text, Text: "plain"})
+	sa.Private = func() bool { return false }
+	*out = nil
+	if err := sa.Share(context.Background(), false); err != nil || len(*out) != 1 || (*out)[0].it.Private {
+		t.Fatalf("an ordinary copy is not private: %v %+v", err, *out)
+	}
+}

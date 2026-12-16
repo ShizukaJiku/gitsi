@@ -22,6 +22,9 @@ consumes. A single Go binary. Before changing something, read what applies:
 - **Nothing hidden or unattended on the edge**: no services, scheduled tasks or logon entries; long-running things are started by
   hand and stay visible, in a terminal (`svc up`, `watch`) or in the tray (`watch -tray`), and quit from there.
 - **Simplicity**: one way to do each thing; good defaults (bare commands do the common thing).
+- **No real names**: this repository is public. No names of companies, projects, services, machines, users or private addresses
+  from a real environment in code, tests, docs, commit messages, issues or pull requests: use `my-shop`, `orders-api`, `user@edge`
+  and `192.0.2.x`. Removing one in a later commit does not help: the history and the pull request keep it.
 - **Semantic versioning**: the CLI, the exit codes, the configuration file and the hub <-> edge protocol are the public interface.
   Code and docs describe the current state, without "previously..." notes; history lives in git and in `CHANGELOG.md`.
 

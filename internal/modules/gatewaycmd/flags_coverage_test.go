@@ -2,11 +2,13 @@ package gatewaycmd
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -32,8 +34,14 @@ func TestCommandFlagsAreParsedBeforeControlCall(t *testing.T) {
 					continue
 				}
 				err := command.Run(t.Context(), env, tc.args[1:])
-				if err == nil || !strings.Contains(err.Error(), "gateway control") {
-					t.Fatalf("command result = %v, want connection failure after parsing", err)
+				if tc.args[0] == "logs" { // the history file is read without the process
+					if err != nil {
+						t.Fatalf("logs without a running gateway: %v", err)
+					}
+					return
+				}
+				if !errors.Is(err, gateway.ErrNotRunning) {
+					t.Fatalf("command result = %v, want the gateway not running, after parsing", err)
 				}
 				return
 			}

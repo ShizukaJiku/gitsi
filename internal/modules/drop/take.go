@@ -13,6 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
@@ -47,7 +48,7 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	defer sess.Close()
-	c := mailbox.NewClient(sess.RW)
+	c := mailview.Client(sess.RW)
 
 	items, err := c.List()
 	if err != nil {
@@ -289,7 +290,7 @@ func (m mod) takeByID(ctx context.Context, env *module.Env, id, dir string) (str
 		return "", err
 	}
 	defer sess.Close()
-	c := mailbox.NewClient(sess.RW)
+	c := mailview.Client(sess.RW)
 	items, err := c.List()
 	if err != nil {
 		return "", err

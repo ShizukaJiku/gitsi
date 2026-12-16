@@ -66,31 +66,30 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 
-	// 1. Key: the given one or ~/.ssh/gitsi_ed25519 (created when missing).
-	keyFile, err := ensureKey(ctx, env, *key)
-	if err != nil {
-		return err
-	}
-
-	// 2. ~/.ssh/config (only gitsi's block is replaced)
-	if err := writeSSHConfig(sshDir, &config.Config{Hub: config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}}); err != nil {
-		return err
-	}
-	fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
-
-	// 2b. Hub fingerprint: when given, it is verified and pinned; otherwise it is shown for the user to compare.
+	// 1. Hub fingerprint, before anything is written: with -hostkey a different or unreadable key stops here, so neither the key,
+	// nor ~/.ssh/config (whose alias git uses with accept-new), nor the configuration point to a machine that failed the check.
+	// Without -hostkey it is shown for the user to compare.
 	hk, herr := VerifyHostKey(ctx, hostScanner, *host, *port, *hostKey, filepath.Join(sshDir, "known_hosts"))
 	switch {
 	case herr != nil && *hostKey != "":
-		if fe := fault.Classify(herr.Error(), fault.Where{Host: *host, KeyFile: keyFile}); fe != nil {
-			return fe
-		}
-		return herr // different or unverifiable fingerprint: nothing is saved
+		return hostKeyFailure(herr, *host, *port)
 	case hk.Pinned:
 		fmt.Fprintf(env.Stdout, "Hub fingerprint verified and pinned: %s\n", hk.Fingerprint)
 	case herr == nil:
 		fmt.Fprintf(env.Stdout, "Hub fingerprint: %s\n  (check that it is the one 'gitsi setup hub' showed; with -hostkey it is verified and pinned automatically)\n", hk.Fingerprint)
 	}
+
+	// 2. Key: the given one or ~/.ssh/gitsi_ed25519 (created when missing).
+	keyFile, err := ensureKey(ctx, env, *key)
+	if err != nil {
+		return err
+	}
+
+	// 2b. ~/.ssh/config (only gitsi's block is replaced)
+	if err := writeSSHConfig(sshDir, &config.Config{Hub: config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}}); err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
 
 	// 3. gitsi's configuration
 	err = cfg.Update(func(c *config.Config) error {
@@ -297,4 +296,22 @@ func localIPToward(host string, port int) string {
 		return a.IP.String()
 	}
 	return "<this-machine-ip>"
+}
+
+// hostKeyFailure is the error of a -hostkey check that did not pass. A key that could not be read means the hub did not answer:
+// it is reported as unreachable, with ssh-keyscan's own words, instead of a bare exit status.
+func hostKeyFailure(err error, host string, port int) error {
+	if _, ok := fault.As(err); ok {
+		return err // a different fingerprint, or another key already pinned for that host
+	}
+	if errors.Is(err, ErrUnreadableKey) {
+		return &fault.Error{Kind: fault.Unreachable, Err: err,
+			Msg: fmt.Sprintf("could not read the host key of the hub at %s:%d: %v", host, portOr22(port), strings.TrimPrefix(err.Error(), ErrUnreadableKey.Error()+": ")),
+			Hint: "check that the hub is on, that sshd runs there ('gitsi setup hub' starts it), that it is reachable from this network " +
+				"(a VPN may hide the local network) and that its firewall admits this machine; nothing was saved. Details: gitsi check"}
+	}
+	if fe := fault.Classify(err.Error(), fault.Where{Host: host}); fe != nil {
+		return fe
+	}
+	return err
 }

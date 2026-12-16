@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
 type mod struct{}
@@ -32,6 +34,7 @@ func (mod) Name() string { return "update" }
 func (mod) Commands() []module.Command {
 	return []module.Command{{
 		Name:     "update",
+		JSON:     true,
 		Summary:  "Update gitsi from the hub; on the hub, -publish publishes it",
 		Roles:    module.Both,
 		NeedsHub: true, // does not apply on the hub (-publish): the dispatcher only requires it on the edge
@@ -46,6 +49,9 @@ func run(ctx context.Context, env *module.Env, args []string) error {
 	check := fs.Bool("check", false, "(edge) only check whether a different version exists")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if env.JSON && !*check {
+		return errors.New("only -check has a JSON form")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -125,12 +131,35 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		return err
 	}
 	trace("current executable %s: sha256 %s; %s", self, cur[:12], describeFile(self))
+	if checkOnly {
+		env.Debugf("sha256: this machine %s, the hub %s", cur, want)
+		_, hub, err := env.RefreshHubLayout(ctx)
+		if err != nil {
+			env.Debugf("the hub's version: %v", err)
+		}
+		hub, _, _ = strings.Cut(hub, " ")
+		if env.JSON {
+			return env.PrintJSON(struct {
+				Current  string `json:"current"`
+				Hub      string `json:"hub,omitempty"`
+				UpToDate bool   `json:"up_to_date"`
+			}{version.Version, hub, cur == want})
+		}
+		if cur != want {
+			switch hub {
+			case "":
+				hub = "another gitsi"
+			case version.Version:
+				hub = "another build of gitsi " + hub
+			default:
+				hub = "gitsi " + hub
+			}
+			fmt.Fprintf(env.Stdout, "The hub publishes %s; this machine has %s. Run 'gitsi update'.\n", hub, version.Version)
+			return nil
+		}
+	}
 	if cur == want {
 		fmt.Fprintln(env.Stdout, "gitsi is up to date.")
-		return nil
-	}
-	if checkOnly {
-		fmt.Fprintf(env.Stdout, "The hub has a different version (%s). Run 'gitsi update'.\n", want[:12])
 		return nil
 	}
 	// one update at a time: two would cross their renames (one moving the executable aside while the other has just done so)

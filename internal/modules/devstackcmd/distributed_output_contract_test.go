@@ -16,7 +16,7 @@ func TestDistributedStopReturnsStateOutputError(t *testing.T) {
 	env.Quiet = true
 	env.Stdout = rejectedWriter{}
 	err := (mod{}).distributed(t.Context(), env, "stop", "", "",
-		devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, true, fixMode{}, false, false)
+		devstack.Engine{Env: "dev", Manifest: devstack.Manifest{Project: "shop"}}, nil, true, fixMode{}, updateMode{}, false, false, false)
 	if err == nil || !strings.Contains(err.Error(), "output rejected") {
 		t.Fatalf("distributed stop with failed state output = %v", err)
 	}

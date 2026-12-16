@@ -13,9 +13,7 @@ import (
 
 func TestStartRunsAndRemembersInitializationJobs(t *testing.T) {
 	e := fixture(t)
-	if err := os.MkdirAll(e.Work, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	effective := saveModel(t, e, "effective-a", fixtureModel)
 	item := Planned{Name: "api", Kind: "job", Compose: "sample"}
 	var calls int
 	e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
@@ -26,7 +24,7 @@ func TestStartRunsAndRemembersInitializationJobs(t *testing.T) {
 		return nil, nil
 	}
 	s := State{Jobs: map[string]string{}, Builds: map[string]string{}}
-	if err := e.start(t.Context(), item, &s, false, ""); err != nil {
+	if err := e.start(t.Context(), item, &s, false, effective); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 || s.Jobs[item.Name] == "" {
@@ -36,9 +34,7 @@ func TestStartRunsAndRemembersInitializationJobs(t *testing.T) {
 		t.Fatalf("job state was not saved: %v", err)
 	}
 
-	key := fingerprint([]any{e.Env, e.Source, item, s.Builds[item.Name]})
-	s.Jobs[item.Name] = key
-	if err := e.start(t.Context(), item, &s, false, ""); err != nil {
+	if err := e.start(t.Context(), item, &s, false, effective); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {
@@ -52,7 +48,7 @@ func TestStartReportsInitializationJobFailureWithComponent(t *testing.T) {
 	e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
 		return nil, want
 	}
-	err := e.start(t.Context(), Planned{Name: "api", Kind: "job", Compose: "sample"}, &State{Jobs: map[string]string{}}, false, "")
+	err := e.start(t.Context(), Planned{Name: "api", Kind: "job", Compose: "sample"}, &State{Jobs: map[string]string{}}, false, saveModel(t, e, "effective-a", fixtureModel))
 	var component *componentError
 	if !errors.Is(err, want) || !errors.As(err, &component) || component.name != "api" || !strings.Contains(err.Error(), "initialization job failed") {
 		t.Fatalf("job failure = %v", err)

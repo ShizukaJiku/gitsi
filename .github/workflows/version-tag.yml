@@ -9,16 +9,19 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
   version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: The version is higher than the last tag
         id: v
         shell: bash
@@ -33,11 +36,18 @@ jobs:
             echo "::error::version $code is not higher than the last tag v$last: bump internal/version/version.go and CHANGELOG.md"
             exit 1
           fi
+  publish:
+    needs: version
+    if: github.event_name == 'push' && needs.version.outputs.exists != 'true'
+    permissions:
+      contents: write
+      actions: write
+    runs-on: ubuntu-latest
+    steps:
       - name: Tag the merge and start the release
-        if: github.event_name == 'push' && steps.v.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.version }}
+          V: ${{ needs.version.outputs.version }}
         shell: bash
         run: |
           # a tag made with GITHUB_TOKEN starts no workflow, so the release is dispatched explicitly

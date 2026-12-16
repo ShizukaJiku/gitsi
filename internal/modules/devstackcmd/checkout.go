@@ -20,6 +20,9 @@ func checkout(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if hint := projectHint(ctx, env, pos, "checkout", false); hint != nil {
+		return hint
+	}
 	if len(pos) != 0 || *service == "" {
 		return errors.New("usage: gitsi devstack checkout --service component [--project name | --manifest path] [--path dir]")
 	}

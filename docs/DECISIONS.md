@@ -58,6 +58,14 @@ latest item to the clipboard (a text as text; a file or folder as a path, left i
 also as an image). With options: `-last`, `-dir`, `-keep`, `-list`, `-show` (view a text without taking it) and `-rm` (discard).
 Received items go to `Downloads\gitsi` by default.
 
+**D47 - With several edges the mailbox can be shared, and the hub decides it.** With `mailbox.shared` on the hub, what any machine
+sends (`send`, with `-to` to narrow it) is addressed in the outbox: the hub records who sent it, from the identity each edge
+session declares (`user@machine`, as `watch` and `agent` use it), and each machine lists, takes and hears of only what is for
+it. Taking marks the item for that machine instead of deleting it for all; it goes once every admitted edge and the hub took it,
+or by the retention when an admitted edge has a name that cannot be told apart. Uploads that carry a hub command (devstack, move,
+doctor) and `send -to hub` stay in the inbox. It is a setting and not the default because where `send` delivers and what `take`
+removes are part of the public interface: making it the default is for a major version.
+
 ## Features
 
 **D29 - TCP gateway.** The edge offers approved, versioned TCP targets over one outbound session of the Gitsi SSH protocol. That session multiplexes every data connection, each with its own flow-control window, so a connection costs no login and a slow one does not stall the rest. The hub also reports there which devstack targets its listeners use; the edge retires one after a minute without use, so nothing polls the hub with new sessions. The edge resolves and connects to the target. It shares only the target name, consumer and revision with the hub.
@@ -208,7 +216,9 @@ detector in a Linux container. CI runs the full suite on Windows and the race de
 
 **D24 - List numbers instead of ids.** `take -list` and `job ls` number what they show (`[1]`, `[2]`...; the mailbox from oldest to
 newest, jobs by start time) and wherever an item or a job is asked for, that number or the id works. A number of 1 to 3 digits is
-always a position: ids have 8 or 16 hexadecimal characters.
+never an id: ids have 8 or 16 hexadecimal characters. A mailbox item's number is given by the hub when it is stored and does not
+change while the item lives, nor is it given again after it goes: another machine taking an item between `take -list` and
+`take -rm 2` cannot make the 2 reach a different one.
 
 **D25 - Completion resolved by the binary.** `gitsi setup completion` leaves a fixed block in the PowerShell profile that, on each
 Tab, asks `gitsi __complete`; completion thus follows the installed version without touching the profile again. Each command

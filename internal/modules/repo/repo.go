@@ -27,7 +27,7 @@ func (mod) Commands() []module.Command {
 		{Group: "repo", Name: "get", Summary: "Get a repo from the bridge into a working folder", Roles: module.Both, NeedsHub: true, Run: get, Complete: completeRepos, Flags: []string{"-dest"}},
 		{Group: "repo", Shortcut: true, Name: "sync", Summary: "Bring the current branch up to date with the bridge, both ways", Roles: module.Both, Run: syncCmd, Flags: []string{"-remote"}},
 		{Group: "repo", Shortcut: true, Name: "publish", Summary: "Push the current branch to origin, as one commit of yours, for the PR", Roles: module.Edge, Run: publish, Flags: []string{"-base", "-remote"}},
-		{Group: "repo", Name: "list", Summary: "List the bridge's repos", Roles: module.Both, NeedsHub: true, Run: list},
+		{Group: "repo", Name: "list", JSON: true, Summary: "List the bridge's repos", Roles: module.Both, NeedsHub: true, Run: list},
 		{Group: "repo", Name: "status", Summary: "What is left to send or receive (bridge and origin)", Roles: module.Both, Run: repoStatus, Flags: []string{"-fetch"}},
 	}
 }

@@ -17,22 +17,22 @@ import (
 func TestPendingSummarizesTheMailboxOfEachSide(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	if got, err := r.m.pending(ctx, r.edge); err != nil || got != "nothing to receive" {
+	if got, _, err := r.m.pending(ctx, r.edge); err != nil || got != "nothing to receive" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if got, err := Pending(ctx, r.hubEnv); err != nil || got != "nothing to receive" {
+	if got, _, err := Pending(ctx, r.hubEnv); err != nil || got != "nothing to receive" {
 		t.Fatalf("public hub Pending: %q %v", got, err)
 	}
 	r.putOutbox(mailbox.Text, "uno.txt", "1")
-	if got, _ := r.m.pending(ctx, r.edge); got != "1 to receive: uno.txt (gitsi take)" {
+	if got, _, _ := r.m.pending(ctx, r.edge); got != "1 to receive: uno.txt (gitsi take)" {
 		t.Fatalf("%q", got)
 	}
 	r.putOutbox(mailbox.File, "dos.zip", "2")
-	if got, _ := r.m.pending(ctx, r.edge); !strings.HasPrefix(got, "2 to receive, the latest dos.zip") {
+	if got, _, _ := r.m.pending(ctx, r.edge); !strings.HasPrefix(got, "2 to receive, the latest dos.zip") {
 		t.Fatalf("%q", got)
 	}
 	// on the hub: its inbox, without a session
-	if got, err := r.m.pending(ctx, r.hubEnv); err != nil || got != "nothing to receive" {
+	if got, _, err := r.m.pending(ctx, r.hubEnv); err != nil || got != "nothing to receive" {
 		t.Fatalf("hub: %q %v", got, err)
 	}
 	left, _ := store(r.hubEnv.Config).List(mailbox.Outbox)
@@ -59,7 +59,7 @@ func TestPendingPropagatesSessionOpenErrors(t *testing.T) {
 	cfg.Role = config.RoleEdge
 	want := errors.New("session unavailable")
 	m := mod{open: func(context.Context, *module.Env) (*session, error) { return nil, want }}
-	if _, err := m.pending(context.Background(), &module.Env{Config: cfg}); !errors.Is(err, want) {
+	if _, _, err := m.pending(context.Background(), &module.Env{Config: cfg}); !errors.Is(err, want) {
 		t.Fatalf("pending session error = %v", err)
 	}
 }
@@ -85,15 +85,15 @@ func TestTakeByIDBringsTheItemAndTakesItOutOfTheOutbox(t *testing.T) {
 
 func TestWaitingShowsWhatTheEdgeHasNotTakenAndHowOld(t *testing.T) {
 	r := newRig(t)
-	if got, err := Waiting(context.Background(), r.hubEnv); err != nil || got != "nothing waiting for the edge" {
+	if got, _, err := Waiting(context.Background(), r.hubEnv); err != nil || got != "nothing waiting for the edge" {
 		t.Fatalf("%q %v", got, err)
 	}
 	r.putOutbox(mailbox.Text, "old.txt", "1")
-	if got, _ := Waiting(context.Background(), r.hubEnv); got != "1 waiting for the edge: old.txt, just arrived (on the edge: gitsi take)" {
+	if got, _, _ := Waiting(context.Background(), r.hubEnv); got != "1 waiting for the edge: old.txt, just arrived (on the edge: gitsi take)" {
 		t.Fatalf("%q", got)
 	}
 	r.putOutbox(mailbox.Text, "new.txt", "2")
-	if got, _ := Waiting(context.Background(), r.hubEnv); !strings.HasPrefix(got, "2 waiting for the edge; the oldest, old.txt") {
+	if got, _, _ := Waiting(context.Background(), r.hubEnv); !strings.HasPrefix(got, "2 waiting for the edge; the oldest, old.txt") {
 		t.Fatalf("%q", got)
 	}
 	for d, want := range map[time.Duration]string{10 * time.Minute: "just arrived", 5 * time.Hour: "5 h old", 30 * time.Hour: "1 day old", 100 * time.Hour: "4 days old"} {

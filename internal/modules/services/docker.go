@@ -45,7 +45,19 @@ func dockerOps(ps dockerPS) []module.HubOp {
 				svcs = []config.Service{}
 			}
 			return svcs, nil
-		}}}
+		}},
+		{Name: "services.probe", Feature: policy.Services, Quick: true,
+			Run: func(ctx context.Context, _ *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+				var a probeArgs
+				if err := hubop.Args(raw, &a); err != nil {
+					return nil, err
+				}
+				got, err := probe(ctx, a.Ports)
+				if err != nil {
+					return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
+				}
+				return got, nil
+			}}}
 }
 
 // dockerServices asks the hub which TCP ports its containers publish and returns them as services with the same local port:

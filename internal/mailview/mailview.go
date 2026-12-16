@@ -6,8 +6,10 @@ package mailview
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
@@ -15,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 // Store is THIS machine's mailbox (the hub's): it lives where the hub decides (layout.ForHub), never where an edge asks.
@@ -23,11 +26,70 @@ func Store(cfg *config.Config) *mailbox.Store {
 	return &mailbox.Store{Root: filepath.FromSlash(layout.ForHub(cfg, home).Mailbox)}
 }
 
+// Me is this machine as the shared mailbox names it: user@machine, the name every session of this edge declares to the hub.
+func Me() string {
+	edge, user := watch.LocalIdentity()
+	return user + "@" + edge
+}
+
+// Client is a mailbox client of this edge over a session whose greeting is done: the hub lists and takes for it.
+func Client(rw io.ReadWriter) *mailbox.Client {
+	c := mailbox.NewClient(rw)
+	c.Who = Me()
+	return c
+}
+
+// HubItems is what waits for the hub, oldest first: its inbox and, with the shared mailbox, what the outbox has for it. Each
+// item's Box says where it is.
+func HubItems(cfg *config.Config) ([]mailbox.Item, error) {
+	st := Store(cfg)
+	items, err := st.List(mailbox.Inbox)
+	if err != nil || !cfg.Mailbox.Shared {
+		return items, err
+	}
+	shared, err := st.List(mailbox.Outbox)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range shared {
+		if it.For(mailbox.Hub) {
+			items = append(items, it)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Created.Before(items[j].Created) })
+	return items, nil
+}
+
+// Machines are, on the hub, the machines that share its mailbox: the hub and the edges `setup hub` admitted. When an edge was
+// admitted under a name that is not user@machine it cannot be told apart, so it is nil: an item then stays until the retention
+// rather than going before that edge took it.
+func Machines(cfg *config.Config) []string {
+	out := []string{mailbox.Hub}
+	for _, e := range cfg.Edges {
+		if !mailbox.ValidMachine(e.Name) || e.Name == mailbox.Hub {
+			return nil
+		}
+		out = append(out, e.Name)
+	}
+	return out
+}
+
+// Taken takes an item out of the hub's mailbox for the hub: from its inbox it goes; from the shared mailbox it goes once every
+// machine it is for took it.
+func Taken(cfg *config.Config, it mailbox.Item) error {
+	st := Store(cfg)
+	if it.Box == mailbox.Outbox {
+		_, err := st.Taken(mailbox.Outbox, it.ID, mailbox.Hub, Machines(cfg))
+		return err
+	}
+	return st.Remove(mailbox.Inbox, it.ID)
+}
+
 // List returns what waits to be taken, oldest first, with the same gate as `take`: the take policy on an edge, none on the hub.
 // Reading it changes and audits nothing.
 func List(ctx context.Context, cfg *config.Config, tr transport.Transport) ([]mailbox.Item, error) {
 	if cfg.Role == config.RoleHub { // the hub's own inbox: as for `take`, the policy is the edge's opt-in (policy.Check is not asked here)
-		return Store(cfg).List(mailbox.Inbox)
+		return HubItems(cfg)
 	}
 	if err := policy.Check(cfg.Policy, policy.Take); err != nil {
 		return nil, err
@@ -40,5 +102,5 @@ func List(ctx context.Context, cfg *config.Config, tr transport.Transport) ([]ma
 	if !c.Has(mailbox.CapDrop) {
 		return nil, errors.New("the hub does not offer the mailbox: on the hub: gitsi update -publish (and, if it was never set up, gitsi setup hub)")
 	}
-	return mailbox.NewClient(c.RW).List()
+	return Client(c.RW).List()
 }

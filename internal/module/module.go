@@ -141,6 +141,8 @@ type Command struct {
 	// Feature, when not empty, requires that feature to be enabled in the policy. The dispatcher enforces it before Run: a new
 	// command cannot "forget" the check.
 	Feature policy.Feature
+	// JSON: the command has a JSON form. The dispatcher refuses --json for the others instead of letting them print text.
+	JSON bool
 	// NeedsHub requires, on the edge, a configured hub (an available transport). It does not apply on the hub.
 	NeedsHub bool
 	Run      func(ctx context.Context, env *Env, args []string) error

@@ -37,7 +37,7 @@ func TestPlanAndStateOutput(t *testing.T) {
 	if err := printPlan(env, p, true, false); err != nil || !strings.Contains(stdout.String(), `"project": "sample"`) {
 		t.Fatalf("JSON plan err=%v output=%s", err, stdout.String())
 	}
-	if err := printPlanResult(env, p, false); err == nil {
+	if err := printPlanResult(env, p, false, false); err == nil {
 		t.Fatal("plan with errors succeeded")
 	}
 	stdout.Reset()

@@ -86,7 +86,7 @@ func (h hubOver) Call(ctx context.Context, _ string, stdin io.Reader, stdout, st
 		}
 		return r.Stdout, err
 	}
-	send := func(ctx context.Context, bin, target string) (string, error) {
+	send := func(ctx context.Context, bin, target, _ string) (string, error) {
 		return ps(ctx, "'"+bin+"' send $p '"+target+"'")
 	}
 	list := func(ctx context.Context, env *module.Env) ([]Job, error) {
@@ -173,4 +173,19 @@ func TestAuditDoesNotRecordArguments(t *testing.T) {
 func readAll(p string) (string, error) {
 	b, err := os.ReadFile(p)
 	return string(b), err
+}
+
+// A Windows hub accepts both separators, so a path copied from Explorer works as is (#50).
+func TestRunAcceptsWindowsBackslashes(t *testing.T) {
+	f := &fakeEx{}
+	e, _ := env(t, f)
+	if err := run(context.Background(), e, []string{"-cwd", `C:\Users\user\app`, "ls"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.cmd, "Set-Location -LiteralPath 'C:/Users/user/app'") {
+		t.Fatalf("%q", f.cmd)
+	}
+	if got, err := hubCwd("linux", `/srv/a\b`); err == nil || !strings.Contains(err.Error(), "/") {
+		t.Fatalf("a Unix hub must explain the separator: %q %v", got, err)
+	}
 }

@@ -1,87 +1,68 @@
 package devstackcmd
 
 import (
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 )
 
-func applied() *devstack.Plan {
-	return &devstack.Plan{
-		Environment: "hibrido",
-		Requested:   []string{"transferencias"},
-		Components: []devstack.Planned{
-			{Name: "api", Kind: "service", Compose: "app/api", Repo: "api", Branch: "develop", Image: "api:dev", Action: "build image and run service", Values: []string{"a.env"}},
-			{Name: "db", Kind: "service", Compose: "infra/db", Image: "postgres", Action: "run service"},
-		},
-		Revisions: map[string]string{"api": "deadbeef"},
+func deployed(revisions map[string]string) *devstack.Plan {
+	p := &devstack.Plan{Environment: "dev", Revisions: revisions}
+	for _, repo := range slices.Sorted(maps.Keys(revisions)) {
+		p.Components = append(p.Components, devstack.Planned{Name: repo, Kind: "service", Repo: repo, Branch: "main"})
 	}
-}
-
-// requested is what Resolve produced for the same selection: same structure, only the value sources may differ.
-func requested() devstack.Plan {
-	p := *applied()
-	p.Components = []devstack.Planned{
-		{Name: "api", Kind: "service", Compose: "app/api", Repo: "api", Branch: "develop", Image: "api:dev", Action: "build image and run service", Values: []string{"a.env", "override.env"}},
-		{Name: "db", Kind: "service", Compose: "infra/db", Image: "postgres", Action: "run service"},
-	}
-	p.Revisions = map[string]string{"api": ""} // edge has the keys but not yet the commits
 	return p
 }
 
-func TestLastAttempt(t *testing.T) {
-	ok, failed := applied(), applied()
-	failed.Revisions = map[string]string{"api": "cafe"}
-	if got := lastAttempt(devstack.State{Applied: ok, Pending: failed}); got != failed {
-		t.Fatal("a failed up must be retried with its own revisions")
+func TestPinnedVersions(t *testing.T) {
+	next := *deployed(map[string]string{"api": "", "web": "", "new": ""})
+	base := func() *devstack.Plan { return deployed(map[string]string{"api": "a1", "web": "w1"}) }
+	edit := func(f func(*devstack.Plan)) *devstack.Plan { p := base(); f(p); return p }
+	for name, c := range map[string]struct {
+		state  devstack.State
+		update updateMode
+		want   map[string]string
+	}{
+		"first up":       {devstack.State{}, updateMode{}, map[string]string{}},
+		"again":          {devstack.State{Applied: base()}, updateMode{}, map[string]string{"api": "a1", "web": "w1"}},
+		"update":         {devstack.State{Applied: base()}, updateMode{all: true}, map[string]string{}},
+		"update one":     {devstack.State{Applied: base()}, updateMode{all: true, only: []string{"api"}}, map[string]string{"web": "w1"}},
+		"failed attempt": {devstack.State{Applied: base(), Pending: deployed(map[string]string{"api": "a2", "web": ""})}, updateMode{}, map[string]string{"api": "a2", "web": "w1"}},
+		"another environment": {devstack.State{Applied: edit(func(p *devstack.Plan) { p.Environment = "local" })}, updateMode{},
+			map[string]string{}},
+		"another branch": {devstack.State{Applied: edit(func(p *devstack.Plan) { p.Components[0].Branch = "feature" })}, updateMode{},
+			map[string]string{"web": "w1"}},
+		"a worktree": {devstack.State{Applied: edit(func(p *devstack.Plan) { p.Worktrees = map[string]devstack.WorktreeVersion{"api": {}} })}, updateMode{},
+			map[string]string{"web": "w1"}},
+		"followed": {devstack.State{Applied: edit(func(p *devstack.Plan) {
+			p.Services = map[string]devstack.ServiceVersion{"api": {Commit: "a3"}, "web": {Commit: "w-debug", Hold: true}}
+		})}, updateMode{}, map[string]string{"api": "a3", "web": "w1"}},
+	} {
+		got, err := pinnedVersions(next, c.state, c.update)
+		if err != nil || !maps.Equal(got, c.want) {
+			t.Errorf("%s: %v, %v; want %v", name, got, err, c.want)
+		}
 	}
-	if got := lastAttempt(devstack.State{Applied: ok}); got != ok {
-		t.Fatal("without a failed attempt the applied plan is the reference")
+	if _, err := pinnedVersions(next, devstack.State{}, updateMode{all: true, only: []string{"other"}}); err == nil || !strings.Contains(err.Error(), "--service other") {
+		t.Errorf("a service out of the selection: %v", err)
+	}
+	if got := missing(next, map[string]string{"api": "a1"}); !slices.Equal(got, []string{"new", "web"}) {
+		t.Errorf("missing: %v", got)
 	}
 }
 
-func TestConfigOnlyUp(t *testing.T) {
-	if !configOnlyUp(requested(), applied(), 0) {
-		t.Fatal("a value-only change must take the fast path")
-	}
-	if got := appliedVersions(requested(), applied()); got["api"] != "deadbeef" {
-		t.Fatalf("fast path must pin the applied commit, got %q", got["api"])
-	}
-
-	mutate := func(f func(*devstack.Plan)) devstack.Plan {
-		p := requested()
-		f(&p)
-		return p
-	}
-	cases := map[string]devstack.Plan{
-		"different branch":    mutate(func(p *devstack.Plan) { p.Components[0].Branch = "feature" }),
-		"different repo":      mutate(func(p *devstack.Plan) { p.Components[0].Repo = "other" }),
-		"different image":     mutate(func(p *devstack.Plan) { p.Components[0].Image = "api:next" }),
-		"different action":    mutate(func(p *devstack.Plan) { p.Components[0].Action = "run service" }),
-		"new component":       mutate(func(p *devstack.Plan) { p.Components = append(p.Components, devstack.Planned{Name: "cache"}) }),
-		"different selection": mutate(func(p *devstack.Plan) { p.Requested = []string{"otra"} }),
-		"different env":       mutate(func(p *devstack.Plan) { p.Environment = "dev" }),
-	}
-	for name, p := range cases {
-		if configOnlyUp(p, applied(), 0) {
-			t.Errorf("%s: must fall through to a full resolution", name)
+func TestUpdateModeValidation(t *testing.T) {
+	m := devstack.Manifest{Components: map[string]devstack.Component{"api": {Repo: "api"}, "db": {}}}
+	for _, c := range []struct {
+		mode updateMode
+		ok   bool
+	}{{updateMode{}, true}, {updateMode{all: true, only: []string{"api"}}, true}, {updateMode{only: []string{"api"}}, false},
+		{updateMode{all: true, only: []string{"db"}}, false}, {updateMode{all: true, only: []string{"nope"}}, false}} {
+		if err := c.mode.validate(m); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c.mode, err)
 		}
-	}
-
-	if configOnlyUp(requested(), nil, 0) {
-		t.Error("no applied selection: must resolve fully")
-	}
-	if configOnlyUp(requested(), applied(), 1) {
-		t.Error("a worktree override must resolve from the working copy")
-	}
-	withWorktree := applied()
-	withWorktree.Worktrees = map[string]devstack.WorktreeVersion{"api": {}}
-	if configOnlyUp(requested(), withWorktree, 0) {
-		t.Error("a previously applied worktree must resolve fully")
-	}
-	noCommit := applied()
-	noCommit.Revisions = map[string]string{}
-	if configOnlyUp(requested(), noCommit, 0) {
-		t.Error("a repository with no applied commit must be resolved")
 	}
 }

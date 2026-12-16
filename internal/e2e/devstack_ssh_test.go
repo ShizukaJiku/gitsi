@@ -296,12 +296,13 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 		}
 		t.Fatalf("status did not report %q; last answer: %s", expected, last)
 	}
-	status("edge target available")
+	// which edge serves the destination and since when, and once it stops, until when it did (#56)
+	status("served by ")
 	disconnect()
 	stopped(done)
-	status("edge disconnected or target revision unavailable")
+	status(" served it until ")
 	done = start(ctx)
-	status("edge target available")
+	status("served by ")
 	stop := func(more ...string) {
 		t.Helper()
 		var out, diagnostic bytes.Buffer

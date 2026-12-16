@@ -62,6 +62,29 @@ func TestSetupEdgeRejectsWrongHostKeyBeforeSavingAnything(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".ssh", "known_hosts")); err == nil {
 		t.Error("known_hosts must not be written")
 	}
+	if _, err := os.Stat(filepath.Join(home, ".ssh", "config")); err == nil {
+		t.Error("~/.ssh/config must not point the alias to a host that failed the check (#42)")
+	}
+}
+
+// With -hostkey, a key that cannot be read is a hub that does not answer: categorized, with its action and ssh-keyscan's own
+// words, and nothing saved (#42, #43).
+func TestSetupEdgeWithHostKeyReportsAnUnreadableKeyAsUnreachable(t *testing.T) {
+	for _, cause := range []string{"ssh-keyscan: exit status 1", "ssh-keyscan: exit status 1: connect to host 127.0.0.1 port 1: Connection refused"} {
+		env, _, home := edgeEnv(t)
+		withScanner(t, scanner("", errors.New(cause)))
+
+		err := initCmd(context.Background(), env, []string{"-host", "127.0.0.1", "-port", "1", "-user", "u", "-hostkey", edFP})
+		fe, ok := fault.As(err)
+		if !ok || fe.Kind != fault.Unreachable || !strings.Contains(err.Error(), cause) || !strings.Contains(err.Error(), "127.0.0.1:1") || fe.Hint == "" {
+			t.Fatalf("%q: %v", cause, err)
+		}
+		for _, name := range []string{filepath.Join(".ssh", "config"), filepath.Join(".ssh", "known_hosts"), filepath.Join(".ssh", "gitsi_ed25519"), filepath.Join(".gitsi", "config.json")} {
+			if _, err := os.Stat(filepath.Join(home, name)); err == nil {
+				t.Errorf("%q: %s must not be written", cause, name)
+			}
+		}
+	}
 }
 
 // With the right fingerprint it is pinned in known_hosts and it goes on; a network failure is reported with its category (not hidden).

@@ -132,6 +132,14 @@ type Config struct {
 	// Edges are, on the hub, the machines `setup hub` admitted.
 	Edges []Edge `json:"edges,omitempty"`
 	Move  Move   `json:"move,omitzero"`
+	// Mailbox is, on the hub, how it serves the mailbox to every machine.
+	Mailbox Mailbox `json:"mailbox,omitzero"`
+}
+
+// Mailbox is decided by the hub, so every machine agrees.
+type Mailbox struct {
+	// Shared: what any machine sends reaches every other one (or those given with -to), and each takes it for itself.
+	Shared bool `json:"shared,omitempty"`
 }
 
 // Move is the hub this one was copied to (gitsi setup move). Once -finish hands over to it, the rest is what -undo needs.

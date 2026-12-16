@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
@@ -45,6 +46,12 @@ func (r *runtime) registerEdge(conn net.Conn, first message, credential string) 
 		old.socket.Close()
 	}
 	r.edges[first.ID] = peer
+	if strings.Contains(first.Edge, "@") && edgeName.MatchString(first.Edge) {
+		if r.edgeNames == nil {
+			r.edgeNames = map[string]string{}
+		}
+		r.edgeNames[first.ID] = first.Edge
+	}
 	r.mu.Unlock()
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()
@@ -53,6 +60,7 @@ func (r *runtime) registerEdge(conn net.Conn, first message, credential string) 
 		defer r.mu.Unlock()
 		if r.edges[first.ID] == peer {
 			delete(r.edges, first.ID)
+			r.noteOffers(first.ID, nil, time.Now()) // what it offered, it served until now
 		}
 	}()
 	r.start(func() {
@@ -72,6 +80,7 @@ func (r *runtime) registerEdge(conn net.Conn, first message, credential string) 
 			}
 			r.mu.Lock()
 			peer.catalog = m.Catalog
+			r.noteOffers(first.ID, m.Catalog, time.Now())
 			r.mu.Unlock()
 		default:
 			if !peer.mux.answered(m) {
@@ -109,6 +118,29 @@ func validCatalog(catalog map[string]offer) bool {
 		}
 	}
 	return true
+}
+
+// noteOffers records, from an edge's catalog, since when it offers each target and when it last did, so status can say which
+// edge serves a destination and since when, or until when one did. The caller holds r.mu.
+func (r *runtime) noteOffers(edge string, catalog map[string]offer, now time.Time) {
+	if r.servedSince == nil {
+		r.servedSince, r.lastServed = map[string]time.Time{}, map[string]time.Time{}
+	}
+	prefix := edge + "/"
+	for key := range r.servedSince {
+		if target, ok := strings.CutPrefix(key, prefix); ok {
+			if _, still := catalog[target]; !still {
+				delete(r.servedSince, key)
+			}
+		}
+	}
+	for target := range catalog {
+		key := prefix + target
+		if _, ok := r.servedSince[key]; !ok {
+			r.servedSince[key] = now
+		}
+		r.lastServed[key] = now
+	}
 }
 
 func (r *runtime) ready(dest endpoint, consumer string) bool {
@@ -197,7 +229,7 @@ func (r *runtime) edgeSession(c *hubclient.Conn) string {
 	if !c.Has(Capability) {
 		return "hub does not offer this version of the gateway; publish the same gitsi on both machines"
 	}
-	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID})
+	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID, Edge: r.opts.Who})
 	if err != nil || reply.Type != "ready" {
 		return "hub did not accept gateway registration; check trust, startup and that both run the same gitsi"
 	}

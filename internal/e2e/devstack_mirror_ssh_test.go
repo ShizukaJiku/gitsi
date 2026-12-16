@@ -139,7 +139,9 @@ func TestDevstackMirrorThroughRealOpenSSH(t *testing.T) {
 		}
 		return out.String()
 	}
-	edge("config", "set", "hub.host", "127.0.0.1")
+	if code := app.Run(ctx, []string{"config", "set", "hub.host", "127.0.0.1"}, strings.NewReader(""), io.Discard, os.Stderr); code != 0 {
+		t.Fatalf("config set: code %d", code)
+	}
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +297,8 @@ CMD ["httpd", "-f", "-p", "8080", "-h", "/www"]
 		t.Fatalf("edge synced %s, want %s", sha, second)
 	}
 	origin.Close()
-	assertApplied(hub(append([]string{"up"}, selection...)...), second)
+	assertApplied(hub(append([]string{"up"}, selection...)...), first) // the deployment keeps its commit until it is asked
+	assertApplied(hub(append([]string{"up", "-update"}, selection...)...), second)
 	assertQuery("second Orders revision")
 	if got := run(compose(ctx, "exec", "-T", "api", "cat", "/state/marker")); got != "fixture-data" {
 		t.Fatalf("the offline hub build lost the volume marker: %q", got)

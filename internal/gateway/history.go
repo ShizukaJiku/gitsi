@@ -88,6 +88,9 @@ func (h *history) list() map[string]connectionView {
 
 func (h *history) record(event logEntry) { appendLog(h.directory, event) }
 
+// ReadLog is readHistory for when the gateway is not running: the history is a file, so it is read without the process.
+func ReadLog(directory, id string) any { return readHistory(directory, id) }
+
 // readHistory returns the last 512 events of connections.log (and its previous file), only those of connection id when it is
 // given. The file is the history: the build proxy records its connections there from another process.
 func readHistory(directory, id string) []logEntry {

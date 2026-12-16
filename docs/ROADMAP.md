@@ -21,8 +21,14 @@ Planned improvements, in suggested order. When one is done it leaves this list, 
      uninstall, diagnostics and custom home discovery.
      Run desktop tests on each OS before declaring parity.
 2. **Several hubs (profiles)** selected per command.
-3. **Folder sync without Git**, started by the edge, based on manifests and without silent conflicts.
-4. **A shell that keeps its state in agent sessions** (folder, variables), if running each command as a new process proves to be
+3. **devstack `up` from an edge without the VPN, through the edge that has it** (#58, second part). Today `doctor` and `up` on
+   the second edge only say which edge serves each destination, and the stack is brought up from that edge. The step after is
+   a new `via` option of `up` naming that edge (user@machine), as `devstack proxy` already does for builds: the hub keeps the selection's
+   destinations served by the named edge (its `devstack connect`), and the second edge brings up the stack without their
+   addresses. To decide: what the hub does when that edge leaves mid-session (fail the stack or wait), and whether that choice is
+   remembered per environment.
+4. **Folder sync without Git**, started by the edge, based on manifests and without silent conflicts.
+5. **A shell that keeps its state in agent sessions** (folder, variables), if running each command as a new process proves to be
    too little.
 
 ## Portability inventory
