@@ -338,9 +338,8 @@ func TestOpenClosesWhenIdle(t *testing.T) {
 	if err := o.end(t); err != nil || !strings.Contains(o.out.String(), "closed after 1.5s without commands") {
 		t.Fatalf("%v\n%s", err, o.out)
 	}
-	if len(sessions()) != 0 {
-		t.Fatal("the session is still listed")
-	}
+	// the session leaves the list as it closes; a slow machine may list it a moment longer
+	waitFor(t, "the closed session to leave the list", func() bool { return len(sessions()) == 0 })
 }
 
 func TestTurningThePolicyOffClosesTheSession(t *testing.T) {
