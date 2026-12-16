@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -309,7 +313,24 @@ func writeSSHConfig(sshDir string, cfg *config.Config) error {
 	}
 	alias := cfg.Hub.HostAlias()
 	block := HostBlock(alias, cfg.Hub.Host, cfg.Hub.User, cfg.Hub.Port, cfg.Hub.KeyFile)
-	return fsx.WriteFileAtomic(file, []byte(strings.Join(MergeSSHConfig(existing, alias, block), "\n")+"\n"), 0o600)
+	return writeOwnOnly(file, []byte(strings.Join(MergeSSHConfig(existing, alias, block), "\n")+"\n"))
+}
+
+// writeOwnOnly writes a file of ~/.ssh that only this user may read. On Windows a new file takes the folder's permissions, and ssh
+// refuses it when they let in anyone else, even an account that no longer exists.
+func writeOwnOnly(file string, data []byte) error {
+	if err := fsx.WriteFileAtomic(file, data, 0o600); err != nil || runtime.GOOS != "windows" {
+		return err
+	}
+	me, err := user.Current()
+	if err != nil {
+		return err
+	}
+	out, err := procx.Background(exec.Command("icacls", file, "/inheritance:r", "/grant:r", "*"+me.Uid+":F", "*S-1-5-18:F", "*S-1-5-32-544:F")).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("permissions of %s: %w: %s", file, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func onOff(b bool) string {

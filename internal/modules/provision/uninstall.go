@@ -16,7 +16,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
-	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -274,7 +273,7 @@ func removeSSHBlock(file string) error {
 	if inside {
 		return fmt.Errorf("%s: gitsi's block has no closing line %q: remove it by hand", file, blockEnd)
 	}
-	return fsx.WriteFileAtomic(file, []byte(strings.Join(kept, "\n")), 0o600)
+	return writeOwnOnly(file, []byte(strings.Join(kept, "\n")))
 }
 
 func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) error {
