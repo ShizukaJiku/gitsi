@@ -23,7 +23,7 @@ func TestBuildRunsRepositoriesInParallelAndOneRepositoryInTurn(t *testing.T) {
 		overlap bool
 		built   []string
 	)
-	run := func(_ context.Context, _ string, env map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+	run := func(ctx context.Context, _ string, env map[string]string, _ io.Reader, args ...string) ([]byte, error) {
 		switch {
 		case args[0] == "git":
 			return []byte(commit + "\n"), nil
@@ -39,12 +39,21 @@ func TestBuildRunsRepositoriesInParallelAndOneRepositoryInTurn(t *testing.T) {
 		running = append(running, name)
 		peak = max(peak, len(running))
 		mu.Unlock()
-		time.Sleep(30 * time.Millisecond)
+		broken := os.Getenv("GITSI_TEST_BROKEN")
+		switch {
+		case broken == "":
+			time.Sleep(30 * time.Millisecond)
+		case name != broken: // it goes on until the failure stops it, or gives its turn to the broken one, which may have come late
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 		mu.Lock()
 		running = slices.DeleteFunc(running, func(n string) bool { return n == name })
 		built = append(built, name)
 		mu.Unlock()
-		if name == os.Getenv("GITSI_TEST_BROKEN") {
+		if name == broken {
 			return nil, errors.New("boom")
 		}
 		return nil, nil
@@ -87,7 +96,7 @@ func TestBuildRunsRepositoriesInParallelAndOneRepositoryInTurn(t *testing.T) {
 	}
 	s = State{Builds: map[string]string{}}
 	err := e.build(context.Background(), p, &s)
-	// two turns: the failed one is not given back, so at most the neighbour of "one" lets another start, never the last
+	// "one" is among the first three, so it has its turn before the last one whatever the order they start in
 	if err == nil || !strings.HasPrefix(err.Error(), "one: ") || slices.Contains(built, "five") || s.Builds["one"] != "" {
 		t.Fatalf("a failure stops the rest and is reported by name: err=%v built=%v", err, built)
 	}
