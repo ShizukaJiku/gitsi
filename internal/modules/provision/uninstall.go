@@ -51,10 +51,14 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 		hubHome = filepath.FromSlash(lay.Home)
 		keep = append(keep, filepath.FromSlash(lay.Repos))
 	}
+	if u.cfg.Move.Aside != "" { // a hub that handed over: its repos stayed
+		keep = append(keep, filepath.FromSlash(layout.ForHub(u.cfg, u.home).Repos))
+	}
 	for _, root := range []string{own, hubHome} {
 		if root != "" {
 			copies, _ := filepath.Glob(filepath.Join(root, "devstack", "*", "worktrees"))
-			keep = append(keep, copies...)
+			aside, _ := filepath.Glob(filepath.Join(root, "*", "devstack", "*", "worktrees")) // set aside by setup move
+			keep = append(append(keep, copies...), aside...)
 		}
 	}
 	within := func(dir, p string) bool {

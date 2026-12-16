@@ -117,6 +117,16 @@ type Config struct {
 	Agent     Agent               `json:"agent,omitzero"`
 	// Edges are, on the hub, the machines `setup hub` admitted.
 	Edges []Edge `json:"edges,omitempty"`
+	Move  Move   `json:"move,omitzero"`
+}
+
+// Move is the hub this one was copied to (gitsi setup move). Once -finish hands over to it, the rest is what -undo needs.
+type Move struct {
+	Hub      Hub      `json:"hub"`
+	Aside    string   `json:"aside,omitempty"` // folder, in this hub's home, that holds its state
+	PrevHub  Hub      `json:"prev_hub,omitzero"`
+	Admitted []string `json:"admitted,omitempty"` // what the firewall admitted
+	SSHPort  int      `json:"ssh_port,omitempty"`
 }
 
 // Edge says which authorized key and firewall addresses belong to one edge, so that it can be listed and removed on its own.

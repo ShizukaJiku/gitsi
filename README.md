@@ -98,11 +98,18 @@ To use another machine as the hub, prepare it with `setup hub` and run `gitsi se
 ```powershell
 gitsi setup move -host <new-hub-ip> -user <user-on-it> -dry-run   # what would be copied, and what the new hub lacks to build
 gitsi setup move -host <new-hub-ip> -user <user-on-it>            # copies it and checks the copy; run it again to copy what changed
+gitsi setup move -finish                                          # as Administrator: this machine becomes an edge of the new hub
+gitsi setup move -undo                                            # as Administrator: it becomes the hub again, with what it held
 ```
 
 It copies the bridge repos with every branch and mirror, the registered devstack projects with their private values, the folders of
 this machine those values name, the proxy's CAs and the agents' hosts. The current hub keeps working. On the new one no branch is
 overwritten, and a file that was different goes to `~/.gitsi/before-move`.
+
+`-finish` closes this machine's SSH server, copies what changed since and the waiting mailbox items, and sets the hub's state aside
+in `~/.gitsi/hub-<date>`; the bridge repos stay where they are and nothing is deleted. It refuses while a job, a deployment or a
+devstack's containers are running, and if a step fails everything goes back as it was. Then each other edge runs `setup edge` with the
+new hub. `-undo` lists first what was done on the new hub, which it does not bring. Both accept `-dry-run`.
 
 With `-hostkey SHA256:...`, `setup edge` compares the fingerprint itself, pins it, and a different one aborts before the configuration
 is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to

@@ -204,7 +204,7 @@ func (m *moveTest) project() string {
 
 func (m *moveTest) move(dry, yes bool) error {
 	m.out.Reset()
-	return moveTo(context.Background(), m.env, m.hub, dry, yes)
+	return moveTo(context.Background(), m.env, m.hub, dry, yes, false)
 }
 
 func (m *moveTest) theirs(rel string) string {
@@ -338,7 +338,7 @@ func TestMoveGoesOnAfterACut(t *testing.T) {
 
 func TestMoveInstallRejectsWhatGitsiDoesNotMove(t *testing.T) {
 	m := newMoveTest(t)
-	for _, name := range []string{"../x", "devstack/../../x", "/x", "C:/x", `devstack\shop\x`, "config.json", "devstack/shop", "proxy-ca/a/b", "devstack/shop//x"} {
+	for _, name := range []string{"../x", "devstack/../../x", "/x", "C:/x", `devstack\shop\x`, "config.json", "devstack/shop", "proxy-ca/a/b", "devstack/shop//x", "mailbox/inbox/x/data", "mailbox/other/0123456789abcdef/data", "mailbox/inbox/0123456789abcdef/x"} {
 		if p, err := movedPath(m.lay, name); err == nil {
 			t.Errorf("%q was accepted: %s", name, p)
 		}

@@ -251,7 +251,7 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 
 // confirmNoLongerHub asks before turning a hub into an edge: its edges would stop finding it.
 func confirmNoLongerHub(env *module.Env) error {
-	if !ask(env, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nContinue?") {
+	if !ask(env, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nTo take what it holds to the new hub: gitsi setup move.\nContinue?") {
 		return errors.New("cancelled: nothing was changed (with -yes it does not ask)")
 	}
 	return nil

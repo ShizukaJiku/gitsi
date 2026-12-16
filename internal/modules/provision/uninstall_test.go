@@ -49,6 +49,7 @@ func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
 		self,
 		write("home/.gitsi/repos/app.git/HEAD", "ref"),
 		write("home/.gitsi/devstack/p/worktrees/app/mine.txt", "x"),
+		write("home/.gitsi/hub-1/devstack/p/worktrees/app/mine.txt", "x"), // set aside by setup move -finish
 		write("home/.ssh/id_ed25519", "mine"),
 	}
 	sshConfig := write("home/.ssh/config", "Host other\n    User me\n"+blockStart+"\nHost gitsi-hub\n"+blockEnd+"\n")
@@ -155,5 +156,29 @@ func TestUninstallHubKeepsTheUsersBinFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(published)); !os.IsNotExist(err) {
 		t.Fatalf("gitsi's published binary and its folder must go: %v\n%s", err, &out)
+	}
+}
+
+// A hub that handed over is an edge, but its bridge repos stayed on it.
+func TestUninstallKeepsTheReposOfAHubThatHandedOver(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	head := filepath.Join(home, ".gitsi", "repos", "app.git", "HEAD")
+	if err := os.MkdirAll(filepath.Dir(head), 0o755); err != nil || os.WriteFile(head, []byte("ref"), 0o600) != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Move.Aside = "hub-1"
+	u := uninstaller{
+		cfg: cfg, home: home, cache: filepath.Join(root, "cache"), self: filepath.Join(root, "gitsi.exe"), sys: &uninstallSystem{}, admin: true,
+		removeLogon: func() error { return nil }, removeCompletion: func(context.Context) error { return nil },
+	}
+	var out bytes.Buffer
+	env := &module.Env{Stdin: strings.NewReader("y\n"), Stdout: &out, Stderr: &out, Config: cfg}
+	if err := u.run(context.Background(), env, false, false); err != nil {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+	if _, err := os.Stat(head); err != nil {
+		t.Fatalf("the repos must stay: %v\n%s", err, &out)
 	}
 }

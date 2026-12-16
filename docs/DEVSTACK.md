@@ -313,7 +313,7 @@ can use the proxy while it lasts.
 A repository behind the edge's network can present a certificate the hub's JDK does not already trust: company network gear
 (a TLS-inspecting proxy, an internal CA) in that path, not the repository itself, usually causes this. Place its certificate
 (`.cer`, `.crt` or `.pem`) by hand in `<gateway directory>/proxy-ca` on the hub (`~/.gitsi/gateway/proxy-ca` by default; see
-`GITSI_GATEWAY_DIR` in [GATEWAY.md](GATEWAY.md)); gitsi never writes there. A `build.maven` recipe then gets a copy of its
+`GITSI_GATEWAY_DIR` in [GATEWAY.md](GATEWAY.md)); gitsi only writes there when `setup move` copies a hub. A `build.maven` recipe then gets a copy of its
 JDK's own trust store with those certificates added, for that build only; it changes neither the JDK installation nor
 Windows. `build.docker`, Compose builds and `build.command` still need the image or its tool to trust it on its own.
 

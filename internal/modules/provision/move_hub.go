@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ const (
 	moveItem      = "gitsi-move" // the mailbox item's name
 	caPrefix      = "proxy-ca/"
 	projectPrefix = "devstack/"
+	mailPrefix    = "mailbox/"
 )
 
 type stateArgs struct {
@@ -51,6 +53,7 @@ type hubState struct {
 	Files    map[string]string            `json:"files"` // name -> SHA256; a missing file is absent
 	Hosts    []string                     `json:"hosts"`
 	Missing  []string                     `json:"missing"` // what the projects need to build and the hub lacks
+	Mail     int                          `json:"mail"`    // items waiting in its mailbox
 }
 
 type installArgs struct {
@@ -68,7 +71,7 @@ func (mod) HubOps() []module.HubOp {
 	return []module.HubOp{{Name: moveStateOp, Run: hubMoveState}, {Name: moveInstallOp, Run: hubMoveInstall}}
 }
 
-// movedPath is where a moved file lives on this hub: devstack/<project>/<path> or proxy-ca/<name>.
+// movedPath is where a moved file lives on this hub: devstack/<project>/<path>, proxy-ca/<name> or mailbox/<box>/<id>/<file>.
 func movedPath(lay layout.Layout, name string) (string, error) {
 	invalid := &hubop.Error{Code: hubop.CodeInvalid, Message: fmt.Sprintf("%q is not a file gitsi moves", name)}
 	if !filepath.IsLocal(filepath.FromSlash(name)) || path.Clean(name) != name || strings.ContainsAny(name, `\:`) {
@@ -81,8 +84,13 @@ func movedPath(lay layout.Layout, name string) (string, error) {
 		opts, err := gateway.LocalOptions()
 		return filepath.Join(opts.Directory, "proxy-ca", rel), err
 	}
+	if rel, ok := strings.CutPrefix(name, mailPrefix); ok && mailFileRe.MatchString(rel) {
+		return filepath.Join(filepath.FromSlash(lay.Mailbox), filepath.FromSlash(rel)), nil
+	}
 	return "", invalid
 }
+
+var mailFileRe = regexp.MustCompile(`^(inbox|outbox)/[0-9a-f]{16}/(data|meta\.json)$`)
 
 func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
 	var a stateArgs
@@ -99,6 +107,13 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	}
 	if st.Projects, err = devstack.Registered(devstack.Root(lay.Home)); err != nil {
 		return nil, err
+	}
+	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
+		items, err := (&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}).List(box)
+		if err != nil {
+			return nil, err
+		}
+		st.Mail += len(items)
 	}
 	for _, name := range a.Files {
 		p, err := movedPath(lay, name)
