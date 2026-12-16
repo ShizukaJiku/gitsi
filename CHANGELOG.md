@@ -25,6 +25,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `agent run` no longer waits for a Git Credential Manager window on the edge when a credential expired: git fails at once with its own message (#55).
 - `gitsi setup edge -hostkey` checks the hub's key before it writes anything: a key that does not match no longer leaves `~/.ssh/config` pointing the alias to that machine (#42).
 - `gitsi setup edge -hostkey` with a hub that does not answer reports it as unreachable (exit 11), with what ssh-keyscan said and what to check, instead of "ssh-keyscan: exit status 1" (#43).
+- `gitsi sync` on an edge never falls back to `origin`, the target repo: in a repo not shared with the hub it says to run `gitsi share` instead of pushing the branch to GitHub. `-remote origin` still does it on purpose, and an `origin` that is the bridge is used as before (#45).
 
 ### Changed
 - `gitsi --json` with a command that has no JSON form fails with code 2 instead of printing text (#36).

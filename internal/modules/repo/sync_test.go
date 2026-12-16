@@ -223,3 +223,30 @@ func TestHubSyncShowsTheMirrors(t *testing.T) {
 		t.Fatalf("the refspec is there %d times", n)
 	}
 }
+
+// On an edge, origin is the target repo (GitHub): sync never falls back to it, so a repo not shared yet does not push straight
+// there (#45). An origin that is the bridge (its URL goes through the hub's alias) still syncs.
+func TestEdgeSyncDoesNotPushToTheTargetRepo(t *testing.T) {
+	p := newPubRig(t)
+	before := gitCmd(t, p.origin, "for-each-ref")
+	p.commit(p.w, "unshared", "t")
+	p.t.Chdir(p.w)
+	err := syncCmd(context.Background(), p.env, nil)
+	if err == nil || !strings.Contains(err.Error(), "gitsi share") {
+		t.Fatalf("want a pointer to gitsi share, got %v", err)
+	}
+	if after := gitCmd(t, p.origin, "for-each-ref"); after != before {
+		t.Fatalf("nothing may reach the target repo:\n%s\n%s", before, after)
+	}
+
+	gitCmd(t, p.w, "remote", "set-url", "origin", p.env.Config.Hub.HostAlias()+":repos/x.git")
+	if rn, err := syncRemote(context.Background(), gitx.New(p.w), p.env.Config); err != nil || rn != "origin" {
+		t.Fatalf("an origin that is the bridge: %q %v", rn, err)
+	}
+	for url, want := range map[string]bool{"ssh://me@" + p.env.Config.Hub.HostAlias() + ":22/r.git": true, "git@github.com:o/r.git": false,
+		"https://github.com/o/r.git": false} {
+		if isBridgeURL(url, p.env.Config.Hub.HostAlias()) != want {
+			t.Errorf("isBridgeURL(%q) != %v", url, want)
+		}
+	}
+}

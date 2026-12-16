@@ -108,7 +108,7 @@ func TestSyncFastForwardAndDivergence(t *testing.T) {
 	}
 	commit(a, "uno")
 	gitCmd(t, a, "push", "-q", "origin", "main")
-	gitCmd(t, tmp, "clone", "-q", bare, b)
+	gitCmd(t, tmp, "clone", "-q", "-o", "hub", bare, b) // the edge's remote to the bridge
 
 	env, out := newEnv("")
 

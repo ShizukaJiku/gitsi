@@ -14,12 +14,49 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
+// syncRemote is the remote sync uses when none is given: the bridge's. On the hub the working clone's origin is the bridge too.
+// On an edge origin is the target repo (GitHub): falling back to it would push a branch there, shared ones included, bypassing
+// everything publish guards, so it is used only when its URL goes through the hub's alias, as a clone of the bridge's does.
+func syncRemote(ctx context.Context, g *gitx.Git, cfg *config.Config) (string, error) {
+	if g.HasRemote(ctx, cfg.RemoteName) {
+		return cfg.RemoteName, nil
+	}
+	if g.HasRemote(ctx, "origin") {
+		if cfg.Role == config.RoleHub {
+			return "origin", nil
+		}
+		if url, _ := g.Out(ctx, "remote", "get-url", "origin"); isBridgeURL(url, cfg.Hub.HostAlias()) {
+			return "origin", nil
+		}
+		return "", errors.New("this repo is not shared with the hub: its origin is the target repo, and sync never pushes there " +
+			"on its own. Run 'gitsi share' to share it, or 'gitsi sync -remote origin' if you do mean to push this branch to origin")
+	}
+	if cfg.Role == config.RoleHub {
+		return "", fmt.Errorf("there is no '%s' or 'origin' remote: use 'gitsi repo get'", cfg.RemoteName)
+	}
+	return "", fmt.Errorf("there is no '%s' remote: this repo is not shared with the hub; run 'gitsi share'", cfg.RemoteName)
+}
+
+// isBridgeURL reports whether a remote URL reaches the hub through its SSH alias (alias:path or ssh://[user@]alias/path).
+func isBridgeURL(url, alias string) bool {
+	if rest, ok := strings.CutPrefix(url, "ssh://"); ok {
+		if _, after, found := strings.Cut(rest, "@"); found {
+			rest = after
+		}
+		host, _, _ := strings.Cut(rest, "/")
+		host, _, _ = strings.Cut(host, ":")
+		return strings.EqualFold(host, alias)
+	}
+	host, _, found := strings.Cut(url, ":")
+	return found && strings.EqualFold(host, alias)
+}
+
 // syncCmd pulls and pushes the current branch against the bridge. It fast-forwards; when the branches diverge it goes on only if
 // nobody loses work unseen: the edge replaces on the bridge what it had already seen (it asks when the hub has new commits), and
 // the hub adopts a branch the edge replaced.
 func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 	fs := newFlags("sync", env.Stderr)
-	remote := fs.String("remote", "", "remote to use (default: the bridge's, or origin)")
+	remote := fs.String("remote", "", "remote to use (default: the bridge's; on the hub, origin when there is no other)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -34,13 +71,8 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	rn := *remote
 	if rn == "" {
-		switch {
-		case g.HasRemote(ctx, env.Config.RemoteName):
-			rn = env.Config.RemoteName
-		case g.HasRemote(ctx, "origin"):
-			rn = "origin"
-		default:
-			return fmt.Errorf("there is no '%s' or 'origin' remote: use 'gitsi share' (edge) or 'gitsi repo get' (hub)", env.Config.RemoteName)
+		if rn, err = syncRemote(ctx, g, env.Config); err != nil {
+			return err
 		}
 	}
 	if err := safe.Name("remote", rn); err != nil {
