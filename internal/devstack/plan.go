@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/par"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
@@ -572,6 +573,7 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 			return fmt.Errorf("%s: worktree override needs a repository in the selected plan", name)
 		}
 	}
+	var names []string
 	for _, name := range sortedKeys(p.Revisions) {
 		if dir, local := e.Worktrees[name]; local {
 			version, err := e.readWorktree(ctx, dir, "")
@@ -589,7 +591,6 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 			}
 			continue
 		}
-		repo := e.Manifest.Repositories[name]
 		if rev := p.Revisions[name]; rev != "" {
 			if !commitPattern.MatchString(rev) {
 				return fmt.Errorf("%s: invalid commit", name)
@@ -598,6 +599,12 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 				continue
 			}
 		}
+		names = append(names, name)
+	}
+	tips := make([]string, len(names))
+	if err := par.Each(ctx, 8, len(names), func(ctx context.Context, i int) error {
+		name := names[i]
+		repo := e.Manifest.Repositories[name]
 		ref := "refs/heads/" + repo.Branch
 		args := []string{"ls-remote", "--exit-code", "--", repo.Origin, ref}
 		if e.Manifest.Mode == "hub" {
@@ -629,7 +636,13 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		if expected := p.Revisions[name]; expected != "" && expected != fields[0] {
 			return fmt.Errorf("%s: mirror branch %s changed during selection", name, repo.Branch)
 		}
-		p.Revisions[name] = fields[0]
+		tips[i] = fields[0]
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i, name := range names {
+		p.Revisions[name] = tips[i]
 	}
 	return nil
 }

@@ -140,6 +140,8 @@ func gatewayFindings(ctx context.Context, e devstack.Engine) []devstack.Finding 
 	return nil
 }
 
+// connectGateway offers the selected destinations to the hub through this edge. Whether each one answers was checked just before
+// (checkEdge).
 func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, r request) (session edgeGateway, err error) {
 	var targets []destination
 	var serve string
@@ -155,9 +157,6 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 				return session, fmt.Errorf("%s: %w", entry.Name, err)
 			}
 			serve, serveHandler = e.EdgeValue(t.AddressVar), handler
-		}
-		if err := e.CheckTarget(setup, t); err != nil {
-			return session, fmt.Errorf("%s: %w", entry.Name, err)
 		}
 		targets = append(targets, destination{entry.Name, gateway.DevstackListenerName(e.Manifest.Project, entry.Name), t, e.EdgeValue(t.AddressVar)})
 	}

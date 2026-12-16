@@ -206,11 +206,7 @@ func TestConnectGatewayRejectsInvalidProviderAndIdentityBeforeDialing(t *testing
 		t.Fatal(err)
 	}
 	env.Config.Providers = map[string][]string{"fixture": {executable}}
-	e.EdgeValues = map[string]string{"DB_ADDR": "bad-address"}
-	if _, err := connectGateway(ctx, ctx, env, e, p, request{}); err == nil || !strings.Contains(err.Error(), "valid host:port") {
-		t.Fatalf("invalid provider address = %v", err)
-	}
-	e.EdgeValues["DB_ADDR"] = "127.0.0.1:5432"
+	e.EdgeValues = map[string]string{"DB_ADDR": "127.0.0.1:5432"}
 	if _, err := connectGateway(ctx, ctx, env, e, p, request{}); err == nil || !strings.Contains(err.Error(), "paired SSH identity file") {
 		t.Fatalf("missing identity = %v", err)
 	}

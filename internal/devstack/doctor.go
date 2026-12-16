@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ShizukaJiku/gitsi/internal/par"
 )
 
 // Finding is one problem a doctor run found. It carries no value. Level is "blocking" (up would fail) or "warning".
@@ -82,22 +84,28 @@ func blocking(side string, err error) Finding {
 // DiagnoseEdge reports every problem the edge has with the plan's remote destinations: values that are missing or invalid and
 // destinations it cannot reach (only when reach is set). It only opens connections. Load the edge values first.
 func (e Engine) DiagnoseEdge(ctx context.Context, p Plan, reach bool) []Finding {
-	var out []Finding
 	env := e.Manifest.Environments[e.Env]
-	for _, item := range p.Components {
+	found := make([]*Finding, len(p.Components))
+	_ = par.Each(ctx, 8, len(p.Components), func(ctx context.Context, i int) error {
+		item := p.Components[i]
 		if item.Kind != "remote" {
-			continue
+			return nil
 		}
 		target := env.Targets[item.Name]
 		if _, err := e.targetOptions(target); err != nil {
-			out = append(out, blocking("edge", componentFailure(item.Name, err)))
-			continue
+			f := blocking("edge", componentFailure(item.Name, err))
+			found[i] = &f
+		} else if reach {
+			if err := e.CheckTarget(ctx, target); err != nil {
+				found[i] = &Finding{Side: "edge", Level: "blocking", Subject: item.Name, Message: err.Error()}
+			}
 		}
-		if !reach {
-			continue
-		}
-		if err := e.CheckTarget(ctx, target); err != nil {
-			out = append(out, Finding{Side: "edge", Level: "blocking", Subject: item.Name, Message: err.Error()})
+		return nil
+	})
+	var out []Finding
+	for _, f := range found {
+		if f != nil {
+			out = append(out, *f)
 		}
 	}
 	return out
@@ -131,6 +139,17 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		out = append(out, Finding{Side: "hub", Level: "warning", Message: message,
 			Fix: "override the variable in the Compose files of the stack, or declare that host as a dependency"})
 	}
+	services, models := map[string][]string{}, map[string][]byte{} // one Compose call per group, not per service
+	for _, item := range p.Components {
+		if item.Compose != "" {
+			c := e.Manifest.Components[item.Name]
+			services[c.Group] = append(services[c.Group], c.Service)
+		}
+	}
+	for _, group := range sortedKeys(services) {
+		// what fails here was already reported by preflight
+		models[group], _ = e.compose(ctx, Component{Group: group}, append([]string{"config", "--format", "json"}, services[group]...)...)
+	}
 	for _, item := range p.Components {
 		if item.Kind == "virtual" && e.Manifest.Components[item.Name].ServedBy == "" && e.unbackedRoute(p, item.Name) {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
@@ -144,10 +163,7 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 			continue
 		}
 		c := e.Manifest.Components[item.Name]
-		model, err := e.compose(ctx, c, "config", "--format", "json", c.Service)
-		if err != nil {
-			continue // preflight already reported it
-		}
+		model := models[c.Group]
 		for _, source := range missingBindSources(model, c.Service) {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
 				Message: item.Name + ": bind mount source " + source + " does not exist on the hub; Docker would create an empty directory owned by root"})
