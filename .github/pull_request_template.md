@@ -9,5 +9,7 @@
 - [ ] The docs that describe it are updated (`README.md`, `docs/`).
 - [ ] No real names: companies, projects, services, machines, users or private addresses (code, tests, docs, commits).
 
+- [ ] I accept the [contributor license agreement](https://github.com/ShizukaJiku/gitsi/blob/main/CLA.md).
+
 By opening this pull request I agree that my contribution is licensed under the [GNU AGPL v3.0](https://github.com/ShizukaJiku/gitsi/blob/main/LICENSE), and I follow the
 [code of conduct](https://github.com/ShizukaJiku/gitsi/blob/main/CODE_OF_CONDUCT.md).
