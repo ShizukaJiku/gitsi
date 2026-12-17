@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.10.2] - 2026-12-17
+
+### Changed
+- The repository has a contributor license agreement (`CLA.md`: contributors keep their copyright and license it to the maintainer, accepted by ticking the box in the pull request template) and a trademark policy (`TRADEMARK.md`: what may be done with the name "gitsi"; a modified version needs its own name). No change to the binary.
+
 ## [3.10.1] - 2026-12-16
 
 ### Changed

@@ -511,4 +511,5 @@ sshd on Windows, fuzzing, `staticcheck`, CodeQL and `govulncheck`; what it canno
 ## License
 [GNU Affero General Public License v3.0](LICENSE) © 2026 Shizuka. You may use, study, change and share gitsi; if you distribute a
 modified version, or let others use it over a network, you must offer its complete source under the same license. Versions up to
-3.9.0 were released under the MIT license and remain so.
+3.9.0 were released under the MIT license and remain so. Contributions follow the [CLA](CLA.md); the name "gitsi" follows the
+[trademark policy](TRADEMARK.md).

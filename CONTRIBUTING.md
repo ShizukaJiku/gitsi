@@ -100,7 +100,8 @@ allowed in the repository's settings first.
 
 ## License of contributions
 gitsi is licensed under the [GNU AGPL v3.0](LICENSE). By opening a pull request you agree that your contribution is licensed under
-the same terms, and you confirm you have the right to submit it. Keep the license, `README.md` and `SECURITY.md` consistent when
+the same terms, you confirm you have the right to submit it, and you accept the [contributor license agreement](CLA.md) (tick its
+box in the pull request template). The name "gitsi" is covered by the [trademark policy](TRADEMARK.md). Keep the license, `README.md` and `SECURITY.md` consistent when
 any of them changes.
 
 ## Versions and releases
