@@ -78,3 +78,37 @@ func TestStopRollsAKeptDeploymentBack(t *testing.T) {
 		t.Fatalf("stop = %+v, stopped %v, %v", state, stopped, err)
 	}
 }
+
+// A retry of a kept deployment keeps the record of what ran before the failed attempt, not what that attempt left.
+func TestRetryOfAKeptDeploymentKeepsThePreviousImages(t *testing.T) {
+	e := fixture(t)
+	image, fail := "", false // no containers until something is deployed
+	run := e.Run
+	e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
+		switch joined := strings.Join(args, " "); {
+		case strings.Contains(joined, " ps -aq "):
+			return []byte(strings.Repeat("c1\n", min(len(image), 1))), nil
+		case strings.Contains(joined, "com.docker.compose.service"):
+			return []byte("db fixture/db " + image + " c1\n"), nil
+		case fail && slices.Contains(args, "--wait") && args[len(args)-1] == "worker":
+			return nil, errors.New("synthetic health failure")
+		}
+		return run(ctx, dir, env, in, args...)
+	}
+	e.KeepOnFailure = true
+	if _, err := e.Apply(t.Context(), []string{"api"}, false); err != nil {
+		t.Fatal(err)
+	}
+	image, fail = "sha256:good", true
+	if _, err := e.Apply(t.Context(), []string{"worker"}, false); err == nil {
+		t.Fatal("expected health failure")
+	}
+	image = "sha256:broken"
+	if _, err := e.Apply(t.Context(), nil, false); err == nil {
+		t.Fatal("expected health failure again")
+	}
+	s, err := e.Status()
+	if err != nil || s.change == nil || s.change.Images["example-sample/db"].ID != "sha256:good" {
+		t.Fatalf("%+v %v", s.change, err)
+	}
+}

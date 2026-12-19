@@ -100,7 +100,7 @@ func TestReadRefusesWhatIsNotAManifest(t *testing.T) {
 		t.Fatal("JSON needs no Compose")
 		return nil, nil
 	}
-	if _, err := Read(t.Context(), run, file); err == nil || !strings.Contains(err.Error(), "x-devstack") {
+	if _, err := Read(t.Context(), run, file); err == nil || !strings.Contains(err.Error(), "requires an x-devstack mapping") {
 		t.Errorf("%v", err)
 	}
 	if _, err := ParseValues([]byte("{\"A\":\"\xff\"}")); err == nil || !strings.Contains(err.Error(), "UTF-8") {
