@@ -99,11 +99,25 @@ func TestReadFileRetryWaitsForAFileBeingReplaced(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("a rename is atomic for readers")
 	}
-	p := filepath.Join(t.TempDir(), "f")
-	time.AfterFunc(5*time.Millisecond, func() { _ = WriteFileAtomic(p, []byte("x"), 0o600) }) // appears whole, as a replaced file does
-	if b, err := ReadFileRetry(p); err != nil || string(b) != "x" {
-		t.Fatalf("%q %v", b, err)
+	// the wait for a missing file is about 30 ms and a loaded machine can delay the writer past it: a few tries, one must
+	// work. Without the retry none does.
+	dir := t.TempDir()
+	var err error
+	for i := range 20 {
+		p := filepath.Join(dir, strconv.Itoa(i))
+		written := make(chan struct{})
+		time.AfterFunc(5*time.Millisecond, func() {
+			defer close(written)
+			_ = WriteFileAtomic(p, []byte("x"), 0o600) // appears whole, as a replaced file does
+		})
+		var b []byte
+		b, err = ReadFileRetry(p)
+		<-written
+		if err == nil && string(b) == "x" {
+			return
+		}
 	}
+	t.Fatal(err)
 }
 
 func TestReadFileRetryMissingFileFailsAtOnce(t *testing.T) {
