@@ -61,6 +61,13 @@ func (e Engine) mavenProxySettings() (string, error) {
 			"<username>%s</username><password>%s</password><nonProxyHosts>localhost|127.0.0.1</nonProxyHosts></proxy>",
 			protocol, protocol, u.Hostname(), u.Port(), u.User.Username(), password)
 	}
+	if home, err := os.UserHomeDir(); err == nil {
+		// -gs replaces only the installation's file: the user's own is read before it, and its proxy wins
+		own := filepath.Join(home, ".m2", "settings.xml")
+		if data, err := os.ReadFile(own); err == nil && activeMavenProxy(data) {
+			e.report("Warning: " + own + " declares a proxy, which Maven uses instead of the build proxy: turn it off (<active>false</active>) if the build cannot reach a destination")
+		}
+	}
 	base, _ := os.ReadFile(mavenGlobalSettings())
 	doc := addMavenProxies(string(base), proxies.String())
 	f, err := os.CreateTemp(e.Work, "maven-proxy-*.xml")
@@ -108,16 +115,39 @@ func addMavenProxies(doc, proxies string) string {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			depth++
+			if t.Name.Local == "proxies" && depth == 2 {
+				// first: Maven takes the first active proxy that matches the protocol
+				open := d.InputOffset()
+				if strings.HasSuffix(doc[:open], "/>") {
+					return doc[:open-2] + ">" + proxies + "</proxies>" + doc[open:]
+				}
+				return doc[:open] + proxies + doc[open:]
+			}
 		case xml.EndElement:
 			depth--
-			if t.Name.Local == "proxies" && depth == 1 {
-				return doc[:at] + proxies + doc[at:]
-			}
 			if t.Name.Local == "settings" && depth == 0 {
 				return doc[:at] + "<proxies>" + proxies + "</proxies>" + doc[at:]
 			}
 		}
 	}
+}
+
+// activeMavenProxy reports whether a settings document declares a proxy Maven would use.
+func activeMavenProxy(doc []byte) bool {
+	var settings struct {
+		Proxies []struct {
+			Active string `xml:"active"`
+		} `xml:"proxies>proxy"`
+	}
+	if xml.Unmarshal(doc, &settings) != nil {
+		return false
+	}
+	for _, p := range settings.Proxies {
+		if strings.TrimSpace(p.Active) != "false" {
+			return true
+		}
+	}
+	return false
 }
 
 // trustedCAFiles lists the certificates the hub's administrator placed by hand in the gateway's proxy-ca folder: gitsi never

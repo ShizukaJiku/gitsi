@@ -95,11 +95,11 @@ func TestMovedFolderFileLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files, _, err := movedFiles(root, info); err != nil || len(files) != 5000 {
+	if files, _, _, err := movedFiles(root, info); err != nil || len(files) != 5000 {
 		t.Fatalf("5000 files: %d %v", len(files), err)
 	}
 	write(5000)
-	if _, _, err := movedFiles(root, info); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("more than %d files", 5000)) {
+	if _, _, _, err := movedFiles(root, info); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("more than %d files", 5000)) {
 		t.Fatalf("5001 files: %v", err)
 	}
 }

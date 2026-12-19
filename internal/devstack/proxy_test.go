@@ -69,7 +69,7 @@ func TestAddMavenProxiesKeepsTheInstallationSettings(t *testing.T) {
 		t.Fatalf("stock file: %s", got)
 	}
 	got = addMavenProxies("<settings><proxies><proxy>own</proxy></proxies></settings>", p)
-	if got != "<settings><proxies><proxy>own</proxy>"+p+"</proxies></settings>" {
+	if got != "<settings><proxies>"+p+"<proxy>own</proxy></proxies></settings>" {
 		t.Fatalf("existing proxies: %s", got)
 	}
 	for _, bad := range []string{"", "<settings><mirrors>"} {
