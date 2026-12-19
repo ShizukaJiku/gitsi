@@ -41,6 +41,12 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 			// resuming counts as activity: another upload starting now must not clean this one up as stale
 			now := s.now()
 			_ = os.Chtimes(filepath.Join(pd, "data"), now, now)
+			// whoever resumes it sends it: the item is theirs and goes to whom they say
+			it.Created = now
+			mb, _ := json.Marshal(it)
+			if err := os.WriteFile(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
+				return 0, false, err
+			}
 			return st.Size(), false, nil
 		}
 		_ = os.RemoveAll(pd) // inconsistent partial: start over
