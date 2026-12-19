@@ -4,13 +4,16 @@
 package completion
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -145,7 +148,7 @@ func Apply(profile string, on bool) (bool, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
-	old := string(b)
+	old, order := decode(b)
 	text := strip(old)
 	if on {
 		if text != "" && !strings.HasSuffix(text, "\n") {
@@ -162,7 +165,42 @@ func Apply(profile string, on bool) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(profile), 0o755); err != nil {
 		return false, err
 	}
-	return true, fsx.WriteFileAtomic(profile, []byte(text), 0o644)
+	return true, fsx.WriteFileAtomic(profile, encode(text, order), 0o644)
+}
+
+// decode returns the profile's text and, for a file that starts with a UTF-16 byte order mark (what Windows PowerShell 5.1
+// writes with >), its byte order: appending single-byte text to it would break every new console. Any other file is kept byte
+// for byte (nil order).
+func decode(b []byte) (string, binary.AppendByteOrder) {
+	var order binary.AppendByteOrder
+	switch {
+	case len(b)%2 != 0:
+	case bytes.HasPrefix(b, []byte{0xff, 0xfe}):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(b, []byte{0xfe, 0xff}):
+		order = binary.BigEndian
+	}
+	if order == nil {
+		return string(b), nil
+	}
+	read := order.(binary.ByteOrder).Uint16
+	units := make([]uint16, 0, len(b)/2-1)
+	for i := 2; i < len(b); i += 2 {
+		units = append(units, read(b[i:]))
+	}
+	return string(utf16.Decode(units)), order
+}
+
+// encode is decode's inverse.
+func encode(text string, order binary.AppendByteOrder) []byte {
+	if order == nil {
+		return []byte(text)
+	}
+	b := order.AppendUint16(nil, 0xfeff)
+	for _, u := range utf16.Encode([]rune(text)) {
+		b = order.AppendUint16(b, u)
+	}
+	return b
 }
 
 // strip removes gitsi's block (markers included) from the profile's text.
