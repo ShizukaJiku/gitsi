@@ -117,6 +117,9 @@ func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
 	if got := read(sshd); got != "original\n" {
 		t.Errorf("sshd_config: %q", got)
 	}
+	if _, err := os.Stat(sshd + ".gitsi.bak"); !os.IsNotExist(err) {
+		t.Errorf("the restored backup must go, or a later uninstall restores it again: %v", err)
+	}
 	if got := read(keys); got != "ssh-ed25519 BBBB me@pc\r\n" {
 		t.Errorf("authorized keys: %q", got)
 	}

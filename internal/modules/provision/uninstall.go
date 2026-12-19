@@ -200,7 +200,11 @@ Set-Service -Name sshd -StartupType Manual`)
 	bak := cfgPath + ".gitsi.bak"
 	if original, err := u.sys.ReadFile(bak); err == nil {
 		list = append(list, step{"restore sshd_config as it was before gitsi (" + bak + ")", func(context.Context) error {
-			return u.sys.WriteFile(cfgPath, original)
+			if err := u.sys.WriteFile(cfgPath, original); err != nil {
+				return err
+			}
+			// left behind, the next setup would keep it and a later uninstall would undo every change made in between
+			return removeIfThere(bak)
 		}})
 	}
 	list = append(list,

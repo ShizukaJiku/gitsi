@@ -117,7 +117,8 @@ if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Start-Service 
 	if err != nil {
 		return fmt.Errorf("could not read %s: %w", cfgPath, err)
 	}
-	if _, err := sys.ReadFile(bakPath); errors.Is(err, fs.ErrNotExist) { // keep the original
+	// keep the original; without gitsi's block the current file is the original, whatever an older install left there
+	if _, err := sys.ReadFile(bakPath); errors.Is(err, fs.ErrNotExist) || err == nil && !strings.Contains(string(orig), "# --- gitsi (") {
 		if err := sys.WriteFile(bakPath, orig); err != nil {
 			return err
 		}
