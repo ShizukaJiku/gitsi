@@ -224,3 +224,39 @@ func TestEdgeDebugUploadsPatchAndReadsStateWhenDeploymentReplyIsLost(t *testing.
 		t.Fatalf("the edge repeated an uncertain deployment: applied %d times, calls %v", applyCalls, hub.calls)
 	}
 }
+
+// The hub applies the patch with git apply: the user's own diff settings must not shape it.
+func TestWorkingPatchIgnoresTheUsersDiffSettings(t *testing.T) {
+	for name, config := range map[string][]string{
+		"noprefix": {"diff.noprefix", "true"},
+		"textconv": {"diff.upper.textconv", "git hash-object"},
+		"relative": {"diff.relative", "true"},
+	} {
+		dir, first, git := edgeRepo(t)
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nedited\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "textconv" {
+			if err := os.WriteFile(filepath.Join(dir, ".git", "info", "attributes"), []byte("a.txt diff=upper\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("config", config[0], config[1])
+		patch, _, err := workingPatch(t.Context(), dir, first)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		file := filepath.Join(t.TempDir(), "p")
+		if err := os.WriteFile(file, patch, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// the hub's copy: the base commit, without the edge's settings
+		hub := filepath.Join(t.TempDir(), "hub")
+		git("clone", "-q", "--no-checkout", dir, hub)
+		git("-C", hub, "checkout", "-q", first)
+		git("-C", hub, "apply", "--binary", file)
+		if got, err := os.ReadFile(filepath.Join(hub, "a.txt")); err != nil || !strings.Contains(string(got), "edited") {
+			t.Fatal(name, string(got), err)
+		}
+	}
+}

@@ -166,7 +166,8 @@ func workingPatch(ctx context.Context, dir, base string) (patch []byte, files in
 			return nil, 0, fmt.Errorf("read the working copy: %w", err)
 		}
 	}
-	patch, err = git("diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-renames", base)
+	patch, err = git("diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-renames",
+		"--no-textconv", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", base) // what git apply reads, whatever the user set
 	if err != nil {
 		return nil, 0, fmt.Errorf("compute the changes: %w", err)
 	}
