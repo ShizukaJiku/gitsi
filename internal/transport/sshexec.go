@@ -89,6 +89,10 @@ func (s *SSHExec) commonOptions(portFlag string, extra ...string) []string {
 		"-o", "IdentitiesOnly=yes",
 		"-o", "StrictHostKeyChecking=accept-new",
 		"-o", "ConnectTimeout=" + strconv.Itoa(int(ConnectTimeout/time.Second)),
+		// The post-quantum warning repeats on every call and hides the result. IgnoreUnknown first, so a client older than
+		// OpenSSH 10.1 accepts the line; UseKeychain stays ignored for who shares a macOS config.
+		"-o", "IgnoreUnknown=WarnWeakCrypto,UseKeychain",
+		"-o", "WarnWeakCrypto=no",
 	}
 	a = append(a, extra...)
 	if s.KeyFile != "" {
@@ -371,11 +375,11 @@ type Fetcher interface {
 var _ Fetcher = (*SSHExec)(nil)
 
 // fetchArgs builds the scp arguments to download a file. legacy is scp's old protocol (OpenSSH before 9.0): there the remote path
-// goes through the hub's shell, which would split a path with spaces, so it is quoted. Double quotes work for PowerShell, cmd and
+// goes through the hub's shell, which would split a path with spaces or parentheses, so it is quoted. Double quotes work for PowerShell, cmd and
 // a direct start alike, and the paths that reach here (safe.Path) carry no quotes or metacharacters. In SFTP mode (9.0 and later)
 // the path is not interpreted by a shell and quotes would become part of the name, so it goes as is.
 func (s *SSHExec) fetchArgs(remotePath, localPath string, legacy bool) []string {
-	if legacy && strings.ContainsAny(remotePath, " \t") {
+	if legacy && strings.ContainsAny(remotePath, " \t(),") {
 		remotePath = `"` + remotePath + `"`
 	}
 	a := s.commonOptions("-P", "-q")

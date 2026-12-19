@@ -285,7 +285,7 @@ const jdwpOption = "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,addres
 
 func availableDebugPort(requested, current int) (int, error) {
 	if requested < 0 || requested > 65535 {
-		return 0, errors.New("debug port must be between 1 and 65535")
+		return 0, errors.New("debug port must be between 1 and 65535 (0 for any free port)")
 	}
 	if requested != 0 && requested == current {
 		return current, nil

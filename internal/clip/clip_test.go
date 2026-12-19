@@ -52,8 +52,8 @@ func TestItemValidation(t *testing.T) {
 	}
 }
 
-func TestDescribeAndHuman(t *testing.T) {
-	if got := (Item{Kind: KindFiles, Count: 2, Name: "a.pdf", Size: 3 << 20}).Describe(); got != "2 files: a.pdf... (3.0 MB)" {
+func TestDescribe(t *testing.T) {
+	if got := (Item{Kind: KindFiles, Count: 2, Name: "a.pdf", Size: 3 << 20}).Describe(); got != "2 files: a.pdf... (3.0 MiB)" {
 		t.Fatal(got)
 	}
 	if got := (Item{Kind: KindText, Size: 12}).Describe(); got != "text (12 B)" {

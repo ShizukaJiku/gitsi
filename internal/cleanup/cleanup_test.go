@@ -163,3 +163,24 @@ func TestMirrorReportsAndOrphanCopies(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A meta.json without an id (damaged or edited by hand) is listed and removed by its folder name.
+func TestMailboxRemovesAnItemWithDamagedMeta(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, string(mailbox.Inbox), "0123456789abcdef")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := &mailbox.Store{Root: root}
+	for _, dry := range []bool{true, false} {
+		if got := Mailbox(st, time.Now(), dry); len(got) != 1 || !strings.Contains(got[0].Name, "01234567") {
+			t.Fatalf("dry=%v: %+v", dry, got)
+		}
+	}
+	if exists(dir) {
+		t.Fatal("the damaged item is still on disk")
+	}
+}

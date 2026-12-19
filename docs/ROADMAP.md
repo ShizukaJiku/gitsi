@@ -9,8 +9,6 @@ Planned improvements, in suggested order. When one is done it leaves this list, 
    - For Git, OpenSSH and Docker Compose, document which commands need each tool, where it must run, and which environments
      the project has verified. Detect missing tools when their features are used. Where an environment cannot run a tool,
      evaluate a supported host or backend and verify that the same user-facing contract holds.
-   - Evaluate release builds for Windows, Linux and macOS. Use native CI runners to build and smoke-test the binaries.
-     Verify installation and dependent features on each supported platform before publishing those artifacts.
    - Unix hubs can publish a native executable, prepare a Git snapshot, run shell commands and supervise background jobs.
      Setup leaves SSH and the firewall to the operator. See the README for clipboard requirements.
    - Implement the tray, hotkeys and private clipboard handling on Linux and macOS. Finish macOS image and file support.

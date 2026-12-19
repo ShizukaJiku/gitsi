@@ -11,6 +11,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 type lsRow struct {
@@ -53,7 +54,7 @@ func ls(_ context.Context, env *module.Env, args []string) error {
 	t := now()
 	fmt.Fprintf(env.Stdout, "%-20s %-24s %-10s %-12s %-12s %s\n", "REPO", "BRANCH", "TIP", "CHANGED", "CHECKED", "ERROR")
 	for _, r := range rows {
-		fmt.Fprintf(env.Stdout, "%-20s %-24s %-10s %-12s %-12s %s\n", r.Repo, r.Branch, orDash(short(r.Tip)), ago(t, r.ChangedAt), ago(t, r.CheckedAt), r.Error)
+		fmt.Fprintf(env.Stdout, "%-20s %-24s %-10s %-12s %-12s %s\n", r.Repo, r.Branch, orDash(short(r.Tip)), progress.Ago(t, r.ChangedAt), progress.Ago(t, r.CheckedAt), r.Error)
 	}
 	return nil
 }
@@ -181,21 +182,4 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
-}
-
-// ago says how long ago something happened, in the unit that reads best.
-func ago(now, t time.Time) string {
-	if t.IsZero() {
-		return "never"
-	}
-	d := now.Sub(t)
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%d s ago", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%d min ago", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d h ago", int(d.Hours()))
-	}
-	return fmt.Sprintf("%d d ago", int(d.Hours()/24))
 }

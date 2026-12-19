@@ -1,6 +1,6 @@
 # Hub operations: the `gitsi __hub` contract
 
-Since 2.0, the edge no longer sends PowerShell to the hub to do gitsi's work. It runs one hidden command, `gitsi __hub`, and
+The edge runs one hidden command, `gitsi __hub`, and
 names the operation it wants. The hub's own gitsi validates the request and runs the operation in Go. PowerShell is left only
 for what is the user's own (`run`, `job start`).
 

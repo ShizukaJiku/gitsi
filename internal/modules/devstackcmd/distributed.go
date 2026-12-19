@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -196,95 +197,42 @@ func sendBundle(ctx context.Context, env *module.Env, file string, m devstack.Ma
 	return stored.ID, nil
 }
 
+// edgeRun is one devstack command an edge drives on its hub.
+type edgeRun struct {
+	env            *module.Env
+	e              devstack.Engine
+	req            request
+	path, revision string
+	json           bool
+}
+
 func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revision string, e devstack.Engine, roots []string, jsonOutput bool, fix fixMode, update updateMode, force, keep, all bool) error {
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	req := request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}
-	var state devstack.State
-	if verb == "stop" {
-		release, err := waitEdgeSelectionLock(bound, req.Project)
-		if err != nil {
-			return err
-		}
-		defer release()
-		req.Verb = "stop"
-		_ = policy.Audit(env.Config.Policy, "devstack.stop", e.Manifest.Project)
-		if err := remote(bound, env, req, &state); err != nil {
-			return err
-		}
-		if err := printState(env, state, jsonOutput); err != nil {
-			return err
-		}
-		printStillRunning(env, state, req.Project, e.Env, jsonOutput)
-		return nil
-	}
-	if verb == "routes" {
-		req.Verb = "routes"
+	r := &edgeRun{env: env, e: e, path: path, revision: revision, json: jsonOutput,
+		req: request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}}
+	switch verb {
+	case "stop":
+		return r.stop(bound)
+	case "routes":
+		r.req.Verb = "routes"
 		var reply routesReply
-		if err := remote(bound, env, req, &reply); err != nil {
+		if err := remote(bound, env, r.req, &reply); err != nil {
 			return err
 		}
 		return printRoutes(env, reply, jsonOutput)
-	}
-	if verb == "doctor" {
-		p, err := e.Resolve(bound, roots)
-		if err != nil {
-			return err
-		}
-		req.Roots = roots
-		findings, err := checkEdge(bound, env, &e, p, req, revision, fix)
-		if err != nil {
-			return err
-		}
-		return doctor(env, e, findings, req.Project, jsonOutput)
-	}
-	if verb == "plan" {
-		if revision == "" {
-			item, err := sendBundle(bound, env, path, e.Manifest, true)
-			if err != nil {
-				return err
-			}
-			req.Item = item
-		}
-		// The hub compares with the commits an up would bring, which only the edge can ask the origin for. What fails here is
-		// reported below, with the rest of the plan.
-		status := req
-		status.Verb = "status"
-		if err := remote(bound, env, status, &state); err == nil {
-			if selected, err := e.Resolve(bound, state.Roots(e.Env, roots)); err == nil {
-				if state.KeepsCommits {
-					pins, err := pinnedVersions(selected, state, update)
-					if err != nil {
-						return err
-					}
-					maps.Copy(selected.Revisions, pins)
-				}
-				if e.ResolveVersions(bound, &selected) == nil {
-					req.Versions = selected.Revisions
-				}
-			}
-		}
-		req.Verb = "plan"
-		var p devstack.Plan
-		if err := remote(bound, env, req, &p); err != nil {
-			return err
-		}
-		for repo, commit := range req.Versions { // a hub without changes does not return them
-			if _, selected := p.Revisions[repo]; selected {
-				p.Revisions[repo] = commit
-			}
-		}
-		p.Report(e.ValidateTargets(p))
-		p.Report(e.ResolveVersions(bound, &p))
-		return printPlanResult(env, p, jsonOutput, all)
-	}
-	if verb == "status" {
-		if err := remote(bound, env, req, &state); err != nil {
+	case "doctor":
+		return r.doctor(bound, roots, fix)
+	case "plan":
+		return r.plan(bound, roots, update, all)
+	case "status":
+		var state devstack.State
+		if err := remote(bound, env, r.req, &state); err != nil {
 			return err
 		}
 		return printState(env, state, jsonOutput)
 	}
-	release, err := waitEdgeSelectionLock(bound, req.Project)
+	release, err := waitEdgeSelectionLock(bound, r.req.Project)
 	if err != nil {
 		return err
 	}
@@ -293,56 +241,13 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 			release()
 		}
 	}()
-	req.Verb = "recover"
-	if verb == "connect" {
-		req.Verb = "status" // it changes nothing on the hub
-	}
-	if err := remote(bound, env, req, &state); err != nil {
-		return err
-	}
-	if verb == "connect" {
-		if state.Applied == nil || state.Applied.Environment != e.Env {
-			return fmt.Errorf("nothing runs with --env %s: start it with gitsi devstack up", e.Env)
-		}
-		if !hasRemote(state.Applied) {
-			return errors.New("nothing that runs uses a destination of this edge")
-		}
-	}
-	roots = state.Roots(e.Env, roots)
-	p, err := e.Resolve(bound, roots)
+	state, err := r.recover(bound, verb)
 	if err != nil {
 		return err
 	}
-	req.Roots = p.Requested
-	findings, err := checkEdge(bound, env, &e, p, req, revision, fix)
+	p, pins, err := r.prepare(bound, verb, state, roots, fix, update)
 	if err != nil {
 		return err
-	}
-	if devstack.Blocks(findings) {
-		printDoctor(env.Stderr, req.Project, e.Env, doctorReport(findings, req.Project, e.Env), e.Manifest.KeyHelp(e.Env))
-		return &module.ExitError{Code: 1}
-	}
-	if err := e.ValidateTargets(p); err != nil {
-		return err
-	}
-	if revision == "" {
-		req.Item, err = sendBundle(bound, env, path, e.Manifest, false)
-		if err != nil {
-			return err
-		}
-	}
-	if verb != "connect" {
-		req.Verb = "check"
-		if err := remote(bound, env, req, nil); err != nil {
-			return err
-		}
-	}
-	// What keeps its commit skips the mirror/origin sync below, the slow part over the VPN.
-	pins := map[string]string{}
-	if state.KeepsCommits { // an older hub only deploys the tip of each branch
-		if pins, err = pinnedVersions(p, state, update); err != nil {
-			return err
-		}
 	}
 	var edge edgeGateway
 	watchCtx, stopWatch := context.WithCancel(ctx)
@@ -356,28 +261,187 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		}
 	}()
 	if hasRemote(&p) {
-		if err := policy.Check(env.Config.Policy, policy.Gateway); err != nil {
-			return err
-		}
-		updateGateway, finish := env.Progress().Track("Checking DEV destinations and preparing the edge gateway")
-		gatewayStarted := time.Now()
-		edge, err = connectGateway(watchCtx, bound, env, e, p, req)
-		gatewayState := "ready"
-		if err != nil {
-			gatewayState = "failed"
-		}
-		updateGateway(fmt.Sprintf("DEV destination and edge gateway checks %s in %s", gatewayState, time.Since(gatewayStarted).Round(time.Millisecond)))
-		finish()
-		if err != nil {
+		if edge, err = r.openGateway(watchCtx, bound, p); err != nil {
 			return err
 		}
 	}
 	if verb == "connect" {
 		release()
 		release = nil
-		return connected(ctx, env, req, edge)
+		return connected(ctx, env, r.req, edge)
 	}
-	req.Candidates = edge.candidates
+	r.req.Candidates = edge.candidates
+	if err := m.rollOut(ctx, bound, r, p, pins, keep, force); err != nil {
+		return err
+	}
+	release()
+	release = nil
+	if edge.watch != nil {
+		return supervise(ctx, env, r.req.Project, edge)
+	}
+	return nil
+}
+
+func (r *edgeRun) stop(bound context.Context) error {
+	release, err := waitEdgeSelectionLock(bound, r.req.Project)
+	if err != nil {
+		return err
+	}
+	defer release()
+	r.req.Verb = "stop"
+	_ = policy.Audit(r.env.Config.Policy, "devstack.stop", r.e.Manifest.Project)
+	var state devstack.State
+	if err := remote(bound, r.env, r.req, &state); err != nil {
+		return err
+	}
+	if err := printState(r.env, state, r.json); err != nil {
+		return err
+	}
+	printStillRunning(r.env, state, r.req.Project, r.e.Env, r.json)
+	return nil
+}
+
+func (r *edgeRun) doctor(bound context.Context, roots []string, fix fixMode) error {
+	p, err := r.e.Resolve(bound, roots)
+	if err != nil {
+		return err
+	}
+	r.req.Roots = roots
+	findings, err := checkEdge(bound, r.env, &r.e, p, r.req, r.revision, fix)
+	if err != nil {
+		return err
+	}
+	return doctor(r.env, r.e, findings, r.req.Project, r.json)
+}
+
+func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode, all bool) error {
+	env, e, req, path, revision, jsonOutput := r.env, r.e, r.req, r.path, r.revision, r.json
+	var state devstack.State
+	if revision == "" {
+		item, err := sendBundle(bound, env, path, e.Manifest, true)
+		if err != nil {
+			return err
+		}
+		req.Item = item
+	}
+	// The hub compares with the commits an up would bring, which only the edge can ask the origin for. What fails here is
+	// reported below, with the rest of the plan.
+	status := req
+	status.Verb = "status"
+	if err := remote(bound, env, status, &state); err == nil {
+		if selected, err := e.Resolve(bound, state.Roots(e.Env, roots)); err == nil {
+			if state.KeepsCommits {
+				pins, err := pinnedVersions(selected, state, update)
+				if err != nil {
+					return err
+				}
+				maps.Copy(selected.Revisions, pins)
+			}
+			if e.ResolveVersions(bound, &selected) == nil {
+				req.Versions = selected.Revisions
+			}
+		}
+	}
+	req.Verb = "plan"
+	var p devstack.Plan
+	if err := remote(bound, env, req, &p); err != nil {
+		return err
+	}
+	for repo, commit := range req.Versions { // a hub without changes does not return them
+		if _, selected := p.Revisions[repo]; selected {
+			p.Revisions[repo] = commit
+		}
+	}
+	p.Report(e.ValidateTargets(p))
+	p.Report(e.ResolveVersions(bound, &p))
+	return printPlanResult(env, p, jsonOutput, all)
+}
+
+// recover asks the hub what runs, finishing what an interrupted up left. connect changes nothing on the hub.
+func (r *edgeRun) recover(bound context.Context, verb string) (devstack.State, error) {
+	var state devstack.State
+	r.req.Verb = "recover"
+	if verb == "connect" {
+		r.req.Verb = "status"
+	}
+	if err := remote(bound, r.env, r.req, &state); err != nil {
+		return state, err
+	}
+	if verb == "connect" {
+		if state.Applied == nil || state.Applied.Environment != r.e.Env {
+			return state, fmt.Errorf("nothing runs with --env %s: start it with gitsi devstack up", r.e.Env)
+		}
+		if !hasRemote(state.Applied) {
+			return state, errors.New("nothing that runs uses a destination of this edge")
+		}
+	}
+	return state, nil
+}
+
+// prepare resolves the selection, checks both sides, sends the project and returns the commits that are kept.
+func (r *edgeRun) prepare(bound context.Context, verb string, state devstack.State, roots []string, fix fixMode, update updateMode) (devstack.Plan, map[string]string, error) {
+	var none devstack.Plan
+	roots = state.Roots(r.e.Env, roots)
+	p, err := r.e.Resolve(bound, roots)
+	if err != nil {
+		return none, nil, err
+	}
+	r.req.Roots = p.Requested
+	findings, err := checkEdge(bound, r.env, &r.e, p, r.req, r.revision, fix)
+	if err != nil {
+		return none, nil, err
+	}
+	if devstack.Blocks(findings) {
+		printDoctor(r.env.Stderr, r.req.Project, r.e.Env, doctorReport(findings, r.req.Project, r.e.Env), r.e.Manifest.KeyHelp(r.e.Env))
+		return none, nil, &module.ExitError{Code: 1}
+	}
+	if err := r.e.ValidateTargets(p); err != nil {
+		return none, nil, err
+	}
+	if r.revision == "" {
+		r.req.Item, err = sendBundle(bound, r.env, r.path, r.e.Manifest, false)
+		if err != nil {
+			return none, nil, err
+		}
+	}
+	if verb != "connect" {
+		r.req.Verb = "check"
+		if err := remote(bound, r.env, r.req, nil); err != nil {
+			return none, nil, err
+		}
+	}
+	// What keeps its commit skips the mirror/origin sync, the slow part over the VPN.
+	pins := map[string]string{}
+	if state.KeepsCommits { // an older hub only deploys the tip of each branch
+		if pins, err = pinnedVersions(p, state, update); err != nil {
+			return none, nil, err
+		}
+	}
+	return p, pins, nil
+}
+
+// openGateway checks the destinations and supervises the edge's side of them until watchCtx ends.
+func (r *edgeRun) openGateway(watchCtx, bound context.Context, p devstack.Plan) (edgeGateway, error) {
+	if err := policy.Check(r.env.Config.Policy, policy.Gateway); err != nil {
+		return edgeGateway{}, err
+	}
+	updateGateway, finish := r.env.Progress().Track("Checking DEV destinations and preparing the edge gateway")
+	started := time.Now()
+	edge, err := connectGateway(watchCtx, bound, r.env, r.e, p, r.req)
+	state := "ready"
+	if err != nil {
+		state = "failed"
+	}
+	updateGateway(fmt.Sprintf("DEV destination and edge gateway checks %s in %s", state, time.Since(started).Round(time.Millisecond)))
+	finish()
+	return edge, err // on failure too: what it started is waited for
+}
+
+// rollOut brings the mirrors of what changes up to date and has the hub apply the selection.
+func (m mod) rollOut(ctx, bound context.Context, r *edgeRun, p devstack.Plan, pins map[string]string, keep, force bool) error {
+	env, e, req, jsonOutput := r.env, r.e, &r.req, r.json
+	var state devstack.State
+	var err error
 	if len(pins) > 0 {
 		_, stop := env.Progress().Track(describePins(pins, len(p.Revisions)))
 		stop()
@@ -404,20 +468,12 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		return err
 	}
 	_ = policy.Audit(env.Config.Policy, "devstack.up", e.Manifest.Project+" "+e.Env)
-	err = remote(bound, env, req, &state)
+	err = remote(bound, env, *req, &state)
 	stopProxy() // it lasts as long as the builds, not as long as the supervised gateway
 	if err != nil {
-		return unansweredUp(ctx, env, req, err, jsonOutput)
+		return unansweredUp(ctx, env, *req, err, jsonOutput)
 	}
-	if err := printState(env, state, jsonOutput); err != nil {
-		return err
-	}
-	release()
-	release = nil
-	if edge.watch != nil {
-		return supervise(ctx, env, req.Project, edge)
-	}
-	return nil
+	return printState(env, state, jsonOutput)
 }
 
 // HubOps are the devstack operations the hub serves (docs/HUB-OPS.md). Each needs exec, as every devstack command that
@@ -478,69 +534,19 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		}
 	}
 	if r.Verb == "status" {
-		state, err := e.Status()
-		if err != nil {
-			return nil, err
-		}
-		if r.Observe && hasRemote(state.Applied) {
-			state.Destinations = observeGateway(ctx, e, state)
-		}
-		state.KeepsCommits = true
-		return state, nil
+		return hubStatus(ctx, e, r)
 	}
 	lay, err := env.HubLayout(ctx)
 	if err != nil {
 		return nil, err
 	}
 	e.Bridge = filepath.FromSlash(lay.Repos)
-	if r.Verb == "stop" || r.Verb == "recover" || r.Verb == "routes" {
-		state, err := e.Status()
-		if err != nil {
-			return nil, err
-		}
-		e.Source = state.Source
-		if e.Source == "" {
-			e.Source = state.PendingSource
-		}
-		if e.Source == "" {
-			if r.Verb == "routes" {
-				return nil, errors.New("nothing is applied for this project: run devstack up first")
-			}
-			state.KeepsCommits = true
-			return state, nil
-		}
-	} else if r.Verb == "config" || r.Verb == "doctor" || r.Verb == "setvalues" {
-		_, e.Source, err = devstack.RegisteredProject(work, "")
-		if err != nil {
-			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
-		}
-	} else if r.Revision != "" {
-		if r.Item != "" {
-			return nil, invalidRequest("choose a registered project revision or an uploaded bundle")
-		}
-		_, e.Source, err = devstack.RegisteredProject(work, r.Revision)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		if !mailboxID.MatchString(r.Item) {
-			return nil, invalidRequest("invalid project bundle ID")
-		}
-		store := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
-		if r.Verb == "plan" {
-			var release func()
-			e.Source, release, err = devstack.PlanBundle(store, r.Item)
-			if err != nil {
-				return nil, err
-			}
-			defer release()
-			e.Transient = true
-		} else {
-			e.Source, err = devstack.InstallBundle(work, store, r.Item)
-			if err != nil {
-				return nil, err
-			}
-		}
+	early, release, err := hubSource(&e, r, lay, work)
+	if release != nil {
+		defer release()
+	}
+	if err != nil || early != nil {
+		return early, err
 	}
 	e.Manifest, err = devstack.Read(ctx, e.Run, filepath.Join(e.Source, "devstack.yml"))
 	if err != nil {
@@ -553,50 +559,15 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 	defer cancel()
 	switch r.Verb {
 	case "plan":
-		state, err := e.Status()
-		if err != nil {
-			return nil, err
-		}
-		p, err := e.Preview(ctx, r.Roots, state)
-		p.Report(err)
-		planChanges(ctx, e, &p, state)
-		return p, nil
+		return hubPlan(ctx, e, r)
 	case "config":
-		if err := e.LoadPrivate(); err != nil {
-			return nil, err
-		}
-		p, err := e.Resolve(ctx, r.Roots)
-		if err != nil {
-			return nil, err
-		}
-		return struct {
-			Keys map[string]bool `json:"keys"`
-		}{e.HubKeys(p)}, nil
+		return hubConfig(ctx, e, r)
 	case "setvalues":
-		// Values sent by an edge are the hub's own: it refuses the ones only the edge reads, and writes all or nothing.
-		if len(r.Values) == 0 || len(r.Values) > 200 {
-			return nil, invalidRequest("send between 1 and 200 values")
-		}
-		if err := checkScope(e.Manifest, e.Env, false, r.Values); err != nil {
-			return nil, invalidRequest(err.Error())
-		}
-		if err := e.UpdateValues(false, r.Values); err != nil {
-			return nil, err
-		}
-		return struct {
-			Stored int `json:"stored"`
-		}{len(r.Values)}, nil
+		return hubSetValues(e, r)
 	case "routes":
 		return liveRoutes(ctx, e)
 	case "doctor":
-		findings := append(e.DiagnoseHub(ctx, r.Roots), gatewayFindings(ctx, e)...)
-		if devstack.SourceState(work) == "stale" {
-			findings = append([]devstack.Finding{{Side: "hub", Level: "warning", Subject: "registration", Message: "the hub folder this revision was registered from changed afterwards; the registered revision is the one that runs",
-				Fix: "gitsi devstack register"}}, findings...)
-		}
-		return struct {
-			Findings []devstack.Finding `json:"findings"`
-		}{findings}, nil
+		return hubDoctor(ctx, e, r, work), nil
 	case "recover":
 		if err := e.Recover(ctx); err != nil {
 			return nil, err
@@ -618,4 +589,120 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		return e.Stop(ctx, r.Roots)
 	}
 	return nil, errors.New("unknown hub devstack operation")
+}
+
+func hubStatus(ctx context.Context, e devstack.Engine, r request) (any, error) {
+	state, err := e.Status()
+	if err != nil {
+		return nil, err
+	}
+	if r.Observe && hasRemote(state.Applied) {
+		state.Destinations = observeGateway(ctx, e, state)
+	}
+	state.KeepsCommits = true
+	return state, nil
+}
+
+// hubSource points the engine at the project files of the request. early is the answer of a stop, recover or routes of a project
+// with nothing applied; release, when not nil, drops the files of a plan.
+func hubSource(e *devstack.Engine, r request, lay layout.Layout, work string) (early any, release func(), err error) {
+	if r.Verb == "stop" || r.Verb == "recover" || r.Verb == "routes" {
+		state, err := e.Status()
+		if err != nil {
+			return nil, nil, err
+		}
+		e.Source = state.Source
+		if e.Source == "" {
+			e.Source = state.PendingSource
+		}
+		if e.Source == "" {
+			if r.Verb == "routes" {
+				return nil, nil, errors.New("nothing is applied for this project: run devstack up first")
+			}
+			state.KeepsCommits = true
+			return state, nil, nil
+		}
+	} else if r.Verb == "config" || r.Verb == "doctor" || r.Verb == "setvalues" {
+		_, e.Source, err = devstack.RegisteredProject(work, "")
+		if err != nil {
+			return nil, nil, fmt.Errorf("registered project %s: %w", r.Project, err)
+		}
+	} else if r.Revision != "" {
+		if r.Item != "" {
+			return nil, nil, invalidRequest("choose a registered project revision or an uploaded bundle")
+		}
+		_, e.Source, err = devstack.RegisteredProject(work, r.Revision)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if !mailboxID.MatchString(r.Item) {
+			return nil, nil, invalidRequest("invalid project bundle ID")
+		}
+		store := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
+		if r.Verb == "plan" {
+			e.Source, release, err = devstack.PlanBundle(store, r.Item)
+			if err != nil {
+				return nil, nil, err
+			}
+			e.Transient = true
+		} else {
+			e.Source, err = devstack.InstallBundle(work, store, r.Item)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	return nil, release, nil
+}
+
+func hubPlan(ctx context.Context, e devstack.Engine, r request) (any, error) {
+	state, err := e.Status()
+	if err != nil {
+		return nil, err
+	}
+	p, err := e.Preview(ctx, r.Roots, state)
+	p.Report(err)
+	planChanges(ctx, e, &p, state)
+	return p, nil
+}
+
+func hubConfig(ctx context.Context, e devstack.Engine, r request) (any, error) {
+	if err := e.LoadPrivate(); err != nil {
+		return nil, err
+	}
+	p, err := e.Resolve(ctx, r.Roots)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		Keys map[string]bool `json:"keys"`
+	}{e.HubKeys(p)}, nil
+}
+
+// hubSetValues stores values sent by an edge as the hub's own: it refuses the ones only the edge reads, and writes all or nothing.
+func hubSetValues(e devstack.Engine, r request) (any, error) {
+	if len(r.Values) == 0 || len(r.Values) > 200 {
+		return nil, invalidRequest("send between 1 and 200 values")
+	}
+	if err := checkScope(e.Manifest, e.Env, false, r.Values); err != nil {
+		return nil, invalidRequest(err.Error())
+	}
+	if err := e.UpdateValues(false, r.Values); err != nil {
+		return nil, err
+	}
+	return struct {
+		Stored int `json:"stored"`
+	}{len(r.Values)}, nil
+}
+
+func hubDoctor(ctx context.Context, e devstack.Engine, r request, work string) any {
+	findings := append(e.DiagnoseHub(ctx, r.Roots), gatewayFindings(ctx, e)...)
+	if devstack.SourceState(work) == "stale" {
+		findings = append([]devstack.Finding{{Side: "hub", Level: "warning", Subject: "registration", Message: "the hub folder this revision was registered from changed afterwards; the registered revision is the one that runs",
+			Fix: "gitsi devstack register"}}, findings...)
+	}
+	return struct {
+		Findings []devstack.Finding `json:"findings"`
+	}{findings}
 }

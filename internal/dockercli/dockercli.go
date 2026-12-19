@@ -19,6 +19,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
@@ -169,14 +170,14 @@ func Sync(ctx context.Context, home, clientDir, dockerHome string, remote map[st
 			if err != nil {
 				return lines, fmt.Errorf("%s: the download could not be read (removed by an antivirus?): %w", f.Rel, err)
 			}
-			return lines, fmt.Errorf("%s: the downloaded hash does not match (expected %s, got %s)", f.Rel, r.SHA256[:12], got[:12])
+			return lines, fmt.Errorf("%s: the downloaded hash does not match (expected %s, got %s)", f.Rel, progress.ShortDigest(r.SHA256), progress.ShortDigest(got))
 		}
 		if _, err := install.PublishSelf(tmp, local); err != nil {
 			_ = os.Remove(tmp)
 			return lines, err
 		}
 		_ = os.Remove(tmp)
-		lines = append(lines, fmt.Sprintf("%s: installed (%.1f MB, SHA256 %s)", path.Base(f.Rel), float64(r.Size)/(1<<20), r.SHA256[:12]))
+		lines = append(lines, fmt.Sprintf("%s: installed (%s, SHA256 %s)", path.Base(f.Rel), progress.Bytes(r.Size), progress.ShortDigest(r.SHA256)))
 	}
 	return lines, nil
 }

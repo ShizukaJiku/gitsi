@@ -2,15 +2,18 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestAdminStatusAndListenerReadPaths(t *testing.T) {
+	port := freePort(t)
+	local := fmt.Sprintf("127.0.0.1:%d", port)
 	dir := t.TempDir()
 	cfg := empty()
-	cfg.Listeners["api"] = listener{Active: "local", Local: endpoint{Address: "127.0.0.1:8080"}, Consumer: "web", Port: 8080, Network: "loopback"}
+	cfg.Listeners["api"] = listener{Active: "local", Local: endpoint{Address: local}, Consumer: "web", Port: port, Network: "loopback"}
 	r := &runtime{opts: Options{Directory: dir}, path: filepath.Join(dir, "state.json"), history: newHistory(dir), state: state{}.publish(cfg)}
 
 	for _, cmd := range []Command{{Verb: "status"}, {Verb: "listener", Action: "list"}, {Verb: "listener", Action: "show", Name: "api"}} {
@@ -25,6 +28,8 @@ func TestAdminStatusAndListenerReadPaths(t *testing.T) {
 }
 
 func TestAdminStagesListenerUpdatesAndRejectsInvalidProfiles(t *testing.T) {
+	port := freePort(t)
+	local := fmt.Sprintf("127.0.0.1:%d", port)
 	dir := t.TempDir()
 	networks, err := loadNetworks("")
 	if err != nil {
@@ -44,11 +49,11 @@ func TestAdminStagesListenerUpdatesAndRejectsInvalidProfiles(t *testing.T) {
 		}
 	}
 	run(Command{Verb: "edge", Action: "trust", Name: "laptop", Token: strings.Repeat("t", 32)})
-	run(Command{Verb: "listener", Action: "add", Name: "api", Port: 8080, Consumer: "web"})
-	run(Command{Verb: "profile", Action: "set", Name: "api", Profile: "local", Address: "127.0.0.1:8080"})
+	run(Command{Verb: "listener", Action: "add", Name: "api", Port: port, Consumer: "web"})
+	run(Command{Verb: "profile", Action: "set", Name: "api", Profile: "local", Address: local})
 	run(Command{Verb: "profile", Action: "set", Name: "api", Profile: "edge", Edge: "laptop", Target: "api", Revision: 1})
 	run(Command{Verb: "config", Action: "apply"})
-	run(Command{Verb: "listener", Action: "set", Name: "api", Port: 8081, Network: "loopback"})
+	run(Command{Verb: "listener", Action: "set", Name: "api", Port: freePort(t), Network: "loopback"})
 	run(Command{Verb: "config", Action: "discard"})
 	fail(Command{Verb: "profile", Action: "set", Name: "api", Profile: "local", Address: "bad"}, "local profile")
 	fail(Command{Verb: "profile", Action: "set", Name: "api", Profile: "edge", Edge: "bad id", Target: "api", Revision: 1}, "edge profile")
@@ -58,10 +63,12 @@ func TestAdminStagesListenerUpdatesAndRejectsInvalidProfiles(t *testing.T) {
 }
 
 func TestAdminExecuteRejectsOversizedResult(t *testing.T) {
+	port := freePort(t)
+	local := fmt.Sprintf("127.0.0.1:%d", port)
 	r := &runtime{opts: Options{Directory: t.TempDir()}, state: state{}.publish(empty())}
 	for i := 0; i < 12000; i++ {
 		name := "listener" + strings.Repeat("x", 1) + string(rune('a'+i%26)) + strings.Repeat("y", i/26)
-		r.state.active().Listeners[name] = listener{Active: "local", Local: endpoint{Address: "127.0.0.1:8080"}}
+		r.state.active().Listeners[name] = listener{Active: "local", Local: endpoint{Address: local}}
 	}
 	if _, err := r.execute(Command{Verb: "status"}); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("oversized status returned %v", err)
@@ -92,7 +99,7 @@ func TestAdminConfigApplyRejectsInvalidDraft(t *testing.T) {
 	cfg := empty()
 	r := &runtime{opts: Options{Directory: dir}, path: filepath.Join(dir, "state.json"), history: newHistory(dir), networks: networks, state: state{Trusted: map[string]string{}}.publish(cfg)}
 	draft := copyConfig(cfg)
-	draft.Listeners["api"] = listener{Active: "edge", Remote: endpoint{Edge: "missing", Target: "api", Revision: 1}, Consumer: "web", Port: 8080, Network: "loopback"}
+	draft.Listeners["api"] = listener{Active: "edge", Remote: endpoint{Edge: "missing", Target: "api", Revision: 1}, Consumer: "web", Port: freePort(t), Network: "loopback"}
 	r.state.Draft = &draft
 	if _, err := r.execute(Command{Verb: "config", Action: "apply"}); err == nil || !strings.Contains(err.Error(), "untrusted edge") {
 		t.Fatalf("apply returned %v", err)

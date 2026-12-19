@@ -47,7 +47,7 @@ func TestForwardArgsValidation(t *testing.T) {
 func TestRunArgs(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "u", Port: 2222, KeyFile: "key"}
 	a := strings.Join(s.runArgs("echo hi"), " ")
-	for _, want := range []string{"BatchMode=yes", "-i key", "-p 2222", "u@h", "echo hi"} {
+	for _, want := range []string{"BatchMode=yes", "-o IgnoreUnknown=WarnWeakCrypto,UseKeychain -o WarnWeakCrypto=no", "-i key", "-p 2222", "u@h", "echo hi"} {
 		if !strings.Contains(a, want) {
 			t.Fatalf("missing %q in %s", want, a)
 		}

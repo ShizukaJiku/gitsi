@@ -165,6 +165,7 @@ func (s *Store) List(b Box) ([]Item, error) {
 		}
 		if it, err := readMeta(filepath.Join(s.Root, string(b), e.Name())); err == nil {
 			it.Box = b
+			it.ID = e.Name() // the folder is what Remove and Open use: a damaged meta.json cannot rename its item
 			out = append(out, it)
 		}
 	}

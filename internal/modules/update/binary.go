@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 const binaryOp = "update.binary"
@@ -114,7 +115,7 @@ func publishPlatforms(home, self string, extra []string) ([]string, error) {
 		if err != nil {
 			return lines, err
 		}
-		lines = append(lines, fmt.Sprintf("Published for %s/%s: %s (SHA256 %s)", goos, goarch, dst, sum[:12]))
+		lines = append(lines, fmt.Sprintf("Published for %s/%s: %s (SHA256 %s)", goos, goarch, dst, progress.ShortDigest(sum)))
 	}
 	return lines, nil
 }

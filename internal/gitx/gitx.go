@@ -25,10 +25,14 @@ func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// locale keeps git's messages in English: some decisions read them ("dubious ownership", "stale info").
+var locale = []string{"LC_ALL=C", "LANGUAGE=C"}
+
 // ExecRunner is the real Runner: it runs git.exe.
 func ExecRunner(ctx context.Context, dir string, args ...string) (string, string, error) {
 	cmd := gitCommand(ctx, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), locale...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := procx.Background(cmd).Run()
@@ -41,7 +45,7 @@ func EnvRunner(vars ...string) Runner {
 	return func(ctx context.Context, dir string, args ...string) (string, string, error) {
 		cmd := gitCommand(ctx, args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), vars...)
+		cmd.Env = append(append(os.Environ(), locale...), vars...)
 		var out, errb bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		err := procx.Background(cmd).Run()

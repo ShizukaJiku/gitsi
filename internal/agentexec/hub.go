@@ -22,6 +22,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/localauth"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 // edgeName is what an edge may call itself, user@machine: it names a file on the hub.
@@ -219,7 +220,7 @@ func Run(ctx context.Context, dir, edge string, req Request, on func(Event)) (st
 		return "", Event{}, err
 	}
 	if len(body) > maxRequest {
-		return "", Event{}, fmt.Errorf("the command is too long (%d KB; at most %d): send it as a file", len(body)>>10, maxRequest>>10)
+		return "", Event{}, fmt.Errorf("the command is too long (%s; at most %s): send it as a file", progress.Bytes(int64(len(body))), progress.Bytes(maxRequest))
 	}
 	rec, err := choose(dir, edge)
 	if err != nil {

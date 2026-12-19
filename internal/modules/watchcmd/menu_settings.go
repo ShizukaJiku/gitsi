@@ -7,6 +7,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 // settingsMenu holds the settings people change most, read from the configuration as it is now. Each change goes through gitsi
@@ -20,17 +21,17 @@ func (s *session) settingsMenu(ctx context.Context) desktop.MenuItem {
 	if !s.isHub() {
 		on := cfg.Watch.AutoUpdate
 		sub = append(sub, desktop.MenuItem{Label: "Update automatically", Checked: on, Action: func() {
-			s.act(ctx, "", "change the setting", "Update automatically: "+onOff(!on), "config", "set", "watch.auto_update", onOff(!on))
+			s.act(ctx, "", "change the setting", "Update automatically: "+progress.OnOff(!on), "config", "set", "watch.auto_update", progress.OnOff(!on))
 			s.refresh()
 		}})
 		mirrorOn := cfg.Watch.Mirror
 		sub = append(sub, desktop.MenuItem{Label: "Keep origin mirrors up to date", Checked: mirrorOn, Action: func() {
-			s.act(ctx, "", "change the setting", "Keep origin mirrors up to date: "+onOff(!mirrorOn), "config", "set", "watch.mirror", onOff(!mirrorOn))
+			s.act(ctx, "", "change the setting", "Keep origin mirrors up to date: "+progress.OnOff(!mirrorOn), "config", "set", "watch.mirror", progress.OnOff(!mirrorOn))
 			s.refresh()
 		}})
 	} else if _, on, err := autostart.Get(); err == nil {
 		sub = append(sub, desktop.MenuItem{Label: "Start when I log on", Checked: on, Action: func() {
-			s.act(ctx, "", "change the setting", "Start when I log on: "+onOff(!on), "watch", "-autostart", onOff(!on))
+			s.act(ctx, "", "change the setting", "Start when I log on: "+progress.OnOff(!on), "watch", "-autostart", progress.OnOff(!on))
 			s.refresh()
 		}})
 	}
@@ -90,11 +91,4 @@ func (s *session) toggleAuto() {
 	}
 	s.printf("send every copy: %s", map[bool]string{true: "on", false: "off (only the hotkey sends)"}[on])
 	s.refresh()
-}
-
-func onOff(b bool) string {
-	if b {
-		return "on"
-	}
-	return "off"
 }

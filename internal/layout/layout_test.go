@@ -65,7 +65,7 @@ func TestFromInfoDistinguishesNotAnnouncedFromInvalid(t *testing.T) {
 	}
 }
 
-// A profile folder that safe.Path rejects (an accented letter) is reached through its 8.3 short name; one that is valid is never
+// A profile folder that safe.Path rejects (a bracket or a semicolon) is reached through its 8.3 short name; one that is valid is never
 // shortened; and without a safe short name the layout stays as is, and Check reports it.
 func TestForHubUsesTheShortNameOfAnUnsafeProfile(t *testing.T) {
 	asked := 0
@@ -73,7 +73,7 @@ func TestForHubUsesTheShortNameOfAnUnsafeProfile(t *testing.T) {
 	t.Cleanup(func() { ShortPath = old })
 
 	ShortPath = func(p string) string { asked++; return `C:\Users\JOSPRE~1` }
-	l := ForHub(&config.Config{}, `C:\Users\José Pérez`)
+	l := ForHub(&config.Config{}, `C:\Users\Perez [work]`)
 	if l.Home != "C:/Users/JOSPRE~1/.gitsi" || l.Jobs != "C:/Users/JOSPRE~1/.gitsi/jobs" || l.Check() != nil {
 		t.Fatalf("%+v", l)
 	}
@@ -86,13 +86,13 @@ func TestForHubUsesTheShortNameOfAnUnsafeProfile(t *testing.T) {
 		t.Fatalf("a valid profile must not be shortened: asked=%d %+v", asked, l)
 	}
 	// an explicit home is the owner's choice: never replaced
-	if l := ForHub(&config.Config{Home: "D:/g"}, `C:\Users\José Pérez`); asked != 0 || l.Home != "D:/g" {
+	if l := ForHub(&config.Config{Home: "D:/g"}, `C:\Users\Perez [work]`); asked != 0 || l.Home != "D:/g" {
 		t.Fatalf("asked=%d %+v", asked, l)
 	}
 
 	ShortPath = func(string) string { return "" } // 8.3 names disabled on the volume
-	l = ForHub(&config.Config{}, `C:\Users\José Pérez`)
-	if l.Home != "C:/Users/José Pérez/.gitsi" || l.Check() == nil {
+	l = ForHub(&config.Config{}, `C:\Users\Perez [work]`)
+	if l.Home != "C:/Users/Perez [work]/.gitsi" || l.Check() == nil {
 		t.Fatalf("without a short name it must stay as is and fail Check: %+v", l)
 	}
 	// a short name that is still unsafe (8.3 names keep apostrophes) is not used either
@@ -102,7 +102,7 @@ func TestForHubUsesTheShortNameOfAnUnsafeProfile(t *testing.T) {
 	}
 }
 
-// The real GetShortPathNameW over temporary folders: an accented profile is fixed by its short name; an apostrophe is not (8.3
+// The real GetShortPathNameW over temporary folders: an unsafe profile is fixed by its short name; an apostrophe is not (8.3
 // names keep it: O'BRIE~1), so the layout stays invalid and Check reports it.
 func TestShortPathOnARealFolder(t *testing.T) {
 	if runtime.GOOS != "windows" {
@@ -117,17 +117,17 @@ func TestShortPathOnARealFolder(t *testing.T) {
 		}
 		return d
 	}
-	accent, apostrophe := mk("José Pérez"), mk("O'Brien")
-	s := shortPath(accent)
-	if s == "" || strings.EqualFold(filepath.Base(s), filepath.Base(accent)) {
+	unsafe, apostrophe := mk("Jose [work]; Perez"), mk("O'Brien")
+	s := shortPath(unsafe)
+	if s == "" || strings.EqualFold(filepath.Base(s), filepath.Base(unsafe)) {
 		t.Skipf("the volume of %s has no 8.3 names", base)
 	}
 	if fi, err := os.Stat(s); err != nil || !fi.IsDir() {
 		t.Fatalf("the short name %q must point to the same folder: %v", s, err)
 	}
-	l := ForHub(&config.Config{}, accent)
+	l := ForHub(&config.Config{}, unsafe)
 	if err := l.Check(); err != nil || !strings.HasPrefix(l.Home, filepath.ToSlash(s)) {
-		t.Fatalf("an accented profile must be reached through its short name %q: %+v %v", s, l, err)
+		t.Fatalf("an unsafe profile must be reached through its short name %q: %+v %v", s, l, err)
 	}
 
 	if l := ForHub(&config.Config{}, apostrophe); l.Check() == nil {

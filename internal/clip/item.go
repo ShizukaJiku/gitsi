@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 // Cap is the capability a hub announces in its greeting when it shares its clipboard (its clip policy is on).
@@ -85,9 +87,9 @@ func (it Item) Valid(max int64) bool {
 func (it Item) Describe() string {
 	switch it.Kind {
 	case KindText:
-		return "text (" + Human(it.Size) + ")"
+		return "text (" + progress.Bytes(it.Size) + ")"
 	case KindImage:
-		return "image (" + Human(it.Size) + ")"
+		return "image (" + progress.Bytes(it.Size) + ")"
 	}
 	what, name := "files", it.Name
 	if it.Count == 1 {
@@ -96,19 +98,5 @@ func (it Item) Describe() string {
 	if it.Count > 1 {
 		name += "..."
 	}
-	return fmt.Sprintf("%d %s: %s (%s)", it.Count, what, name, Human(it.Size))
-}
-
-// Human formats a size in bytes.
-func Human(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGT"[exp])
+	return fmt.Sprintf("%d %s: %s (%s)", it.Count, what, name, progress.Bytes(it.Size))
 }

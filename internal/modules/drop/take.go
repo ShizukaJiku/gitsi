@@ -16,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
@@ -98,7 +99,7 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 		dest, err := fetchOne(ctx, c, env, it, *dir)
 		if err != nil {
 			failed++
-			fmt.Fprintf(env.Stderr, "%s (%s): %v\n", it.Name, it.ID[:8], err)
+			fmt.Fprintf(env.Stderr, "%s (%s): %v\n", it.Name, progress.ShortID(it.ID), err)
 			continue
 		}
 		_ = policy.Audit(env.Config.Policy, "take", fmt.Sprintf("kind=%s name=%s size=%d id=%s", it.Kind, it.Name, it.Size, it.ID))

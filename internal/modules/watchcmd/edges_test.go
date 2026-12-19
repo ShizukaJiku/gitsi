@@ -60,14 +60,6 @@ func TestEdgesShowsWhoListensInTextAndJSON(t *testing.T) {
 	}
 }
 
-func TestAgo(t *testing.T) {
-	for d, want := range map[time.Duration]string{12 * time.Second: "12 s ago", 5 * time.Minute: "5 min ago", 3 * time.Hour: "3 h ago", 50 * time.Hour: "2 days ago"} {
-		if got := ago(d); got != want {
-			t.Errorf("%v: %q", d, got)
-		}
-	}
-}
-
 func TestIdentityReplacesOddNames(t *testing.T) {
 	t.Setenv("COMPUTERNAME", "WORKSTATION-1")
 	t.Setenv("USERNAME", "ana")

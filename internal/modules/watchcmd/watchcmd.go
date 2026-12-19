@@ -27,6 +27,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
@@ -344,19 +345,7 @@ func edgesCmd(_ context.Context, env *module.Env, args []string) error {
 		if reac == "" {
 			reac = "-"
 		}
-		fmt.Fprintf(env.Stdout, "%-32s %-9s %-14s %-16s %s\n", e.User+"@"+e.Edge, e.Version, state, ago(now.Sub(e.LastPing)), reac)
+		fmt.Fprintf(env.Stdout, "%-32s %-9s %-14s %-16s %s\n", e.User+"@"+e.Edge, e.Version, state, progress.Ago(now, e.LastPing), reac)
 	}
 	return nil
-}
-
-func ago(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%d s ago", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%d min ago", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d h ago", int(d.Hours()))
-	}
-	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
 }

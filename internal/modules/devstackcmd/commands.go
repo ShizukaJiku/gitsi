@@ -145,43 +145,53 @@ func workspace(env *module.Env, project string, hub bool) (string, error) {
 	return filepath.Abs(filepath.Join(dir, project))
 }
 
-func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag, jsonFlag bool, args []string) error {
+// runOptions are the flags of the devstack verbs that read a manifest.
+type runOptions struct {
+	filename, project, environment string
+	services                       selection
+	worktrees                      worktreeFlags
+	fix                            fixMode
+	update                         updateMode
+	force, keep, all, json         bool
+}
+
+func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []string) (runOptions, []string, error) {
+	o := runOptions{worktrees: worktreeFlags{}, json: env.JSON}
 	fs := module.NewFlagSet("devstack "+verb, env.Stderr)
-	filename := fs.String("manifest", "", "path to the versioned devstack YAML (default devstack.yml)")
-	project := fs.String("project", "", "registered hub project name")
-	environment := fs.String("env", "local", "manifest environment")
-	var services selection
-	worktrees := worktreeFlags{}
+	fs.StringVar(&o.filename, "manifest", "", "path to the versioned devstack YAML (default devstack.yml)")
+	fs.StringVar(&o.project, "project", "", "registered hub project name")
+	fs.StringVar(&o.environment, "env", "local", "manifest environment")
 	if verb == "plan" || verb == "up" {
-		fs.Var(worktrees, "worktree", "build a selected repository from repository=path on this machine (repeatable)")
+		fs.Var(o.worktrees, "worktree", "build a selected repository from repository=path on this machine (repeatable)")
 	}
-	var fix fixMode
 	if verb == "doctor" || verb == "up" {
-		fs.BoolVar(&fix.on, "fix", false, "fix each missing or invalid value (from -values-file, then by asking) and check again")
-		fs.StringVar(&fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
-		fix.ask = verb == "up"
+		fs.BoolVar(&o.fix.on, "fix", false, "fix each missing or invalid value (from -values-file, then by asking) and check again")
+		fs.StringVar(&o.fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
+		o.fix.ask = verb == "up"
 	}
-	var force, keep, all bool
-	var update updateMode
 	if verb == "up" || verb == "plan" {
-		fs.BoolVar(&update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
-		fs.Var((*selection)(&update.only), "only", "with -update, bring new commits only for this service (repeatable)")
+		fs.BoolVar(&o.update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
+		fs.Var((*selection)(&o.update.only), "only", "with -update, bring new commits only for this service (repeatable)")
 	}
 	if verb == "plan" {
-		fs.BoolVar(&all, "all", false, "show every selected component, not only the ones that change")
+		fs.BoolVar(&o.all, "all", false, "show every selected component, not only the ones that change")
 	}
 	if verb == "up" {
-		fs.BoolVar(&keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
-		fs.BoolVar(&force, "force", false, "resolve branches from origin and roll out every component, changed or not")
+		fs.BoolVar(&o.keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
+		fs.BoolVar(&o.force, "force", false, "resolve branches from origin and roll out every component, changed or not")
 	}
-	jsonOutput := env.JSON
 	if serviceFlag {
-		fs.Var(&services, "service", "component or saved selection (repeatable)")
+		fs.Var(&o.services, "service", "component or saved selection (repeatable)")
 	}
 	if jsonFlag {
-		fs.BoolVar(&jsonOutput, "json", env.JSON, "write JSON")
+		fs.BoolVar(&o.json, "json", env.JSON, "write JSON")
 	}
 	pos, err := module.ParseInterleaved(fs, args)
+	return o, pos, err
+}
+
+func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag, jsonFlag bool, args []string) error {
+	o, pos, err := parseRun(env, verb, serviceFlag, jsonFlag, args)
 	if err != nil {
 		return err
 	}
@@ -194,97 +204,30 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		}
 		return fmt.Errorf("unexpected operand %q; use --service for a component or saved selection", pos[0])
 	}
-	finishLoading := func() {}
-	if verb == "up" || verb == "plan" || verb == "stop" {
-		started := time.Now()
-		report, stop := env.Progress().Track("Loading devstack project and Compose configuration")
-		reported := false
-		finishLoading = func() { // the explicit call after Read times the load; the deferred one only cleans up on an early error
-			if reported {
-				return
-			}
-			reported = true
-			report(fmt.Sprintf("Loaded project and Compose configuration in %s", time.Since(started).Round(time.Millisecond)))
-			stop()
-		}
-		defer finishLoading()
-	}
-	path, revision, err := selectManifest(ctx, env, *filename, *project)
+	e, path, revision, err := loadEngine(ctx, env, verb, o)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(path); err != nil {
+	manifest := e.Manifest
+	if err := o.update.validate(manifest); err != nil {
 		return err
 	}
-	run, dockerContext := devstack.ExecOn(string(env.Config.Role)), "default"
-	if (verb == "up" || verb == "plan" || verb == "connect" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
-		if _, err := run(ctx, filepath.Dir(path), nil, nil, "docker", "compose", "version"); err != nil {
-			run, dockerContext, err = prepareDocker(ctx, env)
-			if err != nil {
-				return err
-			}
-		}
-	}
-	manifest, err := devstack.Read(ctx, run, path)
-	finishLoading()
-	if err != nil {
-		return err
-	}
-	if revision != "" && (manifest.Project != *project || manifest.Mode != "hub") {
-		return errors.New("registered manifest does not match the selected hub project")
-	}
-	if _, ok := manifest.Environments[*environment]; !ok {
-		return fmt.Errorf("unknown environment %q", *environment)
-	}
-	e := devstack.Engine{Manifest: manifest, Env: *environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: worktrees,
-		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: keep, Force: force, Verbose: env.Verbose}
-	if err := update.validate(manifest); err != nil {
-		return err
-	}
-	update.all = update.all || force // force deploys everything again, from the branches
+	o.update.all = o.update.all || o.force // force deploys everything again, from the branches
 	if verb == "inspect" {
-		info, err := e.Inspect(ctx, pos[0])
-		if err != nil {
-			return err
-		}
-		if jsonOutput {
-			return env.PrintJSON(info)
-		}
-		fmt.Fprintf(env.Stdout, "%s\nRequires: %s\nRequired by: %s\nUses: %s\nUsed by: %s\n", info.Name, strings.Join(info.Requires, ", "), strings.Join(info.RequiredBy, ", "), strings.Join(info.Uses, ", "), strings.Join(info.UsedBy, ", "))
-		return nil
+		return inspectVerb(ctx, env, e, pos[0], o.json)
 	}
 	var roots []string
-	if verb == "up" || verb == "plan" || verb == "doctor" || len(services) > 0 {
-		roots, err = manifest.Roots(services)
+	if verb == "up" || verb == "plan" || verb == "doctor" || len(o.services) > 0 {
+		roots, err = manifest.Roots(o.services)
 		if err != nil {
 			return err
 		}
 	}
 	if manifest.Mode == "hub" && env.Config.Role == config.RoleEdge {
-		if len(worktrees) > 0 {
-			return errors.New("run devstack with --worktree on the hub where the working copy lives")
-		}
-		if env.Transport == nil {
-			return errors.New("this manifest requires a paired Gitsi hub")
-		}
-		if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
+		if err := prepareEdge(env, &e, verb, revision, o); err != nil {
 			return err
 		}
-		if verb == "up" || verb == "plan" || verb == "doctor" || verb == "connect" {
-			e.Work, err = workspace(env, manifest.Project, false)
-			if err != nil {
-				return err
-			}
-			if err := e.LoadEdgeValues(); err != nil {
-				return err
-			}
-			if verb == "up" || (verb == "plan" || verb == "connect") && revision == "" {
-				if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
-					return err
-				}
-			}
-		}
-		return m.distributed(ctx, env, verb, path, revision, e, roots, jsonOutput, fix, update, force, keep, all)
+		return m.distributed(ctx, env, verb, path, revision, e, roots, o.json, o.fix, o.update, o.force, o.keep, o.all)
 	}
 	if verb == "connect" {
 		return errors.New("connect keeps an edge's destinations open for a hub: this devstack runs on this machine")
@@ -306,107 +249,212 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		if err != nil {
 			return err
 		}
-		return printRoutes(env, reply, jsonOutput)
+		return printRoutes(env, reply, o.json)
 	case "doctor":
-		findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
-		if (fix.on || fix.file != "") && devstack.Blocks(findings) {
-			n, err := fixValues(ctx, env, e, false, *project, fix.file, findings)
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				findings = append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
-			}
-		}
-		return doctor(env, e, findings, *project, jsonOutput)
+		return doctorVerb(ctx, env, e, roots, o)
 	case "watch":
 		return e.Watch(ctx, env.Stdout)
 	case "status":
-		s, err := e.Status()
-		if err != nil {
-			return err
-		}
-		if manifest.Mode == "hub" && hasRemote(s.Applied) {
-			s.Destinations = observeGateway(ctx, e, s)
-		}
-		return printState(env, s, jsonOutput)
+		return statusVerb(ctx, env, e, o.json)
 	case "plan":
-		report, stop := env.Progress().Track("Preparing the devstack plan")
-		defer stop()
-		e.Progress = report
-		s, err := e.Status()
-		if err != nil {
-			return err
-		}
-		if err := keepCommits(ctx, &e, roots, s, update); err != nil {
-			return err
-		}
-		p, err := e.Preview(ctx, roots, s)
-		p.Report(err)
-		if err == nil {
-			e.Progress("Resolving repository revisions")
-			p.Report(e.ResolveVersions(ctx, &p))
-			planChanges(ctx, e, &p, s)
-		}
-		stop()
-		return printPlanResult(env, p, jsonOutput, all)
-	case "up", "stop":
-		var stop func()
-		if verb == "up" {
-			steps := env.Progress().Steps()
-			stop = steps.Close
-			e.Progress = func(message string) { upProgress(steps, message) }
-			e.Stage = stageProgress(steps)
-		} else {
-			var report func(string)
-			report, stop = env.Progress().Track("Stopping the devstack selection")
-			e.Progress = report
-		}
-		defer stop()
-		bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
-		defer cancel()
-		var s devstack.State
-		if verb == "up" {
-			if manifest.Mode == "hub" && len(manifest.Environments[e.Env].Targets) > 0 {
-				prior, err := e.Status()
-				if err != nil {
-					return err
-				}
-				roots = prior.Roots(e.Env, roots)
-				p, err := e.Resolve(bound, roots)
-				if err != nil {
-					return err
-				}
-				if hasRemote(&p) {
-					return errors.New("start this remote selection from the paired edge")
-				}
-			}
-			prior, err := e.Status()
-			if err != nil {
-				return err
-			}
-			if err := keepCommits(bound, &e, roots, prior, update); err != nil {
-				return err
-			}
-			s, err = e.Apply(bound, roots, false)
-			if err != nil {
-				return err
-			}
-			e.ReportNewer(bound, s)
-		} else {
-			s, err = e.Stop(bound, roots)
-		}
-		if err != nil {
-			return err
-		}
-		stop()
-		if err := printState(env, s, jsonOutput); err != nil || verb != "stop" {
-			return err
-		}
-		printStillRunning(env, s, *project, e.Env, jsonOutput)
-		return nil
+		return planVerb(ctx, env, e, roots, o)
+	case "up":
+		return upVerb(ctx, env, e, roots, o)
+	case "stop":
+		return stopVerb(ctx, env, e, roots, o)
 	}
 	return errors.New("unknown devstack command")
+}
+
+// loadEngine finds the manifest, reads it with the Docker this machine has and builds the engine for it.
+func loadEngine(ctx context.Context, env *module.Env, verb string, o runOptions) (e devstack.Engine, path, revision string, err error) {
+	finishLoading := func() {}
+	if verb == "up" || verb == "plan" || verb == "stop" {
+		started := time.Now()
+		report, stop := env.Progress().Track("Loading devstack project and Compose configuration")
+		reported := false
+		finishLoading = func() { // the explicit call after Read times the load; the deferred one only cleans up on an early error
+			if reported {
+				return
+			}
+			reported = true
+			report(fmt.Sprintf("Loaded project and Compose configuration in %s", time.Since(started).Round(time.Millisecond)))
+			stop()
+		}
+		defer finishLoading()
+	}
+	path, revision, err = selectManifest(ctx, env, o.filename, o.project)
+	if err != nil {
+		return e, "", "", err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return e, "", "", err
+	}
+	run, dockerContext := devstack.ExecOn(string(env.Config.Role)), "default"
+	if (verb == "up" || verb == "plan" || verb == "connect" || revision != "") && env.Config.Role == config.RoleEdge && env.Transport != nil {
+		if _, err := run(ctx, filepath.Dir(path), nil, nil, "docker", "compose", "version"); err != nil {
+			run, dockerContext, err = prepareDocker(ctx, env)
+			if err != nil {
+				return e, "", "", err
+			}
+		}
+	}
+	manifest, err := devstack.Read(ctx, run, path)
+	finishLoading()
+	if err != nil {
+		return e, "", "", err
+	}
+	if revision != "" && (manifest.Project != o.project || manifest.Mode != "hub") {
+		return e, "", "", errors.New("registered manifest does not match the selected hub project")
+	}
+	if _, ok := manifest.Environments[o.environment]; !ok {
+		return e, "", "", fmt.Errorf("unknown environment %q", o.environment)
+	}
+	e = devstack.Engine{Manifest: manifest, Env: o.environment, Source: filepath.Dir(path), Run: run, DockerContext: dockerContext, Gateway: hubGateway, Worktrees: o.worktrees,
+		Provider: func(name string) error { _, err := providerHandler(env, name); return err }, KeepOnFailure: o.keep, Force: o.force, Verbose: env.Verbose}
+	return e, path, revision, nil
+}
+
+// prepareEdge checks what an edge needs before it drives a hub's devstack, and reads the values only the edge has.
+func prepareEdge(env *module.Env, e *devstack.Engine, verb, revision string, o runOptions) error {
+	if len(o.worktrees) > 0 {
+		return errors.New("run devstack with --worktree on the hub where the working copy lives")
+	}
+	if env.Transport == nil {
+		return errors.New("this manifest requires a paired Gitsi hub")
+	}
+	if err := policy.Check(env.Config.Policy, policy.Exec); err != nil {
+		return err
+	}
+	if verb != "up" && verb != "plan" && verb != "doctor" && verb != "connect" {
+		return nil
+	}
+	var err error
+	e.Work, err = workspace(env, e.Manifest.Project, false)
+	if err != nil {
+		return err
+	}
+	if err := e.LoadEdgeValues(); err != nil {
+		return err
+	}
+	if verb == "up" || (verb == "plan" || verb == "connect") && revision == "" {
+		return policy.Check(env.Config.Policy, policy.Send)
+	}
+	return nil
+}
+
+func inspectVerb(ctx context.Context, env *module.Env, e devstack.Engine, component string, jsonOutput bool) error {
+	info, err := e.Inspect(ctx, component)
+	if err != nil {
+		return err
+	}
+	if jsonOutput {
+		return env.PrintJSON(info)
+	}
+	fmt.Fprintf(env.Stdout, "%s\nRequires: %s\nRequired by: %s\nUses: %s\nUsed by: %s\n", info.Name, strings.Join(info.Requires, ", "), strings.Join(info.RequiredBy, ", "), strings.Join(info.Uses, ", "), strings.Join(info.UsedBy, ", "))
+	return nil
+}
+
+func doctorVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
+	findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
+	if (o.fix.on || o.fix.file != "") && devstack.Blocks(findings) {
+		n, err := fixValues(ctx, env, e, false, o.project, o.fix.file, findings)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			findings = append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
+		}
+	}
+	return doctor(env, e, findings, o.project, o.json)
+}
+
+func statusVerb(ctx context.Context, env *module.Env, e devstack.Engine, jsonOutput bool) error {
+	s, err := e.Status()
+	if err != nil {
+		return err
+	}
+	if e.Manifest.Mode == "hub" && hasRemote(s.Applied) {
+		s.Destinations = observeGateway(ctx, e, s)
+	}
+	return printState(env, s, jsonOutput)
+}
+
+func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
+	report, stop := env.Progress().Track("Preparing the devstack plan")
+	defer stop()
+	e.Progress = report
+	s, err := e.Status()
+	if err != nil {
+		return err
+	}
+	if err := keepCommits(ctx, &e, roots, s, o.update); err != nil {
+		return err
+	}
+	p, err := e.Preview(ctx, roots, s)
+	p.Report(err)
+	if err == nil {
+		e.Progress("Resolving repository revisions")
+		p.Report(e.ResolveVersions(ctx, &p))
+		planChanges(ctx, e, &p, s)
+	}
+	stop()
+	return printPlanResult(env, p, o.json, o.all)
+}
+
+func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
+	steps := env.Progress().Steps()
+	e.Progress = func(message string) { upProgress(steps, message) }
+	e.Stage = stageProgress(steps)
+	defer steps.Close()
+	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+	if e.Manifest.Mode == "hub" && len(e.Manifest.Environments[e.Env].Targets) > 0 {
+		prior, err := e.Status()
+		if err != nil {
+			return err
+		}
+		roots = prior.Roots(e.Env, roots)
+		p, err := e.Resolve(bound, roots)
+		if err != nil {
+			return err
+		}
+		if hasRemote(&p) {
+			return errors.New("start this remote selection from the paired edge")
+		}
+	}
+	prior, err := e.Status()
+	if err != nil {
+		return err
+	}
+	if err := keepCommits(bound, &e, roots, prior, o.update); err != nil {
+		return err
+	}
+	s, err := e.Apply(bound, roots, false)
+	if err != nil {
+		return err
+	}
+	e.ReportNewer(bound, s)
+	steps.Close()
+	return printState(env, s, o.json)
+}
+
+func stopVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
+	report, stop := env.Progress().Track("Stopping the devstack selection")
+	e.Progress = report
+	defer stop()
+	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+	s, err := e.Stop(bound, roots)
+	if err != nil {
+		return err
+	}
+	stop()
+	if err := printState(env, s, o.json); err != nil {
+		return err
+	}
+	printStillRunning(env, s, o.project, e.Env, o.json)
+	return nil
 }
 
 // keepCommits fixes, on the hub, the commits that stay deployed. In local mode every up builds what the clones have now.

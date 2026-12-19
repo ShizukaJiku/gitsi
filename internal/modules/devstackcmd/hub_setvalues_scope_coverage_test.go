@@ -11,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"strconv"
 )
 
 func TestHubSetValuesRejectsEmptyAndEdgeOwnedValues(t *testing.T) {
@@ -49,6 +50,7 @@ func TestHubSetValuesRejectsEmptyAndEdgeOwnedValues(t *testing.T) {
 		values     map[string]string
 	}{
 		{name: "empty", want: "send between 1 and 200 values"},
+		{name: "201 values", want: "send between 1 and 200 values", values: numbered(201)},
 		{name: "edge-owned", want: "belong(s) to the edge", values: map[string]string{"DB_ADDR": "db:5432"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,4 +64,19 @@ func TestHubSetValuesRejectsEmptyAndEdgeOwnedValues(t *testing.T) {
 			}
 		})
 	}
+	raw, err := json.Marshal(request{Project: "shop", Environment: "dev", Values: numbered(200)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hubRun(t.Context(), env, "setvalues", raw, func(hubop.Event) {}); err != nil && strings.Contains(err.Error(), "between 1 and 200") {
+		t.Fatalf("200 values: %v", err)
+	}
+}
+
+func numbered(n int) map[string]string {
+	m := map[string]string{}
+	for i := range n {
+		m["VALUE_"+strconv.Itoa(i)] = "x"
+	}
+	return m
 }

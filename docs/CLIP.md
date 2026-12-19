@@ -23,7 +23,7 @@ Then: Ctrl+C on one machine, **Ctrl+Shift+Alt+C** (the hotkey: "send what I copi
 | Sending | With the **hotkey** by default. `gitsi config set clip.auto on` (or Settings > "Send every copy" in the tray menu) sends every copy on its own. |
 | Receiving | Always automatic: what arrives is written to the clipboard; the user only presses Ctrl+V. There is no paste hotkey. |
 | Hotkey | `clip.hotkey`, `ctrl+shift+alt+c` by default, with at least two modifiers. Ctrl+Alt+C / Ctrl+Alt+V are taken by Office (copyright sign, paste special) and Ctrl+Alt is AltGr on many layouts. A hotkey another program holds is reported; receiving keeps working. |
-| Size | Text, image and files up to `clip.max_size_mb` (20 MB by default, 256 at most); larger content is reported and not sent. Each side applies its own limit to what it receives. |
+| Size | Text, image and files up to `clip.max_size_mb` (in MiB: 20 by default, 256 at most); larger content is reported and not sent. Each side applies its own limit to what it receives. |
 | Transport | The `watch` session the edge already holds (ssh). No new protocol, port or listener. |
 | Hub process | `watch` on the hub, in the tray, may start on logon (`-autostart`). |
 | Edge process | `watch` on the edge, in a terminal or in the tray, **always started by hand**; it quits from its terminal (Ctrl+C) or its menu. |
@@ -92,7 +92,8 @@ later it is a new copy and goes, and the hotkey always sends.
 **Privacy in auto mode**: password managers mark what they copy with the formats `ExcludeClipboardContentFromMonitorProcessing`,
 `CanIncludeInClipboardHistory = 0` or `CanUploadToCloudClipboard = 0` (the Windows clipboard history convention). Auto mode does
 not send content with any of them. The hotkey is an explicit act and sends it anyway, marked as private: the other machine
-writes it with the same three marks, so its clipboard history, cloud sync, monitors and auto mode leave it alone there too.
+writes it with the same three marks, so its clipboard history, cloud sync, monitors and auto mode leave it alone there too. A private image or file is saved in the
+same folder as any received item (below), readable only by its owner on Linux and macOS, and is deleted after the same 7 days.
 
 ## 5. Content
 

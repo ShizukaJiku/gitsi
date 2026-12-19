@@ -46,13 +46,6 @@ func (mod) Commands() []module.Command {
 	}}
 }
 
-func onOff(b bool) string {
-	if b {
-		return "enabled"
-	}
-	return "off"
-}
-
 func run(_ context.Context, env *module.Env, args []string) error {
 	p := &env.Config.Policy
 	if len(args) == 0 && env.JSON {
@@ -66,7 +59,7 @@ func run(_ context.Context, env *module.Env, args []string) error {
 	if len(args) == 0 {
 		for _, f := range policy.All {
 			v, _ := policy.Field(p, f)
-			fmt.Fprintf(env.Stdout, "%-10s %s\n", f, onOff(*v))
+			fmt.Fprintf(env.Stdout, "%-10s %s\n", f, progress.OnOff(*v))
 		}
 		fmt.Fprintf(env.Stdout, "%-10s %v\n", "audit", p.Audit)
 		return nil
@@ -102,6 +95,6 @@ func run(_ context.Context, env *module.Env, args []string) error {
 	if err := policy.Set(env.Config, policy.Feature(args[1]), want); err != nil {
 		return err
 	}
-	fmt.Fprintf(env.Stdout, "%s: %s\n", args[1], onOff(want))
+	fmt.Fprintf(env.Stdout, "%s: %s\n", args[1], progress.OnOff(want))
 	return nil
 }

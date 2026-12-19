@@ -8,6 +8,7 @@ package progress
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -421,19 +422,61 @@ func rateOf(bytes int64, elapsed time.Duration) float64 {
 	return float64(bytes) / elapsed.Seconds()
 }
 
-// Bytes gives a readable size (binary units: KiB, MiB, GiB).
+// Bytes gives a readable size in binary units, from B to EiB.
 func Bytes(n int64) string {
-	const k = 1024.0
-	f := float64(n)
-	switch {
-	case f >= k*k*k:
-		return fmt.Sprintf("%.1f GiB", f/(k*k*k))
-	case f >= k*k:
-		return fmt.Sprintf("%.1f MiB", f/(k*k))
-	case f >= k:
-		return fmt.Sprintf("%.1f KiB", f/k)
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
 	}
-	return fmt.Sprintf("%d B", n)
+	const units = "KMGTPE"
+	f, u := float64(n)/1024, 0
+	for math.Round(f*10) >= 10240 && u < len(units)-1 { // never "1024.0 KiB": the unit is chosen after rounding
+		f, u = f/1024, u+1
+	}
+	return fmt.Sprintf("%.1f %ciB", f, units[u])
+}
+
+// Ago says how long ago t was, seen from now: "never" for a zero time, and "just now" for one ahead of now (another
+// machine's clock).
+func Ago(now, t time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case t.IsZero():
+		return "never"
+	case d < 0:
+		return "just now"
+	case d < time.Minute:
+		return fmt.Sprintf("%d s ago", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+}
+
+// OnOff is how a switch is shown everywhere.
+func OnOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// ShortCommit, ShortDigest and ShortID abbreviate what is shown of a git commit, a SHA256 and a mailbox item id, so the same
+// thing reads the same in every command.
+func ShortCommit(sha string) string { return head(sha, 10) }
+
+// ShortDigest is the shown part of a SHA256.
+func ShortDigest(sum string) string { return head(sum, 12) }
+
+// ShortID is the shown part of a mailbox item id.
+func ShortID(id string) string { return head(id, 8) }
+
+func head(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 // Duration gives a short readable duration: "4 s", "2 min 5 s", "1 h 3 min".

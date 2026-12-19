@@ -11,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -49,9 +50,9 @@ func TestMirrorPresentationHelpers(t *testing.T) {
 		{now.Add(-30 * time.Second), "30 s ago"},
 		{now.Add(-5 * time.Minute), "5 min ago"},
 		{now.Add(-3 * time.Hour), "3 h ago"},
-		{now.Add(-72 * time.Hour), "3 d ago"},
+		{now.Add(-72 * time.Hour), "3 days ago"},
 	} {
-		if got := ago(now, tc.at); got != tc.want {
+		if got := progress.Ago(now, tc.at); got != tc.want {
 			t.Errorf("ago(%v) = %q, want %q", tc.at, got, tc.want)
 		}
 	}

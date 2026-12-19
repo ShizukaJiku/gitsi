@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
@@ -125,12 +126,12 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	if want == "" || size <= 0 {
 		return fmt.Errorf("the hub announced an invalid hash or size for %s; nothing was replaced", remote)
 	}
-	trace("the hub publishes %s: sha256 %s, %d bytes", remote, want[:12], size)
+	trace("the hub publishes %s: sha256 %s, %d bytes", remote, progress.ShortDigest(want), size)
 	cur, err := install.FileSHA256(self)
 	if err != nil {
 		return err
 	}
-	trace("current executable %s: sha256 %s; %s", self, cur[:12], describeFile(self))
+	trace("current executable %s: sha256 %s; %s", self, progress.ShortDigest(cur), describeFile(self))
 	if checkOnly {
 		env.Debugf("sha256: this machine %s, the hub %s", cur, want)
 		_, hub, err := env.RefreshHubLayout(ctx)
@@ -204,7 +205,7 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		_ = os.Remove(tmp)
 		return fmt.Errorf("could not read the download (%s): %w; the file disappeared or was locked right after downloading it (an antivirus?); nothing was replaced", tmp, herr)
 	}
-	trace("downloaded sha256 %s (expected %s)", got[:12], want[:12])
+	trace("downloaded sha256 %s (expected %s)", progress.ShortDigest(got), progress.ShortDigest(want))
 	if got != want {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("the downloaded hash does not match (expected %s, got %s); nothing was replaced", want, got)
@@ -236,7 +237,7 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 			return err
 		}
 	}
-	fmt.Fprintf(env.Stdout, "Updated. SHA256 %s\n", want[:12])
+	fmt.Fprintf(env.Stdout, "Updated. SHA256 %s\n", progress.ShortDigest(want))
 	return nil
 }
 
@@ -285,7 +286,7 @@ func verifyInstalled(self, want string) error {
 		return fmt.Errorf("after replacing, the installed executable %s cannot be read: %w (something may have removed or locked it, e.g. an antivirus)", self, err)
 	}
 	if got != want {
-		return fmt.Errorf("after replacing, the installed executable does not match the published one (expected %s, found %s)", want[:12], got[:12])
+		return fmt.Errorf("after replacing, the installed executable does not match the published one (expected %s, found %s)", progress.ShortDigest(want), progress.ShortDigest(got))
 	}
 	return nil
 }

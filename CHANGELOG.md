@@ -3,6 +3,21 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.10.3] - 2026-12-19
+
+### Changed
+- Sizes are written in binary units everywhere (`KiB`, `MiB`), ages as `just now`, `never` or `N days ago`, commits with 10 characters, and `policy` shows each switch as `on` or `off`.
+- A mirror's age on the hub is counted from when its report arrived, so an edge with a wrong clock does not make it look fresh or stale.
+- Branch and path checks accept ordinary branch names and Windows paths with brackets and accented letters, and refuse what Git refuses.
+
+### Fixed
+- Folders sent between machines keep their executable bits, and private clipboard files are written readable only by their owner.
+- `clean` handles a damaged mailbox item, and `take` keeps a text it could not show.
+- The gateway's helper processes open no console window on Windows.
+- `ssh` calls to the hub no longer print the post-quantum key exchange warning. An existing `~/.ssh/config` block gets the option when gitsi next writes it.
+- Git is asked for English output, so a localized Git does not change what gitsi reads from it.
+- The message for an invalid debug port says that 0 asks for any free port.
+
 ## [3.10.2] - 2026-12-17
 
 ### Changed

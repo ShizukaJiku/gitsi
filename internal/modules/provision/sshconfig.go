@@ -38,6 +38,8 @@ func HostBlock(alias, host, user string, port int, keyFile string) []string {
 		"    ServerAliveInterval 30",
 		"    ForwardAgent no",
 		"    ForwardX11 no",
+		"    IgnoreUnknown WarnWeakCrypto,UseKeychain", // before the option older clients do not know
+		"    WarnWeakCrypto no",
 		blockEnd,
 	)
 	return b

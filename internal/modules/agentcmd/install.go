@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -174,7 +175,7 @@ func installCmd(ctx context.Context, env *module.Env, args []string) error {
 			return err
 		}
 		_ = policy.Audit(env.Config.Policy, "agent.install", fmt.Sprintf("%s sha256=%s size=%d", name, bin.SHA256, bin.Size))
-		fmt.Fprintf(env.Stdout, "Installed %s: %s (SHA256 %s)\n", local, version, bin.SHA256[:12])
+		fmt.Fprintf(env.Stdout, "Installed %s: %s (SHA256 %s)\n", local, version, progress.ShortDigest(bin.SHA256))
 	}
 
 	dir := filepath.Dir(local)

@@ -12,6 +12,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -49,10 +50,10 @@ func registerProject(ctx context.Context, env *module.Env, args []string) error 
 		return env.PrintJSON(map[string]any{"project": manifest.Project, "sha256": info.Digest, "unchanged": info.Unchanged})
 	}
 	if info.Unchanged {
-		fmt.Fprintf(env.Stdout, "Unchanged: %s is already registered (%s).\n", manifest.Project, info.Digest[:12])
+		fmt.Fprintf(env.Stdout, "Unchanged: %s is already registered (%s).\n", manifest.Project, progress.ShortDigest(info.Digest))
 		return nil
 	}
-	fmt.Fprintf(env.Stdout, "Registered %s (%s).\n", manifest.Project, info.Digest[:12])
+	fmt.Fprintf(env.Stdout, "Registered %s (%s).\n", manifest.Project, progress.ShortDigest(info.Digest))
 	return nil
 }
 

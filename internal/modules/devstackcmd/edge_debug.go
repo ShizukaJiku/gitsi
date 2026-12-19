@@ -17,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 type developOptions struct {
@@ -80,14 +81,14 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 		}
 		switch {
 		case len(patch) == 0:
-			fmt.Fprintf(env.Stderr, "No uncommitted changes: debugging the source of %.12s.\n", base)
+			fmt.Fprintf(env.Stderr, "No uncommitted changes: debugging the source of %s.\n", progress.ShortCommit(base))
 		case len(patch) > devstack.MaxPatch:
-			return fmt.Errorf("the changes are %d MiB; the limit is %d MiB: commit or ignore generated files", len(patch)>>20, devstack.MaxPatch>>20)
+			return fmt.Errorf("the changes are %s; the limit is %s: commit or ignore generated files", progress.Bytes(int64(len(patch))), progress.Bytes(devstack.MaxPatch))
 		default:
 			if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
 				return err
 			}
-			fmt.Fprintf(env.Stderr, "Sending %d changed files (%d KiB) to the hub.\n", files, len(patch)>>10)
+			fmt.Fprintf(env.Stderr, "Sending %d changed files (%s) to the hub.\n", files, progress.Bytes(int64(len(patch))))
 			if req.Patch, err = sendPatch(bound, env, patch, found.Project); err != nil {
 				return err
 			}
@@ -109,7 +110,7 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 	if env.JSON {
 		return env.PrintJSON(done)
 	}
-	fmt.Fprintf(env.Stdout, "%s/%s (%s) @ %.12s\n", done.Project, done.Service, done.Environment, done.Commit)
+	fmt.Fprintf(env.Stdout, "%s/%s (%s) @ %s\n", done.Project, done.Service, done.Environment, progress.ShortCommit(done.Commit))
 	if done.Port == 0 || action != "debug" {
 		return nil
 	}
@@ -139,7 +140,7 @@ func patchBase(ctx context.Context, dir string, found debugResult) (string, erro
 		return strings.TrimSpace(string(out)), err
 	}
 	if _, err := git("cat-file", "-e", found.Mirror+"^{commit}"); err != nil {
-		return "", fmt.Errorf("the hub's mirror of %s is at %.12s, which this repository does not have: fetch origin and rebase onto origin/%s", found.Branch, found.Mirror, found.Branch)
+		return "", fmt.Errorf("the hub's mirror of %s is at %s, which this repository does not have: fetch origin and rebase onto origin/%s", found.Branch, progress.ShortCommit(found.Mirror), found.Branch)
 	}
 	base, err := git("merge-base", "HEAD", found.Mirror)
 	if err != nil || !baseCommit.MatchString(base) {

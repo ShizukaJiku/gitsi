@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -13,27 +14,74 @@ import (
 
 func TestCheckIsOffByDefaultAndPerFeature(t *testing.T) {
 	var p config.Policy // everything off
-	for _, f := range []Feature{Send, Take, Services, Exec} {
+	for _, f := range All {
 		err := Check(p, f)
 		var fe *fault.Error
 		if !errors.As(err, &fe) || fe.Kind != fault.FeatureOff || !strings.Contains(fe.Hint, "policy set "+string(f)+" on") {
 			t.Errorf("%s must be off and say how to enable it: %v", f, err)
 		}
 	}
-	// each switch opens only its own feature
-	cases := map[Feature]config.Policy{
-		Send: {AllowSend: true}, Take: {AllowTake: true}, Services: {AllowServices: true}, Exec: {AllowExec: true},
+	// fail closed: an unknown feature is never allowed
+	everything := config.Policy{}
+	for _, f := range All {
+		v, err := Field(&everything, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*v = true
 	}
-	for on, pol := range cases {
-		for _, f := range []Feature{Send, Take, Services, Exec} {
-			if got := Check(pol, f) == nil; got != (f == on) {
+	if Check(everything, Feature("other")) == nil {
+		t.Fatal("an unknown feature must be rejected")
+	}
+}
+
+// Each feature has a switch of its own, which opens that feature and no other; a new switch needs a feature in All.
+func TestEverySwitchOpensOnlyItsFeature(t *testing.T) {
+	for _, on := range All {
+		var p config.Policy
+		v, err := Field(&p, on)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*v = true
+		for _, f := range All {
+			if got := Check(p, f) == nil; got != (f == on) {
 				t.Errorf("with only %s on, Check(%s) allowed = %v", on, f, got)
 			}
 		}
 	}
-	// fail closed: an unknown feature is never allowed
-	if Check(config.Policy{AllowSend: true, AllowTake: true, AllowServices: true, AllowExec: true}, Feature("other")) == nil {
-		t.Fatal("an unknown feature must be rejected")
+	switches := 0
+	for _, field := range reflect.VisibleFields(reflect.TypeOf(config.Policy{})) {
+		if strings.HasPrefix(field.Name, "Allow") {
+			switches++
+		}
+	}
+	var p config.Policy
+	seen := map[*bool]Feature{}
+	for _, f := range All {
+		v, err := Field(&p, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, ok := seen[v]; ok {
+			t.Errorf("%s and %s share a switch", f, other)
+		}
+		seen[v] = f
+	}
+	// the names tie each switch to its feature, so two features cannot trade places unnoticed
+	for _, f := range All {
+		v, _ := Field(&p, f)
+		*v = true
+		on := reflect.ValueOf(p)
+		for _, field := range reflect.VisibleFields(on.Type()) {
+			if on.FieldByIndex(field.Index).Bool() && !strings.EqualFold(field.Name, "Allow"+string(f)) {
+				t.Errorf("Field(%s) sets %s", f, field.Name)
+			}
+		}
+		*v = false
+	}
+	if switches != len(All) {
+		t.Fatalf("config.Policy has %d switches and All has %d features", switches, len(All))
 	}
 }
 
@@ -119,7 +167,7 @@ func TestAuditRotatesWhenTooBig(t *testing.T) {
 
 func TestFieldAndSetCoverEveryFeature(t *testing.T) {
 	cfg := config.Default()
-	for _, f := range []Feature{Send, Take, Services, Exec} {
+	for _, f := range All {
 		if err := Set(cfg, f, true); err != nil {
 			t.Fatalf("%s: %v", f, err)
 		}

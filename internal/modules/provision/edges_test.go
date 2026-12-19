@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"cmp"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -33,6 +34,7 @@ type firewallSystem struct {
 	fakeSystem
 	admitted []string
 	others   string
+	port     string // the rule's port; empty: 22
 	readErr  error
 }
 
@@ -41,7 +43,7 @@ func (f *firewallSystem) PowerShell(ctx context.Context, s string) (string, erro
 	case winps.SSHRuleAddresses:
 		return strings.Join(f.admitted, "\r\n"), f.readErr
 	case winps.SSHRulePort:
-		return "22\r\n", nil
+		return cmp.Or(f.port, "22") + "\r\n", nil
 	case winps.OtherSSHRules:
 		return f.others, nil
 	}

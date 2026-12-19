@@ -21,6 +21,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -112,7 +113,7 @@ func settings() []setting {
 				c.ReposDir = v
 				return nil
 			}, hubOnly: true},
-		{"watch.auto_update", "(edge) watch installs the hub's new version on its own: on | off", func(c *config.Config) string { return onOff(c.Watch.AutoUpdate) },
+		{"watch.auto_update", "(edge) watch installs the hub's new version on its own: on | off", func(c *config.Config) string { return progress.OnOff(c.Watch.AutoUpdate) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.AutoUpdate, v) }, false, false},
 		{"watch.auto_take", "(edge) folder where watch receives on its own what reaches the outbox, or off", func(c *config.Config) string { return orOff(c.Watch.AutoTake) },
 			func(c *config.Config, v string) error {
@@ -126,15 +127,15 @@ func settings() []setting {
 				c.Watch.AutoTake = v
 				return nil
 			}, false, false},
-		{"watch.report", "(edge) watch leaves each reaction's result in the hub's inbox: on | off", func(c *config.Config) string { return onOff(c.Watch.Report) },
+		{"watch.report", "(edge) watch leaves each reaction's result in the hub's inbox: on | off", func(c *config.Config) string { return progress.OnOff(c.Watch.Report) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Report, v) }, false, false},
-		{"watch.auto_fetch", "(edge) watch fetches (git fetch) its folder's repo when it changes on the hub: on | off", func(c *config.Config) string { return onOff(c.Watch.AutoFetch) },
+		{"watch.auto_fetch", "(edge) watch fetches (git fetch) its folder's repo when it changes on the hub: on | off", func(c *config.Config) string { return progress.OnOff(c.Watch.AutoFetch) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.AutoFetch, v) }, false, false},
-		{"watch.notify", "(edge) watch -tray shows a notification when a devstack debug finishes or fails, or a build proxy ends: on | off", func(c *config.Config) string { return onOff(c.Watch.Notify) },
+		{"watch.notify", "(edge) watch -tray shows a notification when a devstack debug finishes or fails, or a build proxy ends: on | off", func(c *config.Config) string { return progress.OnOff(c.Watch.Notify) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Notify, v) }, false, false},
-		{"watch.mirror", "(edge) watch keeps the origin branches mirrored on the bridge up to date: on | off", func(c *config.Config) string { return onOff(c.Watch.Mirror) },
+		{"watch.mirror", "(edge) watch keeps the origin branches mirrored on the bridge up to date: on | off", func(c *config.Config) string { return progress.OnOff(c.Watch.Mirror) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Mirror, v) }, false, false},
-		{"mailbox.shared", "(hub) what any machine sends reaches every other one (or those given with send -to), and each takes it for itself: on | off", func(c *config.Config) string { return onOff(c.Mailbox.Shared) },
+		{"mailbox.shared", "(hub) what any machine sends reaches every other one (or those given with send -to), and each takes it for itself: on | off", func(c *config.Config) string { return progress.OnOff(c.Mailbox.Shared) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Mailbox.Shared, v) }, false, false},
 		{"clip.hotkey", "hotkey that sends what is copied to the other machine (e.g. ctrl+shift+alt+c)", func(c *config.Config) string { return c.Clip.HotkeyOrDefault() },
 			func(c *config.Config, v string) error {
@@ -147,7 +148,7 @@ func settings() []setting {
 				}
 				return nil
 			}, false, false},
-		{"clip.auto", "send every copy to the other machine, not only on the hotkey: on | off", func(c *config.Config) string { return onOff(c.Clip.Auto) },
+		{"clip.auto", "send every copy to the other machine, not only on the hotkey: on | off", func(c *config.Config) string { return progress.OnOff(c.Clip.Auto) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Clip.Auto, v) }, false, false},
 		{"clip.max_size_mb", fmt.Sprintf("largest clipboard item sent or accepted, in MB (1-%d)", config.MaxClipSizeMB),
 			func(c *config.Config) string { return strconv.FormatInt(c.Clip.MaxBytes()>>20, 10) },
@@ -300,13 +301,13 @@ func setSetting(env *module.Env, key, value string) error {
 		} else {
 			fmt.Fprintln(env.Stdout, "What an edge sends goes to the hub again, and what the hub leaves reaches every edge. Items already addressed stay until taken.")
 		}
-		_ = policy.Audit(env.Config.Policy, "config.mailbox.shared", onOff(env.Config.Mailbox.Shared))
+		_ = policy.Audit(env.Config.Policy, "config.mailbox.shared", progress.OnOff(env.Config.Mailbox.Shared))
 	}
 	if key == "watch.notify" {
 		if env.Config.Watch.Notify {
 			fmt.Fprintln(env.Stdout, "With watch -tray, devstack and build proxy notices from the hub now also show as tray notifications. It runs nothing and moves no content.")
 		}
-		_ = policy.Audit(env.Config.Policy, "config.watch.notify", onOff(env.Config.Watch.Notify))
+		_ = policy.Audit(env.Config.Policy, "config.watch.notify", progress.OnOff(env.Config.Watch.Notify))
 	}
 	if key == "hub.key_file" {
 		if _, err := os.Stat(value); err != nil {
@@ -359,13 +360,6 @@ func writeOwnOnly(file string, data []byte) error {
 		return fmt.Errorf("permissions of %s: %w: %s", file, err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func onOff(b bool) string {
-	if b {
-		return "on"
-	}
-	return "off"
 }
 
 func orOff(s string) string {

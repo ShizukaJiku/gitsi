@@ -55,7 +55,7 @@ edge: gitsi devstack stop   --project P --env dev --service S
 | "required variable X is missing" on the hub right after `config import` on the edge | X belongs to the hub (Compose reads it) | `config list` shows each key's side; `config set X` on the hub |
 | a connection times out with no other message | the consumer cannot resolve the gateway's `address` | `routes` shows which name resolves and which does not |
 | a mounted CA or data file is an empty directory | its bind-mount source did not exist on the hub when Docker started | `doctor` warns about missing sources |
-| "Waiting for gitsi mirror ..." | a `watch` cycle or another command is synchronizing the mirrors | `up` goes on when it ends (15 minutes at most) |
+| "Waiting for ..., which is synchronizing the mirrors" or "which has the mirror lock" | a `watch` cycle or another command is synchronizing the mirrors | `up` goes on when it ends (15 minutes at most) |
 
 ### Dependencies
 
@@ -278,7 +278,7 @@ and the applied selection as they were.
 When needed, devstack starts an edge gateway within the current foreground session and authenticates it using the paired public
 key. Keep that session open while the remote selection runs, or keep the destinations open on their own with
 `gitsi devstack connect --project my-shop --env dev`, in another terminal of the edge: an `up` that finds them open uses them and
-ends when it is done, and closing its terminal no longer cuts them. `connect` changes nothing on the hub; it needs a selection that
+ends when it is done, and closing its terminal does not cut them. `connect` changes nothing on the hub; it needs a selection that
 already runs, and says which destinations changed since the last `up`. When an `up` still holds the destinations, close it first. A project can reuse a hub gateway container with a declared
 `routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
 available through private hub listeners.

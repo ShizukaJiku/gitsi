@@ -14,6 +14,7 @@ permissions:
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
       exists: ${{ steps.v.outputs.exists }}
@@ -43,6 +44,7 @@ jobs:
       contents: write
       actions: write
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Tag the merge and start the release
         env:

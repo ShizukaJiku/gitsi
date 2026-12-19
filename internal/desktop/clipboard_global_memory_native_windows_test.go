@@ -64,8 +64,12 @@ func TestOpenClipboardNativeCanBeProbedWithoutChangingClipboard(t *testing.T) {
 	if openDWORDClipboard() {
 		closeDWORDClipboard()
 	}
-	_ = getDWORDClipboardData(0)
-	_ = lockDWORDClipboardMemory(0)
+	if h := getDWORDClipboardData(0); h != 0 {
+		t.Fatalf("data for no format: %d", h)
+	}
+	if p := lockDWORDClipboardMemory(0); p != 0 {
+		t.Fatalf("locked no handle: %d", p)
+	}
 	unlockDWORDClipboardMemory(0)
 	value := uint32(0x12345678)
 	if got := readDWORDClipboardValue(uintptr(unsafe.Pointer(&value))); got != value {

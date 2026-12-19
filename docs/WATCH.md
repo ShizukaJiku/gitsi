@@ -1,4 +1,4 @@
-# `gitsi watch` - hub notices to the edge (design)
+# `gitsi watch` - hub notices to the edge
 
 ## 1. Problem
 
@@ -83,11 +83,11 @@ Optional, each one enabled in `watch`'s configuration and with its policy:
 | Report to the hub | `watch.report on` | `send` | after each reaction, leaves a text in the hub's inbox (`watch-update.txt`, `watch-take.txt`) with the result |
 
 Example cycle with `auto_update` and `report` on: the hub publishes, the edge receives `update.available`, updates verifying the
-hash, restarts with the new binary and leaves "1.0.1 installed, hash ok" in the hub's inbox. On the hub, `gitsi take -show` shows
+hash, restarts with the new binary and leaves `Updated. SHA256 <12 characters>` in the hub's inbox. On the hub, `gitsi take -show` shows
 it.
 
 **Restart after updating:** `watch` is `gitsi.exe` itself. After replacing itself, it starts the new binary in the same terminal
-(`gitsi watch`, with the same options) and exits; the user sees a "restarted with 1.0.1" line. When the new binary does not start,
+(`gitsi watch`, with the same options) and exits; the user sees an "installed; restarting watch with the new version" line. When the new binary does not start,
 it says so and stays stopped (it does not loop).
 
 **Restart after any update:** the same restart happens when the update was not watch's own: every 30 s `watch` compares its

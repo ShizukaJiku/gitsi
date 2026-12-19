@@ -69,6 +69,9 @@ file lists. macOS uses pbcopy and pbpaste for text, plus the built-in osascript 
 The tray and shared clipboard watcher still require Windows.
 See the [roadmap](docs/ROADMAP.md) for remaining compatibility work.
 
+A folder sent with `send` keeps its files' contents and, on Linux and macOS, their executable bits. A single file arrives
+without them. Ownership, timestamps and other permission bits are not kept, and links are rejected.
+
 ### Windows, by hand
 
 Download `gitsi-<version>-windows-amd64.zip` (or `arm64`) from the [releases](https://github.com/ShizukaJiku/gitsi/releases),
@@ -368,7 +371,7 @@ gitsi watch -tray                     # on each machine: watch in the tray (or g
 gitsi watch -autostart on             # HUB only: start it when you log on (the edge always starts it by hand)
 gitsi config set clip.auto on         # send every copy, not only on the hotkey (also from the tray menu)
 gitsi config set clip.hotkey ctrl+shift+alt+v
-gitsi config set clip.max_size_mb 50  # largest item sent or accepted (20 MB by default)
+gitsi config set clip.max_size_mb 50  # largest item sent or accepted (in MiB, 20 by default)
 ```
 Text, images and files copied in Explorer travel; only the latest copy, for 10 minutes. Auto mode does not send what password
 managers mark as private.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
 
 const edgeKeyPrefix = "ssh-key:"
@@ -79,7 +80,7 @@ func verifyEdgeProof(ctx context.Context, key, signature, payload string) bool {
 	}
 	cmd := exec.CommandContext(ctx, "ssh-keygen", "-Y", "verify", "-f", allowed, "-I", "gitsi-edge", "-n", gatewayNamespace, "-s", proof)
 	cmd.Stdin = strings.NewReader(payload)
-	return cmd.Run() == nil
+	return procx.Background(cmd).Run() == nil
 }
 
 func (r *runtime) authenticateChannel(c *hubclient.Conn, request message) (message, error) {
@@ -102,7 +103,7 @@ func (r *runtime) authenticateChannel(c *hubclient.Conn, request message) (messa
 	cmd.Stdin = strings.NewReader(edgeProof(request, reply.ID))
 	var signature bytes.Buffer
 	cmd.Stdout = &signature
-	if err := cmd.Run(); err != nil {
+	if err := procx.Background(cmd).Run(); err != nil {
 		return message{}, errors.New("could not sign gateway challenge with the Gitsi SSH identity")
 	}
 	if err := write(c.RW, message{Type: "proof", Key: signature.String()}); err != nil {

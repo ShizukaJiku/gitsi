@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
 
 // TokenHeader is the secret-less guard of the token endpoint: the managed-identity client sends IDENTITY_HEADER back in
@@ -22,7 +24,7 @@ const TokenHeader = "gitsi"
 var tokenResource = regexp.MustCompile(`^https://[A-Za-z0-9.-]+/?$`)
 
 var runAzd = func(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "azd", args...).Output()
+	return procx.Background(exec.CommandContext(ctx, "azd", args...)).Output()
 }
 
 // TokenSource returns an access token for scope and when it expires.
@@ -105,7 +107,7 @@ func CommandHandler(argv []string) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+		out, err := procx.Background(exec.CommandContext(ctx, argv[0], argv[1:]...)).Output()
 		if err != nil {
 			http.Error(w, "the provider command failed: "+err.Error(), http.StatusBadGateway)
 			return

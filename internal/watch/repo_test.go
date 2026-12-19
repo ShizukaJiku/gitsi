@@ -30,8 +30,8 @@ func TestRepoChangesAreAnnouncedOnceAndExistingBranchesAreNotNews(t *testing.T) 
 	w.src.set(func(s *fakeSource) { s.heads = map[string]string{"proy/main": c2, "proy/feature/x": c3} })
 	waitFor(t, "notices of a moved branch and a new branch", func() bool {
 		s := w.out.String()
-		return strings.Contains(s, "repo proy changed: branch main is at 222222222222") &&
-			strings.Contains(s, "repo proy changed: branch feature/x is at 333333333333")
+		return strings.Contains(s, "repo proy changed: branch main is at 2222222222") &&
+			strings.Contains(s, "repo proy changed: branch feature/x is at 3333333333")
 	})
 	stop()
 	if strings.Count(w.out.String(), "branch main") != 1 {
@@ -43,7 +43,7 @@ func TestRepoChangesAreAnnouncedOnceAndExistingBranchesAreNotNews(t *testing.T) 
 	w.out = &syncBuf{}
 	w.client.Out = w.out
 	stop = w.run(t)
-	waitFor(t, "what changed while not listening", func() bool { return strings.Contains(w.out.String(), "branch main is at 333333333333") })
+	waitFor(t, "what changed while not listening", func() bool { return strings.Contains(w.out.String(), "branch main is at 3333333333") })
 	time.Sleep(60 * time.Millisecond)
 	stop()
 	if strings.Contains(w.out.String(), "feature/x") {

@@ -30,7 +30,8 @@ func TestDispatchWindowMessageMeasuresAndDrawsMenuEntry(t *testing.T) {
 	}
 }
 
-func TestWindowProcWithoutActiveDesktopUsesDefaultProcedure(t *testing.T) {
+// Smoke: with no window the default procedure answers 0 to everything, so only not crashing can be checked.
+func TestWindowProcWithoutActiveDesktopDoesNotCrash(t *testing.T) {
 	currentMu.Lock()
 	previous := current
 	current = nil
@@ -40,5 +41,5 @@ func TestWindowProcWithoutActiveDesktopUsesDefaultProcedure(t *testing.T) {
 		current = previous
 		currentMu.Unlock()
 	})
-	_ = wndProc(0, wmNull, 0, 0)
+	wndProc(0, wmNull, 0, 0)
 }

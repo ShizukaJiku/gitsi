@@ -28,9 +28,11 @@ const Cap = "mirror"
 // Report is an edge's whole mirror state after a cycle: every repo it follows, not only the ones the cycle checked, so a repo
 // the edge stopped following disappears from the hub.
 type Report struct {
-	Edge      string      `json:"edge"` // user@machine, as watch names the edge
-	CheckedAt time.Time   `json:"checked_at"`
-	Repos     []RepoState `json:"repos"`
+	Edge      string    `json:"edge"`       // user@machine, as watch names the edge
+	CheckedAt time.Time `json:"checked_at"` // by the edge's clock
+	// ReceivedAt is stamped by the hub when the report arrives: its age never depends on the edge's clock.
+	ReceivedAt time.Time   `json:"received_at,omitzero"`
+	Repos      []RepoState `json:"repos"`
 }
 
 // RepoState is one followed repo.
@@ -155,6 +157,7 @@ func (h *Handler) Handle(_ context.Context, f proto.Frame, w io.Writer) error {
 	if err := json.Unmarshal(f.Payload, &r); err != nil {
 		return fmt.Errorf("invalid mirror report: %w", err)
 	}
+	r.ReceivedAt = time.Now().UTC()
 	if err := h.Store.Put(r); err != nil {
 		return err
 	}

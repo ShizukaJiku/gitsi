@@ -326,7 +326,7 @@ func safeRel(name string) (string, error) {
 }
 
 // Unpack extracts the tar into dest (which is created). It rejects paths outside dest, links and excess size. maxBytes <= 0
-// means no limit.
+// means no limit. Of a file's mode only the executable bits are kept, never setuid, setgid or sticky.
 func Unpack(r io.Reader, dest string, maxBytes int64) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
@@ -364,7 +364,7 @@ func Unpack(r io.Reader, dest string, maxBytes int64) error {
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644|fs.FileMode(h.Mode&0o111))
 			if err != nil {
 				return err
 			}

@@ -14,6 +14,8 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"io/fs"
 )
 
 // Sharer turns clipboard copies into items and received items into clipboard content, on the hub and on the edge alike. Only how
@@ -222,7 +224,7 @@ func (s *Sharer) encode(c clipboard.Content) (Item, []byte, error) {
 		it.Kind, it.Name, data = KindImage, "image.png", c.PNG
 	case clipboard.Files:
 		if _, err := archive.TreeSize(c.Files, s.MaxSize); errors.Is(err, archive.ErrTooLarge) {
-			return Item{}, nil, fmt.Errorf("the copied files take more than %s (clip.max_size_mb)", Human(s.MaxSize))
+			return Item{}, nil, fmt.Errorf("the copied files take more than %s (clip.max_size_mb)", progress.Bytes(s.MaxSize))
 		} else if err != nil {
 			return Item{}, nil, err
 		}
@@ -235,7 +237,7 @@ func (s *Sharer) encode(c clipboard.Content) (Item, []byte, error) {
 		return Item{}, nil, clipboard.ErrEmpty
 	}
 	if int64(len(data)) > s.MaxSize {
-		return Item{}, nil, fmt.Errorf("the %s takes %s, more than %s (clip.max_size_mb)", it.Kind, Human(int64(len(data))), Human(s.MaxSize))
+		return Item{}, nil, fmt.Errorf("the %s takes %s, more than %s (clip.max_size_mb)", it.Kind, progress.Bytes(int64(len(data))), progress.Bytes(s.MaxSize))
 	}
 	it.Size, it.SHA256 = int64(len(data)), Sum(data)
 	return it, data, nil
@@ -259,7 +261,7 @@ func (s *Sharer) decodeContent(it Item, data []byte) (clipboard.Content, error) 
 			return clipboard.Content{}, err
 		}
 		p := filepath.Join(dir, "image.png")
-		if err := os.WriteFile(p, data, 0o644); err != nil {
+		if err := os.WriteFile(p, data, itemMode(it, 0o644)); err != nil {
 			return clipboard.Content{}, err
 		}
 		return clipboard.Content{Kind: clipboard.Image, PNG: data, Files: []string{p}}, nil
@@ -272,6 +274,12 @@ func (s *Sharer) decodeContent(it Item, data []byte) (clipboard.Content, error) 
 		if err := archive.UnpackGzip(bytes.NewReader(data), dir, 16*max(s.MaxSize, 1<<20)); err != nil {
 			_ = os.RemoveAll(dir)
 			return clipboard.Content{}, err
+		}
+		if it.Private {
+			if err := ownerOnly(dir); err != nil {
+				_ = os.RemoveAll(dir)
+				return clipboard.Content{}, err
+			}
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil || len(entries) == 0 {
@@ -295,7 +303,7 @@ func (s *Sharer) itemDir(it Item) (string, error) {
 		return "", fmt.Errorf("invalid item id %q", it.ID)
 	}
 	dir := filepath.Join(s.FilesRoot, it.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, itemMode(it, 0o755)); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -326,4 +334,26 @@ func (s *Sharer) audit(action string, it Item) {
 	if s.Audit != nil {
 		s.Audit(action, fmt.Sprintf("kind=%s size=%d sha256=%s id=%s origin=%s", it.Kind, it.Size, it.SHA256, it.ID, it.Origin))
 	}
+}
+
+// itemMode is the mode of what a received item leaves on disk: a private one (a password manager's mark) is its owner's alone.
+func itemMode(it Item, mode fs.FileMode) fs.FileMode {
+	if it.Private {
+		return mode & 0o700
+	}
+	return mode
+}
+
+// ownerOnly takes away the group's and others' access to everything under dir.
+func ownerOnly(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.Chmod(p, info.Mode().Perm()&0o700)
+	})
 }

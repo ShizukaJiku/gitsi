@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 // MaxPatch caps the uncommitted changes an edge may send to be built on the hub.
@@ -102,7 +104,7 @@ func (e Engine) patchedTree(ctx context.Context, edge, repo, base string, patch 
 		return "", fmt.Errorf("%s: mirror branch %s is unavailable; sync the selection from the edge first", repo, r.Branch)
 	}
 	if _, err := git("cat-file", "-e", base+"^{commit}"); err != nil {
-		return "", fmt.Errorf("commit %.12s is not in the hub's mirror of %s: rebase onto origin/%s or push it, then sync", base, r.Branch, r.Branch)
+		return "", fmt.Errorf("commit %s is not in the hub's mirror of %s: rebase onto origin/%s or push it, then sync", progress.ShortCommit(base), r.Branch, r.Branch)
 	}
 	if _, err := git("switch", "--quiet", "--create", r.Branch, base); err != nil {
 		return "", err
@@ -113,7 +115,7 @@ func (e Engine) patchedTree(ctx context.Context, edge, repo, base string, patch 
 	if len(bytes.TrimSpace(patch)) > 0 {
 		for _, args := range [][]string{{"apply", "--check", "--binary", "--whitespace=nowarn"}, {"apply", "--binary", "--whitespace=nowarn"}} {
 			if _, err := e.Run(ctx, stage, map[string]string{"GIT_TERMINAL_PROMPT": "0"}, bytes.NewReader(patch), gitCommand(args...)...); err != nil {
-				return "", fmt.Errorf("your uncommitted changes do not apply on %.12s of %s (rebase onto origin/%s): %w", base, r.Branch, r.Branch, err)
+				return "", fmt.Errorf("your uncommitted changes do not apply on %s of %s (rebase onto origin/%s): %w", progress.ShortCommit(base), r.Branch, r.Branch, err)
 			}
 		}
 	}

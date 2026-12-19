@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,8 +15,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/par"
-	"github.com/ShizukaJiku/gitsi/internal/procx"
-	"github.com/ShizukaJiku/gitsi/internal/winps"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 var hostPattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -29,28 +25,6 @@ func validEndpoint(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	n, portErr := strconv.Atoi(port)
 	return err == nil && portErr == nil && n > 0 && n <= 65535 && (hostPattern.MatchString(host) || net.ParseIP(host) != nil)
-}
-
-type composeService struct {
-	DependsOn map[string]struct {
-		Condition string
-	} `json:"depends_on"`
-	Links       []string        `json:"links"`
-	VolumesFrom []string        `json:"volumes_from"`
-	NetworkMode string          `json:"network_mode"`
-	IPC         string          `json:"ipc"`
-	PID         string          `json:"pid"`
-	Image       string          `json:"image"`
-	Platform    string          `json:"platform"`
-	Build       json.RawMessage `json:"build"`
-	// Raw: without interpolation Compose may write them as lists. outsideHosts reads them from the effective models.
-	ContainerName string          `json:"container_name"`
-	Environment   json.RawMessage `json:"environment"`
-	Networks      json.RawMessage `json:"networks"`
-}
-
-type composeModel struct {
-	Services map[string]composeService `json:"services"`
 }
 
 // Engine owns the manifest, Compose model and machine workspace for one operation.
@@ -250,41 +224,6 @@ func (e Engine) environment() (Environment, error) {
 	return env, nil
 }
 
-func (e Engine) docker() []string {
-	args := []string{"docker"}
-	if e.DockerContext != "" {
-		args = append(args, "--context", e.DockerContext)
-	}
-	return args
-}
-
-func (e Engine) composeArgs(group string, metadata bool) []string {
-	g := e.Manifest.Compose[group]
-	env := e.Manifest.Environments[e.Env]
-	base := filepath.Join(e.Source, filepath.Dir(g.Files[0]))
-	args := append(e.docker(), "compose", "--project-directory", base, "-p", e.composeProject(group))
-	for _, f := range slices.Concat(g.Files, env.Overrides[group]) {
-		args = append(args, "-f", filepath.Join(e.Source, f))
-	}
-	if generated := e.generatedFile(group); generated != "" {
-		args = append(args, "-f", generated)
-	}
-	if metadata {
-		return append(args, "--profile", "*")
-	}
-	for _, f := range slices.Concat(env.Values, g.Values) {
-		args = append(args, "--env-file", filepath.Join(e.Source, f))
-	}
-	return args
-}
-
-func (e Engine) composeProject(group string) string {
-	if name := e.Manifest.Compose[group].Name; name != "" {
-		return name
-	}
-	return e.Manifest.Project + "-" + group
-}
-
 // graph loads the Compose models of the environment and builds the dependency graph from them.
 func (e Engine) graph(ctx context.Context) (graph, error) {
 	if _, err := e.environment(); err != nil {
@@ -295,28 +234,6 @@ func (e Engine) graph(ctx context.Context) (graph, error) {
 		return graph{}, err
 	}
 	return e.buildGraph(models)
-}
-
-// composeModels reads, once per group, the Compose model of every group a component lives in.
-func (e Engine) composeModels(ctx context.Context) (map[string]composeModel, error) {
-	models := map[string]composeModel{}
-	for _, name := range sortedKeys(e.Manifest.Components) {
-		c := e.Manifest.Components[name]
-		if _, ok := models[c.Group]; ok || c.Kind == "virtual" {
-			continue
-		}
-		args := append(e.composeArgs(c.Group, true), "config", "--no-interpolate", "--no-env-resolution", "--no-consistency", "--format", "json")
-		out, err := e.Run(ctx, e.Source, nil, nil, args...)
-		if err != nil {
-			return nil, fmt.Errorf("compose group %s: %w", c.Group, err)
-		}
-		var model composeModel
-		if err := json.Unmarshal(out, &model); err != nil {
-			return nil, fmt.Errorf("compose group %s: %w", c.Group, err)
-		}
-		models[c.Group] = model
-	}
-	return models, nil
 }
 
 // buildGraph joins the manifest with Compose models already loaded. It does no I/O, so tests drive it in memory.
@@ -628,7 +545,7 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		fields := strings.Fields(string(out))
 		if err != nil || len(fields) == 0 || !commitPattern.MatchString(fields[0]) {
 			if pinned := p.Revisions[name]; pinned != "" {
-				return fmt.Errorf("%s: commit %.8s is no longer in its mirror on the hub; bring the branch again with gitsi devstack up -update", name, pinned)
+				return fmt.Errorf("%s: commit %s is no longer in its mirror on the hub; bring the branch again with gitsi devstack up -update", name, progress.ShortCommit(pinned))
 			}
 			if e.Bridge != "" {
 				return fmt.Errorf("%s: mirrored branch %s is unavailable on the hub", name, repo.Branch)
@@ -683,126 +600,4 @@ func (e Engine) ValidateTargets(p Plan) error {
 		}
 	}
 	return errors.Join(problems...)
-}
-
-var errCommand = errors.New("command failed")
-
-// ExecOn labels tool requirements for a command running on the edge or hub.
-func ExecOn(role string) Runner {
-	return func(ctx context.Context, dir string, env map[string]string, stdin io.Reader, args ...string) ([]byte, error) {
-		return execOn(ctx, role, dir, env, stdin, args...)
-	}
-}
-
-// Exec runs a tool without forwarding its output, which can contain private values. A failure carries the end of the
-// tool's error output, with the values passed to it hidden.
-func Exec(ctx context.Context, dir string, env map[string]string, stdin io.Reader, args ...string) ([]byte, error) {
-	return execOn(ctx, "local machine", dir, env, stdin, args...)
-}
-
-func execOn(ctx context.Context, role, dir string, env map[string]string, stdin io.Reader, args ...string) ([]byte, error) {
-	if len(args) == 0 || args[0] == "" {
-		return nil, errors.New("missing executable")
-	}
-	cmd := procx.Background(exec.CommandContext(ctx, args[0], args[1:]...))
-	name := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
-	compose := name == "docker" && (len(args) > 1 && args[1] == "compose" || len(args) > 3 && args[1] == "--context" && args[3] == "compose")
-	if cmd.Err != nil {
-		switch {
-		case compose:
-			return nil, fmt.Errorf("docker compose is required on the %s (check docker compose version): %w", role, cmd.Err)
-		case name == "git":
-			return nil, fmt.Errorf("git is required on the %s (check git --version): %w", role, cmd.Err)
-		}
-	}
-	cmd.Dir, cmd.Stdin = dir, stdin
-	cmd.Env = os.Environ()
-	if strings.EqualFold(filepath.Base(args[0]), "powershell.exe") {
-		cmd.Env = winps.Env(cmd.Env)
-	}
-	for key, value := range env {
-		cmd.Env = append(cmd.Env, key+"="+value)
-	}
-	if logPath := env["GITSI_DEVSTACK_BUILD_LOG"]; logPath != "" {
-		log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		defer log.Close()
-		var from int64 // the log is shared by the commands of a build: this one's cause starts where it began writing
-		if info, err := log.Stat(); err == nil {
-			from = info.Size()
-		}
-		cmd.Stdout, cmd.Stderr = log, log
-		if err := cmd.Run(); err != nil {
-			return nil, fmt.Errorf("%s: %w (%v): %s", filepath.Base(args[0]), errCommand, err, failureCause(logTail(logPath, from), env))
-		}
-		return nil, nil
-	}
-	output, err := cmd.Output()
-	if err != nil {
-		failure := fmt.Errorf("%s: %w (%v)", filepath.Base(args[0]), errCommand, err)
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			if compose {
-				message := strings.ToLower(string(exit.Stderr))
-				if strings.Contains(message, "'compose' is not a docker command") || strings.Contains(message, "unknown command: docker compose") {
-					return nil, fmt.Errorf("docker compose is required on the %s (check docker compose version): %w", role, errCommand)
-				}
-			}
-			if cause := failureCause(exit.Stderr, env); cause != "" {
-				failure = fmt.Errorf("%w: %s", failure, cause)
-			}
-		}
-		return nil, failure
-	}
-	return output, nil
-}
-
-// failureCause keeps the last lines of a tool's error output, safe to show on either machine.
-func failureCause(stderr []byte, env map[string]string) string { return failureTail(stderr, env, 8) }
-
-// failureTail is failureCause with the number of lines to keep.
-func failureTail(stderr []byte, env map[string]string, keep int) string {
-	lines := strings.Split(redactLog(stderr, env), "\n")
-	text := strings.Join(lines[max(0, len(lines)-keep):], "\n")
-	return strings.ToValidUTF8(text[max(0, len(text)-2000):], "")
-}
-
-// redactLog is output from outside, with the private values hidden and no control characters.
-func redactLog(out []byte, env map[string]string) string {
-	text := string(out)
-	for key, value := range env {
-		if len(value) >= 4 && !strings.HasPrefix(key, "GITSI_") {
-			text = strings.ReplaceAll(text, value, "***")
-		}
-	}
-	text = strings.Map(func(r rune) rune {
-		if r == '\t' || r == '\n' {
-			return r
-		}
-		if r < 0x20 || r >= 0x7f && r < 0xa0 {
-			return -1
-		}
-		return r
-	}, text)
-	return strings.TrimSpace(text)
-}
-
-// logTail is the end of a build log from offset from on, where the failure is: what an earlier command wrote is not this one's
-// cause, and the file is not read whole.
-func logTail(path string, from int64) []byte {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() <= from {
-		return nil
-	}
-	start := max(from, info.Size()-8<<10)
-	buf := make([]byte, info.Size()-start)
-	n, _ := f.ReadAt(buf, start)
-	return buf[:n]
 }

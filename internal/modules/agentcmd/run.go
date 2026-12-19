@@ -63,7 +63,7 @@ func runCmd(ctx context.Context, env *module.Env, args []string) error {
 	if env.JSON {
 		stdout, stderr = out, errOut
 	}
-	name, end, err := agentexec.Run(ctx, dir, *edge, req, func(e agentexec.Event) {
+	name, end, err := runOnEdge(ctx, dir, *edge, req, func(e agentexec.Event) {
 		switch e.Type {
 		case agentexec.EventOut:
 			_, _ = io.WriteString(stdout, e.Data)
@@ -138,6 +138,9 @@ type result struct {
 	Truncated  bool   `json:"truncated"`
 	DurationMS int64  `json:"duration_ms"`
 }
+
+// runOnEdge is a var for tests.
+var runOnEdge = agentexec.Run
 
 // maxCaptured is how much of each output --json keeps: its beginning.
 const maxCaptured = 4 << 20

@@ -16,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
@@ -160,7 +161,7 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 		if dir, err = e.PatchedTree(ctx, a.Edge, chosen.item.Repo, a.Base, patch); err != nil {
 			return nil, err
 		}
-		_ = policy.Audit(env.Config.Policy, "devstack.debug", fmt.Sprintf("%s %s/%s base %.12s patch %d bytes", a.Edge, result.Project, result.Service, a.Base, len(patch)))
+		_ = policy.Audit(env.Config.Policy, "devstack.debug", fmt.Sprintf("%s %s/%s base %s patch %d bytes", a.Edge, result.Project, result.Service, progress.ShortCommit(a.Base), len(patch)))
 	} else {
 		_ = policy.Audit(env.Config.Policy, "devstack."+a.Action, fmt.Sprintf("%s %s/%s", a.Edge, result.Project, result.Service))
 	}
@@ -188,7 +189,7 @@ func readPatch(store *mailbox.Store, id string) ([]byte, error) {
 		return nil, errors.New("mailbox item is not a devstack patch")
 	}
 	if it.Size > devstack.MaxPatch {
-		return nil, fmt.Errorf("the patch is %d MiB; the limit is %d MiB: commit or exclude generated files", it.Size>>20, devstack.MaxPatch>>20)
+		return nil, fmt.Errorf("the patch is %s; the limit is %s: commit or exclude generated files", progress.Bytes(it.Size), progress.Bytes(devstack.MaxPatch))
 	}
 	if err := mailbox.Verify(it, f); err != nil {
 		return nil, err

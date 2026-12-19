@@ -196,13 +196,17 @@ func syncRepo(ctx context.Context, r config.MirrorRepo, bridgeURL func(context.C
 	if _, err := g.Out(ctx, args...); err != nil {
 		return fail(err)
 	}
-	dropSeed(ctx, g, r.Branches)
+	all, err := refs(ctx, g)
+	if err != nil {
+		return fail(err)
+	}
+	dropSeed(ctx, g, r.Branches, all)
 
 	tips := map[string]string{}
 	var changed []string
 	for _, b := range r.Branches {
-		tips[b] = ref(ctx, g, "refs/heads/"+b)
-		if tips[b] != ref(ctx, g, pushedNS+b) {
+		tips[b] = all["refs/heads/"+b]
+		if tips[b] != all[pushedNS+b] {
 			changed = append(changed, b)
 		}
 	}
@@ -289,10 +293,13 @@ func relearn(ctx context.Context, g *gitx.Git, url string, branches []string) er
 
 // dropSeed removes the refs that kept the bridge's objects for the first fetch: from now on the fetched branches themselves tell
 // the origin what is already here.
-func dropSeed(ctx context.Context, g *gitx.Git, branches []string) {
+func dropSeed(ctx context.Context, g *gitx.Git, branches []string, all map[string]string) {
 	for _, branch := range branches {
-		_, _ = g.Out(ctx, "update-ref", "-d", seedNS+"heads/"+branch)
-		_, _ = g.Out(ctx, "update-ref", "-d", seedNS+"mirror/"+branch)
+		for _, seed := range []string{seedNS + "heads/" + branch, seedNS + "mirror/" + branch} {
+			if all[seed] != "" {
+				_, _ = g.Out(ctx, "update-ref", "-d", seed)
+			}
+		}
 	}
 }
 
