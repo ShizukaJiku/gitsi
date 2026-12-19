@@ -149,7 +149,11 @@ func Apply(profile string, on bool) (bool, error) {
 		return false, err
 	}
 	old, order := decode(b)
-	text := strip(old)
+	text, ok := strip(old)
+	if !ok {
+		// appending another block would be no better: -off would then remove everything between the two
+		return false, fmt.Errorf("%s: gitsi's completion block has no closing line %q: remove by hand the lines from %q, then repeat", profile, end, begin)
+	}
 	if on {
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\r\n"
@@ -203,17 +207,19 @@ func encode(text string, order binary.AppendByteOrder) []byte {
 	return b
 }
 
-// strip removes gitsi's block (markers included) from the profile's text.
-func strip(s string) string {
+// strip removes gitsi's block (markers included) from the profile's text. It reports false, removing nothing, when the block
+// has no closing line of its own.
+func strip(s string) (string, bool) {
 	i := strings.Index(s, begin)
 	if i < 0 {
-		return s
+		return s, true
 	}
-	j := strings.Index(s[i:], end)
-	if j < 0 {
-		return s[:i] // block cut by hand: removed to the end
+	after := s[i+len(begin):]
+	j := strings.Index(after, end)
+	if next := strings.Index(after, begin); j < 0 || next >= 0 && next < j {
+		return s, false
 	}
-	rest := s[i+j+len(end):]
+	rest := after[j+len(end):]
 	rest = strings.TrimPrefix(strings.TrimPrefix(rest, "\r"), "\n")
-	return s[:i] + rest
+	return s[:i] + rest, true
 }
