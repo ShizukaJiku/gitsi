@@ -180,7 +180,7 @@ and, on failure, restores the previous configuration. `-dry-run` shows the plan.
 does that. `config.edges` says whose each key and address is; `authorized_keys` and the firewall rule stay the ones that decide who
 gets in. `-host` makes the command harmless on the wrong machine. Rules of others that open the port are reported, not changed.
 `setup edge` creates the key, writes the `~/.ssh/config` block, pins the hub's fingerprint when given, and in a terminal waits for the
-hub to admit it; on a hub it asks first. `setup key` changes the edge's key without cutting access at any
+hub to admit it; on a hub it asks first. `setup key` (Windows hubs only for now: it edits the hub's key file with PowerShell) changes the edge's key without cutting access at any
 moment.
 
 **D18 - Updates from the hub.** The hub publishes its binary (`gitsi update -publish`, which also publishes the docker client); the

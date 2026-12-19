@@ -5,6 +5,7 @@ package cleanup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,6 +60,7 @@ func Due(marker string, now time.Time) bool {
 func Mailbox(st *mailbox.Store, now time.Time, dry bool) []Removed {
 	var out []Removed
 	for _, b := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
+		out = append(out, orphans(filepath.Join(st.Root, string(b)), now, dry)...)
 		items, err := st.List(b)
 		if err != nil {
 			continue
@@ -68,6 +70,40 @@ func Mailbox(st *mailbox.Store, now time.Time, dry bool) []Removed {
 				if dry || st.Remove(b, it.ID) == nil {
 					out = append(out, Removed{What: string(b), Name: it.Name + " (" + progress.ShortID(it.ID) + ")", Size: it.Size, Age: age})
 				}
+			}
+		}
+	}
+	return out
+}
+
+// orphans removes what a cut off send left in a box, older than PartMaxAge: its content (.add-*) or an item folder without
+// meta.json. No list shows them. (Uploads in pieces, .part-*, are pruned by the mailbox itself.)
+func orphans(box string, now time.Time, dry bool) []Removed {
+	entries, err := os.ReadDir(box)
+	if err != nil {
+		return nil
+	}
+	var out []Removed
+	for _, e := range entries {
+		p := filepath.Join(box, e.Name())
+		if e.IsDir() {
+			if strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(p, "meta.json")); !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		} else if !strings.HasPrefix(e.Name(), ".add-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if age := now.Sub(info.ModTime()); age > PartMaxAge {
+			size := dirSize(p)
+			if dry || os.RemoveAll(p) == nil {
+				out = append(out, Removed{What: "partial", Name: e.Name(), Size: size, Age: age})
 			}
 		}
 	}

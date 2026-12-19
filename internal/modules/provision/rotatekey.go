@@ -118,6 +118,9 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	if current == "" || cfg.Hub.Host == "" {
 		return "", errors.New("this machine has no hub configured: gitsi setup edge -host <ip> -user <user>")
 	}
+	if !transport.IsWindows(cfg.Hub.OS) {
+		return "", errors.New("setup key works against a Windows hub only for now: add the new public key to ~/.ssh/authorized_keys on the hub yourself and point config.json's hub key at it")
+	}
 	newKey := o.NewKey
 	if newKey == "" {
 		newKey = filepath.Join(o.SSHDir, "gitsi_ed25519")
