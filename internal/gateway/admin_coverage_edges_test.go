@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"fmt"
 	"net"
 	"path/filepath"
 	"strings"
@@ -42,9 +43,11 @@ func TestAdminBasicReadAndDispatchErrors(t *testing.T) {
 }
 
 func TestAdminRevisionListenerAndTargetValidationEdges(t *testing.T) {
+	port := freePort(t)
+	local := fmt.Sprintf("127.0.0.1:%d", port)
 	dir := t.TempDir()
 	cfg := empty()
-	cfg.Listeners["api"] = listener{Active: "local", Local: endpoint{Address: "127.0.0.1:8080"}, Consumer: "web", Port: 8080, Network: "loopback"}
+	cfg.Listeners["api"] = listener{Active: "local", Local: endpoint{Address: local}, Consumer: "web", Port: port, Network: "loopback"}
 	cfg.Targets["api"] = target{Address: "127.0.0.1:9000", Consumer: "web"}
 	state := state{}.publish(cfg)
 	r := &runtime{opts: Options{Directory: dir}, path: filepath.Join(dir, "state.json"), history: newHistory(dir), state: state}
@@ -59,7 +62,7 @@ func TestAdminRevisionListenerAndTargetValidationEdges(t *testing.T) {
 		{cmd: Command{Verb: "revision", Action: "show", Revision: 1}},
 		{cmd: Command{Verb: "revision", Action: "rollback", Revision: 999}, want: "unknown configuration revision"},
 		{cmd: Command{Verb: "revision", Action: "mystery", Revision: 1}, want: "use revision"},
-		{cmd: Command{Verb: "listener", Action: "add", Name: "api", Port: 8080, Consumer: "web"}, want: "already exists"},
+		{cmd: Command{Verb: "listener", Action: "add", Name: "api", Port: port, Consumer: "web"}, want: "already exists"},
 		{cmd: Command{Verb: "listener", Action: "add", Name: "new"}, want: "needs -port"},
 		{cmd: Command{Verb: "listener", Action: "set", Name: "missing"}, want: "unknown listener"},
 		{cmd: Command{Verb: "target", Action: "show", Name: "api"}, want: "revision is not available"},
