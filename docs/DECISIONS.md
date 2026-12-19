@@ -32,7 +32,7 @@ minutes. What is announced is validated: those paths end up inside PowerShell co
 ## Security and control
 
 **D6 - Optional features, enabled deliberately.** Whatever moves content or runs something (`send`, `take`, `services`, `exec`, `gateway`,
-`clip`) is off on the edge. It is enabled with `gitsi policy set <feature> on` or by answering "y" when gitsi asks at a terminal on first use
+`clip`, `agentexec`, `egress`) is off on the edge. It is enabled with `gitsi policy set <feature> on` or by answering "y" when gitsi asks at a terminal on first use
 (without a terminal, or with `--json`, it does not ask: it fails with the hint). The hub does not require it: there those commands
 only move files within its own mailbox. `clip` is the exception: it touches the hub user's clipboard, so the hub requires its own. Each enablement and each transfer is recorded in `~/.gitsi/audit.log` (action, name, size;
 never content), which rotates past 1 MiB.
@@ -120,8 +120,10 @@ clone while a job is still running in it (it would overwrite it halfway). The cl
 asked for the snapshot's commit, not for the last one pushed; it holds a lock file beside the clone while preparing it, a
 foreground run's shell holds it while the command runs, and a run or job starts only if the clone still holds its commit. `job get <n|id> <path>` brings, like `-get`, a path of a
 finished job's folder (`-cwd` or the `-repo` clone); while the job is still running it refuses, because the folder would be half
-written. `job start` launches through WMI, outside the SSH session's process tree, so it survives the disconnection; the state lives
-in files. A job only counts as alive when its PID has the start time saved at launch (Windows reuses PIDs). `job logs -tail N` asks
+written. `job start` starts a detached worker (the same binary), outside the SSH session's process tree, so it survives the
+disconnection; the worker and what it starts share a job object on Windows and a process group on Unix, the state lives in files,
+and a job counts as running while its worker holds the lock on its `running` file (PID and start time are only read for jobs
+started by older versions). `job logs -tail N` asks
 only for the end of the log.
 
 **D14 - Status and diagnosis.** `status` is the daily glance: the hub and its version, what waits in the mailbox, the jobs (when
@@ -152,7 +154,7 @@ It travels inside the watch session (frames both ways) to a single slot on the h
 10 minutes; only what is copied while watch runs is delivered, and each side applies its own `clip.max_size_mb`. On the hub, `watch`
 runs in the user's session (sshd sessions and services cannot reach the clipboard) and may start on logon (`-autostart`); on the
 edge it is always started by hand, in a terminal or in the tray. Hotkey, change listener, text and tray use the Windows API through
-`syscall`; images and files, PowerShell. Auto mode skips this process's own writes and copies marked private by password managers.
+`syscall`, and so do images and files. Auto mode skips this process's own writes and copies marked private by password managers.
 Full design in `CLIP.md`.
 
 **D27 - The tray menu runs gitsi itself.** For whoever prefers not to type commands, `watch -tray` offers the daily part of gitsi

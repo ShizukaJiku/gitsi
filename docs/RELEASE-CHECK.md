@@ -15,7 +15,7 @@ The release waits for main's CI run on the tagged commit and runs CI again only 
 | CLI contracts | the black-box lab scenarios against a real OpenSSH on Linux, with an instrumented binary for coverage |
 | Package smoke | each native runner verifies all six archive checksums, extracts its platform archive and runs the installed native binary |
 | End-to-end (Windows) | the real binary against a real `sshd` started for the run: every command family, `watch` and the session it shares, and compatibility with gitsi 1.9.0, built from its commit (an edge on it updates from this hub; this edge stops clearly against that hub) |
-| Fuzz | the parsers that read foreign bytes (frames, the base64 channel, the `__hub` envelope) survive 20 s of random input |
+| Fuzz | the parsers that read foreign bytes (frames, the base64 channel, the `__hub` envelope, archives, clipboard data) survive 20 s of random input |
 | govulncheck | no known vulnerability in the standard library in use |
 | staticcheck | no dead code, deprecated calls or suspicious constructs, for Windows, Linux and macOS (`staticcheck.conf`) |
 | CodeQL | GitHub's security queries over the Go code, on each PR and weekly |

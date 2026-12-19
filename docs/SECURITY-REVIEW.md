@@ -21,8 +21,16 @@ is open, the hub runs commands there with that user's rights.
   gitsi does not implement SSH itself.
 - A TCP probe of the hub's SSH port (`gitsi check` diagnosis) and a UDP `Dial` that sends no data, to learn the local IP that
   reaches the hub.
-- Listeners: only on `127.0.0.1`, for the services' `-L` tunnels (disabled by default), a test tunnel in `gitsi check` and, while
-  it runs, the proxy of `gitsi agent chat` (disabled by default).
+- Listeners: only on `127.0.0.1`. All of them:
+  - the `-L` tunnels of the services (disabled by default);
+  - a test tunnel in `gitsi check`;
+  - the relay of `gitsi watch`, on a random port, while it runs: the other gitsi commands of the same user send their quick queries
+    through it. Both ends prove they hold the key in `ops\endpoint.json` (`DECISIONS.md` D35);
+  - the control port of the gateway (`gateway` policy), while `gateway up` or a `devstack up` with edge targets runs, protected by
+    a key file. It serves no network destination: those are dialed by the edge, and a `provider` target is answered in memory,
+    without a port;
+  - the proxy of `gitsi agent chat` (disabled by default), while it runs;
+  - the debugger's tunnel of `gitsi devstack debug`, until Ctrl+C. A local `devstack debug` also reserves the debugger's port.
 - It does **not** run `sshd`, does **not** use `ssh -R` or reverse forwarding, and does **not** open ports reachable from the
   network. `gitsi check` verifies it and warns if anything of gitsi listened outside loopback.
 - `gitsi watch` (optional, opened by the user in a terminal or in the tray) keeps an outbound SSH session over which the hub sends
@@ -59,7 +67,9 @@ is open, the hub runs commands there with that user's rights.
 | `git.exe` | repos (`share`, `get`, `sync`, `publish`; `run -repo` builds a snapshot of the folder with a temporary index and pushes it to the hub) | when using repos |
 | `ssh-keygen.exe`, `ssh-keyscan.exe` | create its own ed25519 key and read the hub's fingerprint | `gitsi setup edge`, `gitsi setup key` |
 | `ipconfig /all`, `netstat -ano -p tcp` | diagnosis (detect a VPN, confirm there are no listeners) | `gitsi check` |
-| `powershell.exe -NoProfile -NonInteractive -STA` | read or write the clipboard | `gitsi send` / `gitsi take` from or to the clipboard |
+| `azd auth token` (Azure Developer CLI) | answer a devstack target with `provider: azd-token` | only while `devstack up` runs, with the `gateway` feature on and a manifest that declares the target |
+| `explorer.exe` | open a folder | only when the user picks it in the tray's menu |
+| Windows Terminal (`wt.exe`), or a PowerShell console | "Open a terminal here" | only when the user picks it in the tray's Repos menu |
 | `powershell.exe -NoProfile -NonInteractive` | add the docker client's folder to the account's PATH (registry `HKCU\Environment`) | `gitsi docker` |
 | `docker.exe` (the official, signed Docker client) | drive the hub's Docker over SSH | `gitsi docker` and when the user runs `docker` |
 | `gitsi.exe` itself | `watch`'s reactions (update, pull an item, leave a report) | only when the user enabled them |
@@ -78,6 +88,13 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
 - `%USERPROFILE%\.gitsi\`: `config.json` (configuration), `hub-layout.json` (cache), `watch-state.json`, `workdirs.json` (the repos' working
   folders the tray lists), `mirror-state.json` and `mirrors\<name>.git` (`gitsi mirror`: its last cycles and a bare copy per mirror), `audit.log` (rotates past
   1 MiB).
+- Also in `%USERPROFILE%\.gitsi\`:
+  - `ops\endpoint.json`: the port and key of `watch`'s local relay; written while `watch` runs.
+  - `gateway\` (`gateway` policy): the targets the edge approved, with their addresses, and the control key; with `devstack up`,
+    one folder per project under `gateway\devstack\`. They stay until the user removes them.
+  - `devstack\`: each project's private values (`devstack config import`: database addresses, passwords) and its state. They stay
+    until the user removes them.
+  - `verify-report.txt`: the last report of `gitsi check` (replaced on each run).
 - `%USERPROFILE%\.ssh\config` (adds/replaces **only** the `gitsi-hub` block), `known_hosts` (gitsi pins the hub's fingerprint when
   the user gives it), `gitsi_ed25519` and `.pub` (its own key).
 - Received items: `%USERPROFILE%\Downloads\gitsi` (or the folder the user gives). Files and folders taken to the clipboard:
@@ -125,7 +142,16 @@ Windows API calls, all to the system's own DLLs through Go's standard library (n
   `GetClipboardSequenceNumber`, `OpenClipboard`/`GetClipboardData`/`SetClipboardData` (text), `Shell_NotifyIconW` and a popup
   menu, a hidden window and its message loop, and `CreateMutexW` (one watch per user);
 - on the hub only, `RegSetValueExW` on `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (value `gitsi-watch`), when the user
-  runs `gitsi watch -autostart on`.
+  runs `gitsi watch -autostart on`;
+- the rest of the clipboard, tray and dialog calls of `user32`, `gdi32`, `msimg32`, `kernel32`, `ole32` and `shell32`: drawing the
+  menu and the icon, images and file lists (`DragQueryFileW`, `GetDIBits`), and the tray's dialogs (`MessageBoxW`,
+  `SHBrowseForFolderW`); `ntdll!RtlGetVersion` reads the Windows version;
+- process trees that stop together (tunnels, jobs, devstack tools): job objects (`CreateJobObjectW`, `SetInformationJobObject`,
+  `AssignProcessToJobObject`, `QueryInformationJobObject`, `TerminateJobObject`). A process is started suspended, put in its job
+  and resumed with `ntdll!NtResumeProcess`, so that no child of it escapes the job;
+- file locks, so two gitsi processes do not write at once: `LockFileEx`, `UnlockFileEx`;
+- the console: `SetConsoleMode` hides a password while it is typed; `GetOEMCP` and `MultiByteToWideChar` read program output as
+  UTF-8.
 
 ## 4. Verification (check it yourself)
 - **Full source code** in the project repository.

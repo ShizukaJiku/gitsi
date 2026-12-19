@@ -34,7 +34,8 @@ Edges (hub)      1 listening >  who listens with watch; publish this version to 
 Check the connection (hub: Check this hub)      the report of gitsi check in a dialog
 Settings                   >  send every copy; update automatically, keep origin mirrors up to date (edge) /
                                start when I log on (hub); hotkey;
-                               Features > each policy with its check mark; open the configuration file
+                               Features > send, take, services, exec, clip (hub: clip);
+                               open the configuration file
 Open the log
 ------------------------------------------
 Quit
@@ -57,7 +58,8 @@ The executable carries the same mark as its icon (`cmd/gitsi/rsrc_windows_<arch>
 | Jobs | `gitsi --json job ls` (exec policy) | finished-job notice, after stop, Refresh, menu opened after 20 s |
 | Edges | the hub's own state files (`watch.Edges`), no child | menu opened after 5 s |
 
-Settings and features are read from the configuration on disk each time the menu is built: the menu itself changes them.
+Settings and features are read from the configuration on disk each time the menu is built: the menu itself changes them. The
+`gateway`, `agentexec` and `egress` features are not in the menu: change them with `gitsi policy`.
 
 ## 4. Actions
 
