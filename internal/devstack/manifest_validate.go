@@ -35,6 +35,26 @@ func (m Manifest) validate() error {
 			return fmt.Errorf("failure_patterns: %w", err)
 		}
 	}
+	if err := m.validateCompose(); err != nil {
+		return err
+	}
+	if err := m.validateRepositories(); err != nil {
+		return err
+	}
+	if err := m.validateComponents(); err != nil {
+		return err
+	}
+	if err := m.validateGroups(); err != nil {
+		return err
+	}
+	if err := m.validateEnvironments(); err != nil {
+		return err
+	}
+	return m.validateRouting()
+}
+
+// validateCompose checks the Compose groups and their files.
+func (m Manifest) validateCompose() error {
 	for name, group := range m.Compose {
 		if !namePattern.MatchString(name) || len(group.Files) == 0 || (group.Name != "" && !namePattern.MatchString(group.Name)) {
 			return fmt.Errorf("invalid Compose group %q", name)
@@ -43,6 +63,11 @@ func (m Manifest) validate() error {
 			return err
 		}
 	}
+	return nil
+}
+
+// validateRepositories checks the source repositories.
+func (m Manifest) validateRepositories() error {
 	for name, repo := range m.Repositories {
 		if !namePattern.MatchString(name) || repo.Branch == "" || strings.HasPrefix(repo.Branch, "-") ||
 			(m.Mode == "hub" && repo.Origin == "") || (repo.Path != "" && !relative(repo.Path)) {
@@ -57,6 +82,11 @@ func (m Manifest) validate() error {
 			}
 		}
 	}
+	return nil
+}
+
+// validateComponents checks each component and that no Compose service is declared twice.
+func (m Manifest) validateComponents() error {
 	services := map[string]string{}
 	for name, c := range m.Components {
 		if !namePattern.MatchString(name) {
@@ -100,24 +130,8 @@ func (m Manifest) validate() error {
 			return fmt.Errorf("%s: JVM debug requires a repository-backed service", name)
 		}
 		if c.Build != nil {
-			b := c.Build
-			native := b.Maven != nil || b.Docker != nil
-			if c.Image == "" || native == (len(b.Command) > 0) || b.Maven != nil && b.Docker != nil || native && c.Repo == "" {
-				return fmt.Errorf("%s: build needs an image and one command, Maven or Docker recipe", name)
-			}
-			if err := filesOK(b.projectInputs()); err != nil {
+			if err := validateBuild(name, c); err != nil {
 				return err
-			}
-			for _, key := range b.Env {
-				if !variablePattern.MatchString(key) {
-					return fmt.Errorf("%s: invalid build environment variable %q", name, key)
-				}
-			}
-			if b.Maven != nil && (b.Maven.Dockerfile == "" || !javaVersion(b.Maven.Java)) {
-				return fmt.Errorf("%s: Maven build needs a Dockerfile and Java major version", name)
-			}
-			if b.Docker != nil && b.Docker.Dockerfile == "" {
-				return fmt.Errorf("%s: Docker build needs a Dockerfile", name)
 			}
 		}
 		for _, dep := range slices.Concat(c.Requires, c.Uses) {
@@ -136,6 +150,35 @@ func (m Manifest) validate() error {
 			}
 		}
 	}
+	return nil
+}
+
+// validateBuild checks the build recipe of a component.
+func validateBuild(name string, c Component) error {
+	b := c.Build
+	native := b.Maven != nil || b.Docker != nil
+	if c.Image == "" || native == (len(b.Command) > 0) || b.Maven != nil && b.Docker != nil || native && c.Repo == "" {
+		return fmt.Errorf("%s: build needs an image and one command, Maven or Docker recipe", name)
+	}
+	if err := filesOK(b.projectInputs()); err != nil {
+		return err
+	}
+	for _, key := range b.Env {
+		if !variablePattern.MatchString(key) {
+			return fmt.Errorf("%s: invalid build environment variable %q", name, key)
+		}
+	}
+	if b.Maven != nil && (b.Maven.Dockerfile == "" || !javaVersion(b.Maven.Java)) {
+		return fmt.Errorf("%s: Maven build needs a Dockerfile and Java major version", name)
+	}
+	if b.Docker != nil && b.Docker.Dockerfile == "" {
+		return fmt.Errorf("%s: Docker build needs a Dockerfile", name)
+	}
+	return nil
+}
+
+// validateGroups checks the selections, conflicts, setup networks and the components that always run.
+func (m Manifest) validateGroups() error {
 	for name, selection := range m.Selections {
 		if !namePattern.MatchString(name) || len(selection) == 0 {
 			return fmt.Errorf("invalid selection %q", name)
@@ -165,6 +208,11 @@ func (m Manifest) validate() error {
 	if err := m.checkComponents(m.Always); err != nil {
 		return fmt.Errorf("always: %w", err)
 	}
+	return nil
+}
+
+// validateEnvironments checks each environment's files and variables.
+func (m Manifest) validateEnvironments() error {
 	for name, env := range m.Environments {
 		if !namePattern.MatchString(name) {
 			return fmt.Errorf("invalid environment %q", name)
@@ -183,22 +231,8 @@ func (m Manifest) validate() error {
 				return err
 			}
 		}
-		for component, target := range env.Targets {
-			if _, ok := m.Components[component]; !ok || m.Mode != "hub" || !variablePattern.MatchString(target.AddressVar) ||
-				target.Protocol == "" || target.Port < 1 || target.Port > 65535 || !namePattern.MatchString(target.Network) {
-				return fmt.Errorf("%s: invalid remote target for %s", name, component)
-			}
-			if err := m.checkComponents(target.Consumers); err != nil {
-				return err
-			}
-			if target.Provider != "" && !namePattern.MatchString(target.Provider) {
-				return fmt.Errorf("%s/%s: invalid provider %q", name, component, target.Provider)
-			}
-			if target.Check != nil {
-				if err := target.Check.validate(); err != nil {
-					return fmt.Errorf("%s/%s: %w", name, component, err)
-				}
-			}
+		if err := m.validateTargets(name, env); err != nil {
+			return err
 		}
 		for component, keys := range env.Required {
 			if err := m.checkComponents([]string{component}); err != nil {
@@ -211,6 +245,33 @@ func (m Manifest) validate() error {
 			}
 		}
 	}
+	return nil
+}
+
+// validateTargets checks the remote targets of an environment.
+func (m Manifest) validateTargets(name string, env Environment) error {
+	for component, target := range env.Targets {
+		if _, ok := m.Components[component]; !ok || m.Mode != "hub" || !variablePattern.MatchString(target.AddressVar) ||
+			target.Protocol == "" || target.Port < 1 || target.Port > 65535 || !namePattern.MatchString(target.Network) {
+			return fmt.Errorf("%s: invalid remote target for %s", name, component)
+		}
+		if err := m.checkComponents(target.Consumers); err != nil {
+			return err
+		}
+		if target.Provider != "" && !namePattern.MatchString(target.Provider) {
+			return fmt.Errorf("%s/%s: invalid provider %q", name, component, target.Provider)
+		}
+		if target.Check != nil {
+			if err := target.Check.validate(); err != nil {
+				return fmt.Errorf("%s/%s: %w", name, component, err)
+			}
+		}
+	}
+	return nil
+}
+
+// validateRouting checks the proxy, its gateway and the stream routes.
+func (m Manifest) validateRouting() error {
 	if m.Routing != nil {
 		if proxy, ok := m.Components[m.Routing.Proxy]; !ok || proxy.Kind != "infra" {
 			return errors.New("routing requires an infrastructure proxy component")

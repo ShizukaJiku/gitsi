@@ -95,14 +95,8 @@ type inbound struct {
 	err  error
 }
 
-// HandleSession implements hub.SessionHandler. It does not return while the edge listens: it ends when the context is cancelled,
-// the edge closes the channel or a write fails. Only this goroutine writes to w: notices, heartbeats and clipboard items never
-// interleave.
-func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader, w io.Writer) error {
-	var req Request
-	if err := json.Unmarshal(f.Payload, &req); err != nil {
-		return fmt.Errorf("invalid Watch: %w", err)
-	}
+// validate refuses a request whose values the hub would otherwise keep and show: the only guard on what a paired edge sends here.
+func (req Request) validate() error {
 	if !ValidIdentity(req.Edge) || !ValidIdentity(req.User) || len(req.Version) > 80 || len(req.Reactions) > 10 {
 		return errors.New("invalid Watch: invalid edge identity")
 	}
@@ -111,161 +105,12 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 			return errors.New("invalid Watch: invalid reaction")
 		}
 	}
-	st := EdgeState{Edge: req.Edge, User: req.User, Version: req.Version, Reactions: req.Reactions, Since: h.now(), LastPing: h.now(), Connected: true}
-	h.saveState(st)
-	defer func() { st.Connected = false; h.saveState(st) }()
+	return nil
+}
 
-	send := func(e Event) error {
-		e.Time = h.now()
-		return proto.WriteJSON(w, proto.KindEvent, e)
-	}
-	if err := send(Event{Type: EvHello, Version: h.HubVersion}); err != nil {
-		return err
-	}
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	in := make(chan inbound, 1)
-	if r != nil {
-		go h.read(ctx, r, req.Clip && h.Clip != nil, in)
-	}
-	edgeID := req.User + "@" + req.Edge
-	clipOn := req.Clip && h.Clip != nil
-	since := h.now().Add(-time.Duration(max(req.ClipAgeMS, 0)) * time.Millisecond)
-	lastClip := req.ClipSeen // the last slot item this session dealt with (delivered, skipped or stored from this edge)
-	checkClip := func() error {
-		if !h.clipAllowed() {
-			return nil
-		}
-		cur, ok := h.Clip.Current(h.now())
-		if !ok || cur.ID == lastClip {
-			return nil
-		}
-		if cur.Origin == edgeID || !cur.Time.After(since) {
-			lastClip = cur.ID // its own copy, or one made before this edge's watch started: not news
-			return nil
-		}
-		if req.ClipMax > 0 && cur.Size > req.ClipMax {
-			lastClip = cur.ID
-			return send(Event{Type: EvClipRefused, ID: cur.ID, Detail: fmt.Sprintf("the hub's copy (%s) is larger than this edge accepts (clip.max_size_mb)", cur.Describe())})
-		}
-		data, err := h.Clip.Data(cur)
-		if err != nil {
-			return nil // replaced in the meantime: the next check sees the newer one
-		}
-		lastClip = cur.ID
-		return clip.WriteItem(w, cur, data)
-	}
-	store := func(m inbound) error {
-		if m.err != nil {
-			return send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable(m.err.Error(), 280)})
-		}
-		if !h.clipAllowed() {
-			return send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: errClipOff})
-		}
-		m.it.Origin, m.it.Time = edgeID, h.now() // the hub decides both: an edge cannot pose as another or make an item outlive TTL
-		if err := h.Clip.Put(m.it, m.data); err != nil {
-			return send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable("the hub could not store it: "+err.Error(), 280)})
-		}
-		lastClip = m.it.ID
-		return send(Event{Type: EvClipStored, ID: m.it.ID})
-	}
-
-	seenOutbox := set(req.Outbox)
-	seenJobs := set(req.Jobs)
-	seenHeads := map[string]string{}
-	for k, c := range req.Heads {
-		seenHeads[k] = c
-	}
-	announced := req.Announced
-	if req.First { // first time: what already exists is not news
-		items, _ := h.Source.Outbox()
-		jobs, _ := h.Source.FinishedJobs()
-		heads, _ := h.Source.Heads()
-		b := Event{Type: EvBaseline, Heads: heads}
-		for k, c := range heads {
-			seenHeads[k] = c
-		}
-		for _, it := range items {
-			if it.forEdge(edgeID) {
-				b.Outbox = append(b.Outbox, it.ID)
-			}
-			seenOutbox[it.ID] = true
-		}
-		for id := range jobs {
-			b.Jobs = append(b.Jobs, id)
-			seenJobs[id] = true
-		}
-		sort.Strings(b.Outbox)
-		sort.Strings(b.Jobs)
-		if err := send(b); err != nil {
-			return err
-		}
-	}
-
-	noticeMark := h.now().UnixNano()
-	check := func() error {
-		if h.StateDir != "" {
-			var news []Event
-			news, noticeMark = noticesFor(filepath.Join(h.StateDir, "notices"), edgeID, noticeMark)
-			for _, e := range news {
-				if err := send(e); err != nil {
-					return err
-				}
-			}
-		}
-		if sha, ver, err := h.Source.Binary(); err == nil && sha != "" && sha != req.SHA256 && sha != announced {
-			if err := send(Event{Type: EvUpdate, SHA256: sha, Version: ver}); err != nil {
-				return err
-			}
-			announced = sha
-		}
-		if items, err := h.Source.Outbox(); err == nil {
-			for _, it := range items {
-				if !seenOutbox[it.ID] && it.forEdge(edgeID) {
-					if err := send(Event{Type: EvOutbox, ID: it.ID, Kind: it.Kind, Name: it.Name, Size: it.Size}); err != nil {
-						return err
-					}
-					seenOutbox[it.ID] = true
-				}
-			}
-		}
-		if jobs, err := h.Source.FinishedJobs(); err == nil {
-			ids := make([]string, 0, len(jobs))
-			for id := range jobs {
-				ids = append(ids, id)
-			}
-			sort.Strings(ids)
-			for _, id := range ids {
-				if !seenJobs[id] {
-					if err := send(Event{Type: EvJobDone, ID: id, Exit: jobs[id]}); err != nil {
-						return err
-					}
-					seenJobs[id] = true
-				}
-			}
-		}
-		if heads, err := h.Source.Heads(); err == nil {
-			keys := make([]string, 0, len(heads))
-			for k := range heads {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				if seenHeads[k] == heads[k] {
-					continue
-				}
-				repo, branch, _ := strings.Cut(k, "/")
-				if err := send(Event{Type: EvRepo, Repo: repo, Branch: branch, Commit: heads[k]}); err != nil {
-					return err
-				}
-				seenHeads[k] = heads[k]
-			}
-		}
-		return nil
-	}
-
-	poll, ping, clipPoll := h.Poll, h.Ping, h.ClipPoll
+// intervals are how often a session looks for news, pings and checks the clipboard, with their defaults.
+func (h *Handler) intervals() (poll, ping, clipPoll time.Duration) {
+	poll, ping, clipPoll = h.Poll, h.Ping, h.ClipPoll
 	if poll <= 0 {
 		poll = 2 * time.Second
 	}
@@ -275,7 +120,203 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 	if clipPoll <= 0 {
 		clipPoll = 100 * time.Millisecond
 	}
-	if err := check(); err != nil {
+	return poll, ping, clipPoll
+}
+
+// session is one edge's watch: what it already knows, so it is told each thing once. It writes to w only from HandleSession's
+// goroutine.
+type session struct {
+	h          *Handler
+	req        Request
+	w          io.Writer
+	edgeID     string
+	since      time.Time
+	lastClip   string // the last slot item this session dealt with (delivered, skipped or stored from this edge)
+	announced  string
+	noticeMark int64
+	seenOutbox map[string]bool
+	seenJobs   map[string]bool
+	seenHeads  map[string]string
+}
+
+func (h *Handler) newSession(req Request, w io.Writer) *session {
+	s := &session{h: h, req: req, w: w, edgeID: req.User + "@" + req.Edge,
+		since:    h.now().Add(-time.Duration(max(req.ClipAgeMS, 0)) * time.Millisecond),
+		lastClip: req.ClipSeen, announced: req.Announced,
+		seenOutbox: set(req.Outbox), seenJobs: set(req.Jobs), seenHeads: map[string]string{}}
+	for k, c := range req.Heads {
+		s.seenHeads[k] = c
+	}
+	return s
+}
+
+func (s *session) send(e Event) error {
+	e.Time = s.h.now()
+	return proto.WriteJSON(s.w, proto.KindEvent, e)
+}
+
+// checkClip sends the hub's clipboard item when it is news to this edge.
+func (s *session) checkClip() error {
+	if !s.h.clipAllowed() {
+		return nil
+	}
+	cur, ok := s.h.Clip.Current(s.h.now())
+	if !ok || cur.ID == s.lastClip {
+		return nil
+	}
+	if cur.Origin == s.edgeID || !cur.Time.After(s.since) {
+		s.lastClip = cur.ID // its own copy, or one made before this edge's watch started: not news
+		return nil
+	}
+	if s.req.ClipMax > 0 && cur.Size > s.req.ClipMax {
+		s.lastClip = cur.ID
+		return s.send(Event{Type: EvClipRefused, ID: cur.ID, Detail: fmt.Sprintf("the hub's copy (%s) is larger than this edge accepts (clip.max_size_mb)", cur.Describe())})
+	}
+	data, err := s.h.Clip.Data(cur)
+	if err != nil {
+		return nil // replaced in the meantime: the next check sees the newer one
+	}
+	s.lastClip = cur.ID
+	return clip.WriteItem(s.w, cur, data)
+}
+
+// store puts what the edge sent in the hub's clipboard slot and tells the edge how it went.
+func (s *session) store(m inbound) error {
+	if m.err != nil {
+		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable(m.err.Error(), 280)})
+	}
+	if !s.h.clipAllowed() {
+		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: errClipOff})
+	}
+	m.it.Origin, m.it.Time = s.edgeID, s.h.now() // the hub decides both: an edge cannot pose as another or make an item outlive TTL
+	if err := s.h.Clip.Put(m.it, m.data); err != nil {
+		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable("the hub could not store it: "+err.Error(), 280)})
+	}
+	s.lastClip = m.it.ID
+	return s.send(Event{Type: EvClipStored, ID: m.it.ID})
+}
+
+// baseline is the first contact: what already exists is not news.
+func (s *session) baseline() error {
+	items, _ := s.h.Source.Outbox()
+	jobs, _ := s.h.Source.FinishedJobs()
+	heads, _ := s.h.Source.Heads()
+	b := Event{Type: EvBaseline, Heads: heads}
+	for k, c := range heads {
+		s.seenHeads[k] = c
+	}
+	for _, it := range items {
+		if it.forEdge(s.edgeID) {
+			b.Outbox = append(b.Outbox, it.ID)
+		}
+		s.seenOutbox[it.ID] = true
+	}
+	for id := range jobs {
+		b.Jobs = append(b.Jobs, id)
+		s.seenJobs[id] = true
+	}
+	sort.Strings(b.Outbox)
+	sort.Strings(b.Jobs)
+	return s.send(b)
+}
+
+// check tells the edge what changed since the last time.
+func (s *session) check() error {
+	if s.h.StateDir != "" {
+		var news []Event
+		news, s.noticeMark = noticesFor(filepath.Join(s.h.StateDir, "notices"), s.edgeID, s.noticeMark)
+		for _, e := range news {
+			if err := s.send(e); err != nil {
+				return err
+			}
+		}
+	}
+	if sha, ver, err := s.h.Source.Binary(); err == nil && sha != "" && sha != s.req.SHA256 && sha != s.announced {
+		if err := s.send(Event{Type: EvUpdate, SHA256: sha, Version: ver}); err != nil {
+			return err
+		}
+		s.announced = sha
+	}
+	if items, err := s.h.Source.Outbox(); err == nil {
+		for _, it := range items {
+			if !s.seenOutbox[it.ID] && it.forEdge(s.edgeID) {
+				if err := s.send(Event{Type: EvOutbox, ID: it.ID, Kind: it.Kind, Name: it.Name, Size: it.Size}); err != nil {
+					return err
+				}
+				s.seenOutbox[it.ID] = true
+			}
+		}
+	}
+	if jobs, err := s.h.Source.FinishedJobs(); err == nil {
+		ids := make([]string, 0, len(jobs))
+		for id := range jobs {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			if !s.seenJobs[id] {
+				if err := s.send(Event{Type: EvJobDone, ID: id, Exit: jobs[id]}); err != nil {
+					return err
+				}
+				s.seenJobs[id] = true
+			}
+		}
+	}
+	if heads, err := s.h.Source.Heads(); err == nil {
+		keys := make([]string, 0, len(heads))
+		for k := range heads {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if s.seenHeads[k] == heads[k] {
+				continue
+			}
+			repo, branch, _ := strings.Cut(k, "/")
+			if err := s.send(Event{Type: EvRepo, Repo: repo, Branch: branch, Commit: heads[k]}); err != nil {
+				return err
+			}
+			s.seenHeads[k] = heads[k]
+		}
+	}
+	return nil
+}
+
+// HandleSession implements hub.SessionHandler. It does not return while the edge listens: it ends when the context is cancelled,
+// the edge closes the channel or a write fails. Only this goroutine writes to w: notices, heartbeats and clipboard items never
+// interleave.
+func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader, w io.Writer) error {
+	var req Request
+	if err := json.Unmarshal(f.Payload, &req); err != nil {
+		return fmt.Errorf("invalid Watch: %w", err)
+	}
+	if err := req.validate(); err != nil {
+		return err
+	}
+	st := EdgeState{Edge: req.Edge, User: req.User, Version: req.Version, Reactions: req.Reactions, Since: h.now(), LastPing: h.now(), Connected: true}
+	h.saveState(st)
+	defer func() { st.Connected = false; h.saveState(st) }()
+
+	s := h.newSession(req, w)
+	if err := s.send(Event{Type: EvHello, Version: h.HubVersion}); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	in := make(chan inbound, 1)
+	clipOn := req.Clip && h.Clip != nil
+	if r != nil {
+		go h.read(ctx, r, clipOn, in)
+	}
+	if req.First {
+		if err := s.baseline(); err != nil {
+			return err
+		}
+	}
+	s.noticeMark = h.now().UnixNano()
+	poll, ping, clipPoll := h.intervals()
+	if err := s.check(); err != nil {
 		return err
 	}
 	tp, tk := time.NewTicker(poll), time.NewTicker(ping)
@@ -295,15 +336,15 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 			if m.err != nil && !errors.Is(m.err, clip.ErrRefused) {
 				return nil // the edge closed the channel (it left) or broke the protocol: the session is over
 			}
-			if err := store(m); err != nil {
+			if err := s.store(m); err != nil {
 				return err
 			}
 		case <-clipTick:
-			if err := checkClip(); err != nil {
+			if err := s.checkClip(); err != nil {
 				return err
 			}
 		case <-tp.C:
-			if err := check(); err != nil {
+			if err := s.check(); err != nil {
 				return err
 			}
 		case <-tk.C:
