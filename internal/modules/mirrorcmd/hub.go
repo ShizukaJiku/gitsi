@@ -79,7 +79,8 @@ func edgeName() string {
 		}
 		return def
 	}
-	return clean(os.Getenv("USERNAME"), "user") + "@" + clean(os.Getenv("COMPUTERNAME"), "edge")
+	host, user := watch.LocalIdentity()
+	return clean(user, "user") + "@" + clean(host, "edge")
 }
 
 var scpHostRe = regexp.MustCompile(`^[^@/]+@([^:/]+):`)
