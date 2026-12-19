@@ -13,7 +13,13 @@ const Flags = 0
 
 func hide(*exec.Cmd) {}
 
-func detach(*exec.Cmd) {}
+// detach gives the child its own session: neither a Ctrl+C nor the closing of the terminal reaches it.
+func detach(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setsid = true
+}
 
 func startTree(cmd *exec.Cmd) (func(), error) {
 	if cmd.SysProcAttr == nil {
