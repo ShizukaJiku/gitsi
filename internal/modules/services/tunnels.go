@@ -119,11 +119,14 @@ func processAlive(pid int) bool {
 }
 
 // portFree checks that 127.0.0.1:port can be listened on.
-func portFree(port int) bool {
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+func portFree(port int) error {
+	l, err := listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
-		return false
+		return fmt.Errorf("local port %d cannot be used (in use, or it needs more rights): %w", port, err)
 	}
 	l.Close()
-	return true
+	return nil
 }
+
+// listen is net.Listen. A variable for tests.
+var listen = net.Listen

@@ -85,8 +85,20 @@ func (e Engine) readWorktree(ctx context.Context, dir, dest string) (WorktreeVer
 		if name == "" {
 			continue
 		}
+		// Git lists another repository it does not track as its folder, with a slash
+		if nested, ok := strings.CutSuffix(name, "/"); ok {
+			e.report("Warning: " + nested + " is another Git repository inside the working copy: it is left out")
+			continue
+		}
 		if name == "." || !fs.ValidPath(name) || !filepath.IsLocal(filepath.FromSlash(name)) {
 			return result, fmt.Errorf("invalid path in working copy: %q", name)
+		}
+		// a folder listed as an entry is a submodule, or a tracked file that a folder replaced
+		if info, err := root.Lstat(name); err == nil && info.IsDir() {
+			if _, err := root.Lstat(path.Join(name, ".git")); err == nil {
+				return result, fmt.Errorf("%s is a submodule: a working copy with checked out submodules is not supported (git submodule deinit %s leaves it out, as in a build from the mirror)", name, name)
+			}
+			continue
 		}
 		if err := readWorktreeFile(root, dest, name, h); err != nil {
 			return result, fmt.Errorf("%s: %w", name, err)

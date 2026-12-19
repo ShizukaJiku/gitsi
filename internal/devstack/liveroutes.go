@@ -81,7 +81,7 @@ func (e Engine) InStackDestinations(applied Plan) []DestinationRow {
 }
 
 func (d DestinationRow) String() string {
-	status := "NOT selected — declare it or select the backing"
+	status := "NOT selected - declare it or select the backing"
 	if d.Selected {
 		status = "selected"
 	}

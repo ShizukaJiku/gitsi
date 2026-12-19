@@ -34,7 +34,7 @@ func Bundle(filename string, manifest Manifest, out io.Writer) error {
 	private := map[string]bool{}
 	for _, env := range manifest.Environments {
 		if env.Private != "" {
-			private[env.Private] = true
+			private[strings.ToLower(env.Private)] = true
 		}
 	}
 	written := map[string]bool{}
@@ -52,7 +52,7 @@ func Bundle(filename string, manifest Manifest, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			if private[path] {
+			if private[strings.ToLower(path)] { // on Windows another case names the same file
 				return fmt.Errorf("private values file %s cannot be bundled", path)
 			}
 			name := path

@@ -51,12 +51,6 @@ func TestTokenEndpointAnswersTheManagedIdentityProtocol(t *testing.T) {
 	}
 }
 
-func TestTokenEndpointOnlyListensOnLoopback(t *testing.T) {
-	if err := ServeHTTP(t.Context(), "0.0.0.0:0", nil); err == nil {
-		t.Fatal("a non-loopback address must be refused")
-	}
-}
-
 func TestAzdTokenParsesRepliesAndReportsCommandErrors(t *testing.T) {
 	original := runAzd
 	t.Cleanup(func() { runAzd = original })

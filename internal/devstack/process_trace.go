@@ -60,11 +60,17 @@ func processName(args []string) string {
 	return name
 }
 
+// maxTraceLog is the size past which processes.log becomes processes.log.1. A variable for tests.
+var maxTraceLog int64 = 1 << 20
+
 func (t *processTrace) write(message string) {
 	line := time.Now().Format(time.RFC3339) + " " + message
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(t.path), 0o700); err == nil {
+		if info, err := os.Stat(t.path); err == nil && info.Size() >= maxTraceLog {
+			_ = os.Rename(t.path, t.path+".1") // replaces the previous one
+		}
 		if file, err := os.OpenFile(t.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 			_, _ = fmt.Fprintln(file, line)
 			_ = file.Close()

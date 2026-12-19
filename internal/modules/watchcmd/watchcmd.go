@@ -177,7 +177,7 @@ func watchBinary(ctx context.Context, path string, every time.Duration, changed 
 	if err != nil {
 		return
 	}
-	sum, err := install.FileSHA256(path)
+	sum, err := hashFile(path)
 	if err != nil {
 		return
 	}
@@ -193,12 +193,20 @@ func watchBinary(ctx context.Context, path string, every time.Duration, changed 
 		if err != nil || now.Size() == start.Size() && now.ModTime().Equal(start.ModTime()) {
 			continue
 		}
-		if again, err := install.FileSHA256(path); err == nil && again != sum {
+		again, err := hashFile(path)
+		if err != nil {
+			continue
+		}
+		if again != sum {
 			changed()
 			return
 		}
+		start = now // the same content with another time or size on disk: not to be read again
 	}
 }
+
+// hashFile is install.FileSHA256, counted by tests.
+var hashFile = install.FileSHA256
 
 // runWatchBinary is the executable watcher used by watchCmd (replaceable in tests for the restart lifecycle).
 var runWatchBinary = watchBinary

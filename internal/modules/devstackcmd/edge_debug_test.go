@@ -3,6 +3,7 @@ package devstackcmd
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,7 +72,7 @@ func TestWorkingPatchCoversEveryChangeAndLeavesTheIndexAlone(t *testing.T) {
 	}
 	before := git("status", "--porcelain")
 
-	patch, files, err := workingPatch(t.Context(), dir, first)
+	patch, files, err := workingPatch(t.Context(), dir, first, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestWorkingPatchCoversEveryChangeAndLeavesTheIndexAlone(t *testing.T) {
 	if after := git("status", "--porcelain"); after != before {
 		t.Fatalf("the repository's index changed:\n%s\n--\n%s", before, after)
 	}
-	if clean, _, err := workingPatch(t.Context(), t.TempDir(), first); err == nil && len(clean) != 0 {
+	if clean, _, err := workingPatch(t.Context(), t.TempDir(), first, io.Discard); err == nil && len(clean) != 0 {
 		t.Fatal("a folder that is not a repository must not give a patch")
 	}
 }
@@ -222,5 +223,51 @@ func TestEdgeDebugUploadsPatchAndReadsStateWhenDeploymentReplyIsLost(t *testing.
 	}
 	if applyCalls != 1 || !slices.Equal(hub.calls, []string{"devstack.develop", "devstack.develop", "devstack.status"}) {
 		t.Fatalf("the edge repeated an uncertain deployment: applied %d times, calls %v", applyCalls, hub.calls)
+	}
+}
+
+// The hub applies the patch with git apply: the user's own diff settings must not shape it.
+func TestWorkingPatchIgnoresTheUsersDiffSettings(t *testing.T) {
+	for name, config := range map[string][]string{
+		"noprefix": {"diff.noprefix", "true"},
+		"textconv": {"diff.upper.textconv", "git hash-object"},
+		"relative": {"diff.relative", "true"},
+	} {
+		dir, first, git := edgeRepo(t)
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nedited\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "textconv" {
+			if err := os.WriteFile(filepath.Join(dir, ".git", "info", "attributes"), []byte("a.txt diff=upper\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("config", config[0], config[1])
+		patch, _, err := workingPatch(t.Context(), dir, first, io.Discard)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		file := filepath.Join(t.TempDir(), "p")
+		if err := os.WriteFile(file, patch, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// the hub's copy: the base commit, without the edge's settings
+		hub := filepath.Join(t.TempDir(), "hub")
+		git("clone", "-q", "--no-checkout", dir, hub)
+		git("-C", hub, "checkout", "-q", first)
+		git("-C", hub, "apply", "--binary", file)
+		if got, err := os.ReadFile(filepath.Join(hub, "a.txt")); err != nil || !strings.Contains(string(got), "edited") {
+			t.Fatal(name, string(got), err)
+		}
+	}
+}
+
+// A clone left inside the working copy is not part of the changes the hub receives.
+func TestWorkingPatchLeavesOutANestedClone(t *testing.T) {
+	dir, first, git := edgeRepo(t)
+	git("clone", "-q", dir, "tools")
+	patch, files, err := workingPatch(t.Context(), dir, first, io.Discard)
+	if err != nil || strings.Contains(string(patch), "tools") || files != 1 {
+		t.Fatalf("%d %v\n%s", files, err, patch)
 	}
 }

@@ -157,6 +157,9 @@ func checkSendArgs(paths []string, text *string, name string, exclude []string) 
 	if len(paths) == 0 {
 		return errors.New("give at least one path, or -text \"...\" (use -text - to read stdin)")
 	}
+	if name != "" {
+		return errors.New("-name names a -text item: files and folders keep their own names")
+	}
 	for _, p := range paths { // they exist, before connecting or packing anything
 		if _, err := os.Stat(p); err != nil {
 			return err

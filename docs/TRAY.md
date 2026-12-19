@@ -34,7 +34,8 @@ Edges (hub)      1 listening >  who listens with watch; publish this version to 
 Check the connection (hub: Check this hub)      the report of gitsi check in a dialog
 Settings                   >  send every copy; update automatically, keep origin mirrors up to date (edge) /
                                start when I log on (hub); hotkey;
-                               Features > each policy with its check mark; open the configuration file
+                               Features > send, take, services, exec, clip (hub: clip);
+                               open the configuration file
 Open the log
 ------------------------------------------
 Quit
@@ -57,7 +58,8 @@ The executable carries the same mark as its icon (`cmd/gitsi/rsrc_windows_<arch>
 | Jobs | `gitsi --json job ls` (exec policy) | finished-job notice, after stop, Refresh, menu opened after 20 s |
 | Edges | the hub's own state files (`watch.Edges`), no child | menu opened after 5 s |
 
-Settings and features are read from the configuration on disk each time the menu is built: the menu itself changes them.
+Settings and features are read from the configuration on disk each time the menu is built: the menu itself changes them. The
+`gateway`, `agentexec` and `egress` features are not in the menu: change them with `gitsi policy`.
 
 ## 4. Actions
 
@@ -69,8 +71,8 @@ Settings and features are read from the configuration on disk each time the menu
   too. A tunnel that ends on its own is notified; one opened in a terminal shows as "open elsewhere" and is left alone.
 - Jobs: `job logs <id> -tail 40` in a dialog; `job stop <id>` after a yes.
 - Settings: `config set watch.auto_update`, `config set watch.mirror`, `watch -autostart on|off` (hub), `policy set <feature> on|off`. A change of
-  `watch.auto_update` applies to the next new version at once; turning `clip` on or off applies when watch starts again (the
-  notification says so).
+  `watch.auto_update` applies to the next new version at once. Turning `clip` off stops a running watch from sending and receiving
+  at once (the hotkey goes when it starts again, as the notification says); turning it on applies when watch starts again.
 - Edges: `update -publish` after a yes.
 
 Each action's result appears as a notification (gitsi's last line); a failure, as a warning with its cause.

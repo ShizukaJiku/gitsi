@@ -85,8 +85,8 @@ gitsi version
 ```
 
 Both machines must run the same gitsi version: from 2.0 the edge asks the hub's own gitsi for its operations, so an edge on 2.0
-refuses a hub on 1.x (it says so and what to do). To upgrade a pair, install 2.0 on the hub, run `gitsi update -publish` there and
-then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
+refuses a hub on 1.x (it says so and what to do). To upgrade a pair, install the new version on the hub, run `gitsi update -publish`
+there and then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
 
 Once paired, the edge gets the exact same binary from the hub with `gitsi update`. To build from source, see [Development](#development).
 
@@ -394,7 +394,8 @@ the mailbox is used or when something is received; at most once an hour on the h
 | What | Where | Deleted |
 |---|---|---|
 | Mailbox items (inbox and outbox) | hub | after 14 days |
-| Finished jobs (folder and log) | hub | after 14 days; running ones never |
+| Finished or lost jobs (folder and log) | hub | after 14 days; running ones never |
+| `run -repo` working clones | hub | after 30 days unused |
 | Partial `take` downloads | the receiving machine (edge or hub) | after 7 days (recent ones resume) |
 | `take -clip` copies and files received on the shared clipboard | the receiving machine (edge or hub) | after 7 days |
 | The shared clipboard's slot | hub | after 10 minutes |
@@ -429,8 +430,8 @@ gitsi config get hub.user          # one value
 gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects the connection, also updates the ~/.ssh/config block git uses
 gitsi config path                  # where the file is
 ```
-Edge keys: `hub.host`, `hub.addresses`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. **Hub-only** keys: `home`,
-`repos_dir` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
+Edge keys: `hub.host`, `hub.addresses`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. Both machines: `clip.hotkey`, `clip.auto`,
+`clip.max_size_mb`. **Hub-only** keys: `home`, `repos_dir`, `mailbox.shared` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
 by hand: `setup edge` learns it from the hub's greeting.
 
 A hub that changes network has an address on each one: list them in `hub.addresses`, or run `setup edge` once on each network. When the

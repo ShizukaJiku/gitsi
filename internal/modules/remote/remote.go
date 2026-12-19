@@ -97,13 +97,13 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 			return err // brings content to this machine: it requires take, checked before running anything
 		}
 	}
-	name := ""
+	var sent repoRun
 	if *repo {
-		work, n, err := repoCwd(ctx, env, *cwd)
-		if err != nil {
+		var err error
+		if sent, err = repoCwd(ctx, env, *cwd); err != nil {
 			return err
 		}
-		*cwd, name = work, n
+		*cwd = sent.work
 	}
 	if *cwd != "" {
 		c, err := hubCwd(transport.OSOf(env.Transport), *cwd)
@@ -123,6 +123,9 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 	_ = policy.Audit(env.Config.Policy, "run", fmt.Sprintf("exe=%s cwd=%s", strings.Fields(command)[0], *cwd))
 
 	line := shellCommand(transport.OSOf(env.Transport), *cwd, command)
+	if *repo {
+		line = claimedCommand(transport.OSOf(env.Transport), *cwd, sent.commit, line)
+	}
 	var code int
 	var err error
 	if caller, ok := env.Transport.(transport.Caller); ok && redirected(env.Stdin) {
@@ -135,7 +138,7 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 	}
 	if *get != "" {
 		// also when the command failed: a report of failed tests is exactly what one wants to see
-		if err := getResult(ctx, env, getArgs{Repo: name, Path: *get}, *cwd, take); err != nil {
+		if err := getResult(ctx, env, getArgs{Repo: sent.name, Path: *get}, *cwd, take); err != nil {
 			fmt.Fprintf(env.Stderr, "could not bring %s: %v\n", *get, err)
 			if code == 0 {
 				return err
@@ -171,12 +174,13 @@ func startCmd(ctx context.Context, env *module.Env, args []string) error {
 	if len(rest) == 0 {
 		return errors.New("usage: gitsi job start [-cwd <path-on-the-hub> | -repo] <command...>")
 	}
+	commit := ""
 	if *repo {
-		work, _, err := repoCwd(ctx, env, *cwd)
+		sent, err := repoCwd(ctx, env, *cwd)
 		if err != nil {
 			return err
 		}
-		*cwd = work
+		*cwd, commit = sent.work, sent.commit
 	}
 	if *cwd != "" {
 		c, err := hubCwd(transport.OSOf(env.Transport), *cwd)
@@ -185,7 +189,7 @@ func startCmd(ctx context.Context, env *module.Env, args []string) error {
 		}
 		*cwd = c
 	}
-	return runBG(ctx, env, *cwd, strings.Join(rest, " "))
+	return runBG(ctx, env, *cwd, commit, strings.Join(rest, " "))
 }
 
 // hubCwd validates a working folder on the hub. A Windows hub takes / as well as \, so a path copied from Explorer is turned

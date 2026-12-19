@@ -13,7 +13,7 @@ func TestPrepareCloneReportsCloneAndFetchFailures(t *testing.T) {
 	root := t.TempDir()
 	work := filepath.Join(root, "clone after bad source")
 	badBridge := filepath.Join(root, "not a repository")
-	if err := prepareClone(context.Background(), filepath.ToSlash(badBridge), filepath.ToSlash(work)); err == nil || !strings.Contains(err.Error(), "prepare") {
+	if err := prepareClone(context.Background(), filepath.ToSlash(badBridge), filepath.ToSlash(work), ""); err == nil || !strings.Contains(err.Error(), "prepare") {
 		t.Fatalf("clone failure = %v", err)
 	}
 
@@ -25,7 +25,7 @@ func TestPrepareCloneReportsCloneAndFetchFailures(t *testing.T) {
 	write(t, filepath.Join(bridge, "source.txt"), "committed")
 	git(t, bridge, "add", ".")
 	git(t, bridge, "commit", "-qm", "initial")
-	err := prepareClone(context.Background(), filepath.ToSlash(bridge), filepath.ToSlash(filepath.Join(root, "clone missing ref")))
+	err := prepareClone(context.Background(), filepath.ToSlash(bridge), filepath.ToSlash(filepath.Join(root, "clone missing ref")), "")
 	if err == nil || !strings.Contains(err.Error(), "couldn't find remote ref") {
 		t.Fatalf("fetch failure = %v", err)
 	}

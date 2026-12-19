@@ -161,7 +161,13 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 		}
 		cleanup.Clips(root, time.Now(), false) // copies older than 7 days
 		dir := filepath.Join(root, it.ID)
-		_ = os.RemoveAll(dir) // receiving the same item again replaces it
+		// receiving the same item again replaces it, but what a cut download left is what this one resumes
+		old, _ := os.ReadDir(dir)
+		for _, e := range old {
+			if e.Name() != partName(it) {
+				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
+		}
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
@@ -235,10 +241,13 @@ func fetchAndPlace(env *module.Env, it mailbox.Item, dir string, fetch fetchFunc
 	return dest, nil
 }
 
+// partName is the file a download of it goes to until it is verified, inside the folder that receives it.
+func partName(it mailbox.Item) string { return ".gitsi-" + it.ID + ".part" }
+
 // fetchVerified downloads the item to dir/.gitsi-<id>.part (resuming a partial) and verifies its hash. It returns the verified
 // file's path; on a mismatch, it removes it.
 func fetchVerified(ctx context.Context, c *mailbox.Client, env *module.Env, it mailbox.Item, dir string) (string, error) {
-	part := filepath.Join(dir, ".gitsi-"+it.ID+".part")
+	part := filepath.Join(dir, partName(it))
 	var offset int64
 	if st, err := os.Stat(part); err == nil && st.Size() <= it.Size {
 		offset = st.Size()

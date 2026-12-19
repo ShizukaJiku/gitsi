@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -72,25 +74,31 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	} else {
 		lines = append(lines, line{Label: "machine", Text: "hub, gitsi " + version.Version, Data: map[string]string{"role": "hub", "version": version.Version}})
 	}
-	for _, p := range m.probes {
-		if !p.Roles.Has(role) {
+	// The hub's line came first, to know whether it answers; the rest run at once (each hub query costs an SSH login) and are
+	// printed in their order.
+	probes := slices.DeleteFunc(slices.Clone(m.probes), func(p Probe) bool { return !p.Roles.Has(role) })
+	rows := make([]line, len(probes))
+	var wg sync.WaitGroup
+	for i, p := range probes {
+		rows[i] = line{Label: p.Label}
+		if p.NeedsHub && role == config.RoleEdge && hubErr != nil {
+			rows[i].Error = "no hub"
 			continue
 		}
-		l := line{Label: p.Label}
-		if p.NeedsHub && role == config.RoleEdge && hubErr != nil {
-			l.Error = "no hub"
-		} else {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			pctx, cancel := context.WithTimeout(ctx, probeTimeout)
-			text, data, err := p.Run(pctx, env)
-			cancel()
-			if err != nil {
-				l.Error = err.Error()
+			defer cancel()
+			if text, data, err := p.Run(pctx, env); err != nil {
+				rows[i].Error = err.Error()
 			} else {
-				l.Text, l.Data = text, data
+				rows[i].Text, rows[i].Data = text, data
 			}
-		}
-		lines = append(lines, l)
+		}()
 	}
+	wg.Wait()
+	lines = append(lines, rows...)
 	if env.JSON {
 		if err := env.PrintJSON(lines); err != nil {
 			return err

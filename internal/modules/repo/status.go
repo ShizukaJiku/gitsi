@@ -28,8 +28,12 @@ func repoStatus(ctx context.Context, env *module.Env, args []string) error {
 		return errors.New("this folder is not a Git repository")
 	}
 	g.Dir = root
-	br := g.CurrentBranch(ctx)
-	fmt.Fprintf(env.Stdout, "Repo:   %s\nBranch: %s\n", root, br)
+	br := g.Branch(ctx)
+	shown := br
+	if br == "" {
+		shown = "(detached HEAD)"
+	}
+	fmt.Fprintf(env.Stdout, "Repo:   %s\nBranch: %s\n", root, shown)
 
 	if st, _ := g.Out(ctx, "status", "--porcelain"); st != "" {
 		fmt.Fprintf(env.Stdout, "Uncommitted changes: %d files\n", len(strings.Split(st, "\n")))
@@ -47,6 +51,10 @@ func repoStatus(ctx context.Context, env *module.Env, args []string) error {
 				fmt.Fprintf(env.Stdout, "%-18s could not update: %v\n", r.label, err)
 				continue
 			}
+		}
+		if br == "" {
+			fmt.Fprintf(env.Stdout, "%-18s no branch to compare\n", r.label)
+			continue
 		}
 		ahead, behind, ok := aheadBehind(ctx, g, br, r.name)
 		if n, published := sincePublish(ctx, g, br, r.name); published {

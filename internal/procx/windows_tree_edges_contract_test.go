@@ -19,7 +19,7 @@ func TestStartTreeWrapperAndJobFailurePaths(t *testing.T) {
 		t.Fatal("stopping the owned process tree should terminate its child")
 	}
 
-	if _, err := newTree(exec.Command("gitsi-test-command-that-does-not-exist")); !errors.Is(err, exec.ErrNotFound) {
+	if _, err := newTree(exec.Command("gitsi-test-command-that-does-not-exist"), jobObjectLimitKillOnJobClose); !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("newTree start failure = %v", err)
 	}
 	if got := (&tree{job: ^uintptr(0)}).active(); got != -1 {

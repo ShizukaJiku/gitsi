@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -280,7 +281,8 @@ func Load() (*Config, error) {
 	}
 	c := Default()
 	c.Version = 0 // to detect a file without "version"
-	if err := json.Unmarshal(b, c); err != nil {
+	// Windows PowerShell 5.1 and some editors put a byte order mark in front of UTF-8
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), c); err != nil {
 		return nil, fmt.Errorf("invalid config (%s): %w", p, err)
 	}
 	switch {

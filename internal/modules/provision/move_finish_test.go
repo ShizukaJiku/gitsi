@@ -19,7 +19,8 @@ import (
 // sshSystem keeps whether sshd runs, besides the firewall rule.
 type sshSystem struct {
 	firewallSystem
-	running bool
+	running  bool
+	startErr error // Start-Service sshd fails with it
 }
 
 func (s *sshSystem) PowerShell(ctx context.Context, script string) (string, error) {
@@ -29,6 +30,7 @@ func (s *sshSystem) PowerShell(ctx context.Context, script string) (string, erro
 	}
 	if strings.Contains(script, "Start-Service sshd") {
 		s.running = true
+		err = errors.Join(err, s.startErr)
 	}
 	return out, err
 }

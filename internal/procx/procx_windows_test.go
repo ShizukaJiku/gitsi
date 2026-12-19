@@ -78,7 +78,7 @@ func TestJobStructLayouts(t *testing.T) {
 // Stopping a tree ends the child and the process it started (cmd.exe and its ping.exe, like gitsi and its ssh.exe).
 func TestStartTreeStopsTheGrandchildren(t *testing.T) {
 	c := Background(exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul"))
-	tr, err := newTree(c)
+	tr, err := newTree(c, jobObjectLimitKillOnJobClose)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestTheChildRunsOnlyInsideTheJob(t *testing.T) {
 	var out bytes.Buffer
 	quick := Background(exec.Command("cmd.exe", "/c", "echo hi"))
 	quick.Stdout = &out
-	tr, err := newTree(quick)
+	tr, err := newTree(quick, jobObjectLimitKillOnJobClose)
 	if err != nil {
 		t.Fatalf("a child that ends at once: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestTheChildRunsOnlyInsideTheJob(t *testing.T) {
 	tr.stop()
 
 	c := Background(exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul"))
-	if tr, err = newTree(c); err != nil {
+	if tr, err = newTree(c, jobObjectLimitKillOnJobClose); err != nil {
 		t.Fatal(err)
 	}
 	defer tr.stop()
@@ -134,7 +134,7 @@ func TestTheChildRunsOnlyInsideTheJob(t *testing.T) {
 func TestStopWaitsUntilTheProcessesAreGone(t *testing.T) {
 	alive := 0
 	for range 30 {
-		tr, err := newTree(Background(exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")))
+		tr, err := newTree(Background(exec.Command("cmd.exe", "/c", "ping -n 60 127.0.0.1 >nul")), jobObjectLimitKillOnJobClose)
 		if err != nil {
 			t.Fatal(err)
 		}

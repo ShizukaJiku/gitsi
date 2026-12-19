@@ -78,7 +78,7 @@ func (s *session) toggleFeature(ctx context.Context, f policy.Feature, enabled b
 		return
 	}
 	if s.act(ctx, "", "turn it off", featureTitles[f]+": off", "policy", "set", string(f), "off") && f == policy.Clip {
-		s.notify("gitsi", "The shared clipboard stops when watch restarts: quit it from this menu and start it again.", false)
+		s.notify("gitsi", "Nothing more is sent or received. Restart watch to remove the hotkey too.", false)
 	}
 	s.refresh()
 }

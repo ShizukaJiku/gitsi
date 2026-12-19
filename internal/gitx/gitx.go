@@ -94,6 +94,12 @@ func (g *Git) CurrentBranch(ctx context.Context) string {
 	return b
 }
 
+// Branch returns the current branch, or "" on a detached HEAD (a rebase in progress too).
+func (g *Git) Branch(ctx context.Context) string {
+	b, _ := g.Out(ctx, "branch", "--show-current")
+	return b
+}
+
 // HasRemote reports whether a remote with that name exists.
 func (g *Git) HasRemote(ctx context.Context, name string) bool {
 	_, err := g.Out(ctx, "remote", "get-url", name)

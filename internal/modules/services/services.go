@@ -254,8 +254,8 @@ func upCmd(ctx context.Context, env *module.Env, args []string) error {
 			return err
 		}
 		for _, s := range found {
-			if !portFree(s.LocalPort) {
-				fmt.Fprintf(env.Stderr, "warning: %s skipped: local port %d is already in use\n", s.Name, s.LocalPort)
+			if err := portFree(s.LocalPort); err != nil {
+				fmt.Fprintf(env.Stderr, "warning: %s skipped: %v\n", s.Name, err)
 				continue
 			}
 			svcs = append(svcs, s)
@@ -271,8 +271,8 @@ func upCmd(ctx context.Context, env *module.Env, args []string) error {
 			return err
 		}
 		for _, s := range svcs {
-			if !portFree(s.LocalPort) {
-				return fmt.Errorf("local port %d (%s) is already in use; change it with 'gitsi svc rm' and 'gitsi svc add -local'", s.LocalPort, s.Name)
+			if err := portFree(s.LocalPort); err != nil {
+				return fmt.Errorf("%s: %w; if it is taken, change it with 'gitsi svc rm' and 'gitsi svc add -local'", s.Name, err)
 			}
 		}
 	}

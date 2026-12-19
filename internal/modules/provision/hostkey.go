@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,7 +182,11 @@ func PinKnownHosts(path, line string) error {
 	}
 	host, typ, blob := f[0], f[1], f[2]
 	var existing string
-	if b, err := os.ReadFile(path); err == nil {
+	b, err := readOwn(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read %s, which gitsi does not rewrite without reading it: %w", path, err)
+	}
+	if err == nil {
 		existing = string(b)
 		for _, l := range strings.Split(strings.ReplaceAll(existing, "\r", ""), "\n") {
 			lf := strings.Fields(l)

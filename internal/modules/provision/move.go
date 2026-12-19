@@ -152,6 +152,9 @@ func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bo
 	if !last {
 		printMove(env, h, todo, st)
 	}
+	if err := h.fits(todo); err != nil {
+		return err
+	}
 	if dry {
 		fmt.Fprintln(env.Stdout, "\nNothing was copied (-dry-run).")
 		return nil

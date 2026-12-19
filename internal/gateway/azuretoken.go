@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/netip"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -27,6 +25,27 @@ var runAzd = func(ctx context.Context, args ...string) ([]byte, error) {
 	return procx.Background(exec.CommandContext(ctx, "azd", args...)).Output()
 }
 
+// stderrTail is the end of what a failed command wrote to its error output, printable and short: the reason it failed. Its
+// standard output never appears: it is the secret asked for.
+func stderrTail(err error) string {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return ""
+	}
+	text := strings.Map(func(r rune) rune {
+		if r != '\n' && (r < 0x20 || r >= 0x7f && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, string(exit.Stderr))
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	text = strings.Join(lines[max(0, len(lines)-3):], "\n")
+	if text == "" {
+		return ""
+	}
+	return ": " + strings.ToValidUTF8(text[max(0, len(text)-500):], "")
+}
+
 // TokenSource returns an access token for scope and when it expires.
 type TokenSource func(ctx context.Context, scope string) (token string, expires time.Time, err error)
 
@@ -40,7 +59,7 @@ func AzdToken(ctx context.Context, scope string) (string, time.Time, error) {
 	}
 	out, err := runAzd(ctx, args...)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("azd auth token failed (run `azd auth login`): %w", err)
+		return "", time.Time{}, fmt.Errorf("azd auth token failed (if not signed in, run `azd auth login`): %w%s", err, stderrTail(err))
 	}
 	var reply struct {
 		Token     string `json:"token"`
@@ -77,26 +96,6 @@ func TokenHandler(source TokenSource) http.Handler {
 	})
 }
 
-// ServeHTTP serves handler on a loopback address until ctx ends. The edge's gateway offers that address as a target, so the
-// containers on the hub reach it like any other destination and what it answers never leaves the session.
-func ServeHTTP(ctx context.Context, address string, handler http.Handler) error {
-	host, _, err := net.SplitHostPort(address)
-	ip, ipErr := netip.ParseAddr(host)
-	if err != nil || ipErr != nil || !ip.IsLoopback() {
-		return errors.New("a provider needs a literal loopback address and port")
-	}
-	ln, err := net.Listen("tcp", address)
-	if err != nil {
-		return fmt.Errorf("listen for a provider: %w", err)
-	}
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	context.AfterFunc(ctx, func() { server.Close() })
-	if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
-}
-
 // CommandHandler answers every GET with the standard output of argv, run without a shell. argv is the edge owner's own
 // definition (config.json), never something the hub sent.
 func CommandHandler(argv []string) http.Handler {
@@ -109,7 +108,7 @@ func CommandHandler(argv []string) http.Handler {
 		defer cancel()
 		out, err := procx.Background(exec.CommandContext(ctx, argv[0], argv[1:]...)).Output()
 		if err != nil {
-			http.Error(w, "the provider command failed: "+err.Error(), http.StatusBadGateway)
+			http.Error(w, "the provider command failed: "+err.Error()+stderrTail(err), http.StatusBadGateway)
 			return
 		}
 		w.Write(out)

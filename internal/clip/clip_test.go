@@ -433,3 +433,19 @@ func TestPrivateCopyArrivesPrivate(t *testing.T) {
 		t.Fatalf("an ordinary copy is not private: %v %+v", err, *out)
 	}
 }
+
+// Once something else was sent, a text received earlier is a copy like any other: the other side no longer holds it.
+func TestAReceivedTextIsSentAgainAfterSomethingElseWasSent(t *testing.T) {
+	fc := &fakeClip{}
+	s, out, _ := newSharer(t, fc)
+	s.SetAuto(true)
+	data := []byte("X")
+	s.Receive(context.Background(), item(KindText, data), data)
+	for _, text := range []string{"Y", "X"} {
+		fc.copy(clipboard.Content{Kind: clipboard.Text, Text: text})
+		s.Share(context.Background(), true)
+	}
+	if len(*out) != 2 || string((*out)[1].data) != "X" {
+		t.Fatalf("%d items sent", len(*out))
+	}
+}

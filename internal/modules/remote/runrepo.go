@@ -23,63 +23,69 @@ import (
 )
 
 // runRef is the bridge's hidden ref that carries the snapshot of the edge's folder for `run -repo`: it is not a branch, so it
-// does not show up in clones or mix with anything; each run replaces it.
+// does not show up in clones or mix with anything; each run replaces it. The hub is then asked for that commit by its hash, so
+// two edges never run each other's snapshot.
 const runRef = "refs/gitsi/run"
 
 // snapshotRunner builds the snapshot with its own environment variables (temporary index, fixed author). A variable for tests.
 var snapshotRunner = gitx.EnvRunner
 
+// repoRun is a repo's working clone on the hub, holding the folder the edge sent as commit.
+type repoRun struct{ work, name, commit string }
+
 // prepareRepo takes the edge's folder as is (uncommitted changes and new files included, honoring .gitignore) to the repo's
-// working clone on the hub, and returns that clone's path. It touches neither the user's index or branch nor the bridge's
-// branches.
-func prepareRepo(ctx context.Context, env *module.Env) (work, name string, err error) {
+// working clone on the hub. It touches neither the user's index or branch nor the bridge's branches.
+func prepareRepo(ctx context.Context, env *module.Env) (run repoRun, err error) {
 	g := gitx.New("")
 	root, err := g.Root(ctx)
 	if err != nil {
-		return "", "", errors.New("-repo is used inside a Git repo shared with the hub (gitsi share)")
+		return run, errors.New("-repo is used inside a Git repo shared with the hub (gitsi share)")
 	}
 	g.Dir = root
 	rn := env.Config.RemoteName
 	url, err := g.Out(ctx, "config", "--get", "remote."+rn+".url") // as share left it (without insteadOf rewrites)
 	if err != nil {
-		return "", "", fmt.Errorf("this repo is not on the hub (it has no '%s' remote): gitsi share", rn)
+		return run, fmt.Errorf("this repo is not on the hub (it has no '%s' remote): gitsi share", rn)
 	}
 	prefix := env.Config.Hub.HostAlias() + ":"
 	if !strings.HasPrefix(url, prefix) {
-		return "", "", fmt.Errorf("the '%s' remote (%s) does not point to gitsi's bridge (%s...)", rn, url, prefix)
+		return run, fmt.Errorf("the '%s' remote (%s) does not point to gitsi's bridge (%s...)", rn, url, prefix)
 	}
-	name = strings.TrimSuffix(path.Base(strings.TrimPrefix(url, prefix)), ".git")
+	name := strings.TrimSuffix(path.Base(strings.TrimPrefix(url, prefix)), ".git")
 	if err := safe.Name("repo name", name); err != nil {
-		return "", "", err
+		return run, err
 	}
 	lay, err := env.HubLayout(ctx)
 	if err != nil {
-		return "", "", err
+		return run, err
 	}
 	// the push goes where the remote points and the hub prepares from its own bridge: both must be the same repo
 	if bridge := path.Join(lay.Repos, name+".git"); !strings.EqualFold(path.Clean(strings.TrimPrefix(url, prefix)), bridge) {
-		return "", "", fmt.Errorf("the '%s' remote points to %s, but the hub keeps %s at %s: run gitsi share again to point it there",
+		return run, fmt.Errorf("the '%s' remote points to %s, but the hub keeps %s at %s: run gitsi share again to point it there",
 			rn, strings.TrimPrefix(url, prefix), name, bridge)
 	}
-	work = workDir(lay, name)
 	// preparing the clone makes it equal to the edge's folder: if a job is still running there, its files would change under it
-	if id, err := runningIn(ctx, env, work); err != nil {
-		return "", "", err
+	if id, err := runningIn(ctx, env, workDir(lay, name)); err != nil {
+		return run, err
 	} else if id != "" {
-		return "", "", fmt.Errorf("job %s is still running in %s's working clone: wait for it to end (gitsi job logs %s -f) or stop it (gitsi job stop %s)", id, name, id, id)
+		return run, busyJob(id, name)
 	}
 	sha, err := snapshot(ctx, root)
 	if err != nil {
-		return "", "", err
+		return run, err
 	}
 	if _, err := g.Out(ctx, "push", "--quiet", "--force", rn, sha+":"+runRef); err != nil {
-		return "", "", fmt.Errorf("could not send the folder to the hub: %w", err)
+		return run, fmt.Errorf("could not send the folder to the hub: %w", err)
 	}
 	var ready prepareResult
-	if err := env.CallHub(ctx, "run.prepare", prepareArgs{Name: name}, &ready, nil); err != nil {
-		return "", "", err
+	if err := env.CallHub(ctx, "run.prepare", prepareArgs{Name: name, Commit: sha}, &ready, nil); err != nil {
+		return run, err
 	}
-	return ready.Work, name, nil
+	return repoRun{work: ready.Work, name: name, commit: sha}, nil
+}
+
+func busyJob(id, name string) error {
+	return fmt.Errorf("job %s is still running in %s's working clone: wait for it to end (gitsi job logs %s -f) or stop it (gitsi job stop %s)", id, name, id, id)
 }
 
 // workDir is a repo's working clone on the hub: both sides derive it from the hub's layout.
@@ -129,20 +135,19 @@ func runningIn(ctx context.Context, env *module.Env, dir string) (string, error)
 	return "", nil
 }
 
-// repoCwd serves the -repo option of run and job start: it prepares the working clone and returns its folder as cwd, and the
-// repo's name.
-func repoCwd(ctx context.Context, env *module.Env, cwd string) (string, string, error) {
+// repoCwd serves the -repo option of run and job start: it prepares the working clone, whose folder is the cwd.
+func repoCwd(ctx context.Context, env *module.Env, cwd string) (repoRun, error) {
 	if cwd != "" {
-		return "", "", errors.New("-repo already chooses the folder on the hub (the repo's working clone): it does not combine with -cwd")
+		return repoRun{}, errors.New("-repo already chooses the folder on the hub (the repo's working clone): it does not combine with -cwd")
 	}
-	work, name, err := prepareRepo(ctx, env)
+	run, err := prepareRepo(ctx, env)
 	if err != nil {
-		return "", "", err
+		return run, err
 	}
 	if !env.Quiet {
-		fmt.Fprintf(env.Stderr, "%s: folder sent; on the hub: %s\n", name, work)
+		fmt.Fprintf(env.Stderr, "%s: folder sent; on the hub: %s\n", run.name, run.work)
 	}
-	return work, name, nil
+	return run, nil
 }
 
 // checkGetPath validates the -get path: relative to the working clone and never leaving it.
@@ -181,6 +186,8 @@ func getResult(ctx context.Context, env *module.Env, a getArgs, work string, tak
 type (
 	prepareArgs struct {
 		Name string `json:"name"` // the bridge repo: <repos>/<name>.git, cloned to <home>/work/<name>
+		// Commit is the snapshot the edge pushed; an edge before 3.11 sends none and gets the last one pushed.
+		Commit string `json:"commit,omitempty"`
 	}
 	prepareResult struct {
 		Work string `json:"work"`
@@ -209,6 +216,9 @@ func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(ct
 			if err := invalid(safe.Name("repo name", a.Name)); err != nil {
 				return nil, err
 			}
+			if a.Commit != "" && !commitRe.MatchString(a.Commit) {
+				return nil, invalid(errors.New("invalid commit"))
+			}
 			lay, err := env.HubLayout(ctx)
 			if err != nil {
 				return nil, err
@@ -217,7 +227,22 @@ func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(ct
 			if err := errors.Join(safe.Path("bridge", bridge), safe.Path("working clone", work)); err != nil {
 				return nil, err
 			}
-			if err := prepareClone(ctx, bridge, work); err != nil {
+			release, err := lockClone(work)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			// under the lock, which jobs.start takes too: no job can start between this look and the checkout
+			jobs, err := list(ctx, env)
+			if err != nil {
+				return nil, err
+			}
+			for _, j := range jobs {
+				if j.State == "running" && strings.EqualFold(j.Cwd, work) {
+					return nil, busyJob(j.ID, a.Name)
+				}
+			}
+			if err := prepareClone(ctx, bridge, work, a.Commit); err != nil {
 				return nil, err
 			}
 			return prepareResult{Work: work}, nil

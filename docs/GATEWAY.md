@@ -51,9 +51,10 @@ A target with the consumer `build` is offered to devstack builds instead of to a
 
 A service that signs in to Azure with a token (for example a PostgreSQL passwordless connection) cannot be given a password that
 expires in an hour. A devstack target with `provider: azd-token` makes the edge, signed in with the Azure Developer CLI, serve
-tokens on the loopback address of its `address_var` while the `up` session lives (nothing to start by hand; the target's check is
-that `azd auth token` works). The edge serves, on that address, the managed-identity protocol the Azure SDK speaks when `IDENTITY_ENDPOINT` and
-`IDENTITY_HEADER` are set: it answers `GET ?resource=<https URL>` by running `azd auth token --scope <resource>/.default` and
+tokens for that target while the `up` session lives (nothing to start by hand; the target's check is that `azd auth token`
+works). No port is opened for it on the edge: the `address_var` must be a loopback address and only names the target, and the edge
+gateway answers the hub's connection itself, so no web page or other program on the edge can ask for a token. It speaks the
+managed-identity protocol the Azure SDK uses when `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` are set: it answers `GET ?resource=<https URL>` by running `azd auth token --scope <resource>/.default` and
 returns the token with its expiry. Nothing is stored, and the SDK asks again when its token is about to expire. Offer that
 address as a gateway target like any other (a devstack manifest does it with a destination); the service reaches it through the
 hub's listener, so the token travels only inside the edge's SSH session. The only command it can run is `azd auth token`, for an
@@ -64,9 +65,12 @@ hub's listener, so the token travels only inside the edge's SSH session. The onl
 `provider: <name>` with any other name asks the edge to serve that target with a command the edge owner defined on the edge
 itself: `gitsi provider add <name> -- <command> [args...]` (also `provider ls` and `provider rm`; it needs the `gateway` feature).
 `gitsi --json provider ls` returns an array with `name` and `builtin` for each provider, starting with `azd-token`. Configured providers follow in name order and include their `command` argument array.
-Every `GET` to the target's loopback address runs the command, without a shell, and answers with its standard output as the body (a
+Every `GET` that arrives from the hub for the target runs the command, without a shell, and answers with its standard output as the body (a
 failing command answers 502). The manifest only names the provider: the hub never sends a command. If the edge lacks it, `up` and
 `doctor` say which command adds it.
+
+`audit.log` on the edge records `provider add` and `rm` (the program, not its arguments) and every request a provider answers (its
+name, the resource asked and the status), never the answer.
 
 ## Configure and switch
 

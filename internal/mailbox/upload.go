@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -27,12 +26,10 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, err := readMeta(s.dir(b, it.ID)); err == nil {
-		if old.From != it.From || !slices.Equal(old.To, it.To) || len(old.TakenBy) > 0 {
-			if _, err := s.readdress(b, old, it.From, it.To); err != nil { // sent again: a new delivery of the same content
-				return 0, false, err
-			}
+		if _, err := s.readdress(b, old, it.From, it.To); err != nil { // sent again: a new delivery of the same content
+			return 0, false, err
 		}
-		return it.Size, true, nil // already received: uploading again is idempotent
+		return it.Size, true, nil // already received: nothing to upload
 	}
 	s.pruneParts(b, it.ID)
 	pd := s.part(b, it.ID)
@@ -41,6 +38,12 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 			// resuming counts as activity: another upload starting now must not clean this one up as stale
 			now := s.now()
 			_ = os.Chtimes(filepath.Join(pd, "data"), now, now)
+			// whoever resumes it sends it: the item is theirs and goes to whom they say
+			it.Created = now
+			mb, _ := json.Marshal(it)
+			if err := os.WriteFile(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
+				return 0, false, err
+			}
 			return st.Size(), false, nil
 		}
 		_ = os.RemoveAll(pd) // inconsistent partial: start over

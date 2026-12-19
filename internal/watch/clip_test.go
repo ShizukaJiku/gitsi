@@ -40,6 +40,8 @@ func clipWorld(t *testing.T) (*world, *clip.Slot, *received) {
 	w.client.Clip = func() bool { return true }
 	w.client.OnClip = rec.add
 	w.client.ClipMax = 1 << 20
+	// these tests are not about silence: on a loaded machine the short one of newWorld dropped the session under them
+	w.client.Dead = 10 * time.Second
 	return w, slot, rec
 }
 

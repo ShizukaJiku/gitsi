@@ -152,13 +152,16 @@ func (m *Movable) addValues(work, remoteWork, file string, places map[string]str
 				place = fmt.Sprintf("folders/%s-%d", key, n)
 			}
 			folder := MovedFolder{Key: key, Path: value}
-			files, size, err := movedFiles(from, info)
+			files, size, links, err := movedFiles(from, info)
 			if err != nil {
 				m.Notes = append(m.Notes, fmt.Sprintf("%s: %s is not copied (%v): put it there and set the value with gitsi devstack config", key, value, err))
 				continue
 			}
 			for rel, path := range files {
 				m.Files[place+"/"+rel] = path
+			}
+			if len(links) > 0 {
+				m.Notes = append(m.Notes, fmt.Sprintf("%s: the links under %s are not copied, make them there: %s", key, value, strings.Join(links, ", ")))
 			}
 			folder.Files, folder.Bytes = len(files), size
 			m.Folders = append(m.Folders, folder)
@@ -178,12 +181,13 @@ func (m *Movable) addValues(work, remoteWork, file string, places map[string]str
 }
 
 // movedFiles lists the regular files of a folder by relative path, without Git's own data: a checkout is copied as plain files.
-func movedFiles(root string, info os.FileInfo) (map[string]string, int64, error) {
+// links are the entries that are neither files nor folders (symbolic links, junctions): they are not followed.
+func movedFiles(root string, info os.FileInfo) (files map[string]string, size int64, links []string, err error) {
 	if !info.IsDir() {
-		return map[string]string{info.Name(): root}, info.Size(), nil
+		return map[string]string{info.Name(): root}, info.Size(), nil, nil
 	}
-	files, size := map[string]string{}, int64(0)
-	err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
+	files = map[string]string{}
+	err = filepath.WalkDir(root, func(p string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -199,6 +203,9 @@ func movedFiles(root string, info os.FileInfo) (map[string]string, int64, error)
 			}
 		}
 		if !entry.Type().IsRegular() {
+			if rel, err := filepath.Rel(root, p); err == nil && !entry.IsDir() {
+				links = append(links, filepath.ToSlash(rel))
+			}
 			return nil
 		}
 		if len(files) == maxMovedFiles {
@@ -216,7 +223,7 @@ func movedFiles(root string, info os.FileInfo) (map[string]string, int64, error)
 		size += info.Size()
 		return nil
 	})
-	return files, size, err
+	return files, size, links, err
 }
 
 // InstallRegistered registers, in a project's folder of this hub, a revision that another hub registered. Its source folder is

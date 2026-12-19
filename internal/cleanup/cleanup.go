@@ -4,12 +4,15 @@
 package cleanup
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
@@ -19,7 +22,8 @@ import (
 // Retention periods.
 const (
 	MailboxMaxAge = 14 * 24 * time.Hour // hub mailbox items (inbox and outbox)
-	JobsMaxAge    = 14 * 24 * time.Hour // FINISHED jobs (running ones are never touched)
+	JobsMaxAge    = 14 * 24 * time.Hour // finished and lost jobs (running ones are never touched)
+	WorkMaxAge    = 30 * 24 * time.Hour // a run -repo working clone nobody used
 	PartMaxAge    = 7 * 24 * time.Hour  // abandoned partial downloads
 	ClipMaxAge    = 7 * 24 * time.Hour  // copies left by 'take -clip'
 	// MirrorReportMaxAge: an edge's mirror report on the hub that no cycle renewed (the edge stopped mirroring, or is gone).
@@ -32,7 +36,7 @@ const (
 
 // Removed is something that was removed (or would be, with dry-run).
 type Removed struct {
-	What string        `json:"what"` // "inbox", "outbox", "job", "partial", "clipboard", "mirror report", "mirror copy"
+	What string        `json:"what"` // "inbox", "outbox", "job", "work clone", "partial", "clipboard", "mirror report", "mirror copy"
 	Name string        `json:"name"`
 	Size int64         `json:"size"`
 	Age  time.Duration `json:"age_ns"`
@@ -56,6 +60,7 @@ func Due(marker string, now time.Time) bool {
 func Mailbox(st *mailbox.Store, now time.Time, dry bool) []Removed {
 	var out []Removed
 	for _, b := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
+		out = append(out, orphans(filepath.Join(st.Root, string(b)), now, dry)...)
 		items, err := st.List(b)
 		if err != nil {
 			continue
@@ -71,8 +76,42 @@ func Mailbox(st *mailbox.Store, now time.Time, dry bool) []Removed {
 	return out
 }
 
-// Jobs removes the folders of jobs that finished (they have an 'exit' file) more than JobsMaxAge ago. A job without 'exit'
-// (running, or lost) is never touched.
+// orphans removes what a cut off send left in a box, older than PartMaxAge: its content (.add-*) or an item folder without
+// meta.json. No list shows them. (Uploads in pieces, .part-*, are pruned by the mailbox itself.)
+func orphans(box string, now time.Time, dry bool) []Removed {
+	entries, err := os.ReadDir(box)
+	if err != nil {
+		return nil
+	}
+	var out []Removed
+	for _, e := range entries {
+		p := filepath.Join(box, e.Name())
+		if e.IsDir() {
+			if strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(p, "meta.json")); !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		} else if !strings.HasPrefix(e.Name(), ".add-") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if age := now.Sub(info.ModTime()); age > PartMaxAge {
+			size := dirSize(p)
+			if dry || os.RemoveAll(p) == nil {
+				out = append(out, Removed{What: "partial", Name: e.Name(), Size: size, Age: age})
+			}
+		}
+	}
+	return out
+}
+
+// Jobs removes the folders of jobs that finished (they have an 'exit' file) more than JobsMaxAge ago, and of lost ones (a
+// reboot cut them off: no 'exit' and no worker) whose log is that old. A running job is never touched.
 func Jobs(dir string, now time.Time, dry bool) []Removed {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -84,11 +123,11 @@ func Jobs(dir string, now time.Time, dry bool) []Removed {
 			continue
 		}
 		jd := filepath.Join(dir, e.Name())
-		st, err := os.Stat(filepath.Join(jd, "exit"))
-		if err != nil {
+		ended, ok := jobEnd(jd)
+		if !ok {
 			continue
 		}
-		if age := now.Sub(st.ModTime()); age > JobsMaxAge {
+		if age := now.Sub(ended); age > JobsMaxAge {
 			size := dirSize(jd)
 			if dry || os.RemoveAll(jd) == nil {
 				out = append(out, Removed{What: "job", Name: e.Name(), Size: size, Age: age})
@@ -96,6 +135,87 @@ func Jobs(dir string, now time.Time, dry bool) []Removed {
 		}
 	}
 	return out
+}
+
+// jobEnd is when the job of folder jd ended; false while it runs, or when that cannot be told.
+func jobEnd(jd string) (time.Time, bool) {
+	if st, err := os.Stat(filepath.Join(jd, "exit")); err == nil {
+		return st.ModTime(), true
+	}
+	if _, err := os.Stat(filepath.Join(jd, "meta.json")); err != nil {
+		return time.Time{}, false // a job of an earlier version: it has no lock to ask
+	}
+	st, err := os.Stat(filepath.Join(jd, "out.log"))
+	if err != nil || jobRunning(jd) {
+		return time.Time{}, false
+	}
+	return st.ModTime(), true
+}
+
+// jobRunning reports whether the worker of the job still holds its lock (or whether it cannot be told).
+func jobRunning(jd string) bool {
+	release, err := fsx.Lock(filepath.Join(jd, "running"), 0)
+	if err != nil {
+		return true
+	}
+	release()
+	return false
+}
+
+// Work removes the working clones of run -repo (<home>/work/<repo>) not used for WorkMaxAge: they keep build output and
+// nothing else removes them. A clone a run holds, or with a job running in it, stays.
+func Work(dir, jobsDir string, now time.Time, dry bool) []Removed {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []Removed
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		clone := filepath.Join(dir, e.Name())
+		lock := clone + ".run-lock"
+		var used time.Time
+		for _, p := range []string{lock, filepath.Join(clone, ".git", "index"), filepath.Join(clone, ".git", "HEAD"), filepath.Join(clone, ".git", "FETCH_HEAD")} {
+			if st, err := os.Stat(p); err == nil && st.ModTime().After(used) {
+				used = st.ModTime()
+			}
+		}
+		age := now.Sub(used)
+		if used.IsZero() || age <= WorkMaxAge { // zero: not a clone of gitsi's
+			continue
+		}
+		release, err := fsx.Lock(lock, 0)
+		if err != nil {
+			continue
+		}
+		if !jobIn(jobsDir, clone) {
+			if size := dirSize(clone); dry || os.RemoveAll(clone) == nil {
+				out = append(out, Removed{What: "work clone", Name: e.Name(), Size: size, Age: age})
+			}
+		}
+		release()
+	}
+	return out
+}
+
+// jobIn reports whether a job is running in the folder.
+func jobIn(jobsDir, folder string) bool {
+	metas, _ := filepath.Glob(filepath.Join(jobsDir, "*", "meta.json"))
+	for _, p := range metas {
+		var meta struct {
+			Cwd string `json:"cwd"`
+		}
+		data, err := os.ReadFile(p)
+		if err != nil || json.Unmarshal(data, &meta) != nil || !strings.EqualFold(filepath.Clean(meta.Cwd), filepath.Clean(folder)) {
+			continue
+		}
+		if jobRunning(filepath.Dir(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Parts removes the partial downloads of 'take' (.gitsi-<id>.part) abandoned in dir more than PartMaxAge ago. Recent ones are
@@ -164,6 +284,7 @@ func dirSize(p string) int64 {
 func Hub(lay layout.Layout, now time.Time, dry bool) []Removed {
 	st := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
 	out := append(Mailbox(st, now, dry), Jobs(filepath.FromSlash(lay.Jobs), now, dry)...)
+	out = append(out, Work(filepath.Join(filepath.FromSlash(lay.Home), "work"), filepath.FromSlash(lay.Jobs), now, dry)...)
 	return append(out, MirrorReports(mirror.Dir(lay.Home), now, dry)...)
 }
 

@@ -32,7 +32,7 @@ minutes. What is announced is validated: those paths end up inside PowerShell co
 ## Security and control
 
 **D6 - Optional features, enabled deliberately.** Whatever moves content or runs something (`send`, `take`, `services`, `exec`, `gateway`,
-`clip`) is off on the edge. It is enabled with `gitsi policy set <feature> on` or by answering "y" when gitsi asks at a terminal on first use
+`clip`, `agentexec`, `egress`) is off on the edge. It is enabled with `gitsi policy set <feature> on` or by answering "y" when gitsi asks at a terminal on first use
 (without a terminal, or with `--json`, it does not ask: it fails with the hint). The hub does not require it: there those commands
 only move files within its own mailbox. `clip` is the exception: it touches the hub user's clipboard, so the hub requires its own. Each enablement and each transfer is recorded in `~/.gitsi/audit.log` (action, name, size;
 never content), which rotates past 1 MiB.
@@ -116,10 +116,14 @@ snapshot on every run and keeps ignored files (`node_modules`, `bin`) for fast b
 the working clone to `Downloads\gitsi` when it finishes (also when the command failed): the hub leaves it in its outbox with its own
 gitsi and the edge pulls it like `take` (it requires the `take` policy; the path is relative to the clone and cannot leave it).
 `job start -repo` does the same as `run -repo` in the background. Each job remembers its folder, and `-repo` does not prepare the
-clone while a job is still running in it (it would overwrite it halfway). `job get <n|id> <path>` brings, like `-get`, a path of a
+clone while a job is still running in it (it would overwrite it halfway). The clone serves every edge of the repo, so the hub is
+asked for the snapshot's commit, not for the last one pushed; it holds a lock file beside the clone while preparing it, a
+foreground run's shell holds it while the command runs, and a run or job starts only if the clone still holds its commit. `job get <n|id> <path>` brings, like `-get`, a path of a
 finished job's folder (`-cwd` or the `-repo` clone); while the job is still running it refuses, because the folder would be half
-written. `job start` launches through WMI, outside the SSH session's process tree, so it survives the disconnection; the state lives
-in files. A job only counts as alive when its PID has the start time saved at launch (Windows reuses PIDs). `job logs -tail N` asks
+written. `job start` starts a detached worker (the same binary), outside the SSH session's process tree, so it survives the
+disconnection; the worker and what it starts share a job object on Windows and a process group on Unix, the state lives in files,
+and a job counts as running while its worker holds the lock on its `running` file (PID and start time are only read for jobs
+started by older versions). `job logs -tail N` asks
 only for the end of the log.
 
 **D14 - Status and diagnosis.** `status` is the daily glance: the hub and its version, what waits in the mailbox, the jobs (when
@@ -150,7 +154,7 @@ It travels inside the watch session (frames both ways) to a single slot on the h
 10 minutes; only what is copied while watch runs is delivered, and each side applies its own `clip.max_size_mb`. On the hub, `watch`
 runs in the user's session (sshd sessions and services cannot reach the clipboard) and may start on logon (`-autostart`); on the
 edge it is always started by hand, in a terminal or in the tray. Hotkey, change listener, text and tray use the Windows API through
-`syscall`; images and files, PowerShell. Auto mode skips this process's own writes and copies marked private by password managers.
+`syscall`, and so do images and files. Auto mode skips this process's own writes and copies marked private by password managers.
 Full design in `CLIP.md`.
 
 **D27 - The tray menu runs gitsi itself.** For whoever prefers not to type commands, `watch -tray` offers the daily part of gitsi
@@ -178,7 +182,7 @@ and, on failure, restores the previous configuration. `-dry-run` shows the plan.
 does that. `config.edges` says whose each key and address is; `authorized_keys` and the firewall rule stay the ones that decide who
 gets in. `-host` makes the command harmless on the wrong machine. Rules of others that open the port are reported, not changed.
 `setup edge` creates the key, writes the `~/.ssh/config` block, pins the hub's fingerprint when given, and in a terminal waits for the
-hub to admit it; on a hub it asks first. `setup key` changes the edge's key without cutting access at any
+hub to admit it; on a hub it asks first. `setup key` (Windows hubs only for now: it edits the hub's key file with PowerShell) changes the edge's key without cutting access at any
 moment.
 
 **D18 - Updates from the hub.** The hub publishes its binary (`gitsi update -publish`, which also publishes the docker client); the
@@ -189,7 +193,7 @@ Since 2.0 the hub keeps one gitsi per system and processor in `<home>/bin/<os>-<
 `update -publish`, placed by their header) and an edge asks for its own with `update.binary`; `<home>/gitsi.exe` stays where
 1.x edges look for it, so they can still update from a 2.0 hub.
 
-**D19 - Retention: nothing piles up.** Mailbox items and finished jobs on the hub, after 14 days; partial downloads and `take -clip`
+**D19 - Retention: nothing piles up.** Mailbox items and finished or lost jobs on the hub, after 14 days (a job of an earlier version without an `exit` file stays: whether it runs cannot be told); a `run -repo` working clone nobody used, after 30 days, with its build output; partial downloads and `take -clip`
 copies on the receiving machine, after 7; the hub's clipboard slot, after 10 minutes; an edge's mirror report on the hub, after 14 days
 without a cycle, and on the edge the local copy of a mirror no longer followed, with `gitsi clean`; `watch.log` (the tray) and `audit.log`
 rotate past 1 MiB. No background processes: cleanup is triggered by use (at most once an hour on the hub)
@@ -275,7 +279,7 @@ Devstack targets are checked only by built-in protocol checks: a manifest cannot
 
 **D42 - A failed up explains itself and can be kept; speed that changes order is opt-in.** The error names the cause, what the service was given and where the log is, so it is understood without reading containers by hand. Rolling back stays the default: keeping is `--keep-on-failure`, which holds the transaction open, so going back is still one `stop` away. Starting services in parallel changes what "ready" means between them, so a project declares it (`parallel`, `starts_after`). A value pointing outside the stack is a warning, not a block: only the author knows whether it is meant.
 
-**D43 - An agent session is the one way the hub asks the edge to run something, and opening it is the consent.** An agent that works on the hub needs, now and then, what only the edge has, and its user was copying commands and output between both. The edge's owner opens a session by hand, in a terminal, with the feature on (`gitsi agent open`, feature `agentexec`); while it stays open the hub's requests travel through it, each command is a new process with the owner's rights, and everything it starts ends with it. One consent per session, because asking for each command by default trains the owner to say yes without reading; asking for each one is an option of the session (`-ask`). What limits it: it is never started on its own, it is visible (every command and its output), it closes after a while without use, closing it stops what was running, and the edge records each command whole, because another machine wrote it. Accepted: while it is open, any process of the hub's user can do on the edge what its owner can. `watch` still carries no commands.
+**D43 - An agent session is the one way the hub asks the edge to run something, and opening it is the consent.** An agent that works on the hub needs, now and then, what only the edge has, and its user was copying commands and output between both. The edge's owner opens a session by hand, in a terminal, with the feature on (`gitsi agent open`, feature `agentexec`); while it stays open the hub's requests travel through it, each command is a new process with the owner's rights, and everything it starts ends with it. One consent per session, because asking for each command by default trains the owner to say yes without reading; asking for each one is an option of the session (`-ask`). What limits it: it is never started on its own, it is visible (every command and its output), it closes after a while without use, closing it stops what was running, and the edge records each command, because another machine wrote it: the first 500 characters, and of a longer one also its length and the SHA-256 of the whole, so it can be matched with a script kept elsewhere. Accepted: while it is open, any process of the hub's user can do on the edge what its owner can. `watch` still carries no commands.
 
 **D44 - An agent on the edge goes out through the hub only toward what the hub lists; everything else goes out from the edge.** `gitsi agent chat` gives the agent a proxy on the edge's loopback that chooses by destination. What an agent starts (git, MCP servers) inherits the proxy, so sending everything through the hub would take from it what only the edge reaches. The hub keeps the list, empty at first, and checks it on every connection, because it is the hub that dials: it never becomes an open way out. It is a separate feature from D43 (`egress`): enabling one does not enable the other.
 

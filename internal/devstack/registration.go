@@ -140,17 +140,20 @@ func CacheProject(work, digest, filename string) (string, error) {
 	return dir, err
 }
 
+// archiveLimit is the largest registered project archive accepted. A variable for tests.
+var archiveLimit = mailbox.DefaultMaxSize
+
 func archiveDigest(f *os.File) (string, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
 	sum := sha256.New()
-	n, err := io.Copy(sum, io.LimitReader(f, mailbox.DefaultMaxSize+1))
+	n, err := io.Copy(sum, io.LimitReader(f, archiveLimit+1))
 	if err != nil {
 		return "", err
 	}
-	if n > mailbox.DefaultMaxSize {
-		return "", fmt.Errorf("registered project archive exceeds the limit of %d bytes", mailbox.DefaultMaxSize)
+	if n > archiveLimit {
+		return "", fmt.Errorf("registered project archive exceeds the limit of %d bytes", archiveLimit)
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }

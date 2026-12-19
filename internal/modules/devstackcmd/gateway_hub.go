@@ -17,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
 
 type gatewayResult struct {
@@ -85,7 +86,7 @@ func startHub(ctx context.Context) error {
 		_, err := devstack.Exec(ctx, filepath.Dir(binary), nil, nil, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 		return err
 	}
-	process := exec.Command(binary, "gateway", "up")
+	process := procx.Detached(exec.Command(binary, "gateway", "up"))
 	if err := process.Start(); err != nil {
 		return err
 	}

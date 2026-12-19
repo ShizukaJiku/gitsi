@@ -129,6 +129,7 @@ When the last heartbeat is older than 90 s, the edge shows as disconnected (the 
 
 1. **`auto_update`**: off by default (notify only) until enabled by hand.
 2. **Reports**: one hub inbox item per reaction.
-3. **Desktop notifications**: not yet (see `ROADMAP.md`).
+3. **Desktop notifications**: the tray shows them for devstack, proxy and clipboard notices (section 5); outbox and job notices
+   do not notify.
 4. **Start**: by hand, in a terminal or in the tray (`watch -tray`); never on logon on the edge. The hub may start its own
    `watch -tray` on logon to share its clipboard (`CLIP.md`).

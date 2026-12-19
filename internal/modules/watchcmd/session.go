@@ -115,6 +115,7 @@ func newSession(env *module.Env, tray bool) (*session, error) {
 		}
 		s.sharer = &clip.Sharer{
 			Read: s.read, Write: s.write, Seq: clipSeq, Private: clipPriv,
+			Allowed: livePolicy(true, time.Now),
 			MaxSize: env.Config.Clip.MaxBytes(), FilesRoot: root,
 			Log:   s.clipLine,
 			Audit: s.audit,

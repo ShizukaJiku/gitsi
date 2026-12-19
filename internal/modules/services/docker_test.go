@@ -94,7 +94,7 @@ func TestUpDockerOpensATunnelPerPublishedPortAndSkipsBusyOnes(t *testing.T) {
 	if strings.Join(tr.ops, ",") != "services.docker-ps" || len(tr.got) != 1 || tr.got[0].LocalPort != free || tr.got[0].RemotePort != free {
 		t.Fatalf("one tunnel per published port (same port on both sides): %+v", tr.got)
 	}
-	if !strings.Contains(out.String(), fmt.Sprintf("web skipped: local port %d is already in use", busyPort)) {
+	if !strings.Contains(out.String(), fmt.Sprintf("web skipped: local port %d cannot be used", busyPort)) {
 		t.Fatalf("the busy one is warned about and skipped:\n%s", out)
 	}
 	if len(e.Config.Services) != 0 {

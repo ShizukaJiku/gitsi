@@ -60,10 +60,10 @@ func TestCompleteValuesFromTheCommand(t *testing.T) {
 	if got := completeWith(t, config.RoleEdge, cfg, "svc", "up", "p"); got != "postgres" {
 		t.Errorf("svc up also proposes the known ones: %q", got)
 	}
-	if got := completeWith(t, config.RoleEdge, nil, "policy", "set", ""); got != "agentexec clip egress exec gateway send services take" {
+	if got := completeWith(t, config.RoleEdge, nil, "policy", "set", ""); got != "-yes agentexec clip egress exec gateway send services take" {
 		t.Errorf("policy set: %q", got)
 	}
-	if got := completeWith(t, config.RoleEdge, nil, "policy", "set", "exec", ""); got != "off on" {
+	if got := completeWith(t, config.RoleEdge, nil, "policy", "set", "exec", ""); got != "-yes off on" {
 		t.Errorf("policy set exec: %q", got)
 	}
 	if got := completeWith(t, config.RoleEdge, nil, "config", "set", "watch.auto_update", ""); got != "off on" {

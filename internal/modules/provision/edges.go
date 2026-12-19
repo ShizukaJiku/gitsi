@@ -26,9 +26,6 @@ import (
 // The edges a hub admits: each one has a key in authorized_keys and an address in the firewall rule. The hub's configuration
 // (config.Edges) only says which key and addresses belong to whom, so that one edge can be removed without touching the others.
 
-// edgeNameRe accepts the identity an edge declares (user@machine) or a name chosen by hand.
-var edgeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,128}$`)
-
 // firewallAddrRe is what Windows lists in a rule besides "Any": addresses, masks, ranges and its keywords. They go back into a script.
 var firewallAddrRe = regexp.MustCompile(`^([0-9A-Fa-f.:/-]+|LocalSubnet[46]?)$`)
 

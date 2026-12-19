@@ -3,6 +3,7 @@ package agentexec
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,15 @@ import (
 
 // maxAudited is how much of a command line the audit log keeps.
 const maxAudited = 500
+
+// auditedLine is the command as recorded: a longer one is cut, with the length and the hash of the whole of it.
+func auditedLine(line string) string {
+	runes := []rune(line)
+	if len(runes) <= maxAudited {
+		return line
+	}
+	return fmt.Sprintf("%s... (%d bytes, sha256=%x)", string(runes[:maxAudited]), len(line), sha256.Sum256([]byte(line)))
+}
 
 // Runner is the edge's side: it runs what the hub asks for. One Runner outlives the sessions of `agent open` (a reconnection), so the
 // numbers it gives the commands do not repeat.
@@ -130,10 +140,7 @@ func (r *Runner) run(ctx context.Context, n int, req Request, emit func(Event)) 
 	if r.Show != nil {
 		r.Show(n, Event{Type: EventStart, Data: line})
 	}
-	audited := line
-	if runes := []rune(line); len(runes) > maxAudited {
-		audited = string(runes[:maxAudited]) + "..."
-	}
+	audited := auditedLine(line)
 	denied := func(message string) Event {
 		r.audit("agent.denied", n, audited)
 		return Event{Failure: FailDenied, Message: message}

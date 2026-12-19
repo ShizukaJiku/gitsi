@@ -53,14 +53,22 @@ func TestApplyOffWithoutProfileCreatesNothing(t *testing.T) {
 	}
 }
 
-func TestApplyRemovesABlockCutByHand(t *testing.T) {
+// Without its closing line there is no telling where gitsi's block ends: the profile is the user's, so nothing is removed.
+func TestApplyLeavesABlockWithoutItsEndAlone(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "profile.ps1")
-	os.WriteFile(p, []byte("before\r\n"+begin+"\r\nRegister-ArgumentCompleter ..."), 0o644)
-	if _, err := Apply(p, false); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(p); string(b) != "before\r\n" {
-		t.Fatalf("%q", b)
+	for name, content := range map[string]string{
+		"cut by hand":      "$a = 1\r\n" + begin + "\r\nRegister-ArgumentCompleter ...\r\n# mine\r\nfunction Mine {}\r\n",
+		"a second one has": begin + "\r\nfunction Mine {}\r\n" + Script,
+	} {
+		for _, on := range []bool{false, true} {
+			if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			changed, err := Apply(p, on)
+			if b, _ := os.ReadFile(p); changed || err == nil || !strings.Contains(err.Error(), end) || string(b) != content {
+				t.Errorf("%s, on=%v: %v %v %q", name, on, changed, err, b)
+			}
+		}
 	}
 }
 

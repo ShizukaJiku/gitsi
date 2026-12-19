@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 )
 
 // Cap is the capability a hub that can serve watch announces in its greeting.
@@ -78,7 +80,6 @@ var (
 	itemIDRe = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
 	shaRe    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	exitRe   = regexp.MustCompile(`^-?[0-9]{1,10}$`)
-	nameRe   = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 	repoRe   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 	branchRe = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$`)
 	commitRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -145,12 +146,13 @@ func Printable(s string, max int) string {
 }
 
 // ValidIdentity validates the machine or user name the edge sends (it ends up in a file name on the hub).
-func ValidIdentity(s string) bool { return nameRe.MatchString(s) }
+func ValidIdentity(s string) bool { return ident.Part(s) }
 
 // LocalIdentity names this machine and its user the way every session of this edge declares itself to the hub.
 func LocalIdentity() (edge, user string) {
 	clean := func(s, def string) string {
-		if ValidIdentity(s) {
+		// '@' separates user from machine (a domain user name holds one)
+		if s = strings.ReplaceAll(s, "@", "."); ValidIdentity(s) {
 			return s
 		}
 		return def

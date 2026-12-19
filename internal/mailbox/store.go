@@ -124,9 +124,6 @@ func (s *Store) AddFor(b Box, kind Kind, enc, name string, r io.Reader, from str
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if old, err := readMeta(s.dir(b, it.ID)); err == nil {
-		if old.From == it.From && slices.Equal(old.To, it.To) && len(old.TakenBy) == 0 {
-			return old, nil // idempotent
-		}
 		return s.readdress(b, old, it.From, it.To)
 	}
 	dir := s.dir(b, it.ID)
@@ -215,14 +212,15 @@ func (s *Store) bump() (int, error) {
 	return n, fsx.WriteFileAtomic(path, []byte(strconv.Itoa(n)+"\n"), 0o600)
 }
 
-// readdress gives an item sent again its new addressing: it is for every recipient again. The caller holds s.mu.
+// readdress gives an item sent again its new addressing: it is for every recipient again, and its retention, which counts from
+// Created, starts over. The caller holds s.mu.
 func (s *Store) readdress(b Box, it Item, from string, to []string) (Item, error) {
 	release, err := s.lock()
 	if err != nil {
 		return Item{}, err
 	}
 	defer release()
-	it.From, it.To, it.TakenBy = from, to, nil
+	it.From, it.To, it.TakenBy, it.Created = from, to, nil, s.now()
 	mb, _ := json.Marshal(it)
 	return it, fsx.WriteFileAtomic(filepath.Join(s.dir(b, it.ID), "meta.json"), mb, 0o600)
 }

@@ -90,7 +90,7 @@ A command's own exit code may be the same as one of gitsi's; `--json` tells them
   protect the agent: the output of a command (a web page, an issue, a file) may contain instructions written for it, and gitsi
   cannot tell. Review what an agent does with content from others, or use `-ask`.
 - What limits it: it is opened by hand, it is in sight, it closes when nobody uses it, and `-ask`.
-- `~/.gitsi/audit.log` on the edge records each command whole (up to 500 characters), its folder, its exit code and its duration;
+- `~/.gitsi/audit.log` on the edge records each command (up to 500 characters; a longer one with its length and the SHA-256 of the whole), its folder, its exit code and its duration;
   the hub's records which program was asked of which edge. A secret written in a command line ends up in that record.
 
 ## An agent on the edge that goes out through the hub

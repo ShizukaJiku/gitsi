@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-
 	"io/fs"
 	"net"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -117,7 +117,8 @@ if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Start-Service 
 	if err != nil {
 		return fmt.Errorf("could not read %s: %w", cfgPath, err)
 	}
-	if _, err := sys.ReadFile(bakPath); errors.Is(err, fs.ErrNotExist) { // keep the original
+	// keep the original; without gitsi's block the current file is the original, whatever an older install left there
+	if _, err := sys.ReadFile(bakPath); errors.Is(err, fs.ErrNotExist) || err == nil && !strings.Contains(string(orig), "# --- gitsi (") {
 		if err := sys.WriteFile(bakPath, orig); err != nil {
 			return err
 		}
@@ -342,7 +343,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	if err != nil {
 		return err
 	}
-	if *edge != "" && !edgeNameRe.MatchString(*edge) {
+	if *edge != "" && !ident.Named(*edge) {
 		return fmt.Errorf("invalid -edge: %q (letters, digits, dot, dash, underscore and @)", *edge)
 	}
 	if err := checkEdge(env.Config, *edge, fingerprint); err != nil {

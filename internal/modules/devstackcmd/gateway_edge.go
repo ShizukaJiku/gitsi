@@ -109,24 +109,40 @@ func otherEdges(ctx context.Context, env *module.Env, p devstack.Plan, req reque
 	return servedElsewhere(findings, p, project, me, listeners, time.Now())
 }
 
+// edgeProviders are the destinations of the plan that this edge answers itself, by the address each one declares.
+func edgeProviders(env *module.Env, e devstack.Engine, p devstack.Plan) (map[string]http.Handler, error) {
+	served, names := map[string]http.Handler{}, map[string]string{}
+	for _, entry := range p.Components {
+		t := e.Manifest.Environments[e.Env].Targets[entry.Name]
+		if entry.Kind != "remote" || t.Provider == "" {
+			continue
+		}
+		handler, err := providerHandler(env, t.Provider)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Name, err)
+		}
+		address := e.EdgeValue(t.AddressVar)
+		if other := names[address]; other != "" && other != t.Provider {
+			return nil, fmt.Errorf("%s: providers %q and %q share the address %s: give each its own port", entry.Name, other, t.Provider, address)
+		}
+		served[address], names[address] = handler, t.Provider
+	}
+	return served, nil
+}
+
 // connectGateway offers the selected destinations to the hub through this edge. Whether each one answers was checked just before
 // (checkEdge).
 func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, r request) (session edgeGateway, err error) {
 	var targets []destination
-	var serve string
-	var serveHandler http.Handler
+	providers, err := edgeProviders(env, e, p)
+	if err != nil {
+		return session, err
+	}
 	for _, entry := range p.Components {
 		if entry.Kind != "remote" {
 			continue
 		}
 		t := e.Manifest.Environments[e.Env].Targets[entry.Name]
-		if t.Provider != "" {
-			handler, err := providerHandler(env, t.Provider)
-			if err != nil {
-				return session, fmt.Errorf("%s: %w", entry.Name, err)
-			}
-			serve, serveHandler = e.EdgeValue(t.AddressVar), handler
-		}
 		targets = append(targets, destination{entry.Name, gateway.DevstackListenerName(e.Manifest.Project, entry.Name), t, e.EdgeValue(t.AddressVar)})
 	}
 	id, key, err := edgeGatewayID(env, e.Manifest.Project)
@@ -154,13 +170,12 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 		return session, err
 	}
 	opts.Edge, opts.ID, opts.IdentityFile, opts.Who = true, id, identity, mailview.Me()
+	opts.Providers = providers
 	opts.Directory = filepath.Join(opts.Directory, "devstack", e.Manifest.Project)
 	prefix, _ := hex.DecodeString(id[3:7]) // the id's first two bytes, as the port was always derived
 	port := 20000 + (int(prefix[0])*256+int(prefix[1]))%20000
 	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
-	if serve != "" {
-		opts.ProviderListen, opts.ProviderHandler = serve, serveHandler
-	}
+
 	opts.Allowed = func() bool {
 		current, err := config.Load()
 		return err == nil && current.Role == config.RoleEdge && current.Policy.AllowGateway

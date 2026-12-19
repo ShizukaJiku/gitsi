@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,12 +20,10 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/localauth"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
-
-// edgeName is what an edge may call itself, user@machine: it names a file on the hub.
-var edgeName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$`)
 
 // authRole is what the session's endpoint proves to be to `agent run`.
 const authRole = "agent"
@@ -49,7 +46,7 @@ func DefaultDir() (string, error) {
 
 // Serve is the hub's side of a session: until it ends, whoever can read dir runs commands on the edge through it.
 func Serve(ctx context.Context, dir string, s Session, link *gateway.Link) error {
-	if !edgeName.MatchString(s.Edge) {
+	if !ident.Valid(s.Edge) { // it names a file on the hub
 		return errors.New("invalid edge name")
 	}
 	s.OS, s.Arch, s.Cwd, s.Version = short(s.OS), short(s.Arch), short(s.Cwd), short(s.Version)
@@ -155,7 +152,7 @@ func live(dir string) ([]record, error) {
 			continue // withdrawn meanwhile
 		}
 		var rec record
-		if json.Unmarshal(data, &rec) == nil && edgeName.MatchString(rec.Edge) {
+		if json.Unmarshal(data, &rec) == nil && ident.Valid(rec.Edge) {
 			if conn, err := net.DialTimeout("tcp", rec.address(), time.Second); err == nil {
 				conn.Close()
 				out = append(out, rec)

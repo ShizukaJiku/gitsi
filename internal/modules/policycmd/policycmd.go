@@ -28,6 +28,7 @@ func (mod) Commands() []module.Command {
 		Summary: "Optional features: show them, or policy set <feature> on|off",
 		Roles:   module.Both,
 		Run:     run,
+		Flags:   []string{"-yes"},
 		Complete: func(_ context.Context, _ *module.Env, args []string) []string {
 			switch len(args) {
 			case 0:
@@ -64,7 +65,13 @@ func run(_ context.Context, env *module.Env, args []string) error {
 		fmt.Fprintf(env.Stdout, "%-10s %v\n", "audit", p.Audit)
 		return nil
 	}
-	if args[0] != "set" || len(args) < 3 {
+	fs := module.NewFlagSet("policy set", env.Stderr)
+	yes := fs.Bool("yes", false, "do not ask for confirmation")
+	args, err := module.ParseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(args) != 3 || args[0] != "set" {
 		return errors.New("usage: gitsi policy set <send|take|services|exec|clip|gateway|agentexec|egress> <on|off> [-yes]")
 	}
 	v, err := policy.Field(p, policy.Feature(args[1]))
@@ -80,8 +87,7 @@ func run(_ context.Context, env *module.Env, args []string) error {
 	default:
 		return errors.New("the value must be on or off")
 	}
-	yes := len(args) > 3 && args[3] == "-yes"
-	if want && !*v && !yes {
+	if want && !*v && !*yes {
 		// over ssh without a terminal the input stays open and nobody can answer: the question would wait forever
 		if in, ok := env.Stdin.(*os.File); ok && !progress.IsTerminal(in) {
 			return fmt.Errorf("enabling %q asks for confirmation, and there is no terminal here to answer in. It %s\nTo enable it without the question, add -yes at the end", args[1], policy.Effects[policy.Feature(args[1])])

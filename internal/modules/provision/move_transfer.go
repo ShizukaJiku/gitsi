@@ -2,6 +2,7 @@ package provision
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -9,12 +10,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/bridge"
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -98,6 +103,36 @@ func sendFiles(ctx context.Context, env *module.Env, hub *newHub, h holdings, to
 	defer env.Progress().Phase("Placing the files on the new hub")()
 	err := hub.call(ctx, env, moveInstallOp, args, &res)
 	return res, err
+}
+
+// moveLimit is what the new hub unpacks at most. A variable for tests.
+var moveLimit int64 = mailbox.DefaultMaxSize
+
+// fits refuses, before anything is packed or sent, more content than the new hub takes.
+func (h holdings) fits(todo pending) error {
+	var total int64
+	for _, p := range todo.projects {
+		if info, err := os.Stat(p.Archive); err == nil {
+			total += info.Size()
+		}
+	}
+	for _, name := range todo.files {
+		total += h.files[name].size
+	}
+	if total <= moveLimit {
+		return nil
+	}
+	var folders []devstack.MovedFolder
+	for _, p := range h.projects {
+		folders = append(folders, p.Folders...)
+	}
+	slices.SortFunc(folders, func(a, b devstack.MovedFolder) int { return cmp.Compare(b.Bytes, a.Bytes) })
+	var largest strings.Builder
+	for _, f := range folders[:min(len(folders), 5)] {
+		fmt.Fprintf(&largest, "\n  %s  %s  (%s)", f.Key, f.Path, progress.Bytes(f.Bytes))
+	}
+	return fmt.Errorf("what there is to copy takes %s, over the limit of %s: copy the large folders yourself and take them out of the private values%s",
+		progress.Bytes(total), progress.Bytes(moveLimit), largest.String())
 }
 
 // packMove writes projects/<name>.tar.gz and files/<name>. Without dates, the same content is the same item: a cut upload resumes.

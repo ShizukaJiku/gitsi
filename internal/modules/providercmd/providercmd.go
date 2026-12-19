@@ -63,6 +63,8 @@ func add(_ context.Context, env *module.Env, args []string) error {
 	}); err != nil {
 		return err
 	}
+	// the program only: its arguments may hold a secret
+	_ = policy.Audit(env.Config.Policy, "provider.add", name+" runs "+argv[0])
 	fmt.Fprintf(env.Stdout, "%s: %s\n", name, strings.Join(argv, " "))
 	return nil
 }
@@ -109,11 +111,15 @@ func rm(_ context.Context, env *module.Env, args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: gitsi provider rm <name>")
 	}
-	return env.Config.Update(func(c *config.Config) error {
+	if err := env.Config.Update(func(c *config.Config) error {
 		if _, ok := c.Providers[pos[0]]; !ok {
 			return fmt.Errorf("there is no provider %q (see gitsi provider ls)", pos[0])
 		}
 		delete(c.Providers, pos[0])
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	_ = policy.Audit(env.Config.Policy, "provider.rm", pos[0])
+	return nil
 }

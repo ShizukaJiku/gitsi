@@ -54,6 +54,7 @@ internal/
   procx              helper processes without a console window of their own; detached processes for the tray; process
                      trees that stop together (job objects: a tunnel's ssh.exe) (leaf)
   workdirs           the working folders of the bridge's repos on this machine, for the tray (~/.gitsi/workdirs.json)
+  ident              the user@machine identity of an edge and its validation (leaf)
   testhome           tests only: TestMain with a temporary profile (nothing touches the user's real data)
   -- system adapters --
   transport          Transport interface + SSHExec (ssh.exe/scp.exe): Run, Stream, Forward (-L only); optional
@@ -78,6 +79,10 @@ internal/
   opsrelay           the quick hub operations share the session of watch (decision D35)
   shellcmd           a script in PowerShell, cmd, bash or sh with its exit code and its output as UTF-8
   agentexec          agent sessions (AGENT.md): the edge runs the hub's commands, the hub publishes the session on its loopback
+  gateway            TCP destinations through the edge's session, build proxy and agent egress (GATEWAY.md)
+  devstack           the engine of `devstack`: manifest, plan, builds, Compose, checks and undo (DEVSTACK.md)
+  hubop              the hub operations behind `gitsi __hub` (HUB-OPS.md)
+  mailview           how the mailbox's items are shown, to the CLI and the tray
   mirror             the hub's record of each edge's origin mirrors: the report (KindMirror), its validation, the store, the Handler
   layout             the hub's layout (Home, Repos, Binary, Mailbox, Jobs): computed by the hub, sent in the greeting
   hubview            how the edge discovers it (greeting + 10 min cache per user@host:port)
@@ -100,6 +105,10 @@ internal/
     statuscmd        status                              (gathers the read-only probes app hands it: drop.Pending,
                                                          remote.Jobs, watchcmd.Listening, repo.Here)
     completion       setup completion [-print | -off]    (fixed block in the PowerShell profile; app gives the candidates)
+    devstackcmd      devstack plan up status stop undo debug proxy config ... (both roles)
+    gatewaycmd       gateway up down status edge target profile ... (both roles)
+    providercmd      provider add ls rm (edge)           (commands the edge offers to a devstack target)
+    hubcmd           __hub (hidden)                      (runs the operations each module declares)
     servecmd         serve --stdio (hidden; gets from app the mailbox, watch and mirror handlers, which share the session through hub.Mux)
   e2e                tests with the real binary as a process and against a disposable real sshd (opt-in)
 ```
@@ -118,6 +127,7 @@ mirror  add ls rm sync
 svc     add rm ls up
 job     start ls logs stop get
 agent   open chat install (edge) | run ls host (hub)       commands on the edge while it keeps a session open; a way out by the hub
+devstack / gateway / provider             a versioned Compose selection; private TCP destinations; the edge's providers
 check   [--active]                       diagnosis
 run, update, policy, config, watch      top level (+ edges on the hub; watch also on the hub, for the clipboard)
 clean, docker                           top level
@@ -200,8 +210,8 @@ edge <--take-- hub/outbox/   (what the hub leaves with gitsi send; the edge pull
 
 ## 5. Policy and audit
 
-`config.Policy` enables by direction and kind (`allow_send`, `allow_take`, `allow_services`, `allow_exec`), all **false by default
-except Git**. Each transfer or opened tunnel writes a line to `~/.gitsi/audit.log` (date, action, item/port, size). It does not
+`config.Policy` has one switch per feature (`policy.All`): `send`, `take`, `services`, `exec`, `clip`, `gateway`, `agentexec` and
+`egress`, all **off by default**. Git (repos and mirrors) needs no switch. Each transfer or opened tunnel writes a line to `~/.gitsi/audit.log` (date, action, item/port, size). It does not
 inspect content: it only keeps a record.
 
 ## 6. Method

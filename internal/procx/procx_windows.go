@@ -115,23 +115,35 @@ func (t *tree) active() int {
 }
 
 func startTree(cmd *exec.Cmd) (func(), error) {
-	t, err := newTree(cmd)
+	t, err := newTree(cmd, jobObjectLimitKillOnJobClose) // if this process dies, Windows closes the handle and ends the tree
 	if err != nil {
 		return nil, err
 	}
 	return t.stop, nil
 }
 
+func startGroup(cmd *exec.Cmd) (func(), func(), error) {
+	t, err := newTree(cmd, 0) // closing the job ends nothing: only stop does
+	if err != nil {
+		return nil, nil, err
+	}
+	return t.stop, t.release, nil
+}
+
+func (t *tree) release() {
+	t.once.Do(func() { syscall.CloseHandle(syscall.Handle(t.job)) })
+}
+
 // beforeJob runs between the start of the child and its entry in the job; a variable so tests can widen that gap.
 var beforeJob = func() {}
 
 // newTree starts cmd suspended and lets it run once it is in the job: a running child could start processes, or end, before that.
-func newTree(cmd *exec.Cmd) (*tree, error) {
+func newTree(cmd *exec.Cmd, limits uint32) (*tree, error) {
 	job, _, err := procCreateJobObjectW.Call(0, 0)
 	if job == 0 {
 		return nil, err
 	}
-	lim := jobLimits{limitFlags: jobObjectLimitKillOnJobClose} // if this process dies, Windows closes the handle and ends the tree
+	lim := jobLimits{limitFlags: limits}
 	if r, _, err := procSetInformationJobObject.Call(job, jobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&lim)),
 		unsafe.Sizeof(lim)); r == 0 {
 		syscall.CloseHandle(syscall.Handle(job))

@@ -178,7 +178,7 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 
 // unbackedRoute reports whether a virtual destination's gateway route forwards to an endpoint nothing in the stack serves.
 // That is the pathology behind the bug this guards: a hand-written virtual with a route but no backing linked to it. A
-// dependency made local is excluded two ways — it is a remote target in some profile (so its backing, local endpoint or
+// dependency made local is excluded two ways - it is a remote target in some profile (so its backing, local endpoint or
 // provider, is modeled), and its route's local endpoint names a Compose service that is actually running.
 func (e Engine) unbackedRoute(p Plan, name string) bool {
 	if e.Manifest.Routing == nil {
