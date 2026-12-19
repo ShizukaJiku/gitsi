@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,17 +134,15 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		add(&rs, Warn, "hub layout", "could not be learned: %s", describe(lerr))
 	}
 
-	reposProbe := "'?'"
-	if lerr == nil {
-		reposProbe = "$(Test-Path '" + lay.Repos + "')"
+	probe, prefix, shell := windowsProbe(lay, lerr), "ps=", "PowerShell"
+	if !transport.IsWindows(h.OS) {
+		probe, prefix, shell = unixProbe(lay, lerr), "sh=", "POSIX shell on"
 	}
-	probe := `"ps=$($PSVersionTable.PSVersion.ToString()) git=$([bool](Get-Command git -ErrorAction SilentlyContinue)) repos=` + reposProbe + `"`
 	res, err = tr.Run(ctx, probe)
 	out := strings.TrimSpace(res.Stdout)
-	if err != nil || !strings.HasPrefix(out, "ps=") {
-		add(&rs, Fail, "hub shell", "it does not look like PowerShell (Git will fail on the quotes); run 'gitsi setup hub' on the hub")
-	} else {
-		add(&rs, Pass, "hub shell", "PowerShell %s", field(out, "ps"))
+	switch {
+	case err == nil && strings.HasPrefix(out, prefix):
+		add(&rs, Pass, "hub shell", "%s %s", shell, field(out, strings.TrimSuffix(prefix, "=")))
 		if field(out, "git") == "True" {
 			add(&rs, Pass, "git on the hub", "installed")
 		} else {
@@ -156,6 +155,10 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 				add(&rs, Info, "repos folder", "%s does not exist yet (the hub creates it with the first 'share')", lay.Repos)
 			}
 		}
+	case transport.IsWindows(h.OS):
+		add(&rs, Fail, "hub shell", "it does not look like PowerShell (Git will fail on the quotes); run 'gitsi setup hub' on the hub")
+	default:
+		add(&rs, Fail, "hub shell", "no answer from a POSIX shell (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 
 	listenerChecks(ctx, d, &rs, servicePorts(cfg), false)
@@ -168,6 +171,27 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		serveCheck(ctx, cfg, tr, &rs)
 	}
 	return rs
+}
+
+// hostOS is this machine's OS. A variable for tests.
+var hostOS = runtime.GOOS
+
+// windowsProbe and unixProbe ask the hub's shell, in one line, for its version, whether git is there and whether the repos
+// folder exists. The layout's paths hold no quote (layout.Check).
+func windowsProbe(lay layout.Layout, lerr error) string {
+	repos := "'?'"
+	if lerr == nil {
+		repos = "$(Test-Path '" + lay.Repos + "')"
+	}
+	return `"ps=$($PSVersionTable.PSVersion.ToString()) git=$([bool](Get-Command git -ErrorAction SilentlyContinue)) repos=` + repos + `"`
+}
+
+func unixProbe(lay layout.Layout, lerr error) string {
+	repos := "'?'"
+	if lerr == nil {
+		repos = "$([ -d '" + lay.Repos + "' ] && echo True || echo False)"
+	}
+	return `echo "sh=$(uname -s) git=$(command -v git >/dev/null 2>&1 && echo True || echo False) repos=` + repos + `"`
 }
 
 // keyFingerprint shows the public fingerprint of the key this machine presents: the one the hub's authorized_keys must hold
@@ -294,21 +318,11 @@ func HubChecks(ctx context.Context, cfg *config.Config, d Deps) []Result {
 		out, _ := d.Output(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
 		return strings.TrimSpace(out)
 	}
-	if st := ps("(Get-Service sshd -ErrorAction SilentlyContinue).Status"); st == "Running" {
-		add(&rs, Pass, "sshd service", "running")
+	windows := transport.IsWindows(hostOS)
+	if windows {
+		windowsSSHChecks(ps, &rs)
 	} else {
-		add(&rs, Fail, "sshd service", "not running (%q); run 'gitsi setup hub'", st)
-	}
-	if ps("[bool](Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue)") == "True" {
-		add(&rs, Pass, "firewall", "gitsi-ssh rule present (only the edges' IPs)")
-		for _, name := range strings.Split(ps(winps.OtherSSHRules), "\n") {
-			if name = strings.TrimSpace(name); name != "" {
-				add(&rs, Warn, "other firewall rule", "'%s' also opens the SSH port and may admit any machine; to close it, as Administrator: Disable-NetFirewallRule -Name '%s'",
-					name, strings.ReplaceAll(name, "'", "''"))
-			}
-		}
-	} else {
-		add(&rs, Warn, "firewall", "the gitsi-ssh rule does not exist; run 'gitsi setup hub'")
+		add(&rs, Info, "sshd and firewall", "not checked on Linux and macOS: they are configured outside gitsi")
 	}
 	home, _ := os.UserHomeDir()
 	lay := layout.ForHub(cfg, home) // the hub decides its layout (config.home / config.repos_dir, with defaults)
@@ -327,6 +341,9 @@ func HubChecks(ctx context.Context, cfg *config.Config, d Deps) []Result {
 	} else {
 		add(&rs, Warn, "published gitsi", "no binary at %s: run 'gitsi update -publish'", lay.Binary)
 	}
+	if !windows {
+		return rs // the listening ports are read from Windows' netstat
+	}
 	var pids []string
 	for _, f := range strings.Fields(ps("(Get-Process sshd -ErrorAction SilentlyContinue).Id")) {
 		if _, err := strconv.Atoi(f); err == nil {
@@ -335,6 +352,26 @@ func HubChecks(ctx context.Context, cfg *config.Config, d Deps) []Result {
 	}
 	listenerChecks(ctx, d, &rs, nil, true, pids...)
 	return rs
+}
+
+// windowsSSHChecks looks at the sshd service and the firewall rule that gitsi setup hub leaves.
+func windowsSSHChecks(ps func(string) string, rs *[]Result) {
+	if st := ps("(Get-Service sshd -ErrorAction SilentlyContinue).Status"); st == "Running" {
+		add(rs, Pass, "sshd service", "running")
+	} else {
+		add(rs, Fail, "sshd service", "not running (%q); run 'gitsi setup hub'", st)
+	}
+	if ps("[bool](Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue)") != "True" {
+		add(rs, Warn, "firewall", "the gitsi-ssh rule does not exist; run 'gitsi setup hub'")
+		return
+	}
+	add(rs, Pass, "firewall", "gitsi-ssh rule present (only the edges' IPs)")
+	for _, name := range strings.Split(ps(winps.OtherSSHRules), "\n") {
+		if name = strings.TrimSpace(name); name != "" {
+			add(rs, Warn, "other firewall rule", "'%s' also opens the SSH port and may admit any machine; to close it, as Administrator: Disable-NetFirewallRule -Name '%s'",
+				name, strings.ReplaceAll(name, "'", "''"))
+		}
+	}
 }
 
 // serveCheck opens a real session with `gitsi serve --stdio` on the hub and reports which launch form worked.
