@@ -20,13 +20,13 @@ func TestAuditAndConfigAreOwnerOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permissions")
 	}
-	dir := home(t)
+	dir := filepath.Dir(home(t))
 	cfg := config.Default()
 	if err := Set(cfg, Send, true); err != nil { // writes both files
 		t.Fatal(err)
 	}
 	for _, name := range []string{"audit.log", "config.json"} {
-		st, err := os.Stat(filepath.Join(dir, ".gitsi", name))
+		st, err := os.Stat(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}

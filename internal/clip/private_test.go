@@ -27,7 +27,7 @@ func TestPrivateItemsAreOwnerOnly(t *testing.T) {
 	for id, c := range map[string]struct {
 		kind string
 		data []byte
-	}{"0123456789abcdef": {KindImage, []byte("png")}, "fedcba9876543210": {KindFiles, tarball.Bytes()}} {
+	}{"0123456789abcdef0123456789abcdef": {KindImage, []byte("png")}, "fedcba9876543210fedcba9876543210": {KindFiles, tarball.Bytes()}} {
 		s := &Sharer{FilesRoot: t.TempDir(), MaxSize: 1 << 20}
 		if _, err := s.decode(Item{ID: id, Kind: c.kind, Private: true}, c.data); err != nil {
 			t.Fatal(err)
