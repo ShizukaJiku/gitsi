@@ -171,7 +171,7 @@ launched with `winps` (or with its environment, `winps.Env`).
 | Dependency inversion | modules receive `Env`; only `app` creates `SSHExec` |
 | Segregated interfaces and optional capabilities | `Transport` without -R (what is forbidden cannot be asked for); `Executor`/`Fetcher`/`*Diagnostics` by type assertion, like `io.WriterTo` |
 | Declarative preconditions | `Command.Feature` and `Command.NeedsHub`, enforced by `app.authorize`: a command cannot forget the policy |
-| One writer per user file | `config.Save`; `provision.writeSSHConfig` for `~/.ssh/config` |
+| One writer per user file | `Config.Update`; `provision.writeSSHConfig` for `~/.ssh/config` |
 | Atomic writes | `fsx.WriteFileAtomic` for `config.json`, `~/.ssh/config`, `known_hosts`; `install` moves the binary in use aside |
 | Hub operations with validated inputs | the edge sends no scripts: hub operations validate their arguments and take paths from the hub's layout; anything that ends up in the hub's own PowerShell goes through `safe`; long scripts in `*_hub.go` |
 | Tests as a contract | no `-R`, administrators SID, policy, reused PID, PATH without expanding variables |
@@ -179,8 +179,8 @@ launched with `winps` (or with its environment, `winps.Env`).
 Deliberate exception: the hub's `sshd_config` is written in place, not atomically, because renaming over it would change the Windows
 permissions sshd requires; it is protected by `sshd -t` validation with restoration of the previous configuration.
 
-`config.Save` is the only writer of `config.json` (atomic); commands call it when they change something and always before any long
-wait (`svc up` saves before opening the tunnels; `watch`'s reactions run separate processes that read the config again), so no late
+`Config.Update` is the only way commands write `config.json` (atomic, on the latest copy of the file); they call it when they change
+something and always before any long wait (`svc up` saves before opening the tunnels; `watch`'s reactions run separate processes that read the config again), so no late
 write overwrites a change made in the meantime. A file that grows past about 400 lines is split by responsibility (like `mailbox`:
 `item.go`, `upload.go`, `store.go`; `drop`: `send.go`, `take.go`, `items.go`).
 

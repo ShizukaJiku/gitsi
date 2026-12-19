@@ -1,4 +1,4 @@
-# `gitsi mirror` - origin branches on the bridge (design)
+# `gitsi mirror` - origin branches on the bridge
 
 ## 1. Problem
 
@@ -68,11 +68,16 @@ not `upstream/`, which many clones already use for a remote of their own.
 `mirror rm` removes the bridge's mirror refs and the local copy (the bridge repo stays). On the hub an edge's report goes after 14
 days without a cycle; on the edge `gitsi clean` removes the local copy of a mirror no longer followed, once it is a day old.
 
-## 6. Not in this version
+## 6. Non-goals
 
-Branch globs (`release/*`), tags, keeping the tip a rewrite replaced, a notice to the hub when a mirror changes, the hub asking for
-a cycle now, a configurable interval. Two edges following the same bridge repo from different origins would correct each other:
-the lease only makes sure neither overwrites the other unknowingly.
+- **Branch globs (`release/*`) and tags:** the list names the branches a hub builds, so what crosses the bridge is what someone asked for.
+- **Keeping the tip a rewrite replaced:** the origin is the source of truth and the bridge is a copy of it.
+- **A notice to the hub when a mirror changes, and the hub asking for a cycle now:** a cycle is the edge's to start; the hub reads how
+  old each report is.
+- **A configurable interval:** one interval keeps the age the hub calls stale meaningful.
+
+Two edges following the same bridge repo from different origins would correct each other: the lease only makes sure neither
+overwrites the other unknowingly.
 
 ## 7. Tests
 
