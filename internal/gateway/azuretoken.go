@@ -25,6 +25,27 @@ var runAzd = func(ctx context.Context, args ...string) ([]byte, error) {
 	return procx.Background(exec.CommandContext(ctx, "azd", args...)).Output()
 }
 
+// stderrTail is the end of what a failed command wrote to its error output, printable and short: the reason it failed. Its
+// standard output never appears: it is the secret asked for.
+func stderrTail(err error) string {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return ""
+	}
+	text := strings.Map(func(r rune) rune {
+		if r != '\n' && (r < 0x20 || r >= 0x7f && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, string(exit.Stderr))
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	text = strings.Join(lines[max(0, len(lines)-3):], "\n")
+	if text == "" {
+		return ""
+	}
+	return ": " + strings.ToValidUTF8(text[max(0, len(text)-500):], "")
+}
+
 // TokenSource returns an access token for scope and when it expires.
 type TokenSource func(ctx context.Context, scope string) (token string, expires time.Time, err error)
 
@@ -38,7 +59,7 @@ func AzdToken(ctx context.Context, scope string) (string, time.Time, error) {
 	}
 	out, err := runAzd(ctx, args...)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("azd auth token failed (run `azd auth login`): %w", err)
+		return "", time.Time{}, fmt.Errorf("azd auth token failed (if not signed in, run `azd auth login`): %w%s", err, stderrTail(err))
 	}
 	var reply struct {
 		Token     string `json:"token"`
@@ -87,7 +108,7 @@ func CommandHandler(argv []string) http.Handler {
 		defer cancel()
 		out, err := procx.Background(exec.CommandContext(ctx, argv[0], argv[1:]...)).Output()
 		if err != nil {
-			http.Error(w, "the provider command failed: "+err.Error(), http.StatusBadGateway)
+			http.Error(w, "the provider command failed: "+err.Error()+stderrTail(err), http.StatusBadGateway)
 			return
 		}
 		w.Write(out)
