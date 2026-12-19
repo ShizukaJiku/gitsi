@@ -48,7 +48,7 @@ func TestEnsureCheckoutContractEdges(t *testing.T) {
 					return "", "missing", errors.New("missing")
 				case "branch -r":
 					return "  origin/main", "", nil
-				case "checkout main":
+				case "checkout main --":
 					return "", "checkout rejected", errors.New("checkout")
 				default:
 					t.Fatalf("unexpected git call: %v", args)
@@ -65,7 +65,7 @@ func TestEnsureCheckoutContractEdges(t *testing.T) {
 					return "", "missing", errors.New("missing")
 				case "branch -r":
 					return "  origin/development\n  origin/main", "", nil
-				case "checkout development":
+				case "checkout development --":
 					return "", "", nil
 				default:
 					t.Fatalf("unexpected git call: %v", args)

@@ -125,7 +125,7 @@ func ensureCheckout(ctx context.Context, env *module.Env, c *gitx.Git, remote st
 		return nil
 	}
 	b := strings.TrimPrefix(branches[0], remote+"/")
-	if _, err := c.Out(ctx, "checkout", b); err != nil {
+	if _, err := c.Out(ctx, "checkout", b, "--"); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Default branch set to '%s'.\n", b)

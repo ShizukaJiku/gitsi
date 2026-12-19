@@ -51,12 +51,13 @@ func TestBranchAndPath(t *testing.T) {
 }
 
 func TestFileName(t *testing.T) {
-	for _, ok := range []string{"report.pdf", "my folder", "text", "a-b_c.tar"} {
+	for _, ok := range []string{"report.pdf", "my folder", "text", "a-b_c.tar", "COM10", "COMX", strings.Repeat("x", 120)} {
 		if err := FileName(ok); err != nil {
 			t.Errorf("%q should be valid: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, "con", "NUL.txt", "a:b", "x*", "end.", "end ", "a\nb", strings.Repeat("x", 121)} {
+	for _, bad := range []string{"", ".", "..", "a/b", `a\b`, "con", "NUL.txt", "a:b", "x*", "end.", "end ", "a\nb", strings.Repeat("x", 121),
+		"COM1", "com9.txt", "LPT1", "lpt9.log"} {
 		if FileName(bad) == nil {
 			t.Errorf("%q should be rejected", bad)
 		}
@@ -84,6 +85,48 @@ func TestGitURL(t *testing.T) {
 	} {
 		if GitURL(bad) == nil {
 			t.Errorf("%q should be rejected", bad)
+		}
+	}
+}
+
+// The limit counts characters, not bytes, up to what a Linux file name holds.
+func TestFileNameLength(t *testing.T) {
+	for _, n := range []int{40, 41, 80} {
+		if err := FileName(strings.Repeat("\u6f22", n)); err != nil {
+			t.Errorf("%d CJK characters: %v", n, err)
+		}
+	}
+	if err := FileName(strings.Repeat("\u6f22", 81)); err == nil || !strings.Contains(err.Error(), "bytes") {
+		t.Errorf("243 bytes: %v", err)
+	}
+}
+
+func TestBranchFollowsGit(t *testing.T) {
+	for _, ok := range []string{"main", "release/1.2", "user/fix-3", "release/v1+beta", "user@fix", "fix#12", "a,b=c", "correcci\u00f3n"} {
+		if err := Branch(ok); err != nil {
+			t.Errorf("%q must be valid: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "@", "-x", "--orphan", "-D", "+main", "/a", "feature/", "a//b", "a.", "x.lock", "x.lock/y", ".x", "a/.x",
+		"a..b", "a@{1}", "a b", "a'b", "a\"b", "a$b", "a`b", "a;b", "a&b", "a|b", "a\\b", "a\u2019b", "a\nb"} {
+		if Branch(bad) == nil {
+			t.Errorf("%q must be invalid", bad)
+		}
+	}
+	if err := Branch("a$b"); err == nil || !strings.Contains(err.Error(), `"$"`) {
+		t.Errorf("the error must name the character: %v", err)
+	}
+}
+
+func TestPathAcceptsOrdinaryFolders(t *testing.T) {
+	for _, ok := range []string{"C:/Program Files (x86)/app", "C:/Users/Jos\u00e9/repos", "D:/proyectos/a\u00f1o", "/home/me/a+b", "/home/me/a@b", "D:/a,b"} {
+		if err := Path("p", ok); err != nil {
+			t.Errorf("%q must be valid: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{`C:/a"b`, "C:/a`b", "C:/a$b", "C:/a;b", "C:/a&b", "C:/a|b", "C:/a\nb", "C:/a\u2019b", ""} {
+		if Path("p", bad) == nil {
+			t.Errorf("%q must be invalid", bad)
 		}
 	}
 }

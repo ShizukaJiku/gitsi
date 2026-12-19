@@ -32,7 +32,7 @@ func slash(p string) string { return strings.ReplaceAll(p, `\`, "/") }
 //
 // That gives the hub owner ONE choice (Home) and a sensible default for everything else.
 //
-// The paths end up in PowerShell commands, so they must pass safe.Path. A profile folder with an accented letter would not: then
+// The paths end up in PowerShell commands, so they must pass safe.Path. A profile folder with a character it rejects (such as [ or ;) would not: then
 // the default uses its 8.3 short name (C:/Users/JOSPRE~1), the same folder spelled with safe characters. When that does not help
 // (8.3 names disabled on the volume, or an apostrophe, which 8.3 names keep) the layout stays invalid and Check says what to do.
 func ForHub(cfg *config.Config, userHome string) Layout {
@@ -74,7 +74,7 @@ func (l Layout) Check() error {
 }
 
 // FixHint is the action for a layout that fails Check.
-const FixHint = "on the hub: gitsi config set home <folder with letters, digits, spaces, '.', '_' or '-'> (e.g. C:/gitsi)"
+const FixHint = "on the hub: gitsi config set home <folder with letters, digits, spaces and . _ - ( ) + @ ,> (e.g. C:/gitsi)"
 
 // Keys of the Info map in the protocol greeting.
 const (
