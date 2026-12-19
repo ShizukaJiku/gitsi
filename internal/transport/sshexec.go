@@ -89,6 +89,10 @@ func (s *SSHExec) commonOptions(portFlag string, extra ...string) []string {
 		"-o", "IdentitiesOnly=yes",
 		"-o", "StrictHostKeyChecking=accept-new",
 		"-o", "ConnectTimeout=" + strconv.Itoa(int(ConnectTimeout/time.Second)),
+		// The post-quantum warning repeats on every call and hides the result. IgnoreUnknown first, so a client older than
+		// OpenSSH 10.1 accepts the line; UseKeychain stays ignored for who shares a macOS config.
+		"-o", "IgnoreUnknown=WarnWeakCrypto,UseKeychain",
+		"-o", "WarnWeakCrypto=no",
 	}
 	a = append(a, extra...)
 	if s.KeyFile != "" {
