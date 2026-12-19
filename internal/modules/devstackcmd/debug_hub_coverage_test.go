@@ -67,7 +67,7 @@ func TestReadPatchVerifiesTheMailboxItem(t *testing.T) {
 	if err := os.WriteFile(metaPath, meta, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readPatch(store, oversized.ID); err == nil || !strings.Contains(err.Error(), "limit is 32 MiB") {
+	if _, err := readPatch(store, oversized.ID); err == nil || !strings.Contains(err.Error(), "limit is 32.0 MiB") {
 		t.Fatalf("oversized patch accepted: %v", err)
 	}
 

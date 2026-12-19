@@ -22,6 +22,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -187,6 +188,21 @@ func ref(ctx context.Context, g *gitx.Git, name string) string {
 	return out
 }
 
+// refs returns the commit of every branch and of every ref gitsi keeps (pushed records and seeds), with one git call.
+func refs(ctx context.Context, g *gitx.Git) (map[string]string, error) {
+	out, err := g.Out(ctx, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/gitsi", "refs/seed")
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if name, sha, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
+			m[name] = sha
+		}
+	}
+	return m, nil
+}
+
 func completeNames(_ context.Context, env *module.Env, _ []string) []string {
 	var n []string
 	for _, r := range env.Config.Mirror.Repos {
@@ -203,9 +219,4 @@ func (b *branchList) Set(v string) error { *b = append(*b, v); return nil }
 
 var _ flag.Value = (*branchList)(nil)
 
-func short(sha string) string {
-	if len(sha) > 10 {
-		return sha[:10]
-	}
-	return sha
-}
+func short(sha string) string { return progress.ShortCommit(sha) }

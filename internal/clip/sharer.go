@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"io/fs"
 )
 
@@ -223,7 +224,7 @@ func (s *Sharer) encode(c clipboard.Content) (Item, []byte, error) {
 		it.Kind, it.Name, data = KindImage, "image.png", c.PNG
 	case clipboard.Files:
 		if _, err := archive.TreeSize(c.Files, s.MaxSize); errors.Is(err, archive.ErrTooLarge) {
-			return Item{}, nil, fmt.Errorf("the copied files take more than %s (clip.max_size_mb)", Human(s.MaxSize))
+			return Item{}, nil, fmt.Errorf("the copied files take more than %s (clip.max_size_mb)", progress.Bytes(s.MaxSize))
 		} else if err != nil {
 			return Item{}, nil, err
 		}
@@ -236,7 +237,7 @@ func (s *Sharer) encode(c clipboard.Content) (Item, []byte, error) {
 		return Item{}, nil, clipboard.ErrEmpty
 	}
 	if int64(len(data)) > s.MaxSize {
-		return Item{}, nil, fmt.Errorf("the %s takes %s, more than %s (clip.max_size_mb)", it.Kind, Human(int64(len(data))), Human(s.MaxSize))
+		return Item{}, nil, fmt.Errorf("the %s takes %s, more than %s (clip.max_size_mb)", it.Kind, progress.Bytes(int64(len(data))), progress.Bytes(s.MaxSize))
 	}
 	it.Size, it.SHA256 = int64(len(data)), Sum(data)
 	return it, data, nil

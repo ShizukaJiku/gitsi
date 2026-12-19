@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/par"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
@@ -628,7 +629,7 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 		fields := strings.Fields(string(out))
 		if err != nil || len(fields) == 0 || !commitPattern.MatchString(fields[0]) {
 			if pinned := p.Revisions[name]; pinned != "" {
-				return fmt.Errorf("%s: commit %.8s is no longer in its mirror on the hub; bring the branch again with gitsi devstack up -update", name, pinned)
+				return fmt.Errorf("%s: commit %s is no longer in its mirror on the hub; bring the branch again with gitsi devstack up -update", name, progress.ShortCommit(pinned))
 			}
 			if e.Bridge != "" {
 				return fmt.Errorf("%s: mirrored branch %s is unavailable on the hub", name, repo.Branch)

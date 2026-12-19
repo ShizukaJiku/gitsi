@@ -23,6 +23,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
@@ -503,7 +504,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	fmt.Fprintln(env.Stdout, "Layout (decided by this hub and announced to the edges):")
 	printLayout(env.Stdout, lay)
 	if published != "" {
-		fmt.Fprintln(env.Stdout, "  gitsi published in that folder (SHA256 "+published[:12]+"): the edges can now connect and update")
+		fmt.Fprintln(env.Stdout, "  gitsi published in that folder (SHA256 "+progress.ShortDigest(published)+"): the edges can now connect and update")
 	}
 	if _, err := exec.LookPath("gitsi"); err != nil {
 		fmt.Fprintf(env.Stdout, "Warning: gitsi is not on this account's PATH, so a new terminal will not find it. Add this folder to it: %s\n", filepath.Dir(filepath.FromSlash(lay.Binary)))

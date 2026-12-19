@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/clip"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -332,7 +333,7 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 	case EvUpdate:
 		ver := e.Version
 		if ver == "" {
-			ver = e.SHA256[:12]
+			ver = progress.ShortDigest(e.SHA256)
 		}
 		c.printf("a new gitsi version is on the hub: %s. To install it: gitsi update", Printable(ver, 80))
 		st.Announced = e.SHA256
@@ -349,7 +350,7 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 	case EvProxyLost:
 		c.printf("the hub no longer has this edge's build proxy: run gitsi devstack proxy again")
 	case EvRepo:
-		c.printf("repo %s changed: branch %s is at %s. In the repo: gitsi sync", e.Repo, e.Branch, e.Commit[:12])
+		c.printf("repo %s changed: branch %s is at %s. In the repo: gitsi sync", e.Repo, e.Branch, progress.ShortCommit(e.Commit))
 		if st.Heads == nil {
 			st.Heads = map[string]string{}
 		}

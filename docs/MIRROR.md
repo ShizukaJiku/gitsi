@@ -54,6 +54,9 @@ gitsi mirror ls           # per edge, repo and branch: tip, changed, checked, er
 gitsi --json mirror ls    # the same, for the user's scripts
 ```
 
+The hub's clock decides STALE and "last cycle": it stamps each report when it arrives. The per-branch times are the edge's, and
+one ahead of the hub reads "just now".
+
 In a working clone (`repo get` on the hub), `repo get` and `repo sync` add `+refs/gitsi/mirror/*:refs/remotes/mirror/*` to
 `origin`'s fetch refspecs, so `git fetch` and `git log HEAD..mirror/development` work without knowing the hidden refs. `mirror/`,
 not `upstream/`, which many clones already use for a remote of their own.

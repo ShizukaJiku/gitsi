@@ -62,7 +62,7 @@ func TestAppliedSummaryRendersComponentKinds(t *testing.T) {
 	}
 	var out bytes.Buffer
 	printApplied(&out, p, map[string]string{"database": "online"})
-	for _, want := range []string{"shop (dev): 5 components", "Services (2)", "feature@12345678 (local copy) debug:5005", "abcdef01", "Infrastructure (1)", "Jobs (1)", "Destinations (2)", "postgres (online)", "selected"} {
+	for _, want := range []string{"shop (dev): 5 components", "Services (2)", "feature@1234567890 (local copy) debug:5005", "abcdef01", "Infrastructure (1)", "Jobs (1)", "Destinations (2)", "postgres (online)", "selected"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("applied output misses %q: %s", want, out.String())
 		}

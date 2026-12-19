@@ -16,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
@@ -94,6 +95,14 @@ func originHost(u string) string {
 	return ""
 }
 
+// arrived is when the hub received the report; one kept by an older hub only has the edge's own time.
+func arrived(r mirror.Report) time.Time {
+	if r.ReceivedAt.IsZero() {
+		return r.CheckedAt
+	}
+	return r.ReceivedAt
+}
+
 type hubRow struct {
 	mirror.Report
 	Stale bool `json:"stale"`
@@ -108,7 +117,7 @@ func hubLs(env *module.Env) error {
 	t := now()
 	rows := []hubRow{}
 	for _, r := range reports {
-		rows = append(rows, hubRow{Report: r, Stale: t.Sub(r.CheckedAt) > staleAfter})
+		rows = append(rows, hubRow{Report: r, Stale: t.Sub(arrived(r)) > staleAfter})
 	}
 	if env.JSON {
 		return env.PrintJSON(rows)
@@ -121,7 +130,7 @@ func hubLs(env *module.Env) error {
 		if i > 0 {
 			fmt.Fprintln(env.Stdout)
 		}
-		line := fmt.Sprintf("%s: last cycle %s", r.Edge, ago(t, r.CheckedAt))
+		line := fmt.Sprintf("%s: last cycle %s", r.Edge, progress.Ago(t, arrived(r.Report)))
 		if r.Stale {
 			line += " (STALE: is gitsi watch running there with watch.mirror on?)"
 		}
@@ -129,7 +138,7 @@ func hubLs(env *module.Env) error {
 		fmt.Fprintf(env.Stdout, "  %-20s %-24s %-10s %-12s %-12s %s\n", "REPO", "BRANCH", "TIP", "CHANGED", "CHECKED", "ERROR")
 		for _, repo := range r.Repos {
 			for _, b := range repo.Branches {
-				fmt.Fprintf(env.Stdout, "  %-20s %-24s %-10s %-12s %-12s %s\n", repo.Name, b.Branch, orDash(short(b.Tip)), ago(t, b.ChangedAt), ago(t, b.CheckedAt), b.Error)
+				fmt.Fprintf(env.Stdout, "  %-20s %-24s %-10s %-12s %-12s %s\n", repo.Name, b.Branch, orDash(short(b.Tip)), progress.Ago(t, b.ChangedAt), progress.Ago(t, b.CheckedAt), b.Error)
 			}
 		}
 	}

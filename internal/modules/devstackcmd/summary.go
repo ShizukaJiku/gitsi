@@ -122,10 +122,7 @@ func detail(p devstack.Plan, c devstack.Planned, destinations map[string]string)
 		return "local"
 	case c.Repo != "":
 		v := p.ServiceSource(c)
-		commit := v.Commit
-		if len(commit) > 8 {
-			commit = commit[:8]
-		}
+		commit := progress.ShortCommit(v.Commit)
 		text := commit
 		if v.Branch != "" {
 			text = v.Branch + "@" + commit

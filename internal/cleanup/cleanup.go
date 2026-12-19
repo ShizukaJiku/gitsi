@@ -13,6 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 // Retention periods.
@@ -62,7 +63,7 @@ func Mailbox(st *mailbox.Store, now time.Time, dry bool) []Removed {
 		for _, it := range items {
 			if age := now.Sub(it.Created); age > MailboxMaxAge {
 				if dry || st.Remove(b, it.ID) == nil {
-					out = append(out, Removed{What: string(b), Name: it.Name + " (" + it.ID[:8] + ")", Size: it.Size, Age: age})
+					out = append(out, Removed{What: string(b), Name: it.Name + " (" + progress.ShortID(it.ID) + ")", Size: it.Size, Age: age})
 				}
 			}
 		}

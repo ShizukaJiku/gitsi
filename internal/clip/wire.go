@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -67,7 +68,7 @@ func ReadItem(header proto.Frame, r io.Reader, max int64) (Item, []byte, error) 
 	}
 	if !keep {
 		if it.Size > max {
-			return it, nil, fmt.Errorf("%w: %s is larger than the limit here (%s)", ErrRefused, Human(it.Size), Human(max))
+			return it, nil, fmt.Errorf("%w: %s is larger than the limit here (%s)", ErrRefused, progress.Bytes(it.Size), progress.Bytes(max))
 		}
 		return it, nil, fmt.Errorf("%w: invalid header", ErrRefused)
 	}
