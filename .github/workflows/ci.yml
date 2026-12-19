@@ -17,6 +17,7 @@ concurrency:
 jobs:
   windows:
     name: Windows (vet, test, build)
+    timeout-minutes: 15
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,6 +53,7 @@ jobs:
 
   linux-race:
     name: Linux (race detector)
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,6 +78,7 @@ jobs:
 
   macos:
     name: macOS (vet, test)
+    timeout-minutes: 15
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,6 +133,7 @@ jobs:
 
   project-coverage:
     name: Project statement coverage (85%)
+    timeout-minutes: 10
     needs: [windows, linux-race, macos, lab]
     runs-on: ubuntu-latest
     steps:
@@ -155,6 +159,7 @@ jobs:
 
   cross:
     name: Cross-compile (every target)
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,6 +208,7 @@ jobs:
 
   fuzz:
     name: Fuzz the parsers that read foreign bytes
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,9 +219,13 @@ jobs:
       - run: go test ./internal/proto -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime=20s
       - run: go test ./internal/proto -run '^$' -fuzz '^FuzzArmor$' -fuzztime=20s
       - run: go test ./internal/hubop -run '^$' -fuzz '^FuzzServe$' -fuzztime=20s
+      - run: go test ./internal/archive -run '^$' -fuzz '^FuzzUnpack$' -fuzztime=20s
+      - run: go test ./internal/archive -run '^$' -fuzz '^FuzzUnpackGzip$' -fuzztime=20s
+      - run: go test ./internal/clipboard -run '^$' -fuzz '^FuzzParse$' -fuzztime=20s
 
   vulncheck:
     name: Known vulnerabilities (govulncheck)
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -227,6 +237,7 @@ jobs:
 
   staticcheck:
     name: Static analysis (staticcheck)
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
