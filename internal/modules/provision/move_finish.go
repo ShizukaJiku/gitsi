@@ -340,6 +340,9 @@ func (m *handover) madeThere(ctx context.Context) ([]string, error) {
 	return list, nil
 }
 
+// dialHandoverHub is dialNewHub. A variable for tests.
+var dialHandoverHub = dialNewHub
+
 // handoverCmd is `setup move -finish` and `setup move -undo`.
 func handoverCmd(ctx context.Context, env *module.Env, platform string, isAdmin func() bool, undo, dry, yes bool) error {
 	move := env.Config.Move
@@ -360,7 +363,7 @@ func handoverCmd(ctx context.Context, env *module.Env, platform string, isAdmin 
 		}
 	}
 	h := move.Hub
-	hub, err := dialNewHub(ctx, env, h.Host, h.User, h.Port, h.KeyFile, !undo)
+	hub, err := dialHandoverHub(ctx, env, h.Host, h.User, h.Port, h.KeyFile, !undo)
 	if err != nil && (!undo || ctx.Err() != nil) {
 		return err
 	}
