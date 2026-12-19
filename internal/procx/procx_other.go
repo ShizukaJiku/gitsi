@@ -13,6 +13,11 @@ const Flags = 0
 
 func hide(*exec.Cmd) {}
 
+func startGroup(cmd *exec.Cmd) (func(), func(), error) {
+	stop, err := startTree(cmd)
+	return stop, func() {}, err // nothing ends a Unix process group but stop
+}
+
 // detach gives the child its own session: neither a Ctrl+C nor the closing of the terminal reaches it.
 func detach(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {

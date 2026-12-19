@@ -1,14 +1,19 @@
 package devstack
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
@@ -33,7 +38,7 @@ func execOn(ctx context.Context, role, dir string, env map[string]string, stdin 
 	if len(args) == 0 || args[0] == "" {
 		return nil, errors.New("missing executable")
 	}
-	cmd := procx.Background(exec.CommandContext(ctx, args[0], args[1:]...))
+	cmd := procx.Background(exec.Command(args[0], args[1:]...))
 	name := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
 	compose := name == "docker" && (len(args) > 1 && args[1] == "compose" || len(args) > 3 && args[1] == "--context" && args[3] == "compose")
 	if cmd.Err != nil {
@@ -63,29 +68,59 @@ func execOn(ctx context.Context, role, dir string, env map[string]string, stdin 
 			from = info.Size()
 		}
 		cmd.Stdout, cmd.Stderr = log, log
-		if err := cmd.Run(); err != nil {
+		if err := runCancellable(ctx, cmd); err != nil {
 			return nil, fmt.Errorf("%s: %w (%v): %s", filepath.Base(args[0]), errCommand, err, failureCause(logTail(logPath, from), env))
 		}
 		return nil, nil
 	}
-	output, err := cmd.Output()
-	if err != nil {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := runCancellable(ctx, cmd); err != nil {
 		failure := fmt.Errorf("%s: %w (%v)", filepath.Base(args[0]), errCommand, err)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if compose {
-				message := strings.ToLower(string(exit.Stderr))
+				message := strings.ToLower(stderr.String())
 				if strings.Contains(message, "'compose' is not a docker command") || strings.Contains(message, "unknown command: docker compose") {
 					return nil, fmt.Errorf("docker compose is required on the %s (check docker compose version): %w", role, errCommand)
 				}
 			}
-			if cause := failureCause(exit.Stderr, env); cause != "" {
+			if cause := failureCause(stderr.Bytes(), env); cause != "" {
 				failure = fmt.Errorf("%w: %s", failure, cause)
 			}
 		}
 		return nil, failure
 	}
-	return output, nil
+	return stdout.Bytes(), nil
+}
+
+// outputWait is how long a finished command's output is awaited when something it left running keeps it open.
+const outputWait = 5 * time.Second
+
+// runCancellable runs cmd, and ends the whole tree it started when ctx does: cancelling only the tool would leave Maven and its
+// JVM, which run under cmd.exe, writing in the checkout with its lock released. What a command leaves running on success stays.
+func runCancellable(ctx context.Context, cmd *exec.Cmd) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		// the tool has its own process group, so the terminal closing no longer reaches it by itself
+		var forget context.CancelFunc
+		ctx, forget = signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGTERM)
+		defer forget()
+	}
+	cmd.WaitDelay = outputWait
+	stop, release, err := procx.StartGroup(cmd)
+	if err != nil {
+		return err
+	}
+	defer release()
+	defer context.AfterFunc(ctx, stop)()
+	err = cmd.Wait()
+	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+		return nil // the command succeeded; something it started still holds its output
+	}
+	return err
 }
 
 // failureCause keeps the last lines of a tool's error output, safe to show on either machine.

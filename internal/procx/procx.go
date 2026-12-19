@@ -38,6 +38,12 @@ func StartTree(cmd *exec.Cmd) (stop func(), err error) {
 	return startTree(cmd)
 }
 
+// StartGroup is StartTree for a command whose leftovers are wanted when it ends on its own (a daemon it starts): stop ends the
+// whole tree, for a cancellation; release forgets it and ends nothing. One of them must be called; only the first one acts.
+func StartGroup(cmd *exec.Cmd) (stop, release func(), err error) {
+	return startGroup(cmd)
+}
+
 // Detached prepares cmd to keep running on its own after this process and its terminal end (the tray): no console, and its own
 // process group, so a Ctrl+C in the terminal that started it does not reach it.
 func Detached(cmd *exec.Cmd) *exec.Cmd {
