@@ -224,7 +224,7 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 			if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
 				return err
 			}
-			if err := fsx.RenameRetry(dest, old); err != nil {
+			if err := moveFile(dest, old); err != nil {
 				return err
 			}
 			res.SetAside = filepath.ToSlash(aside)
@@ -232,9 +232,43 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 			return err
 		}
-		return fsx.RenameRetry(p, dest)
+		return moveFile(p, dest)
 	})
 	return res, err
+}
+
+// rename moves a file within a volume. A variable for tests.
+var rename = fsx.RenameRetry
+
+// moveFile moves a file, also to another volume, where a rename cannot: it is copied next to the destination, so it never
+// appears half-written there, and then the source goes.
+func moveFile(from, to string) error {
+	if rename(from, to) == nil {
+		return nil
+	}
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(filepath.Dir(to), ".move-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name()) // nothing to remove once renamed
+	_, err = io.Copy(out, in)
+	if err = errors.Join(err, out.Chmod(info.Mode().Perm()), out.Close()); err != nil {
+		return err
+	}
+	if err := rename(out.Name(), to); err != nil {
+		return err
+	}
+	in.Close() // Windows does not remove an open file
+	return os.Remove(from)
 }
 
 // bridgeRefs reads every bare repo of a bridge folder: its refs and their commits.
