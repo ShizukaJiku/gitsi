@@ -27,7 +27,9 @@ type Sharer struct {
 	// user's copies. nil: echo suppression relies on the content only.
 	Seq func() uint32
 	// Private reports whether what is copied is marked as not to be monitored (password managers). nil: never.
-	Private   func() bool
+	Private func() bool
+	// Allowed reports whether the clipboard may still be shared: the policy can be turned off while this runs. nil: always.
+	Allowed   func() bool
 	MaxSize   int64
 	FilesRoot string // where received files and images are left to paste (%LOCALAPPDATA%\gitsi\clipboard)
 	Send      func(ctx context.Context, it Item, data []byte) error
@@ -46,6 +48,20 @@ type Sharer struct {
 	lastIn  Item // last item written to the clipboard
 	lastOut Item // last item sent
 	timer   *time.Timer
+	toldOff bool // under busy: the refusal is logged once each time the policy goes off
+}
+
+// off reports, under busy, whether sharing was turned off meanwhile.
+func (s *Sharer) off() bool {
+	if s.Allowed == nil || s.Allowed() {
+		s.toldOff = false
+		return false
+	}
+	if !s.toldOff {
+		s.toldOff = true
+		s.logf("the clipboard policy is off: nothing is sent or received (to share again: gitsi policy set clip on)")
+	}
+	return true
 }
 
 // repeatWindow is how long auto mode takes the same content as the copy it already sent. Screenshot tools write the clipboard
@@ -95,6 +111,9 @@ func (s *Sharer) Changed(ctx context.Context) {
 func (s *Sharer) Share(ctx context.Context, auto bool) error {
 	s.busy.Lock()
 	defer s.busy.Unlock()
+	if s.off() {
+		return nil
+	}
 	if auto && s.ownWrite() {
 		return nil
 	}
@@ -146,6 +165,9 @@ func (s *Sharer) Share(ctx context.Context, auto bool) error {
 func (s *Sharer) Receive(ctx context.Context, it Item, data []byte) error {
 	s.busy.Lock()
 	defer s.busy.Unlock()
+	if s.off() {
+		return nil
+	}
 	if int64(len(data)) != it.Size || Sum(data) != it.SHA256 {
 		err := errors.New("its content does not match its SHA256")
 		s.fail("discarded a clipboard item", err)

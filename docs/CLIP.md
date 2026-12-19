@@ -82,8 +82,8 @@ lists. The macOS CI runner round-trips text, PNG and a file path through its nat
 runner's clipboard; it does not access another machine's clipboard.
 
 **Echo**: writing what arrives changes the clipboard and, in auto mode, would send it back forever. After each own write, watch
-saves the change counter; a change with that number is not even read. Besides, the text just received and the files left by the
-last item received are not sent back.
+saves the change counter; a change with that number is not even read. Besides, the text just received (until something else is
+sent) and the files left by the last item received are not sent back.
 
 **A copy written twice**: some programs write the same copy again a moment later (screenshot tools add formats to the image about
 a second after putting it there), past the 300 ms wait. Auto mode does not send again the content it sent less than 5 s before;
@@ -120,7 +120,8 @@ without walking it whole.
   start sending on a hotkey. The hub reads its own policy live (at most once a second): turning it on or off applies to the
   sessions already open, without the edges reconnecting; while it is off the hub refuses what edges send and delivers nothing.
 - Each item sent or received leaves a line in `audit.log` (kind, size, sha256, id, origin), never the content.
-- Configuration changes apply when watch restarts, except Settings > "Send every copy" in the tray menu, which also saves `clip.auto`.
+- Configuration changes apply when watch restarts, except two: Settings > "Send every copy" in the tray menu, which also saves
+  `clip.auto`, and `policy set clip off`, which a running watch obeys within a second: it sends and receives nothing more.
 
 ## 7. The process: terminal or tray
 

@@ -69,8 +69,8 @@ Settings and features are read from the configuration on disk each time the menu
   too. A tunnel that ends on its own is notified; one opened in a terminal shows as "open elsewhere" and is left alone.
 - Jobs: `job logs <id> -tail 40` in a dialog; `job stop <id>` after a yes.
 - Settings: `config set watch.auto_update`, `config set watch.mirror`, `watch -autostart on|off` (hub), `policy set <feature> on|off`. A change of
-  `watch.auto_update` applies to the next new version at once; turning `clip` on or off applies when watch starts again (the
-  notification says so).
+  `watch.auto_update` applies to the next new version at once. Turning `clip` off stops a running watch from sending and receiving
+  at once (the hotkey goes when it starts again, as the notification says); turning it on applies when watch starts again.
 - Edges: `update -publish` after a yes.
 
 Each action's result appears as a notification (gitsi's last line); a failure, as a warning with its cause.
