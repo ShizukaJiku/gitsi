@@ -27,6 +27,8 @@ type (
 		ID      string `json:"id"`
 		Cwd     string `json:"cwd,omitempty"`
 		Command string `json:"command"`
+		// Commit, for a job in a run -repo clone, is the snapshot the clone must still hold.
+		Commit string `json:"commit,omitempty"`
 	}
 	startResult struct {
 		ID       string `json:"id"`
@@ -101,6 +103,17 @@ func jobOps() []module.HubOp {
 			if err := invalid(checkStart(a)); err != nil {
 				return nil, err
 			}
+			if a.Commit != "" {
+				// held until the job is running, so no preparation replaces the folder before then
+				release, err := lockClone(a.Cwd)
+				if err != nil {
+					return nil, err
+				}
+				defer release()
+				if err := checkHead(ctx, a.Cwd, a.Commit); err != nil {
+					return nil, err
+				}
+			}
 			return nativeStart(dir, a)
 		}},
 	}
@@ -115,6 +128,9 @@ func checkStart(a startArgs) error {
 		if err := safe.Path("folder", a.Cwd); err != nil {
 			return err
 		}
+	}
+	if a.Commit != "" && (a.Cwd == "" || !commitRe.MatchString(a.Commit)) {
+		return fmt.Errorf("invalid commit")
 	}
 	if strings.TrimSpace(a.Command) == "" || len(a.Command) > maxCommandLen {
 		return fmt.Errorf("the command is empty or longer than %d characters", maxCommandLen)

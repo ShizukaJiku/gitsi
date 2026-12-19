@@ -172,7 +172,7 @@ func TestJobArgumentsAreValidatedBeforeConnecting(t *testing.T) {
 func TestRunBGReportsFailureWhenHubDoesNotConfirm(t *testing.T) {
 	tr := &runTr{out: "Exception: something failed"}
 	e := envWith(t, tr)
-	if err := runBG(context.Background(), e, "", "echo hola"); err == nil || !strings.Contains(err.Error(), "could not start") {
+	if err := runBG(context.Background(), e, "", "", "echo hola"); err == nil || !strings.Contains(err.Error(), "could not start") {
 		t.Fatalf("without STARTED it must fail: %v", err)
 	}
 }
@@ -181,14 +181,14 @@ func TestRunBGAndLimits(t *testing.T) {
 	tr := &runTr{}
 	e := envWith(t, tr)
 	tr.out = "" // filled with the real id after generating the script
-	if err := runBG(context.Background(), e, "", strings.Repeat("x", maxCommandLen+1)); err == nil {
+	if err := runBG(context.Background(), e, "", "", strings.Repeat("x", maxCommandLen+1)); err == nil {
 		t.Error("a command that is too long must be rejected")
 	}
 	if len(tr.cmds) != 0 {
 		t.Error("it must not contact the hub")
 	}
 	e.LayoutFn = nil
-	if err := runBG(context.Background(), e, "", "x"); err == nil {
+	if err := runBG(context.Background(), e, "", "", "x"); err == nil {
 		t.Error("without the hub's layout")
 	}
 }

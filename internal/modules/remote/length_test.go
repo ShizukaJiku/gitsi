@@ -11,7 +11,7 @@ func TestCommandLengthLimit(t *testing.T) {
 	env := hubEnvFor(nil)
 	for length, tooLong := range map[int]bool{6000: false, 6001: true} {
 		command := strings.Repeat("x", length)
-		err := runBG(context.Background(), env, "", command)
+		err := runBG(context.Background(), env, "", "", command)
 		if err == nil || strings.Contains(err.Error(), "too long") != tooLong {
 			t.Errorf("edge, %d: %v", length, err)
 		}

@@ -116,7 +116,9 @@ snapshot on every run and keeps ignored files (`node_modules`, `bin`) for fast b
 the working clone to `Downloads\gitsi` when it finishes (also when the command failed): the hub leaves it in its outbox with its own
 gitsi and the edge pulls it like `take` (it requires the `take` policy; the path is relative to the clone and cannot leave it).
 `job start -repo` does the same as `run -repo` in the background. Each job remembers its folder, and `-repo` does not prepare the
-clone while a job is still running in it (it would overwrite it halfway). `job get <n|id> <path>` brings, like `-get`, a path of a
+clone while a job is still running in it (it would overwrite it halfway). The clone serves every edge of the repo, so the hub is
+asked for the snapshot's commit, not for the last one pushed; it holds a lock file beside the clone while preparing it, a
+foreground run's shell holds it while the command runs, and a run or job starts only if the clone still holds its commit. `job get <n|id> <path>` brings, like `-get`, a path of a
 finished job's folder (`-cwd` or the `-repo` clone); while the job is still running it refuses, because the folder would be half
 written. `job start` launches through WMI, outside the SSH session's process tree, so it survives the disconnection; the state lives
 in files. A job only counts as alive when its PID has the start time saved at launch (Windows reuses PIDs). `job logs -tail N` asks

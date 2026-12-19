@@ -304,7 +304,7 @@ func TestPrepareCloneRetainsOnlyIgnoredCache(t *testing.T) {
 		git(t, bridge, "add", ".")
 		git(t, bridge, "commit", "-qm", version)
 		git(t, bridge, "update-ref", runRef, "HEAD")
-		if err := prepareClone(context.Background(), filepath.ToSlash(bridge), filepath.ToSlash(work)); err != nil {
+		if err := prepareClone(context.Background(), filepath.ToSlash(bridge), filepath.ToSlash(work), ""); err != nil {
 			t.Fatal(err)
 		}
 		if b, err := os.ReadFile(filepath.Join(work, "source")); err != nil || string(b) != version {

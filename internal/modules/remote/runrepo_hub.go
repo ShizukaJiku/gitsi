@@ -25,8 +25,8 @@ func sendResult(ctx context.Context, bin, target, to string) (string, error) {
 	return string(out), err
 }
 
-// prepareClone refreshes the detached checkout while retaining ignored build caches.
-func prepareClone(ctx context.Context, bridge, work string) error {
+// prepareClone refreshes the detached checkout to commit ("" = the last snapshot pushed) while retaining ignored build caches.
+func prepareClone(ctx context.Context, bridge, work, commit string) error {
 	git := func(args ...string) error {
 		// Windows SSH-created folders may belong to the Administrators group.
 		if runtime.GOOS == "windows" {
@@ -55,7 +55,15 @@ func prepareClone(ctx context.Context, bridge, work string) error {
 	if err := git("-C", work, "fetch", "--quiet", "--force", bridge, "+"+runRef+":"+runRef); err != nil {
 		return err
 	}
-	if err := git("-C", work, "checkout", "--quiet", "--force", "--detach", runRef); err != nil {
+	target := runRef
+	if commit != "" {
+		// another edge's push may have moved the ref: the bridge still holds the object, so it is asked for by hash
+		if err := git("-C", work, "fetch", "--quiet", bridge, commit); err != nil {
+			return err
+		}
+		target = commit
+	}
+	if err := git("-C", work, "checkout", "--quiet", "--force", "--detach", target); err != nil {
 		return err
 	}
 	return git("-C", work, "clean", "--quiet", "-fd")

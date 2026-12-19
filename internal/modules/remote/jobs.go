@@ -45,7 +45,8 @@ func checkID(id string) error {
 }
 
 // runBG starts a background job and reports its id.
-func runBG(ctx context.Context, env *module.Env, cwd, command string) error {
+// runBG starts command as a job. commit is the snapshot a -repo job was prepared with ("" for any other folder).
+func runBG(ctx context.Context, env *module.Env, cwd, commit, command string) error {
 	if len(command) > maxCommandLen {
 		return fmt.Errorf("the command is too long (%d > %d); save it in a script on the hub", len(command), maxCommandLen)
 	}
@@ -54,7 +55,7 @@ func runBG(ctx context.Context, env *module.Env, cwd, command string) error {
 		return err
 	}
 	var started startResult
-	if err := env.CallHub(ctx, "jobs.start", startArgs{ID: id, Cwd: cwd, Command: command}, &started, nil); err != nil {
+	if err := env.CallHub(ctx, "jobs.start", startArgs{ID: id, Cwd: cwd, Commit: commit, Command: command}, &started, nil); err != nil {
 		return err
 	}
 	_ = policy.Audit(env.Config.Policy, "run.bg", fmt.Sprintf("id=%s exe=%s cwd=%s", id, exeName(command), cwd))
