@@ -8,6 +8,9 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
+// Most tests here describe a Windows hub with fakes: they run the same wherever the tests run.
+func init() { hostOS = "windows" }
+
 // unixHub answers as a healthy Linux hub's shell: the POSIX probe works, a PowerShell string does not.
 type unixHub struct {
 	fakeTr
