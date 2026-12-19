@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,21 @@ func TestHostBlockHasNoReverseForwarding(t *testing.T) {
 	for _, bad := range []string{"RemoteForward", "ForwardAgent yes", "GatewayPorts"} {
 		if strings.Contains(b, bad) {
 			t.Fatalf("the block must not contain %q", bad)
+		}
+	}
+}
+
+// A block whose closing marker was removed by hand: only the marker and gitsi's own host go, never the rest of the file.
+func TestMergeSSHConfigKeepsTheRestWithoutAnEndMarker(t *testing.T) {
+	block := HostBlock("gitsi-hub", "192.0.2.1", "u", 0, "k")
+	for name, existing := range map[string][]string{
+		"no end marker":        {blockStart, "Host gitsi-hub", "    HostName 192.0.2.9", "Host work", "    User ana"},
+		"a later block has it": {blockStart, "Host gitsi-hub", "Host work", "    User ana", blockStart, "Host gitsi-hub", blockEnd},
+	} {
+		got := MergeSSHConfig(existing, "gitsi-hub", block)
+		want := append([]string{"Host work", "    User ana", ""}, block...)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q", name, got)
 		}
 	}
 }

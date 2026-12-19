@@ -51,7 +51,7 @@ func MergeSSHConfig(existing []string, alias string, block []string) []string {
 	hostRe := regexp.MustCompile(`^\s*Host\s+` + regexp.QuoteMeta(alias) + `\s*$`)
 	var kept []string
 	mode := ""
-	for _, l := range existing {
+	for i, l := range existing {
 		switch mode {
 		case "marked":
 			if strings.HasPrefix(l, blockEnd) {
@@ -66,7 +66,11 @@ func MergeSSHConfig(existing []string, alias string, block []string) []string {
 			}
 		}
 		if strings.HasPrefix(l, blockStart) {
-			mode = "marked"
+			// Without its closing marker (removed by hand) it does not discard "to the end", which would lose the user's other
+			// hosts: only the marker goes, and gitsi's host below it as a hand-written block.
+			if blockCloses(existing[i+1:]) {
+				mode = "marked"
+			}
 			continue
 		}
 		if hostRe.MatchString(l) {
@@ -82,4 +86,17 @@ func MergeSSHConfig(existing []string, alias string, block []string) []string {
 		kept = append(kept, "")
 	}
 	return append(kept, block...)
+}
+
+// blockCloses reports whether the closing marker comes before any other opening one.
+func blockCloses(lines []string) bool {
+	for _, l := range lines {
+		switch {
+		case strings.HasPrefix(l, blockEnd):
+			return true
+		case strings.HasPrefix(l, blockStart):
+			return false
+		}
+	}
+	return false
 }
