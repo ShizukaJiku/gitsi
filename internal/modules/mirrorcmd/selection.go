@@ -180,7 +180,7 @@ func syncSelected(ctx context.Context, env *module.Env, reposDir string, repo co
 		}
 	}
 	if err != nil {
-		return none, "", fmt.Errorf("%s: could not confirm mirror branch %s on the hub", repo.Name, branch)
+		return none, "", fmt.Errorf("%s: could not confirm mirror branch %s on the hub: %w", repo.Name, branch, err)
 	}
 	result := syncRepo(ctx, repo, bridgeFor(env))
 	if result.Error != "" {
