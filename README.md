@@ -394,7 +394,8 @@ the mailbox is used or when something is received; at most once an hour on the h
 | What | Where | Deleted |
 |---|---|---|
 | Mailbox items (inbox and outbox) | hub | after 14 days |
-| Finished jobs (folder and log) | hub | after 14 days; running ones never |
+| Finished or lost jobs (folder and log) | hub | after 14 days; running ones never |
+| `run -repo` working clones | hub | after 30 days unused |
 | Partial `take` downloads | the receiving machine (edge or hub) | after 7 days (recent ones resume) |
 | `take -clip` copies and files received on the shared clipboard | the receiving machine (edge or hub) | after 7 days |
 | The shared clipboard's slot | hub | after 10 minutes |

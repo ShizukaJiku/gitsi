@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -26,6 +27,8 @@ func lockClone(work string) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("another run -repo is using the hub's working clone %s: try again when it ends (%w)", work, err)
 	}
+	now := time.Now()
+	_ = os.Chtimes(runLockPath(work), now, now) // the last use, for retention
 	return release, nil
 }
 

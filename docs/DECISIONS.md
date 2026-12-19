@@ -191,7 +191,7 @@ Since 2.0 the hub keeps one gitsi per system and processor in `<home>/bin/<os>-<
 `update -publish`, placed by their header) and an edge asks for its own with `update.binary`; `<home>/gitsi.exe` stays where
 1.x edges look for it, so they can still update from a 2.0 hub.
 
-**D19 - Retention: nothing piles up.** Mailbox items and finished jobs on the hub, after 14 days; partial downloads and `take -clip`
+**D19 - Retention: nothing piles up.** Mailbox items and finished or lost jobs on the hub, after 14 days (a job of an earlier version without an `exit` file stays: whether it runs cannot be told); a `run -repo` working clone nobody used, after 30 days, with its build output; partial downloads and `take -clip`
 copies on the receiving machine, after 7; the hub's clipboard slot, after 10 minutes; an edge's mirror report on the hub, after 14 days
 without a cycle, and on the edge the local copy of a mirror no longer followed, with `gitsi clean`; `watch.log` (the tray) and `audit.log`
 rotate past 1 MiB. No background processes: cleanup is triggered by use (at most once an hour on the hub)
