@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -337,13 +338,20 @@ func syncSSHConfig(cfg *config.Config) error {
 func writeSSHConfig(sshDir string, cfg *config.Config) error {
 	file := filepath.Join(sshDir, "config")
 	var existing []string
-	if b, err := os.ReadFile(file); err == nil {
+	b, err := readOwn(file)
+	switch {
+	case err == nil:
 		existing = strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read %s, which gitsi does not rewrite without reading it: %w", file, err)
 	}
 	alias := cfg.Hub.HostAlias()
 	block := HostBlock(alias, cfg.Hub.Host, cfg.Hub.User, cfg.Hub.Port, cfg.Hub.KeyFile)
 	return writeOwnOnly(file, []byte(strings.Join(MergeSSHConfig(existing, alias, block), "\n")+"\n"))
 }
+
+// readOwn reads a file of the user's that gitsi rewrites, waiting out a transient sharing violation. A variable for tests.
+var readOwn = fsx.ReadFileRetry
 
 // writeOwnOnly writes a file of ~/.ssh that only this user may read. On Windows a new file takes the folder's permissions, and ssh
 // refuses it when they let in anyone else, even an account that no longer exists.
