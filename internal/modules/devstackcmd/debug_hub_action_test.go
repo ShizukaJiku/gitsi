@@ -10,6 +10,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -62,5 +63,27 @@ func TestDevelopOpUndoReachesAppliedServiceAndReportsMissingPreviousDeployment(t
 	_, err = developOp(t.Context(), &module.Env{Config: cfg}, raw, func(hubop.Event) {})
 	if err == nil || !strings.Contains(err.Error(), "has no previous deployment in this profile") {
 		t.Fatalf("undo without a previous deployment = %v", err)
+	}
+
+	// the patch is consumed, also when applying it fails: it is not something the hub's user was sent
+	lay, err := (&module.Env{Config: cfg}).HubLayout(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
+	item, err := store.Add(mailbox.Inbox, mailbox.File, patchName, strings.NewReader("not a diff\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(debugArgs{Action: "debug", Project: "shop", Service: "api", Repos: []string{"orders"}, Edge: "dev@laptop",
+		NoProxy: true, Base: runGit(tree, "rev-parse", "HEAD"), Patch: item.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = developOp(t.Context(), &module.Env{Config: cfg}, raw, func(hubop.Event) {}); err == nil {
+		t.Fatal("a broken patch must fail")
+	}
+	if left, err := store.List(mailbox.Inbox); err != nil || len(left) != 0 {
+		t.Fatalf("the patch stays in the inbox: %v %v", left, err)
 	}
 }

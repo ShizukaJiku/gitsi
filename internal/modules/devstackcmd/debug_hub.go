@@ -178,16 +178,21 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 	return result, nil
 }
 
-// readPatch reads and verifies the patch the edge left in the mailbox.
+// readPatch takes the patch the edge left in the mailbox: once read and verified, or refused, it is removed, so uncommitted
+// source does not stay on the hub looking like something its user was sent.
 func readPatch(store *mailbox.Store, id string) ([]byte, error) {
 	f, it, err := store.Open(mailbox.Inbox, id)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	if it.Kind != mailbox.File || it.Name != patchName || it.Enc != "" {
+		f.Close()
 		return nil, errors.New("mailbox item is not a devstack patch")
 	}
+	defer func() {
+		f.Close() // Windows does not remove an open file
+		_ = store.Remove(mailbox.Inbox, id)
+	}()
 	if it.Size > devstack.MaxPatch {
 		return nil, fmt.Errorf("the patch is %s; the limit is %s: commit or exclude generated files", progress.Bytes(it.Size), progress.Bytes(devstack.MaxPatch))
 	}
