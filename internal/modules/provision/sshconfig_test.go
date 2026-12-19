@@ -67,3 +67,18 @@ func TestMergeSSHConfigKeepsTheRestWithoutAnEndMarker(t *testing.T) {
 		}
 	}
 }
+
+// Indentation is optional in ssh_config: a hand-written block ends at the next Host or Match, not at the first unindented line,
+// and the comments above that next one stay with it.
+func TestMergeSSHConfigReplacesAnUnindentedManualBlock(t *testing.T) {
+	block := HostBlock("gitsi-hub", "192.0.2.1", "u", 0, "k")
+	existing := []string{"Host work", "User ana", "Host gitsi-hub", "HostName 192.0.2.9", "# old note", "User bob", "", "# the other one", "host other", "User cal"}
+	want := append([]string{"Host work", "User ana", "# the other one", "host other", "User cal", ""}, block...)
+	if got := MergeSSHConfig(existing, "gitsi-hub", block); !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	got := MergeSSHConfig([]string{"Host gitsi-hub", "User bob", "MATCH user ana", "Port 2"}, "gitsi-hub", block)
+	if !slices.Equal(got, append([]string{"MATCH user ana", "Port 2", ""}, block...)) {
+		t.Fatalf("%q", got)
+	}
+}
