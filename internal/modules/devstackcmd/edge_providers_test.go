@@ -1,6 +1,9 @@
 package devstackcmd
 
 import (
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,5 +35,27 @@ func TestEveryProviderTargetIsServed(t *testing.T) {
 	e.EdgeValues["SECRET"] = "127.0.0.1:4001"
 	if _, err := edgeProviders(env, e, plan); err == nil || !strings.Contains(err.Error(), "127.0.0.1:4001") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// Each request a provider answers leaves a record with what was asked, never what was answered.
+func TestProviderRequestsAreAudited(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	env := &module.Env{Config: config.Default()}
+	env.Config.Providers = map[string][]string{"mine": {"git", "--version"}}
+	handler, err := providerHandler(env, "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/?resource=https://vault.example", nil))
+	log, err := os.ReadFile(filepath.Join(dir, ".gitsi", "audit.log"))
+	if err != nil || !strings.Contains(string(log), "devstack.provider\tmine resource=https://vault.example status=200") {
+		t.Fatalf("%q %v", log, err)
+	}
+	if strings.Contains(string(log), "git version") || !strings.Contains(w.Body.String(), "git version") {
+		t.Fatalf("the answer goes to the caller, not to the log: %q %q", w.Body.String(), log)
 	}
 }

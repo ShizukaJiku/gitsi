@@ -69,6 +69,9 @@ Every `GET` that arrives from the hub for the target runs the command, without a
 failing command answers 502). The manifest only names the provider: the hub never sends a command. If the edge lacks it, `up` and
 `doctor` say which command adds it.
 
+`audit.log` on the edge records `provider add` and `rm` (the program, not its arguments) and every request a provider answers (its
+name, the resource asked and the status), never the answer.
+
 ## Configure and switch
 
 On the edge, in a second terminal:
