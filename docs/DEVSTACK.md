@@ -460,6 +460,10 @@ gitsi devstack undo --project my-shop
 gitsi devstack follow --project my-shop
 ~~~
 
+A working copy holds files and symbolic links that point inside it. Another Git repository left inside it (an untracked clone) is
+left out, with a warning. Checked out submodules are not supported: `git submodule deinit <path>` leaves one out, as a build from
+the mirror does.
+
 Gitsi identifies the repository from the working copy and picks the service if the match is unique. `debug` builds the uncommitted
 source and replaces that service. The debugger listens on hub loopback. Gitsi creates an IntelliJ Remote JVM Debug configuration
 when the worktree has an IntelliJ project. Add `--idea` to create the configuration explicitly. Select that configuration in

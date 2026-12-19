@@ -3,6 +3,7 @@ package devstackcmd
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestEdgeDevelopDebugRejectsMissingMirrorCommit(t *testing.T) {
 
 func TestWorkingPatchReportsInvalidDiffBase(t *testing.T) {
 	dir, _, _ := edgeRepo(t)
-	if patch, files, err := workingPatch(t.Context(), dir, "not-a-commit"); err == nil || patch != nil || files != 0 || !strings.Contains(err.Error(), "compute the changes") {
+	if patch, files, err := workingPatch(t.Context(), dir, "not-a-commit", io.Discard); err == nil || patch != nil || files != 0 || !strings.Contains(err.Error(), "compute the changes") {
 		t.Fatalf("invalid base result = %q, %d, %v", patch, files, err)
 	}
 }

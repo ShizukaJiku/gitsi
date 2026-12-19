@@ -3,6 +3,7 @@ package devstackcmd
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,7 +72,7 @@ func TestWorkingPatchCoversEveryChangeAndLeavesTheIndexAlone(t *testing.T) {
 	}
 	before := git("status", "--porcelain")
 
-	patch, files, err := workingPatch(t.Context(), dir, first)
+	patch, files, err := workingPatch(t.Context(), dir, first, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestWorkingPatchCoversEveryChangeAndLeavesTheIndexAlone(t *testing.T) {
 	if after := git("status", "--porcelain"); after != before {
 		t.Fatalf("the repository's index changed:\n%s\n--\n%s", before, after)
 	}
-	if clean, _, err := workingPatch(t.Context(), t.TempDir(), first); err == nil && len(clean) != 0 {
+	if clean, _, err := workingPatch(t.Context(), t.TempDir(), first, io.Discard); err == nil && len(clean) != 0 {
 		t.Fatal("a folder that is not a repository must not give a patch")
 	}
 }
@@ -242,7 +243,7 @@ func TestWorkingPatchIgnoresTheUsersDiffSettings(t *testing.T) {
 			}
 		}
 		git("config", config[0], config[1])
-		patch, _, err := workingPatch(t.Context(), dir, first)
+		patch, _, err := workingPatch(t.Context(), dir, first, io.Discard)
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -258,5 +259,15 @@ func TestWorkingPatchIgnoresTheUsersDiffSettings(t *testing.T) {
 		if got, err := os.ReadFile(filepath.Join(hub, "a.txt")); err != nil || !strings.Contains(string(got), "edited") {
 			t.Fatal(name, string(got), err)
 		}
+	}
+}
+
+// A clone left inside the working copy is not part of the changes the hub receives.
+func TestWorkingPatchLeavesOutANestedClone(t *testing.T) {
+	dir, first, git := edgeRepo(t)
+	git("clone", "-q", dir, "tools")
+	patch, files, err := workingPatch(t.Context(), dir, first, io.Discard)
+	if err != nil || strings.Contains(string(patch), "tools") || files != 1 {
+		t.Fatalf("%d %v\n%s", files, err, patch)
 	}
 }

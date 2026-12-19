@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -75,7 +76,7 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 			return err
 		}
 		req.Base = base
-		patch, files, err := workingPatch(bound, dir, base)
+		patch, files, err := workingPatch(bound, dir, base, env.Stderr)
 		if err != nil {
 			return err
 		}
@@ -151,7 +152,7 @@ func patchBase(ctx context.Context, dir string, found debugResult) (string, erro
 
 // workingPatch is everything that differs from base in this working copy (committed after base, staged, unstaged and new files
 // that are not ignored). It uses a private index, so the repository's own index and files stay as they are.
-func workingPatch(ctx context.Context, dir, base string) (patch []byte, files int, err error) {
+func workingPatch(ctx context.Context, dir, base string, warnings io.Writer) (patch []byte, files int, err error) {
 	tmp, err := os.MkdirTemp("", "gitsi-patch-")
 	if err != nil {
 		return nil, 0, err
@@ -161,10 +162,22 @@ func workingPatch(ctx context.Context, dir, base string) (patch []byte, files in
 	git := func(args ...string) ([]byte, error) {
 		return devstack.Exec(ctx, dir, index, nil, append([]string{"git", "-c", "core.safecrlf=false"}, args...)...)
 	}
-	for _, args := range [][]string{{"read-tree", "HEAD"}, {"add", "-A", "--", "."}} {
-		if _, err := git(args...); err != nil {
-			return nil, 0, fmt.Errorf("read the working copy: %w", err)
+	if _, err := git("read-tree", "HEAD"); err != nil {
+		return nil, 0, fmt.Errorf("read the working copy: %w", err)
+	}
+	untracked, err := git("ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, 0, fmt.Errorf("read the working copy: %w", err)
+	}
+	add := []string{"add", "-A", "--", "."}
+	for _, name := range strings.Split(string(untracked), "\x00") {
+		if nested, ok := strings.CutSuffix(name, "/"); ok { // another repository inside this one
+			fmt.Fprintf(warnings, "warning: %s is another Git repository inside the working copy: it is left out\n", nested)
+			add = append(add, ":(exclude,literal)"+nested)
 		}
+	}
+	if _, err := git(add...); err != nil {
+		return nil, 0, fmt.Errorf("read the working copy: %w", err)
 	}
 	patch, err = git("diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-renames",
 		"--no-textconv", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", base) // what git apply reads, whatever the user set
