@@ -92,7 +92,8 @@ later it is a new copy and goes, and the hotkey always sends.
 **Privacy in auto mode**: password managers mark what they copy with the formats `ExcludeClipboardContentFromMonitorProcessing`,
 `CanIncludeInClipboardHistory = 0` or `CanUploadToCloudClipboard = 0` (the Windows clipboard history convention). Auto mode does
 not send content with any of them. The hotkey is an explicit act and sends it anyway, marked as private: the other machine
-writes it with the same three marks, so its clipboard history, cloud sync, monitors and auto mode leave it alone there too.
+writes it with the same three marks, so its clipboard history, cloud sync, monitors and auto mode leave it alone there too. A private image or file is saved in the
+same folder as any received item (below), readable only by its owner on Linux and macOS, and is deleted after the same 7 days.
 
 ## 5. Content
 

@@ -69,6 +69,9 @@ file lists. macOS uses pbcopy and pbpaste for text, plus the built-in osascript 
 The tray and shared clipboard watcher still require Windows.
 See the [roadmap](docs/ROADMAP.md) for remaining compatibility work.
 
+A folder sent with `send` keeps its files' contents and, on Linux and macOS, their executable bits. A single file arrives
+without them. Ownership, timestamps and other permission bits are not kept, and links are rejected.
+
 ### Windows, by hand
 
 Download `gitsi-<version>-windows-amd64.zip` (or `arm64`) from the [releases](https://github.com/ShizukaJiku/gitsi/releases),
