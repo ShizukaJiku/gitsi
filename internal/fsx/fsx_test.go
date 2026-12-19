@@ -100,7 +100,7 @@ func TestReadFileRetryWaitsForAFileBeingReplaced(t *testing.T) {
 		t.Skip("a rename is atomic for readers")
 	}
 	p := filepath.Join(t.TempDir(), "f")
-	time.AfterFunc(5*time.Millisecond, func() { _ = os.WriteFile(p, []byte("x"), 0o600) })
+	time.AfterFunc(5*time.Millisecond, func() { _ = WriteFileAtomic(p, []byte("x"), 0o600) }) // appears whole, as a replaced file does
 	if b, err := ReadFileRetry(p); err != nil || string(b) != "x" {
 		t.Fatalf("%q %v", b, err)
 	}
