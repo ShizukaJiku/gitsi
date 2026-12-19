@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -255,5 +254,4 @@ func TestSetupContextCreatesOrUpdatesAndChecksTheEngine(t *testing.T) {
 	if _, err := SetupContext(context.Background(), run, "docker.exe", "gitsi-hub"); err == nil || !strings.Contains(err.Error(), "Docker Desktop") {
 		t.Fatalf("%v", err)
 	}
-	_ = io.Discard
 }

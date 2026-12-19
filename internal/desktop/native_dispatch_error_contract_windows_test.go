@@ -47,9 +47,10 @@ func TestProductionPopupBuilderCreatesAndCleansMenu(t *testing.T) {
 	defer procDestroyMenu.Call(menu)
 }
 
-func TestWindowsClipboardNativeQueriesAreSafeToCall(t *testing.T) {
-	_ = clipboardSequenceNumber()
-	_ = readTextCalls.hasDirectText()
+// Smoke: what these answer depends on the user's clipboard; they only must not crash.
+func TestWindowsClipboardNativeQueriesDoNotCrash(t *testing.T) {
+	clipboardSequenceNumber()
+	readTextCalls.hasDirectText()
 	if openClipboardNative(0) {
 		procCloseClipboard.Call()
 	}

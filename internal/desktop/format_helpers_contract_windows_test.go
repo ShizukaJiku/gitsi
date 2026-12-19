@@ -11,7 +11,9 @@ func TestRegisterClipboardFormatAndAvailableUseWindowsFormatIDs(t *testing.T) {
 	if got := registerClipboardFormat(name); got == 0 {
 		t.Fatal("RegisterClipboardFormatW returned zero for a valid name")
 	}
-	_ = available(name) // registration and availability checks are read-only for clipboard contents.
+	if got := available(name); got != 0 { // a format registered just now is on no clipboard
+		t.Fatalf("available = %d", got)
+	}
 }
 
 func TestDwordFormatHandlesWin32Stages(t *testing.T) {

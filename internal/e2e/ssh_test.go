@@ -698,7 +698,10 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		up := time.Since(start)
 		t.Logf("SEND    %d MiB in %.1f s = %.1f MiB/s", mb, up.Seconds(), float64(mb)/up.Seconds())
 
-		items, _ := st.List(mailbox.Inbox)
+		items, err := st.List(mailbox.Inbox)
+		if err != nil {
+			t.Fatal(err)
+		}
 		var big2 mailbox.Item
 		for _, it := range items {
 			if it.Name == "big.bin" {
@@ -706,13 +709,15 @@ func TestThroughRealOpenSSH(t *testing.T) {
 			}
 		}
 		// leave it in the hub's outbox to measure the download
-		fo, _, _ := st.Open(mailbox.Inbox, big2.ID)
-		added, err := st.Add(mailbox.Outbox, mailbox.File, "download.bin", fo)
+		fo, _, err := st.Open(mailbox.Inbox, big2.ID)
+		if err != nil {
+			t.Fatalf("big.bin is not in the inbox: %v", err)
+		}
+		_, err = st.Add(mailbox.Outbox, mailbox.File, "download.bin", fo)
 		fo.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = added
 		start = time.Now()
 		if code, out, errb := run("", "-q", "take", "-dir", filepath.Join(dir, "downloads")); code != 0 {
 			t.Fatalf("take: %d %s%s", code, out, errb)
