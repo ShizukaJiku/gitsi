@@ -193,25 +193,58 @@ func (r *runtime) offer(name string) offer {
 	return item
 }
 
+// The waits between connections: the first one, what an unreachable hub grows to, what a refusal grows to (it does not change on
+// its own) and how long a session must have lasted to start over.
+const (
+	firstRetry    = 2 * time.Second
+	maxRetry      = 30 * time.Second
+	maxRefused    = 2 * time.Minute
+	stableSession = 30 * time.Second
+)
+
+// pause waits between connections. A variable for tests.
+var pause = func(ctx context.Context, d time.Duration) {
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
+}
+
+// nextWait doubles the previous wait (zero: there was none), up to the limit of what failed.
+func nextWait(previous time.Duration, refused bool) time.Duration {
+	limit := maxRetry
+	if refused {
+		limit = maxRefused
+	}
+	return min(max(previous*2, firstRetry), limit)
+}
+
 func (r *runtime) edgeLoop(dial DialHub) {
+	var wait time.Duration
 	for r.ctx.Err() == nil {
-		if r.allowed() {
-			r.setEdgeStatus(false, "connecting")
-			conn, err := dial(r.ctx)
-			if err == nil {
-				status := r.edgeSession(conn)
-				conn.Close()
-				r.setEdgeStatus(false, status)
-			} else {
-				r.setEdgeStatus(false, "ssh connection or negotiation failed")
+		if !r.allowed() {
+			r.setEdgeStatus(false, "gateway policy is disabled")
+			wait = 0
+			pause(r.ctx, firstRetry) // nothing goes out while it is off
+			continue
+		}
+		r.setEdgeStatus(false, "connecting")
+		refused := false
+		conn, err := dial(r.ctx)
+		if err == nil {
+			started := time.Now()
+			var status string
+			status, refused = r.edgeSession(conn)
+			conn.Close()
+			r.setEdgeStatus(false, status)
+			if !refused && time.Since(started) >= stableSession {
+				wait = 0
 			}
 		} else {
-			r.setEdgeStatus(false, "gateway policy is disabled")
+			r.setEdgeStatus(false, "ssh connection or negotiation failed")
 		}
-		select {
-		case <-time.After(2 * time.Second):
-		case <-r.ctx.Done():
-		}
+		wait = nextWait(wait, refused)
+		pause(r.ctx, wait)
 	}
 }
 
@@ -224,14 +257,14 @@ func (r *runtime) setEdgeStatus(connected bool, status string) {
 }
 
 // edgeSession serves the hub's requests over one SSH session until it fails or the policy is disabled, which closes every
-// connection it carries.
-func (r *runtime) edgeSession(c *hubclient.Conn) string {
+// connection it carries. It returns what to show and whether the hub refused this edge.
+func (r *runtime) edgeSession(c *hubclient.Conn) (string, bool) {
 	if !c.Has(Capability) {
-		return "hub does not offer this version of the gateway; publish the same gitsi on both machines"
+		return "hub does not offer this version of the gateway; publish the same gitsi on both machines", true
 	}
 	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID, Edge: r.opts.Who})
 	if err != nil || reply.Type != "ready" {
-		return "hub did not accept gateway registration; check trust, startup and that both run the same gitsi"
+		return "hub did not accept gateway registration; check trust, startup and that both run the same gitsi", true
 	}
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()
@@ -268,7 +301,7 @@ func (r *runtime) edgeSession(c *hubclient.Conn) string {
 		}
 		return nil
 	})
-	return "gateway session ended"
+	return "gateway session ended", false
 }
 
 func refuse(m *mux, s *stream) {
