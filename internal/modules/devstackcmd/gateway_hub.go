@@ -1,0 +1,143 @@
+package devstackcmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+)
+
+type gatewayResult struct {
+	Data    json.RawMessage
+	Failure string
+}
+
+func gatewayControl(ctx context.Context, env *module.Env, args []string) error {
+	raw, err := io.ReadAll(io.LimitReader(env.Stdin, 128<<10))
+	var cmd gateway.Command
+	if err != nil || len(args) != 0 || json.Unmarshal(raw, &cmd) != nil ||
+		(cmd.Verb != "devstack-listeners" && cmd.Verb != "devstack-probe") {
+		return errors.New("invalid devstack gateway command")
+	}
+	opts, err := gateway.LocalOptions()
+	var result gatewayResult
+	if err == nil {
+		result.Data, err = gateway.Call(ctx, opts, cmd)
+	}
+	if err != nil {
+		result.Failure = err.Error()
+	}
+	return env.PrintJSON(result)
+}
+
+func hubGateway(ctx context.Context, e devstack.Engine, cmd gateway.Command) (json.RawMessage, error) {
+	routing := e.Manifest.Routing
+	opts, err := gateway.LocalOptions()
+	if err != nil {
+		return nil, err
+	}
+	call := func(ctx context.Context, cmd gateway.Command) (json.RawMessage, error) {
+		if routing != nil && routing.Gateway != "" {
+			return containerGateway(ctx, e, routing.Gateway, cmd)
+		}
+		return gateway.Call(ctx, opts, cmd)
+	}
+	if cmd.Verb != "up" {
+		return call(ctx, cmd)
+	}
+	status := gateway.Command{Verb: "status"}
+	if raw, err := call(ctx, status); err == nil {
+		return raw, nil
+	}
+	if routing != nil && routing.Gateway != "" {
+		if err := e.EnsureGateway(ctx); err != nil {
+			return nil, fmt.Errorf("start project gateway: %w", err)
+		}
+	} else if err := startHub(ctx); err != nil {
+		return nil, err
+	}
+	err = waitGateway(ctx, nil, func(ctx context.Context) error { _, err := call(ctx, status); return err })
+	if err != nil {
+		return nil, err
+	}
+	return call(ctx, status)
+}
+
+func startHub(ctx context.Context) error {
+	binary, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		script := "Start-Process -WindowStyle Hidden -FilePath '" + strings.ReplaceAll(binary, "'", "''") + "' -ArgumentList 'gateway','up'"
+		_, err := devstack.Exec(ctx, filepath.Dir(binary), nil, nil, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+		return err
+	}
+	process := exec.Command(binary, "gateway", "up")
+	if err := process.Start(); err != nil {
+		return err
+	}
+	return process.Process.Release()
+}
+
+func containerGateway(ctx context.Context, e devstack.Engine, container string, cmd gateway.Command) (json.RawMessage, error) {
+	base := []string{"docker", "--context", e.DockerContext, "exec", "-i", container}
+	if cmd.Verb == "devstack-listeners" || cmd.Verb == "devstack-probe" {
+		command, err := json.Marshal(cmd)
+		if err != nil {
+			return nil, err
+		}
+		out, err := e.Run(ctx, e.Source, nil, bytes.NewReader(command), append(base, "gitsi", "__devstack_gateway")...)
+		if err != nil {
+			return nil, err
+		}
+		var result gatewayResult
+		if err := json.Unmarshal(out, &result); err != nil {
+			return nil, err
+		}
+		if result.Failure != "" {
+			return nil, errors.New(result.Failure)
+		}
+		return result.Data, nil
+	}
+	if cmd.Verb == "edge" && cmd.Action == "trust" {
+		const script = "set -eu; f=$(mktemp); trap 'rm -f \"$f\"' EXIT; cat >\"$f\"; gitsi --json gateway edge trust \"$1\" --public-key-file \"$f\""
+		return e.Run(ctx, e.Source, nil, strings.NewReader(cmd.PublicKey), append(base, "sh", "-c", script, "trust", cmd.Name)...)
+	}
+	args := append(base, "gitsi", "--json", "gateway", cmd.Verb)
+	for _, part := range []string{cmd.Action, cmd.Name, cmd.Profile} {
+		if part != "" && !(cmd.Verb == "check" && part == cmd.Profile) {
+			args = append(args, part)
+		}
+	}
+	for _, option := range [][2]string{{"network", cmd.Network}, {"consumer", cmd.Consumer}, {"edge", cmd.Edge}, {"target", cmd.Target}} {
+		if option[1] != "" {
+			args = append(args, "--"+option[0], option[1])
+		}
+	}
+	if cmd.Port != 0 {
+		args = append(args, "--port", strconv.Itoa(cmd.Port))
+	}
+	if cmd.Revision != 0 {
+		args = append(args, "--revision", strconv.FormatUint(cmd.Revision, 10))
+	}
+	if cmd.EdgeOnly {
+		args = append(args, "--edge-only")
+	}
+	if cmd.Verb == "check" && cmd.Profile != "" {
+		args = append(args, "--profile", cmd.Profile)
+	}
+	return e.Run(ctx, e.Source, nil, nil, args...)
+}
