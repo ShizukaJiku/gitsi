@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 )
 
 // heartbeat is how often each side of an edge session reports: the edge its targets, the hub the ones it uses.
@@ -46,7 +47,7 @@ func (r *runtime) registerEdge(conn net.Conn, first message, credential string) 
 		old.socket.Close()
 	}
 	r.edges[first.ID] = peer
-	if strings.Contains(first.Edge, "@") && edgeName.MatchString(first.Edge) {
+	if strings.Contains(first.Edge, "@") && ident.Named(first.Edge) {
 		if r.edgeNames == nil {
 			r.edgeNames = map[string]string{}
 		}

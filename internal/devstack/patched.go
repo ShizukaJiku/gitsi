@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
@@ -20,8 +20,6 @@ const MaxPatch = 32 << 20
 // patchRetention is how long a patched tree is kept after its last preparation. A deployed build never depends on it: the
 // build reads a snapshot of the tree.
 const patchRetention = 7 * 24 * time.Hour
-
-var edgeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
 
 // appliedEngine returns e with the manifest of the applied selection, as Develop reads it.
 func (e Engine) appliedEngine() (Engine, error) {
@@ -77,7 +75,7 @@ func (e Engine) PatchedTree(ctx context.Context, edge, repo, base string, patch 
 }
 
 func (e Engine) patchedTree(ctx context.Context, edge, repo, base string, patch []byte) (string, error) {
-	if !edgeName.MatchString(edge) || !commitPattern.MatchString(base) || len(patch) > MaxPatch {
+	if !ident.Named(edge) || !commitPattern.MatchString(base) || len(patch) > MaxPatch {
 		return "", errors.New("invalid patch request")
 	}
 	r, err := e.mirrored(repo)

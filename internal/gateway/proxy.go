@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -184,7 +185,7 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 		return err
 	}
 	go server.Serve(socket)
-	if edgeName.MatchString(request.Edge) {
+	if ident.Named(request.Edge) {
 		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: address, Since: time.Now(), Hosts: request.Hosts}); err == nil {
 			defer func() {
 				withdraw()

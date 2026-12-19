@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -32,9 +32,7 @@ type Handler struct {
 var ErrNotShared = errors.New("sending to another machine needs the shared mailbox: on the hub, gitsi config set mailbox.shared on")
 
 // ValidMachine reports whether s can name a machine of the shared mailbox: Hub or user@machine.
-func ValidMachine(s string) bool { return s == Hub || machineRe.MatchString(s) }
-
-var machineRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$`)
+func ValidMachine(s string) bool { return s == Hub || ident.Valid(s) }
 
 // destination is the box an upload goes to, and its addressing.
 func (h *Handler) destination(req PutBeginReq) (Box, Item, error) {

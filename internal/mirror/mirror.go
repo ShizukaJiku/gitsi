@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
@@ -59,14 +60,13 @@ const (
 )
 
 var (
-	edgeRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$`)
-	tipRe  = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	tipRe = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // Validate checks a report before the hub keeps or shows it: the edge's name becomes a file name, and every text ends up on the
 // hub's terminal.
 func (r Report) Validate() error {
-	if !edgeRe.MatchString(r.Edge) {
+	if !ident.Valid(r.Edge) {
 		return fmt.Errorf("invalid edge name: %q", r.Edge)
 	}
 	if len(r.Repos) > maxRepos {

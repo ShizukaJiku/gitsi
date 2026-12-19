@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
@@ -48,9 +49,8 @@ type Item struct {
 }
 
 var (
-	idRe     = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	shaRe    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	originRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,64}$`)
+	idRe  = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // NewID returns a random item id.
@@ -80,7 +80,7 @@ func (it Item) Valid(max int64) bool {
 	if len(it.Name) > 255 || strings.ContainsFunc(it.Name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return false
 	}
-	return it.Origin == "" || it.Origin == OriginHub || originRe.MatchString(it.Origin)
+	return it.Origin == "" || it.Origin == OriginHub || ident.Valid(it.Origin)
 }
 
 // Describe is how an item is shown in a line: "text (12 B)", "2 files: report.pdf... (3.1 MB)".

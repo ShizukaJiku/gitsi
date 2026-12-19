@@ -11,16 +11,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 )
-
-// edgeName is an edge's identity as the edge declares it (user@machine, like watch).
-var edgeName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 
 // ProxyInfo describes one live build proxy on the hub.
 type ProxyInfo struct {
@@ -70,7 +67,7 @@ func ListProxies(directory string) ([]ProxyInfo, error) {
 		if err == nil {
 			err = json.Unmarshal(data, &info)
 		}
-		if err == nil && edgeName.MatchString(info.Edge) && proxyAnswers(info.URL) {
+		if err == nil && ident.Named(info.Edge) && proxyAnswers(info.URL) {
 			live = append(live, info)
 			continue
 		}

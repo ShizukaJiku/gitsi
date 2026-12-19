@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -58,7 +59,6 @@ type debugCandidate struct {
 
 var (
 	repoName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-	edgeIdent  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
 	baseCommit = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
 
@@ -67,9 +67,9 @@ func (a debugArgs) validate() error {
 		a.Action = "debug"
 	}
 	bad := a.Action != "debug" && a.Action != "undo" && a.Action != "follow" || a.Project != "" && !projectName.MatchString(a.Project) || a.Service != "" && !projectName.MatchString(a.Service) ||
-		len(a.Repos) == 0 && (a.Project == "" || a.Service == "") || len(a.Repos) > 16 || !edgeIdent.MatchString(a.Edge) ||
+		len(a.Repos) == 0 && (a.Project == "" || a.Service == "") || len(a.Repos) > 16 || !ident.Named(a.Edge) ||
 		a.Base != "" && !baseCommit.MatchString(a.Base) || a.Patch != "" && !mailboxID.MatchString(a.Patch) ||
-		a.Port != 0 && (a.Port < 1024 || a.Port > 65535) || a.Via != "" && !edgeIdent.MatchString(a.Via)
+		a.Port != 0 && (a.Port < 1024 || a.Port > 65535) || a.Via != "" && !ident.Named(a.Via)
 	for _, r := range a.Repos {
 		bad = bad || !repoName.MatchString(r)
 	}

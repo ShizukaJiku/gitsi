@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -73,14 +72,8 @@ func report(ctx context.Context, env *module.Env, st state, at time.Time) string
 
 // edgeName is user@machine, the same name watch gives the edge on the hub.
 func edgeName() string {
-	clean := func(s, def string) string {
-		if watch.ValidIdentity(s) && !strings.Contains(s, "@") {
-			return s
-		}
-		return def
-	}
 	host, user := watch.LocalIdentity()
-	return clean(user, "user") + "@" + clean(host, "edge")
+	return user + "@" + host
 }
 
 var scpHostRe = regexp.MustCompile(`^[^@/]+@([^:/]+):`)
