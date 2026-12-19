@@ -159,7 +159,7 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 	port := 20000 + (int(prefix[0])*256+int(prefix[1]))%20000
 	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
 	if serve != "" {
-		opts.ProviderListen, opts.ProviderHandler = serve, serveHandler
+		opts.Providers = map[string]http.Handler{serve: serveHandler}
 	}
 	opts.Allowed = func() bool {
 		current, err := config.Load()

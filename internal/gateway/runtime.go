@@ -57,6 +57,11 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 	if err != nil || ipErr != nil || o.Edge && !ip.IsLoopback() {
 		return errors.New("control listener needs a literal IP and port; the edge must use loopback")
 	}
+	for address, handler := range o.Providers {
+		if !loopbackName(address) || handler == nil {
+			return errors.New("a provider needs a loopback host:port")
+		}
+	}
 	ctl, err := net.Listen("tcp", bind)
 	if err != nil {
 		return fmt.Errorf("listen for gateway control: %w", err)
@@ -99,18 +104,6 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 	defer closeControl()
 	if o.Edge {
 		r.start(func() { r.edgeLoop(dial) })
-		if o.ProviderListen != "" {
-			if _, _, err := net.SplitHostPort(o.ProviderListen); err != nil || o.ProviderHandler == nil {
-				cancel()
-				return errors.New("a provider needs a loopback host:port")
-			}
-			r.start(func() {
-				if err := ServeHTTP(ctx, o.ProviderListen, o.ProviderHandler); err != nil {
-					r.history.record(logEntry{Event: "provider-failed", At: time.Now().UTC()})
-					cancel()
-				}
-			})
-		}
 	}
 	var listenErr error
 	for {

@@ -243,9 +243,9 @@ type Options struct {
 	Token        string
 	IdentityFile string
 	Allowed      func() bool
-	// ProviderListen, on an edge, is a loopback address where ProviderHandler answers: a destination the edge serves itself.
-	ProviderListen  string
-	ProviderHandler http.Handler
+	// Providers are, on an edge, the destinations it answers itself, keyed by the loopback address their target declares.
+	// Nothing listens on those addresses.
+	Providers map[string]http.Handler
 }
 
 // LocalOptions locates the private CLI control endpoint and state directory.

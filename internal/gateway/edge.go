@@ -300,7 +300,7 @@ func (r *runtime) openTarget(session context.Context, m *mux, s *stream, request
 	result := "failed"
 	defer func() { finish(result) }()
 	ctx, cancel := context.WithTimeout(session, 5*time.Second)
-	socket, err := (&net.Dialer{}).DialContext(ctx, "tcp", dest.Address)
+	socket, err := r.dialTarget(ctx, dest.Address)
 	cancel()
 	if err != nil {
 		refuse(m, s)
@@ -327,7 +327,7 @@ func (r *runtime) probe(e endpoint, consumer string, check *ProbeCheck) (map[str
 	var conn io.ReadWriteCloser
 	var err error
 	if e.Edge == "" {
-		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", e.Address)
+		conn, err = r.dialTarget(ctx, e.Address)
 	} else {
 		conn, err = r.open(ctx, e, consumer, newID(), check == nil) // the edge closes a probe at once: a check still has to talk
 	}

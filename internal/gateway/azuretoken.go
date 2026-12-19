@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/netip"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -75,26 +73,6 @@ func TokenHandler(source TokenSource) http.Handler {
 		json.NewEncoder(w).Encode(map[string]string{"access_token": token, "expires_on": strconv.FormatInt(expires.Unix(), 10),
 			"resource": resource, "token_type": "Bearer"})
 	})
-}
-
-// ServeHTTP serves handler on a loopback address until ctx ends. The edge's gateway offers that address as a target, so the
-// containers on the hub reach it like any other destination and what it answers never leaves the session.
-func ServeHTTP(ctx context.Context, address string, handler http.Handler) error {
-	host, _, err := net.SplitHostPort(address)
-	ip, ipErr := netip.ParseAddr(host)
-	if err != nil || ipErr != nil || !ip.IsLoopback() {
-		return errors.New("a provider needs a literal loopback address and port")
-	}
-	ln, err := net.Listen("tcp", address)
-	if err != nil {
-		return fmt.Errorf("listen for a provider: %w", err)
-	}
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	context.AfterFunc(ctx, func() { server.Close() })
-	if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
 }
 
 // CommandHandler answers every GET with the standard output of argv, run without a shell. argv is the edge owner's own
