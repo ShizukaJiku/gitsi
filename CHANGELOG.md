@@ -3,6 +3,40 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.11.0] - 2026-12-19
+
+Fixes from a repository audit. Hubs and edges of 3.10.x keep working with this version.
+
+### Security
+- A `provider` target of `devstack` is answered inside the edge gateway, without a listening port: a web page or another local program could ask it for a token or run the owner's command.
+- `audit.log` on the edge records `provider add` and `rm` and every request a provider answers. A command of an agent session cut in the log keeps its length and hash.
+- `policy set clip off` stops a running `watch` from sharing. Turning it on still needs a restart.
+
+### Changed
+- `clean` and retention now remove jobs lost for 14 days, `run -repo` working clones unused for 30 days, and what a cut off `send` left in the mailbox after 7 days.
+- The edge gateway waits longer between reconnections: up to 30 seconds, or 2 minutes when the hub refuses it.
+- `send` refuses a folder over the limit on the hub too, and `-name` with several paths. `setup move` refuses content over its limit before uploading it, and lists the links of a private folder it leaves behind.
+- `gitsi status` asks the hub its questions at once.
+- `setup key` on a Linux or macOS hub says it works with Windows hubs only.
+- An edge writes `@` inside a user or machine name as `.`, and every command accepts the same identities.
+- `devstack` puts its build proxy first in Maven's settings, warns about a proxy in the user's own, and rotates `processes.log` past 1 MiB.
+
+### Fixed
+- Two `run -repo` of one repo no longer run each other's snapshot.
+- `~/.ssh/config`, `known_hosts` and the PowerShell profile are no longer cut or replaced when a marker is missing or the file cannot be read; a UTF-16 profile keeps its encoding; a hand-written `Host` block ends at the next `Host` or `Match`.
+- `devstack debug` works whatever the git diff settings are, with a nested clone or an empty submodule folder, and removes its patch from the hub's inbox. A checked out submodule fails saying how to leave it out.
+- Cancelling a `devstack` command stops everything its tools started. On Linux and macOS the hub gateway no longer stops with the terminal that started it.
+- Every `provider` target of a selection is served, and a failing provider says why.
+- `take -clip` resumes a partial download; a resumed upload takes the sender and recipients of whoever resumes it; sending an item again starts its retention again.
+- In auto mode, a received text is sent again once something else was sent.
+- `setup move` places files on another drive than the hub's home.
+- `uninstall` no longer keeps an old `sshd_config` backup that a later one would restore.
+- `check` diagnoses Linux and macOS hubs, and their edges are no longer all named `user@edge` in mirror reports.
+- `watch` hashes a rewritten binary once; `mirror` says why a branch could not be confirmed.
+- A `config.json` saved with a byte order mark is read, `policy set` takes `--yes`, and the private values file is left out of a bundle whatever its case in the manifest.
+- The pull request link of `publish`, a detached HEAD, the order of features in `check` and the reason `svc up` cannot listen are shown right.
+- The documentation matches the program: listeners, processes, files and Windows API calls in `SECURITY-REVIEW.md`, the layers in `ARCHITECTURE.md`, the check kinds in `DEVSTACK.md` and other outdated statements.
+
 ## [3.10.3] - 2026-12-19
 
 ### Changed
