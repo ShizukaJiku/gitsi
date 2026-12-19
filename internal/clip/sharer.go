@@ -135,6 +135,7 @@ func (s *Sharer) Share(ctx context.Context, auto bool) error {
 	}
 	s.mu.Lock()
 	s.lastOut = it
+	s.lastIn.SHA256 = "" // the other side no longer holds what it sent: copying that text again is a new copy
 	s.mu.Unlock()
 	s.logf("sent %s", it.Describe())
 	s.audit("clip.send", it)
