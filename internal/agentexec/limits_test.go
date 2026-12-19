@@ -55,8 +55,8 @@ func TestAuditedCommandIsCut(t *testing.T) {
 			t.Fatalf("the test command shows as %d characters, not %d", got, length)
 		}
 		r.run(context.Background(), 1, req, func(Event) {})
-		if strings.HasSuffix(detail, "...") != cut || !cut && len(detail) != len("#1 ")+length {
-			t.Errorf("%d characters: audited %d, cut = %v", length, len(detail), strings.HasSuffix(detail, "..."))
+		if strings.Contains(detail, "... (501 bytes, sha256=") != cut || !cut && len(detail) != len("#1 ")+length {
+			t.Errorf("%d characters: audited %q", length, detail)
 		}
 	}
 }
