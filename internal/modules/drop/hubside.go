@@ -202,6 +202,12 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude\n", s.Name, s.Excluded)
 		}
 	}
+	if err := checkUncompressed(srcs); err != nil {
+		for _, s := range srcs {
+			s.Close()
+		}
+		return err
+	}
 	st := store(env.Config)
 	for _, s := range srcs {
 		func() {
