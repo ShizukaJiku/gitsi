@@ -226,9 +226,12 @@ func materialize(it mailbox.Item, src io.Reader, dir string, stdout io.Writer, m
 		if err != nil {
 			return "", err
 		}
-		stdout.Write(b)
 		if len(b) > 0 && b[len(b)-1] != '\n' {
-			fmt.Fprintln(stdout)
+			b = append(b, '\n')
+		}
+		// a failed write must keep the item: the hub's copy is deleted once it counts as received
+		if _, err := stdout.Write(b); err != nil {
+			return "", fmt.Errorf("could not show the text: %w", err)
 		}
 		return "(text shown)", nil
 	case mailbox.Dir:

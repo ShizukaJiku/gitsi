@@ -1054,3 +1054,29 @@ func TestSendFolderOfCompressedFilesSkipsGzipAndHashesWhilePacking(t *testing.T)
 		t.Fatalf("hash while packing differs from hashing the file: %q vs %q (%v)", s.SHA256, again.SHA256, err)
 	}
 }
+
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// A text that could not be shown is not received: its only copy stays in the mailbox.
+func TestShowingATextThatCannotBeWrittenFails(t *testing.T) {
+	for _, text := range []string{"hello", "hello\n"} {
+		if _, err := materialize(mailbox.Item{Kind: mailbox.Text}, strings.NewReader(text), t.TempDir(), brokenPipe{}, 10); err == nil {
+			t.Fatalf("%q: no error", text)
+		}
+	}
+}
+
+func TestTakeKeepsATextThatCouldNotBeShown(t *testing.T) {
+	r := newRig(t)
+	r.putOutbox(mailbox.Text, "note.txt", "keep me")
+	env := *r.edge
+	env.Stdout = brokenPipe{}
+	if err := r.m.take(context.Background(), &env, []string{"-dir", t.TempDir()}); err == nil {
+		t.Fatal("take must report the failure")
+	}
+	if left, err := store(r.hubEnv.Config).List(mailbox.Outbox); err != nil || len(left) != 1 {
+		t.Fatalf("the text must stay in the outbox: %+v, %v", left, err)
+	}
+}
