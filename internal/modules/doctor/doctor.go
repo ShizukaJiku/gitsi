@@ -281,6 +281,7 @@ func policyChecks(cfg *config.Config, rs *[]Result) {
 		add(rs, Pass, "optional features", "all off (Git only)")
 		return
 	}
+	slices.Sort(on)
 	add(rs, Info, "optional features", "enabled: %s", strings.Join(on, ", "))
 }
 

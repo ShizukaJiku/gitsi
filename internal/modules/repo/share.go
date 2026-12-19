@@ -50,7 +50,9 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	}
 	*name = strings.TrimSuffix(*name, ".git")
 	if *branch == "" {
-		*branch = g.CurrentBranch(ctx)
+		if *branch = g.Branch(ctx); *branch == "" {
+			return errors.New("HEAD is not on a branch (detached, or a rebase in progress): say which is the main one with -branch")
+		}
 	}
 	for _, check := range []error{
 		safe.Name("repo name", *name), safe.Branch(*branch), safe.Name("remote", *remote), safe.Path("repos", lay.Repos),

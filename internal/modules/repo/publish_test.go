@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
 func TestPRURL(t *testing.T) {
@@ -105,5 +109,40 @@ func TestRepoStatus(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
+	}
+}
+
+// SSH over port 443 is GitHub's way through firewalls; a branch may hold characters a URL reads as something else.
+func TestPRURLKeepsHostPortAndBranchApart(t *testing.T) {
+	for _, c := range []struct{ remote, branch, want string }{
+		{"ssh://git@ssh.github.com:443/acme/app.git", "topic", "https://github.com/acme/app/pull/new/topic"},
+		{"git@github.com:acme/app.git", "fix#12", "https://github.com/acme/app/pull/new/fix%2312"},
+		{"git@github.com:acme/app.git", "feat/x", "https://github.com/acme/app/pull/new/feat/x"},
+		{"git@github.com:123/app.git", "topic", "https://github.com/123/app/pull/new/topic"},
+		{"git@notgithub.com:acme/app.git", "topic", ""},
+	} {
+		if got := prURL(c.remote, "", c.branch); got != c.want {
+			t.Errorf("prURL(%q, %q) = %q, want %q", c.remote, c.branch, got, c.want)
+		}
+	}
+}
+
+// During a rebase or on a detached HEAD there is no branch: nothing calls it main.
+func TestStatusAndHereSayDetachedHead(t *testing.T) {
+	gitEnv(t)
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"commit", "-q", "--allow-empty", "-m", "one"}, {"checkout", "-q", "--detach"}} {
+		if _, err := gitx.New(dir).Out(context.Background(), args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	out := &strings.Builder{}
+	env := &module.Env{Config: config.Default(), Stdout: out, Stderr: out}
+	if err := repoStatus(context.Background(), env, nil); err != nil || !strings.Contains(out.String(), "detached HEAD") || strings.Contains(out.String(), "main") {
+		t.Errorf("status: %v\n%s", err, out)
+	}
+	if head, _, err := Here(context.Background(), env); err != nil || !strings.Contains(head, "detached HEAD") {
+		t.Errorf("here: %q %v", head, err)
 	}
 }

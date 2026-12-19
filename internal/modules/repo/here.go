@@ -29,7 +29,10 @@ func Here(ctx context.Context, env *module.Env) (string, any, error) {
 		return "this folder is not a Git repo", nil, nil
 	}
 	g.Dir = root
-	br := g.CurrentBranch(ctx)
+	br := g.Branch(ctx)
+	if br == "" {
+		return filepath.Base(root) + " (detached HEAD)", hereData{Name: filepath.Base(root)}, nil
+	}
 	head := fmt.Sprintf("%s (%s)", filepath.Base(root), br)
 	rn := env.Config.RemoteName
 	data := hereData{Name: filepath.Base(root), Branch: br}

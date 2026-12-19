@@ -1,6 +1,7 @@
 package watchcmd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -36,7 +37,7 @@ var fetchTimeout = 30 * time.Second
 // when fetch is set; git fetch only updates the remote branches) and its uncommitted changes.
 func inspectFolder(ctx context.Context, d workdirs.Dir, remotes []string, fetch bool) repoState {
 	g := gitx.New(d.Path)
-	st := repoState{Repo: d.Repo, Path: d.Path, Branch: g.CurrentBranch(ctx)}
+	st := repoState{Repo: d.Repo, Path: d.Path, Branch: cmp.Or(g.Branch(ctx), "detached HEAD")}
 	for _, rn := range remotes {
 		if g.HasRemote(ctx, rn) {
 			st.Remote = rn

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -12,7 +13,17 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
-var githubRe = regexp.MustCompile(`github\.com[:/]+([^/]+)/(.+?)(?:\.git)?$`)
+// githubRe takes an HTTPS, ssh:// (GitHub also answers SSH at ssh.github.com:443) or scp-like remote, anchored at the host.
+var githubRe = regexp.MustCompile(`^(?:[a-z+]+://)?(?:[^@/]+@)?(?:ssh\.)?github\.com(?::\d+)?[:/]+([^/]+)/(.+?)(?:\.git)?/?$`)
+
+// urlPath escapes a ref for the path of a URL, keeping its slashes.
+func urlPath(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
 
 // prURL returns the URL to open a GitHub PR from the remote's URL, or "" when it is not GitHub. An empty base is the
 // repository's default branch.
@@ -21,7 +32,9 @@ func prURL(remoteURL, base, branch string) string {
 	if m == nil {
 		return ""
 	}
+	branch = urlPath(branch)
 	if base != "" {
+		base = urlPath(base)
 		return fmt.Sprintf("https://github.com/%s/%s/compare/%s...%s?expand=1", m[1], m[2], base, branch)
 	}
 	return fmt.Sprintf("https://github.com/%s/%s/pull/new/%s", m[1], m[2], branch)
