@@ -175,7 +175,7 @@ func TestTrayMenuListsTheMailboxAndTakes(t *testing.T) {
 // The header names the state in bold with the mark; the first level is the menu of the design.
 func TestTrayMenuLayout(t *testing.T) {
 	env, _ := clipHubEnv(t, true)
-	_, u := trayMenu(t, env, &fakeGitsi{})
+	_, u := trayMenu(t, env, &fakeGitsi{list: []mailbox.Item{textItem}}) // an empty mailbox disables "Take the latest" once read
 	waitForEntry(t, u, "Inbox")
 	top := u.lastMenu()
 	if !top[0].Default || top[0].Icon != desktop.GlyphLogo || top[0].Label != "Sharing the hub's clipboard" || top[0].Note != "No edge listening" {

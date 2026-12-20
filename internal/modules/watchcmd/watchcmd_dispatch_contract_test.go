@@ -4,11 +4,14 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 func TestWatchCommandDispatchesAutostartAndTrayBeforeLocking(t *testing.T) {
@@ -47,5 +50,26 @@ func TestWatchCommandExplainsExistingInstance(t *testing.T) {
 	err := watchCmd(context.Background(), env, nil)
 	if err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatalf("watch with an existing instance = %v", err)
+	}
+}
+
+// A watcher that outlives the command reads variables the next test replaces.
+func TestWatchCommandWaitsForItsBinaryWatcher(t *testing.T) {
+	oldLock, oldRun, oldWatcher := lock, runWatchClient, runWatchBinary
+	t.Cleanup(func() { lock, runWatchClient, runWatchBinary = oldLock, oldRun, oldWatcher })
+	var stopped atomic.Bool
+	lock = func() (func(), error) { return func() {}, nil }
+	runWatchClient = func(context.Context, *watch.Client) error { return nil }
+	runWatchBinary = func(ctx context.Context, _ string, _ time.Duration, _ func()) {
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		stopped.Store(true)
+	}
+	env := &module.Env{Stdout: io.Discard, Stderr: io.Discard, Config: config.Default()}
+	if err := watchCmd(t.Context(), env, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !stopped.Load() {
+		t.Fatal("watchCmd returned with its binary watcher still running")
 	}
 }

@@ -3,6 +3,11 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.11.1] - 2026-12-20
+
+### Fixed
+- `gitsi watch` waits for the check of its own executable to stop before it returns.
+
 ## [3.11.0] - 2026-12-19
 
 Fixes from a repository audit. Hubs and edges of 3.10.x keep working with this version.
