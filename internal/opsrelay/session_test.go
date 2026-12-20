@@ -53,7 +53,9 @@ func newCarrierRig(t *testing.T, linkOK bool) *carrierRig {
 		return hub.Serve(ctx, rw, rw, hub.Config{Agent: "inner", Caps: []string{"echo"}, Handler: hub.Mux{echoRouter{}}})
 	}
 	relay := &Relay{Dir: r.dir, Hub: testHub,
-		Dial: func(context.Context) (io.ReadWriter, func(), error) { return nil, nil, errors.New("operations are not under test") },
+		Dial: func(context.Context) (io.ReadWriter, func(), error) {
+			return nil, nil, errors.New("operations are not under test")
+		},
 		Link: func(ctx context.Context) (io.ReadWriter, func(), error) {
 			if !linkOK {
 				return nil, nil, ErrNoSessions
