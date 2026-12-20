@@ -144,7 +144,9 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 	s.cancel = cancel
 	var replaced atomic.Bool
 	if self, serr := os.Executable(); serr == nil {
-		go runWatchBinary(ctx, self, binaryCheckEvery, func() { replaced.Store(true); cancel() })
+		var watching sync.WaitGroup
+		defer func() { cancel(); watching.Wait() }() // nothing of this command goes on after it returns
+		watching.Go(func() { runWatchBinary(ctx, self, binaryCheckEvery, func() { replaced.Store(true); cancel() }) })
 	}
 	if env.Config.Role == config.RoleHub {
 		err = s.runHub(ctx)
