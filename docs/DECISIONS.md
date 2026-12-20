@@ -245,18 +245,26 @@ flight (each ends and its client retries), and an operation with effects is neve
 state first. A network parameter that changes a format (frame size, credit window) is a protocol change: it changes only with a
 capability both sides announced, never as a constant edited on one side.
 
-**D35 - Quick operations share the session of `watch`.** Win32-OpenSSH has no ControlMaster, so every command started an ssh
-(connect, authenticate, start PowerShell: hundreds of ms). While `watch` runs, it keeps one more `gitsi serve --stdio` session
-with the capability `ops/1` and listens on `127.0.0.1` (random port; `~/.gitsi/ops/endpoint.json` holds port and key). A command
-whose operation is marked `Quick` (lists and statuses: `repo.list`, `jobs.list`, `services.docker-ps`, `devstack.status|registered`)
-hands its `__hub` request to that relay, and the hub runs the same `hubop.Serve` and the same lookup (role check included) in
-the session. Rules: nothing is exposed (the hub never connects to the edge; the listener is loopback only); the key never crosses
-the socket (the relay proves it knows it before the CLI sends the request, and the request carries an HMAC), so a stale file whose
-port another process took gets nothing; at most 8 operations at once and one more goes through ssh; a command that is interrupted
-cancels its operation on the hub; whatever has effects, is long or answers big (`up`, `plan`, jobs, transfers) keeps its own
-ssh. The edge's policy is still checked by `CallHub` before anything. Without `watch`, with another hub, without a session or
-over the limit, nothing was forwarded and the call goes through ssh as before; once the hub may have seen the request, a failure
-is an unanswered call and is never repeated. `gitsi -v` says when a call went through the session.
+**D35 - Quick operations and short sessions share the sessions of `watch`.** Win32-OpenSSH has no ControlMaster, so every command
+started an ssh (connect, authenticate, start PowerShell: hundreds of ms on a LAN, seconds through a tunnel). While `watch` runs, it
+keeps two more `gitsi serve --stdio` sessions and listens on `127.0.0.1` (random port; `~/.gitsi/ops/endpoint.json` holds port and
+key). In the one with the capability `ops/1`, a command whose operation is marked `Quick` (lists and statuses: `repo.list`,
+`jobs.list`, `services.docker-ps`, `devstack.status|registered`) hands its `__hub` request to that relay, and the hub runs the same
+`hubop.Serve` and the same lookup (role check included). The other, with the capability `session/1`, carries whole sessions: after
+a `KindSession` frame it becomes a stream link (the gateway's streams, with their flow control), and each stream is a fresh serve
+loop with the same greeting and handlers of its own, never another carrier. Commands that use a session briefly take it from there
+(`Env.DialHub`: the mailbox of `send`, `take` and `status`, and the hub's greeting for its version and layout); transfers come along,
+since the flow control keeps one from stalling the rest. What lasts as long as a terminal (`watch` itself, an agent session, the
+gateway) and what diagnoses the ssh path (`doctor`, `check`, `setup`) keeps its own ssh, so its life never depends on another
+process. Rules: nothing is exposed (the hub never connects to the edge and never opens a stream; the listener is loopback only); the
+key never crosses the socket (the relay proves it knows it before the CLI sends the request, and the request carries an HMAC), so a
+stale file whose port another process took gets nothing; at most 8 operations at once and one more goes through ssh; a command that
+is interrupted cancels its operation on the hub or ends its session; whatever has effects or is long among operations (`up`, `plan`,
+jobs) keeps its own ssh. The edge's policy is still checked by `CallHub` before anything. Without `watch`, with another hub, with a
+watch older than sessions (its endpoint does not say `sessions`), without a session or over the limit, nothing was forwarded and the
+call goes through ssh as before; once the hub may have seen an operation, a failure is an unanswered call and is never repeated, and
+a session falls back only while it has not been greeted. `gitsi -v` says when a call or a session went through `watch`; the hub's
+own trace of a carried session (`[hub]` lines) is not shown.
 
 ## Uninstall
 

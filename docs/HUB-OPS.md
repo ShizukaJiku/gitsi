@@ -84,7 +84,8 @@ D35). The hub announces `ops/1` in its greeting; the edge's `watch` opens `gitsi
 frames `{s, body}` (the same request JSON `__hub` reads from stdin); the hub answers `KindOpOut` frames `{s, err}` (the event
 lines of stderr) and a last one `{s, out, done}` (the response line of stdout), and `KindOpCancel {s}` stops one. The envelope,
 versions, errors and events are exactly the ones above; only the carrier changes. An older hub simply does not announce
-`ops/1`, and the edge goes through ssh.
+`ops/1`, and the edge goes through ssh. Whole `serve --stdio` sessions (the mailbox, the greeting) travel through `watch` too,
+in a session of their own with the capability `session/1` (D35).
 
 ## Versions
 - `v` changes only when this envelope changes (fields, encoding, how errors travel).

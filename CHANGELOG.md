@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- While `gitsi watch` runs, `send`, `take`, `take -list`, `status` and the hub's greeting go through a session `watch` keeps open
+  instead of a new ssh each, as the quick hub operations already did. Through a tunnel this saves seconds per command. A hub
+  without it (older than this version) keeps working as before.
+
 ## [3.11.1] - 2026-12-20
 
 ### Fixed

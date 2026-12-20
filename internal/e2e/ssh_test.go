@@ -200,6 +200,51 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		}
 	})
 
+	// D35 over a real ssh: while watch runs, the short sessions of commands (the greeting of status, the mailbox of send and take)
+	// travel through its carrier, contents included; without watch they open their own ssh again.
+	t.Run("short sessions go through the carrier of watch", func(t *testing.T) {
+		const via = "session through the carrier of watch"
+		ctx, cancel := context.WithCancel(context.Background())
+		var out, errb lockedBuf
+		done := make(chan int, 1)
+		go func() { done <- app.Run(ctx, []string{"watch"}, strings.NewReader(""), &out, &errb) }()
+		stop := func() { cancel(); <-done }
+		deadline := time.Now().Add(40 * time.Second)
+		var code int
+		var got, diag string
+		for time.Now().Before(deadline) {
+			if code, got, diag = run("", "-v", "status"); code == 0 && strings.Contains(diag, via) {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if code != 0 || !strings.Contains(diag, via) || !strings.Contains(got, "answers, gitsi") {
+			stop()
+			t.Fatalf("status did not use the carrier (code %d):\n%s\n%s\nwatch: %s%s", code, got, diag, out.String(), errb.String())
+		}
+		payload := strings.Repeat("carried through watch ", 40000) // ~860 KB: several windows of the stream's flow control
+		dir := t.TempDir()
+		src := filepath.Join(dir, "carried.txt")
+		os.WriteFile(src, []byte(payload), 0o600)
+		if code, sent, diag := run("", "-v", "send", src); code != 0 || !strings.Contains(diag, via) {
+			stop()
+			t.Fatalf("send through the carrier: code %d\n%s\n%s", code, sent, diag)
+		}
+		dest := filepath.Join(dir, "in")
+		if code, took, diag := run("", "-v", "take", "-dir", dest); code != 0 || !strings.Contains(diag, via) {
+			stop()
+			t.Fatalf("take through the carrier: code %d\n%s\n%s", code, took, diag)
+		}
+		if b, err := os.ReadFile(filepath.Join(dest, "carried.txt")); err != nil || string(b) != payload {
+			stop()
+			t.Fatalf("the file taken through the carrier differs: %d bytes, %v", len(b), err)
+		}
+		stop()
+		if code, got, diag = run("", "-v", "status"); code != 0 || strings.Contains(diag, via) {
+			t.Fatalf("without watch status must open its own ssh (code %d):\n%s\n%s", code, got, diag)
+		}
+	})
+
 	// The shared clipboard over a real ssh (docs/CLIP.md): inside one watch session the edge's copy reaches the hub's slot, and a
 	// copy the hub stores there reaches the edge. The clipboard itself is not touched: the items go in and out of the session.
 	t.Run("watch carries the clipboard both ways", func(t *testing.T) {

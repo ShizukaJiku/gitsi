@@ -17,6 +17,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -66,6 +67,9 @@ type Env struct {
 	HubOps map[string]HubOp
 	// Relay wraps the caller of a Quick operation so it can use a running watch's session (set by app); nil: always ssh.
 	Relay func(transport.Caller) transport.Caller
+	// Sessions gives a session with the hub's serve loop through a running watch's carrier (set by app); ok false when it cannot,
+	// and nothing reached the hub. nil: always ssh. DialHub uses it.
+	Sessions func(ctx context.Context, caps []string) (conn *hubclient.Conn, ok bool)
 
 	progress *progress.Reporter
 }
@@ -218,6 +222,23 @@ func (e *Env) CallHub(ctx context.Context, op string, args, result any, onEvent 
 		e.Debugf("hub: %s went through the session of watch (no new ssh)", op)
 	}
 	return err
+}
+
+// DialHub opens a session with the hub's `gitsi serve --stdio` for a command that uses it briefly (the mailbox, the greeting):
+// through a running watch's carrier when it has one, otherwise over a new ssh, exactly as hubclient.Dial. Sessions that last as
+// long as a terminal (watch itself, an agent session, the gateway) and diagnostics of the ssh path keep calling hubclient.Dial,
+// so their life never depends on another process.
+func (e *Env) DialHub(ctx context.Context, caps ...string) (*hubclient.Conn, error) {
+	if e.Transport == nil {
+		return nil, e.noHub()
+	}
+	if e.Sessions != nil {
+		if c, ok := e.Sessions(ctx, caps); ok {
+			e.Debugf("hub: session through the carrier of watch (no new ssh)")
+			return c, nil
+		}
+	}
+	return hubclient.Dial(ctx, e.Transport, caps...)
 }
 
 // HubLookup is how the hub finds an operation by name, for `gitsi __hub` and for an operations session alike: the role is checked

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/modules/agentcmd"
@@ -212,12 +213,27 @@ func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode 
 			ssh.Trace = func(line string) { fmt.Fprintln(stderr, "[ssh] "+line) }
 		}
 		env.Transport = ssh
-		if dir, err := opsrelay.DefaultDir(); err == nil { // a running watch's session carries the quick operations (S1)
+		if dir, err := opsrelay.DefaultDir(); err == nil { // a running watch's sessions carry quick operations and short sessions (D35)
 			env.Relay = func(c transport.Caller) transport.Caller {
 				return &opsrelay.Via{Inner: c, Dir: dir, Hub: opsrelay.HubID(cfg.Hub)}
 			}
+			env.Sessions = func(ctx context.Context, caps []string) (*hubclient.Conn, bool) {
+				conn, ok := opsrelay.OpenSession(ctx, dir, opsrelay.HubID(cfg.Hub))
+				if !ok {
+					return nil, false
+				}
+				c, err := hubclient.Over(ctx, conn, "watch", caps...)
+				if err != nil { // no greeting, so nothing ran: ssh can still serve the command
+					env.Debugf("hub: the carrier of watch did not greet: %v", err)
+					return nil, false
+				}
+				return c, true
+			}
 		}
-		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf}
+		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf,
+			Dial: func(ctx context.Context, _ transport.Transport, caps ...string) (*hubclient.Conn, error) {
+				return env.DialHub(ctx, caps...)
+			}}
 		env.LayoutFn = res.Layout
 		env.RefreshLayoutFn = res.Refresh
 	}

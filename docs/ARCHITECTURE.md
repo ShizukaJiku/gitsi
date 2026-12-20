@@ -76,7 +76,7 @@ internal/
                      the session also carries the shared clipboard both ways
   clip               the shared clipboard: the item, its frames, the hub's slot and the Sharer (read, filter, send, receive, write)
   localauth          how two gitsi processes of the same user recognize each other over loopback: a key that never crosses the socket
-  opsrelay           the quick hub operations share the session of watch (decision D35)
+  opsrelay           quick hub operations and short serve sessions share the sessions of watch (decision D35)
   shellcmd           a script in PowerShell, cmd, bash or sh with its exit code and its output as UTF-8
   agentexec          agent sessions (AGENT.md): the edge runs the hub's commands, the hub publishes the session on its loopback
   gateway            TCP destinations through the edge's session, build proxy and agent egress (GATEWAY.md)

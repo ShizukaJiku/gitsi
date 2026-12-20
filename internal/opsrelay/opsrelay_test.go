@@ -19,11 +19,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
-type duplex struct {
-	io.Reader
-	io.Writer
-}
-
 // rig is a hub's serve loop and an edge's relay joined by pipes, and a CLI's Via over the relay's endpoint.
 type rig struct {
 	t       *testing.T
