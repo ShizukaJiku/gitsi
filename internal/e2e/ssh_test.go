@@ -230,12 +230,24 @@ func TestThroughRealOpenSSH(t *testing.T) {
 			stop()
 			t.Fatalf("send through the carrier: code %d\n%s\n%s", code, sent, diag)
 		}
+		var arrived bool
+		for _, it := range func() []mailbox.Item { l, _ := st.List(mailbox.Inbox); return l }() {
+			if it.Name == "carried.txt" {
+				arrived = it.Size == int64(len(payload))
+			}
+			st.Remove(mailbox.Inbox, it.ID)
+		}
+		if !arrived {
+			stop()
+			t.Fatal("what send carried through watch did not reach the hub's inbox whole")
+		}
+		st.Add(mailbox.Outbox, mailbox.File, "carried-back.txt", strings.NewReader(payload))
 		dest := filepath.Join(dir, "in")
 		if code, took, diag := run("", "-v", "take", "-dir", dest); code != 0 || !strings.Contains(diag, via) {
 			stop()
 			t.Fatalf("take through the carrier: code %d\n%s\n%s", code, took, diag)
 		}
-		if b, err := os.ReadFile(filepath.Join(dest, "carried.txt")); err != nil || string(b) != payload {
+		if b, err := os.ReadFile(filepath.Join(dest, "carried-back.txt")); err != nil || string(b) != payload {
 			stop()
 			t.Fatalf("the file taken through the carrier differs: %d bytes, %v", len(b), err)
 		}
