@@ -3,6 +3,8 @@ package provision
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -57,6 +59,26 @@ func readRoute() route {
 	return r
 }
 
+// writeRoute is the only writer of the memory: it saves r, or removes the file for the zero route (the hub's addresses are the
+// way again).
+func writeRoute(r route) error {
+	p, err := routePath()
+	if err != nil {
+		return err
+	}
+	if r == (route{}) {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(p, b, 0o600)
+}
+
 // tunneled says whether r is the edge's last way to hub through its tunnel, however long ago.
 func (r route) tunneled(hub config.Hub) bool {
 	return hub.Tunneled() && r.Tunnel && r.Hub == routeKey(hub)
@@ -80,27 +102,19 @@ func expireRoute(hub config.Hub) {
 	if !r.recent(hub) {
 		return
 	}
-	if p, err := routePath(); err == nil {
-		r.At = time.Time{}
-		b, _ := json.Marshal(r)
-		_ = fsx.WriteFileAtomic(p, b, 0o600)
-	}
+	r.At = time.Time{}
+	_ = writeRoute(r)
 }
 
 // rememberRoute records the way that worked (was is the one remembered before) and, when it changed, rewrites the ~/.ssh/config
 // block so git, docker and `ssh <alias>` follow it. It is best effort: this command already knows its way.
 func rememberRoute(sshDir string, hub config.Hub, tunnel, was bool) {
-	p, err := routePath()
-	if err != nil {
-		return
-	}
 	if tunnel {
-		b, _ := json.Marshal(route{Hub: routeKey(hub), Tunnel: true, At: routeNow()})
-		if err := fsx.WriteFileAtomic(p, b, 0o600); err != nil {
+		if err := writeRoute(route{Hub: routeKey(hub), Tunnel: true, At: routeNow()}); err != nil {
 			return
 		}
 	} else if was {
-		_ = os.Remove(p)
+		_ = writeRoute(route{})
 	}
 	if was == tunnel {
 		return
