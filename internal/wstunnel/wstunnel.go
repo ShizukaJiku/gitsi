@@ -60,8 +60,9 @@ type Conn struct {
 	conn net.Conn
 	br   *bufio.Reader
 	wmu  sync.Mutex
-	left int64 // bytes of the current data frame not read yet
-	done bool  // the peer closed
+	wbuf []byte // the frame being sent, reused under wmu
+	left int64  // bytes of the current data frame not read yet
+	done bool   // the peer closed
 }
 
 // Dial opens a WebSocket to https://host/ (host may carry a port; 443 otherwise) with header added to the upgrade request. tlsc,
@@ -233,10 +234,15 @@ func (c *Conn) CloseWrite() error { return c.send(opClose, []byte{0x03, 0xe8}) }
 // Close closes the connection.
 func (c *Conn) Close() error { return c.conn.Close() }
 
-// send writes one masked frame (a client masks every frame, RFC 6455, 5.3).
+// send writes one masked frame (a client masks every frame, RFC 6455, 5.3), built in a buffer the connection reuses.
 func (c *Conn) send(op byte, p []byte) error {
-	h := make([]byte, 0, 14)
-	h = append(h, 0x80|op)
+	var mask [4]byte
+	if _, err := rand.Read(mask[:]); err != nil {
+		return err
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	h := append(c.wbuf[:0], 0x80|op)
 	switch n := len(p); {
 	case n < 126:
 		h = append(h, 0x80|byte(n))
@@ -246,18 +252,13 @@ func (c *Conn) send(op byte, p []byte) error {
 		h = append(h, 0x80|127)
 		h = binary.BigEndian.AppendUint64(h, uint64(n))
 	}
-	var mask [4]byte
-	if _, err := rand.Read(mask[:]); err != nil {
-		return err
-	}
 	h = append(h, mask[:]...)
 	frame := append(h, p...)
 	body := frame[len(h):]
 	for i := range body {
 		body[i] ^= mask[i%4]
 	}
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
+	c.wbuf = frame
 	_, err := c.conn.Write(frame)
 	return err
 }
