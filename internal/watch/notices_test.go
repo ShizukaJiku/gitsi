@@ -1,12 +1,19 @@
 package watch
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/ShizukaJiku/gitsi/internal/clip"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
 func TestNoticesGoToTheirEdgeOnceAndAreValidated(t *testing.T) {
@@ -76,5 +83,34 @@ func TestPostingDeletesOldNotices(t *testing.T) {
 	}
 	if _, err := os.Stat(recent); err != nil {
 		t.Errorf("a notice that still waits was deleted: %v", err)
+	}
+}
+
+// What the hub shortens must fit what the edge accepts, which counts bytes: otherwise it ignores the notice.
+func TestShortenedNoticesAreValid(t *testing.T) {
+	dir, long := t.TempDir(), strings.Repeat("\u2714\u00e1", 200)
+	for _, name := range []string{strings.Repeat("x", 130), long} {
+		if err := PostNotice(dir, Notice{Edge: "me@pc", Type: EvDevstackFailed, Name: name, Detail: long}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := noticesFor(dir, "me@pc", 0)
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	var wire bytes.Buffer
+	s := &session{h: &Handler{}, w: &wire}
+	if err := s.store(inbound{it: clip.Item{ID: clip.NewID()}, err: errors.New(long)}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := proto.ReadFrame(&wire)
+	var refused Event
+	if err != nil || json.Unmarshal(f.Payload, &refused) != nil {
+		t.Fatalf("%+v %v", f, err)
+	}
+	for _, e := range append(got, refused) {
+		if !e.Valid() || !utf8.ValidString(e.Name+e.Detail) || !strings.HasSuffix(e.Detail, "...") {
+			t.Errorf("the edge ignores it: %+v", e)
+		}
 	}
 }

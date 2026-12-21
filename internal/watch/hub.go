@@ -183,14 +183,14 @@ func (s *session) checkClip() error {
 // store puts what the edge sent in the hub's clipboard slot and tells the edge how it went.
 func (s *session) store(m inbound) error {
 	if m.err != nil {
-		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable(m.err.Error(), 280)})
+		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: fit(m.err.Error(), maxDetail)})
 	}
 	if !s.h.clipAllowed() {
 		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: errClipOff})
 	}
 	m.it.Origin, m.it.Time = s.edgeID, s.h.now() // the hub decides both: an edge cannot pose as another or make an item outlive TTL
 	if err := s.h.Clip.Put(m.it, m.data); err != nil {
-		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable("the hub could not store it: "+err.Error(), 280)})
+		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: fit("the hub could not store it: "+err.Error(), maxDetail)})
 	}
 	s.lastClip = m.it.ID
 	return s.send(Event{Type: EvClipStored, ID: m.it.ID})

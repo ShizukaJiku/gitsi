@@ -47,7 +47,7 @@ func PostNotice(dir string, n Notice) error {
 	if !ValidIdentity(n.Edge) || n.Type != EvDevstack && n.Type != EvDevstackFailed && n.Type != EvProxyLost {
 		return fmt.Errorf("invalid notice")
 	}
-	n.Name, n.Detail = Printable(n.Name, 120), Printable(n.Detail, 280)
+	n.Name, n.Detail = fit(n.Name, maxName), fit(n.Detail, maxDetail)
 	data, err := json.Marshal(n)
 	if err != nil {
 		return err
