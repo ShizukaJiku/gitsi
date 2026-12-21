@@ -58,7 +58,8 @@ internal/
   testhome           tests only: TestMain with a temporary profile (nothing touches the user's real data)
   -- system adapters --
   transport          Transport interface + SSHExec (ssh.exe/scp.exe): Run, Stream, Forward (-L only); optional
-                     capabilities by type assertion: Executor (live output), Fetcher (download), *Diagnostics (stderr)
+                     capabilities by type assertion: Executor (live output), Fetcher (download), *Diagnostics (stderr);
+                     before each connection Locate picks the hub's address, or its Proxy (the tunnel, D48) when none answers
   gitx               git.exe wrapper (injectable Runner)
   clipboard          reading and writing the desktop clipboard (Win32 on Windows)
   desktop            the user's desktop through the Windows API (syscall): hotkey, clipboard listener and counter, direct
@@ -90,7 +91,8 @@ internal/
   bridge             how the edge reaches the hub's bare repos: their git URL and the hub operation that creates one
   -- features (one package per CLI group) --
   modules/
-    provision        setup edge | hub | key, config      (OpenSSH, firewall, keys, ~/.ssh/config)
+    provision        setup edge | hub | key, config      (OpenSSH, firewall, keys, ~/.ssh/config; HubTransport: the route to
+                                                          the hub, another address or the tunnel, remembered in route.json)
     repo             share get sync publish list status (get on the hub: working clone of the local bridge)
     mirrorcmd        mirror add ls rm sync (edge)       (origin branches into the bridge's hidden refs/gitsi/mirror/*)
     drop             send take (both roles)             (mailbox: files, folders, text, clipboard)

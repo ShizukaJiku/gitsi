@@ -3,7 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.0.0] - 2026-12-20
+
+The hub on the network: an edge away from home reaches its hub through a tunnel the user hosts, and short commands share the
+session of `gitsi watch`. Hubs and edges of 3.11 keep working with this version: an edge on 4.0 reaches a 3.11 hub through the
+tunnel, and sharing the session of `watch` needs both on 4.0. A devstack manifest whose selection has the name of a component
+is now refused (see below).
 
 ### Added
 - `hub.tunnel_host` and `hub.tunnel_command`: an edge away from the hub's network reaches it through a tunnel the user hosts, used only when no address answers. The hub must present the host key already known for its address; `status` says when the tunnel was used, and git follows the same way.

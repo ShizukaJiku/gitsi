@@ -29,6 +29,9 @@ On the real hub and the real edge, with the release candidate on both (`gitsi up
 - [ ] `gitsi -v check` on the edge: reaches the hub, versions equal, no warning.
 - [ ] `scripts/measure-ssh.ps1` on the edge: note the median and the 95th percentile of each phase; compare with the last release.
 - [ ] A command through the VPN or the network the company uses (the runner has none): `status`, `repo list`, `send`/`take` of a file of a few MB.
+- [ ] From another network, through the hub's real tunnel (the e2e uses a local relay): `setup edge -tunnel ... -hostkey`, then
+  `check` and `status` say "through the tunnel", `repo list`, `send`/`take` and `git ls-remote` through the alias; back on the
+  hub's network, after 10 minutes, the same commands go direct again.
 - [ ] `watch` in the tray: the icon, the menu, a notice and the shared clipboard with a real desktop session.
 - [ ] `scripts/e2e-ssh.ps1` on a machine with Docker in Linux-containers mode: the CI's Docker cannot run Linux images, so the devstack mirror
   test (it builds a Linux image through a real sshd) only runs there.
