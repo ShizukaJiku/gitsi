@@ -56,6 +56,7 @@ func TestManifestValidationRejectsInvalidRuntimeAndSelectionContracts(t *testing
 		{"unknown dependency", func(m *Manifest) { c := m.Components["api"]; c.Requires = []string{"missing"}; m.Components["api"] = c }, "unknown dependency"},
 		{"invalid required variable", func(m *Manifest) { c := m.Components["api"]; c.Required = []string{"bad key"}; m.Components["api"] = c }, "invalid required variable"},
 		{"empty selection", func(m *Manifest) { m.Selections = map[string][]string{"default": nil} }, "invalid selection"},
+		{"selection named like a component", func(m *Manifest) { m.Selections = map[string][]string{"api": {"api"}} }, `selection "api" has the name of a component`},
 		{"unknown selection member", func(m *Manifest) { m.Selections = map[string][]string{"default": {"missing"}} }, "unknown component"},
 		{"short conflict", func(m *Manifest) { m.Conflicts = [][]string{{"api"}} }, "conflict needs two or more"},
 		{"unknown mandatory component", func(m *Manifest) { m.Always = []string{"missing"} }, "unknown component"},
