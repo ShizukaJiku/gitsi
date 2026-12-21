@@ -127,6 +127,18 @@ func NewID(kind Kind, name, sha string) string {
 
 // Validate checks a complete item before accepting it.
 func (it Item) Validate(max int64) error {
+	if err := it.Check(); err != nil {
+		return err
+	}
+	if it.Size > max {
+		return fmt.Errorf("%w (%d > %d)", ErrTooLarge, it.Size, max)
+	}
+	return nil
+}
+
+// Check is Validate without the size limit, which only the hub knows. The edge runs it on every item the hub sends before
+// it uses the item's name and id in local paths: what comes from the network is not trusted, whoever sent it.
+func (it Item) Check() error {
 	if !it.Kind.Valid() {
 		return fmt.Errorf("invalid kind: %q", it.Kind)
 	}
@@ -138,9 +150,6 @@ func (it Item) Validate(max int64) error {
 	}
 	if it.Size < 0 {
 		return errors.New("negative size")
-	}
-	if it.Size > max {
-		return fmt.Errorf("%w (%d > %d)", ErrTooLarge, it.Size, max)
 	}
 	if it.ID != NewID(it.Kind, it.Name, it.SHA256) {
 		return errors.New("the id does not match the content")

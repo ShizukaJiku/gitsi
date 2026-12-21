@@ -221,6 +221,11 @@ func (c *Client) List() ([]Item, error) {
 	if err := c.call(proto.KindList, ListReq{Box: Outbox, Who: c.Who}, &r); err != nil {
 		return nil, err
 	}
+	for _, it := range r.Items {
+		if err := it.Check(); err != nil {
+			return nil, fmt.Errorf("the hub listed an invalid item %q: %w", it.ID, err)
+		}
+	}
 	return r.Items, nil
 }
 
@@ -250,6 +255,12 @@ func (c *Client) Get(ctx context.Context, id string, offset int64, w io.Writer, 
 			c.broken.Store(true)
 		}
 	}()
+	if it.ID != id {
+		return it, fmt.Errorf("the hub sent item %q when %q was asked for", it.ID, id)
+	}
+	if err := it.Check(); err != nil {
+		return it, fmt.Errorf("the hub sent an invalid item %q: %w", it.ID, err)
+	}
 	next := offset
 	for {
 		if err := ctx.Err(); err != nil {

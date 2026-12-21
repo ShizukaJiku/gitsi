@@ -3,7 +3,9 @@ package mailbox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -40,8 +42,20 @@ func getResponse(t *testing.T, header []byte, frames ...proto.Frame) *scriptedGe
 	return &scriptedGetChannel{input: bytes.NewReader(in.Bytes())}
 }
 
+// wellFormedHeader is the GetBegin answer for a well-formed one-byte item, and that item's id.
+func wellFormedHeader(t *testing.T) ([]byte, string) {
+	t.Helper()
+	it := Item{Kind: File, Name: "x.txt", Size: 1, SHA256: strings.Repeat("ab", 32)}
+	it.ID = NewID(it.Kind, it.Name, it.SHA256)
+	b, err := json.Marshal(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b, it.ID
+}
+
 func TestGetDistinguishesHeaderFailuresFromInterruptedStreams(t *testing.T) {
-	validHeader := []byte(`{"size":1}`)
+	validHeader, id := wellFormedHeader(t)
 	chunk := proto.Frame{Kind: proto.KindChunk, Payload: encodeChunk(0, []byte("x"))}
 	tests := []struct {
 		name   string
@@ -66,7 +80,7 @@ func TestGetDistinguishesHeaderFailuresFromInterruptedStreams(t *testing.T) {
 				ctx = context.Background()
 			}
 			c := NewClient(getResponse(t, tt.header, tt.frames...))
-			_, err := c.Get(ctx, "0123456789abcdef", 0, tt.writer, nil)
+			_, err := c.Get(ctx, id, 0, tt.writer, nil)
 			if err == nil {
 				t.Fatal("Get unexpectedly succeeded")
 			}
@@ -90,13 +104,14 @@ func TestGetWriteFailureAndSuccessfulProgress(t *testing.T) {
 		t.Fatal("Get must report a failed request write")
 	}
 
-	c := NewClient(getResponse(t, []byte(`{"size":1}`),
+	header, id := wellFormedHeader(t)
+	c := NewClient(getResponse(t, header,
 		proto.Frame{Kind: proto.KindChunk, Payload: encodeChunk(0, []byte("x"))},
 		proto.Frame{Kind: proto.KindPutEnd},
 	))
 	var got bytes.Buffer
 	var progress []int64
-	if _, err := c.Get(context.Background(), "0123456789abcdef", 0, &got, func(done, total int64) {
+	if _, err := c.Get(context.Background(), id, 0, &got, func(done, total int64) {
 		if total != 1 {
 			t.Errorf("progress total = %d, want 1", total)
 		}

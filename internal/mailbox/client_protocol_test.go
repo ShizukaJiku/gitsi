@@ -42,7 +42,9 @@ type midStreamErrorHub struct{ inner *mailbox.Handler }
 
 func (h *midStreamErrorHub) Handle(ctx context.Context, f proto.Frame, w io.Writer) error {
 	if f.Kind == proto.KindGetBegin {
-		if err := proto.WriteJSON(w, proto.KindOK, mailbox.Item{Size: 10}); err != nil {
+		it := goodItem()
+		it.Size = 10
+		if err := proto.WriteJSON(w, proto.KindOK, it); err != nil {
 			return err
 		}
 		return errors.New("failed reading the item")
@@ -53,7 +55,7 @@ func (h *midStreamErrorHub) Handle(ctx context.Context, f proto.Frame, w io.Writ
 func TestGetEndedByARemoteErrorFrameDoesNotBreakTheChannel(t *testing.T) {
 	rw, _ := serveWith(t, &midStreamErrorHub{inner: &mailbox.Handler{Store: &mailbox.Store{Root: t.TempDir()}}})
 	c := mailbox.NewClient(rw)
-	if _, err := c.Get(context.Background(), "0123456789abcdef", 0, io.Discard, nil); err == nil || !strings.Contains(err.Error(), "failed reading") {
+	if _, err := c.Get(context.Background(), goodItem().ID, 0, io.Discard, nil); err == nil || !strings.Contains(err.Error(), "failed reading") {
 		t.Fatalf("the hub's error must arrive: %v", err)
 	}
 	// take downloads several items: one failing item must not block the others
