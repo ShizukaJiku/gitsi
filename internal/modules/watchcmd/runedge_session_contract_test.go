@@ -57,9 +57,16 @@ func TestRunEdgeCompletesNegotiationAndReceivesHello(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	// stop once the hub's hello arrived, not after a fixed time: a slow machine took longer than 100 ms to get there
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err = s.runEdge(ctx)
+	done := make(chan error, 1)
+	go func() { done <- s.runEdge(ctx) }()
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "listening to the hub (gitsi test)") && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	err = <-done
 	s.close()
 	if err != nil {
 		t.Fatalf("runEdge: %v", err)
@@ -86,9 +93,15 @@ func TestRunEdgeReportsMissingClipboardCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := s.runEdge(ctx); err != nil {
+	done := make(chan error, 1)
+	go func() { done <- s.runEdge(ctx) }()
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "does not offer the shared clipboard") && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
 		t.Fatalf("runEdge: %v", err)
 	}
 	s.close()
