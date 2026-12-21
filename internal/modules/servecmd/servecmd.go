@@ -56,21 +56,19 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
-	cfg := m.config(env, hubInfo(env.Config))
+	cfg, mux := m.config(env, hubInfo(env.Config))
 	cfg.Log = env.Stderr
-	if cfg.Handler != nil {
+	if mux != nil {
 		// A session the edge's watch holds can carry whole sessions (internal/opsrelay): each one is this same serve loop, with its
 		// own handlers (some keep state per session) and without a carrier inside, so nothing nests. Its trace is not written: no
 		// one reads this process's stderr for it.
 		info := cfg.Info
 		carrier := opsrelay.Carrier{Serve: func(ctx context.Context, rw io.ReadWriter) error {
-			inner := m.config(env, info)
-			if inner.Handler != nil {
-				inner.Handler = append(hub.Mux{carriedGuard{}}, inner.Handler.(hub.Mux)...)
-			}
+			inner, innerMux := m.config(env, info)
+			inner.Handler = append(hub.Mux{carriedGuard{}}, innerMux...)
 			return hub.Serve(ctx, rw, rw, inner)
 		}}
-		cfg.Handler = append(cfg.Handler.(hub.Mux), carrier)
+		cfg.Handler = append(mux, carrier)
 		cfg.Caps = append(cfg.Caps, opsrelay.SessionCap)
 	}
 	// the wire is base64 text (proto.Armor): the remote shell may reinterpret binary bytes
@@ -94,19 +92,19 @@ func (carriedGuard) Handle(_ context.Context, f proto.Frame, _ io.Writer) error 
 	return fmt.Errorf("frame %d does not travel through the session of watch: it needs a session of its own over ssh", f.Kind)
 }
 
-// config is one serve session's configuration: fresh handlers from the factories, and the capabilities they announce.
-func (m mod) config(env *module.Env, info map[string]string) hub.Config {
-	cfg := hub.Config{Agent: "gitsi/" + version.Version, Info: info}
-	if len(m.factories) > 0 {
-		var mux hub.Mux
-		for _, f := range m.factories {
-			h, caps := f(env)
-			mux = append(mux, h)
-			cfg.Caps = append(cfg.Caps, caps...)
-		}
+// config is one serve session's configuration: fresh handlers from the factories, and the capabilities they announce. mux is its
+// Handler, nil without factories.
+func (m mod) config(env *module.Env, info map[string]string) (cfg hub.Config, mux hub.Mux) {
+	cfg = hub.Config{Agent: "gitsi/" + version.Version, Info: info}
+	for _, f := range m.factories {
+		h, caps := f(env)
+		mux = append(mux, h)
+		cfg.Caps = append(cfg.Caps, caps...)
+	}
+	if mux != nil {
 		cfg.Handler = mux
 	}
-	return cfg
+	return cfg, mux
 }
 
 // hubInfo is what this hub announces to the edge: its folder layout (decided here, not on the edge), its version, its system
