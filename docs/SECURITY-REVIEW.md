@@ -19,6 +19,9 @@ is open, the hub runs commands there with that user's rights.
 ### Network
 - **Outbound** SSH connections to the hub, always with the system's `ssh.exe` and `scp.exe` (`C:\Windows\System32\OpenSSH`).
   gitsi does not implement SSH itself.
+- With `hub.tunnel_host` and `hub.tunnel_command` (edge, optional): when no address of the hub answers, ssh runs that command as
+  its `ProxyCommand` to reach the hub through a tunnel the user hosts. The hub must present the host key already known for its
+  address (`StrictHostKeyChecking yes`): a tunnel never pins a new key (`DECISIONS.md` D48). gitsi ships no tunnel client.
 - A TCP probe of the hub's SSH port (`gitsi check` diagnosis) and a UDP `Dial` that sends no data, to learn the local IP that
   reaches the hub.
 - Listeners: only on `127.0.0.1`. All of them:
@@ -90,6 +93,8 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
   1 MiB).
 - Also in `%USERPROFILE%\.gitsi\`:
   - `ops\endpoint.json`: the port and key of `watch`'s local relay; written while `watch` runs.
+  - `route.json` (edge with `hub.tunnel_host`): that the hub was last reached through the tunnel, and when; removed once an
+    address answers again.
   - `gateway\` (`gateway` policy): the targets the edge approved, with their addresses, and the control key; with `devstack up`,
     one folder per project under `gateway\devstack\`. They stay until the user removes them.
   - `devstack\`: each project's private values (`devstack config import`: database addresses, passwords) and its state. They stay

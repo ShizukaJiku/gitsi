@@ -31,26 +31,68 @@ type SSHExec struct {
 	Trace func(line string)
 	// OS is the hub's system (config hub.os; "" = not known, tried as Windows first).
 	OS string
-	// Locate, when not nil, says before each connection where the hub answers now, given the address used last.
-	Locate func(ctx context.Context, current string) string
+	// Locate, when not nil, says before each connection where the hub answers now, given the address used last, and whether it
+	// answered there: when it did not and Proxy is set, the connection goes through the tunnel.
+	Locate func(ctx context.Context, current string) (host string, direct bool)
+	// Proxy, optional, is another way to the same hub: a tunnel (config hub.tunnel_host and hub.tunnel_command).
+	Proxy *Proxy
+	// KnownHosts, optional, is the known_hosts file ssh checks the hub's key in: the one gitsi reads to recognize the hub.
+	// Windows' OpenSSH takes its default from the user's profile and ignores the environment, so the two could differ.
+	KnownHosts string
 
-	mu sync.Mutex // guards Host once Locate may change it
+	mu       sync.Mutex // guards Host and tunneled once Locate may change them
+	tunneled bool
 }
 
-// Settle returns the address to connect to now.
+// Proxy is a tunnel's host that reaches the hub and the command OpenSSH runs to get there (ProxyCommand).
+type Proxy struct {
+	Host    string
+	Command string
+}
+
+// Settle returns the hub's address, its name for the host key, after choosing where the connections go now.
 func (s *SSHExec) Settle(ctx context.Context) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.Locate != nil {
-		s.Host = s.Locate(ctx, s.Host)
+		var direct bool
+		s.Host, direct = s.Locate(ctx, s.Host)
+		s.tunneled = !direct && s.Proxy != nil
 	}
 	return s.Host
 }
 
+// Tunneling says whether the connections go through the tunnel.
+func (s *SSHExec) Tunneling() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tunneled
+}
+
+// host is where ssh connects: the hub's address, or the tunnel's host.
 func (s *SSHExec) host() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.tunneled {
+		return s.Proxy.Host
+	}
 	return s.Host
+}
+
+// quoteOption quotes an option's value with spaces: ssh splits a -o value on them, as it does a line of ssh_config.
+func quoteOption(v string) string {
+	if strings.ContainsAny(v, " \t") {
+		return `"` + v + `"`
+	}
+	return v
+}
+
+// HostKeyName is how known_hosts names the hub's key: its address, with the port when it is not 22.
+func HostKeyName(host string, port int) string {
+	if port == 0 || port == 22 {
+		return host
+	}
+	return "[" + host + "]:" + strconv.Itoa(port)
 }
 
 var _ Transport = (*SSHExec)(nil)
@@ -84,15 +126,29 @@ const ConnectTimeout = 10 * time.Second
 
 // commonOptions is the base shared by ssh and scp: key only, no agent or X11. portFlag is -p (ssh) or -P (scp).
 func (s *SSHExec) commonOptions(portFlag string, extra ...string) []string {
+	s.mu.Lock()
+	tunneled, alias := s.tunneled, HostKeyName(s.Host, s.Port)
+	s.mu.Unlock()
+	hostKey := "StrictHostKeyChecking=accept-new"
+	if tunneled {
+		// through a tunnel the hub must present the key already known for its address: anyone can stand behind a tunnel's name
+		hostKey = "StrictHostKeyChecking=yes"
+	}
 	a := []string{
 		"-o", "BatchMode=yes",
 		"-o", "IdentitiesOnly=yes",
-		"-o", "StrictHostKeyChecking=accept-new",
+		"-o", hostKey,
 		"-o", "ConnectTimeout=" + strconv.Itoa(int(ConnectTimeout/time.Second)),
 		// The post-quantum warning repeats on every call and hides the result. IgnoreUnknown first, so a client older than
 		// OpenSSH 10.1 accepts the line; UseKeychain stays ignored for who shares a macOS config.
 		"-o", "IgnoreUnknown=WarnWeakCrypto,UseKeychain",
 		"-o", "WarnWeakCrypto=no",
+	}
+	if s.KnownHosts != "" {
+		a = append(a, "-o", "UserKnownHostsFile="+quoteOption(filepath.ToSlash(s.KnownHosts)))
+	}
+	if tunneled {
+		a = append(a, "-o", "ProxyCommand="+s.Proxy.Command, "-o", "HostKeyAlias="+alias)
 	}
 	a = append(a, extra...)
 	if s.KeyFile != "" {

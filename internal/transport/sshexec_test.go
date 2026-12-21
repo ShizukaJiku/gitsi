@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -181,11 +182,11 @@ func TestFetchAsksTheVersionOnlyForPathsWithSpaces(t *testing.T) {
 func TestEveryConnectionSettlesTheAddress(t *testing.T) {
 	calls := 0
 	s := &SSHExec{Host: "192.0.2.1", User: "ana", Binary: "gitsi-no-such-ssh", SCPBinary: "gitsi-no-such-scp",
-		Locate: func(_ context.Context, current string) string {
+		Locate: func(_ context.Context, current string) (string, bool) {
 			if calls++; calls == 1 && current != "192.0.2.1" {
 				t.Errorf("current address: %s", current)
 			}
-			return "192.0.2.2"
+			return "192.0.2.2", true
 		}}
 	ctx := context.Background()
 	_, _ = s.Run(ctx, "x")
@@ -195,5 +196,66 @@ func TestEveryConnectionSettlesTheAddress(t *testing.T) {
 	_, _ = s.Exec(ctx, "x", nil, nil)
 	if calls != 5 || s.target() != "ana@192.0.2.2" {
 		t.Errorf("%d looks, target %s", calls, s.target())
+	}
+}
+
+// When no address answers and a tunnel is configured, runs go to the tunnel's host through its command, and the hub must present
+// the key already known for its address: a tunnel never makes ssh accept a new one.
+func TestARunWithNoAnswerGoesThroughTheTunnel(t *testing.T) {
+	for _, tc := range []struct {
+		port  int
+		alias string
+	}{{0, "192.0.2.1"}, {22, "192.0.2.1"}, {2222, "[192.0.2.1]:2222"}} {
+		s := &SSHExec{Host: "192.0.2.1", User: "u", Port: tc.port, KeyFile: "k", Proxy: &Proxy{Host: "ssh.example.com", Command: `"C:/a b/proxy.exe" %h %p`},
+			Locate: func(context.Context, string) (string, bool) { return "192.0.2.1", false }}
+		if got := s.Settle(context.Background()); got != "192.0.2.1" || !s.Tunneling() {
+			t.Fatalf("settled %s, tunneling %v: the hub keeps its address as its name", got, s.Tunneling())
+		}
+		args := s.runArgs("x")
+		joined := strings.Join(args, " ")
+		for _, want := range []string{`ProxyCommand="C:/a b/proxy.exe" %h %p`, "HostKeyAlias=" + tc.alias, "StrictHostKeyChecking=yes", "-- u@ssh.example.com x"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("port %d: missing %q in %s", tc.port, want, joined)
+			}
+		}
+		if strings.Contains(joined, "accept-new") {
+			t.Errorf("port %d: a tunnel must not accept a new host key: %s", tc.port, joined)
+		}
+		if !slices.Contains(args, `ProxyCommand="C:/a b/proxy.exe" %h %p`) {
+			t.Errorf("the command must be one argument: %q", args)
+		}
+	}
+}
+
+func TestAnAnsweringAddressDoesNotUseTheTunnel(t *testing.T) {
+	s := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: &Proxy{Host: "ssh.example.com", Command: "proxy %h"},
+		Locate: func(context.Context, string) (string, bool) { return "192.0.2.2", true }}
+	s.Settle(context.Background())
+	joined := strings.Join(s.runArgs("x"), " ")
+	if s.Tunneling() || strings.Contains(joined, "ProxyCommand") || strings.Contains(joined, "HostKeyAlias") || !strings.Contains(joined, "u@192.0.2.2") {
+		t.Fatalf("tunneling %v: %s", s.Tunneling(), joined)
+	}
+	// and without a tunnel, a hub that does not answer is still asked directly: its error explains itself
+	s = &SSHExec{Host: "192.0.2.1", User: "u", Locate: func(context.Context, string) (string, bool) { return "192.0.2.1", false }}
+	s.Settle(context.Background())
+	if s.Tunneling() || !strings.Contains(strings.Join(s.runArgs("x"), " "), "u@192.0.2.1") {
+		t.Fatal("no tunnel configured, no tunnel used")
+	}
+}
+
+// ssh checks the hub's key in the known_hosts gitsi itself reads to recognize the hub (its own home folder), quoted when the path
+// has spaces: Windows' OpenSSH would otherwise use the profile's file whatever the environment says.
+func TestTheKnownHostsFileIsGitsis(t *testing.T) {
+	s := &SSHExec{Host: "h", User: "u", KnownHosts: filepath.FromSlash("C:/Users/Jane Doe/.ssh/known_hosts")}
+	args := s.runArgs("x")
+	if !slices.Contains(args, `UserKnownHostsFile="C:/Users/Jane Doe/.ssh/known_hosts"`) {
+		t.Fatalf("%q", args)
+	}
+	s.KnownHosts = filepath.FromSlash("C:/Users/u/.ssh/known_hosts")
+	if !slices.Contains(s.runArgs("x"), "UserKnownHostsFile=C:/Users/u/.ssh/known_hosts") {
+		t.Fatalf("%q", s.runArgs("x"))
+	}
+	if s.KnownHosts = ""; strings.Contains(strings.Join(s.runArgs("x"), " "), "UserKnownHostsFile") {
+		t.Fatal("without one, ssh's own default")
 	}
 }

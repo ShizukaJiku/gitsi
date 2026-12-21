@@ -3,6 +3,9 @@
 package hubssh
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -10,5 +13,12 @@ import (
 // New is how this edge reaches the hub h describes. Finding another address (Locate) and tracing (Trace) stay the caller's
 // choice.
 func New(h config.Hub) *transport.SSHExec {
-	return &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: h.KeyFile, OS: h.OS}
+	s := &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: h.KeyFile, OS: h.OS}
+	if home, err := os.UserHomeDir(); err == nil {
+		s.KnownHosts = filepath.Join(home, ".ssh", "known_hosts") // where gitsi recognizes the hub (provision.LocateHub)
+	}
+	if h.Tunneled() {
+		s.Proxy = &transport.Proxy{Host: h.TunnelHost, Command: h.TunnelCommand}
+	}
+	return s
 }

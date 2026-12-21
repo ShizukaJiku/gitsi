@@ -1,0 +1,114 @@
+package provision
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
+)
+
+// A hub with a tunnel (hub.tunnel_host, hub.tunnel_command) is reached on its addresses while one answers, and through the tunnel
+// otherwise. Asking the addresses costs up to a few seconds when none answers, and ssh asks before every connection, so the edge
+// remembers for a while that the tunnel was the way: a command away from home goes straight to it. The memory is a small file next
+// to the configuration, rewritten when the way changes; the configuration itself does not change.
+
+// routeMemory is how long a tunnel that was needed is used without asking the addresses again. Coming back home costs at most
+// this much of the tunnel's slower commands.
+const routeMemory = 10 * time.Minute
+
+// routeNow is the clock of the memory; a variable for tests.
+var routeNow = time.Now
+
+// route is what the edge remembers: that the hub Hub was reached through its tunnel, since At.
+type route struct {
+	Hub    string    `json:"hub"`
+	Tunnel bool      `json:"tunnel"`
+	At     time.Time `json:"at"`
+}
+
+func routePath() (string, error) {
+	p, err := config.Path()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(p), "route.json"), nil
+}
+
+// routeKey names the hub the memory is about, so another hub's tunnel is never used.
+func routeKey(h config.Hub) string {
+	return h.User + "@" + h.Host + ":" + strconv.Itoa(h.Port) + " " + h.TunnelHost
+}
+
+func readRoute() route {
+	var r route
+	if p, err := routePath(); err == nil {
+		if b, err := os.ReadFile(p); err == nil {
+			_ = json.Unmarshal(b, &r)
+		}
+	}
+	return r
+}
+
+// throughTunnel says whether the edge last reached hub through its tunnel, however long ago.
+func throughTunnel(hub config.Hub) bool {
+	r := readRoute()
+	return hub.Tunneled() && r.Tunnel && r.Hub == routeKey(hub)
+}
+
+// rememberedTunnel says whether the tunnel was the way to hub recently enough to skip asking its addresses.
+func rememberedTunnel(hub config.Hub) bool {
+	r := readRoute()
+	return throughTunnel(hub) && routeNow().Sub(r.At) < routeMemory
+}
+
+// rememberRoute records the way that worked and, when it changed, rewrites the ~/.ssh/config block so git, docker and
+// `ssh <alias>` follow it. It is best effort: this command already knows its way.
+func rememberRoute(sshDir string, hub config.Hub, tunnel bool) {
+	was := throughTunnel(hub)
+	p, err := routePath()
+	if err != nil {
+		return
+	}
+	if !tunnel {
+		if !was {
+			return
+		}
+		_ = os.Remove(p)
+	} else {
+		b, _ := json.Marshal(route{Hub: routeKey(hub), Tunnel: true, At: routeNow()})
+		if err := fsx.WriteFileAtomic(p, b, 0o600); err != nil {
+			return
+		}
+	}
+	if was == tunnel {
+		return
+	}
+	if cfg, err := config.Load(); err == nil && cfg.Hub.SameHub(hub) {
+		_ = writeSSHConfig(sshDir, cfg)
+	}
+}
+
+// tunnelBlock turns the ~/.ssh/config block of a hub into the one that goes through its tunnel: the tunnel's host, its command,
+// and the key known for the hub's address, which ssh must find (never accepted new through a tunnel).
+func tunnelBlock(block []string, hub config.Hub) []string {
+	out := make([]string, 0, len(block)+2)
+	for _, l := range block {
+		switch strings.TrimSpace(l) {
+		case "HostName " + hub.Host:
+			out = append(out, "    HostName "+hub.TunnelHost,
+				"    ProxyCommand "+hub.TunnelCommand,
+				"    HostKeyAlias "+transport.HostKeyName(hub.Host, hub.Port))
+		case "StrictHostKeyChecking accept-new":
+			out = append(out, "    StrictHostKeyChecking yes")
+		default:
+			out = append(out, l)
+		}
+	}
+	return out
+}

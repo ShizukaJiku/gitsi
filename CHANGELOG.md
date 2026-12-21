@@ -3,6 +3,14 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `hub.tunnel_host` and `hub.tunnel_command`: an edge away from the hub's network reaches it through a tunnel the user hosts, used only when no address answers. The hub must present the host key already known for its address; `status` says when the tunnel was used, and git follows the same way.
+
+### Changed
+- ssh checks the hub's key in the `known_hosts` of the home folder gitsi uses, the same file gitsi reads to recognize the hub.
+
 ## [3.11.1] - 2026-12-20
 
 ### Fixed

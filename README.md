@@ -430,7 +430,7 @@ gitsi config get hub.user          # one value
 gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects the connection, also updates the ~/.ssh/config block git uses
 gitsi config path                  # where the file is
 ```
-Edge keys: `hub.host`, `hub.addresses`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. Both machines: `clip.hotkey`, `clip.auto`,
+Edge keys: `hub.host`, `hub.addresses`, `hub.tunnel_host`, `hub.tunnel_command`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. Both machines: `clip.hotkey`, `clip.auto`,
 `clip.max_size_mb`. **Hub-only** keys: `home`, `repos_dir`, `mailbox.shared` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
 by hand: `setup edge` learns it from the hub's greeting.
 
@@ -442,6 +442,17 @@ block git uses:
 gitsi config set hub.addresses 10.0.0.9,192.168.137.1
 ```
 Plain `git` does not look for the hub: after changing network, run any gitsi command that talks to it, or keep `gitsi watch` running.
+
+Away from the hub's network, a tunnel you host can carry the connection (the hub opens no port to the internet). Give the tunnel's
+host and the command OpenSSH runs to reach it (`%h` is that host); it is used only while no address answers:
+
+```powershell
+gitsi config set hub.tunnel_host ssh.example.com
+gitsi config set hub.tunnel_command "cloudflared access ssh --hostname %h"
+```
+Through the tunnel the hub must present the key already known for its address, so pair on its network first (`setup edge`).
+`gitsi status` says when it went through the tunnel. Once used, the tunnel is kept for 10 minutes before the addresses are asked
+again, and the block git uses follows it.
 
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):

@@ -17,8 +17,20 @@ func TestNewCarriesEverythingTheConfigurationSays(t *testing.T) {
 	if s.Host != h.Host || s.User != h.User || s.Port != h.Port || s.KeyFile != h.KeyFile || s.OS != h.OS {
 		t.Fatalf("%+v from %+v", s, h)
 	}
-	if s.Locate != nil || s.Trace != nil {
-		t.Fatal("finding another address and tracing are the caller's choice, not the constructor's")
+	if s.Locate != nil || s.Trace != nil || s.Proxy != nil {
+		t.Fatal("finding another address and tracing are the caller's choice, not the constructor's; no tunnel configured, none set")
+	}
+	home, _ := os.UserHomeDir()
+	if s.KnownHosts != filepath.Join(home, ".ssh", "known_hosts") {
+		t.Fatalf("known_hosts %q: it must be the one gitsi reads to recognize the hub", s.KnownHosts)
+	}
+	h.TunnelHost, h.TunnelCommand = "ssh.example.com", "proxy %h"
+	if p := New(h).Proxy; p == nil || p.Host != h.TunnelHost || p.Command != h.TunnelCommand {
+		t.Fatalf("the tunnel must reach the transport: %+v", p)
+	}
+	h.TunnelCommand = ""
+	if New(h).Proxy != nil {
+		t.Fatal("half a tunnel is no tunnel")
 	}
 }
 

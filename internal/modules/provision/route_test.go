@@ -1,0 +1,125 @@
+package provision
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+)
+
+// tunneledHub is an edge configured with a tunnel whose hub answers, or not, on 127.0.0.1:port. It returns the hub, the ssh
+// folder and a switch that makes the address answer.
+func tunneledHub(t *testing.T) (config.Hub, string, func()) {
+	t.Helper()
+	env, _, home := edgeEnv(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close() // nothing answers there until open is called
+	open := func() {
+		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+	}
+	hub := config.Hub{Host: "127.0.0.1", User: "ana", Port: port, KeyFile: "k", Alias: "gitsi-hub",
+		TunnelHost: "ssh.example.com", TunnelCommand: "proxy access ssh --hostname %h"}
+	if err := env.Config.Update(func(c *config.Config) error { c.Role = config.RoleEdge; c.Hub = hub; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return hub, sshDir, open
+}
+
+func sshConfigOf(t *testing.T, sshDir string) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(sshDir, "config"))
+	return string(b)
+}
+
+func withRouteClock(t *testing.T, at *time.Time) {
+	t.Helper()
+	old := routeNow
+	routeNow = func() time.Time { return *at }
+	t.Cleanup(func() { routeNow = old })
+}
+
+// When the hub does not answer on its address, the tunnel is used, remembered, and git's ~/.ssh/config block goes through it too,
+// with the key known for the address: git, docker and `ssh gitsi-hub` then reach the hub from another network as gitsi does.
+func TestNoAnswerGoesThroughTheTunnelAndGitFollows(t *testing.T) {
+	hub, sshDir, _ := tunneledHub(t)
+	host, direct := LocateHub(context.Background(), hub)
+	if host != hub.Host || direct {
+		t.Fatalf("host %s, direct %v", host, direct)
+	}
+	block := sshConfigOf(t, sshDir)
+	for _, want := range []string{"HostName ssh.example.com", "ProxyCommand proxy access ssh --hostname %h",
+		"HostKeyAlias [127.0.0.1]:" + strconv.Itoa(hub.Port), "StrictHostKeyChecking yes"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("missing %q in:\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "accept-new") {
+		t.Errorf("through a tunnel git must not accept a new key:\n%s", block)
+	}
+}
+
+// The tunnel is remembered for a while, so a command away from home does not wait for the LAN first; after that the LAN is asked
+// again, and once the hub answers there everything goes back to it.
+func TestTheTunnelIsRememberedForAWhileThenTheLANIsAskedAgain(t *testing.T) {
+	hub, sshDir, open := tunneledHub(t)
+	clock := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	withRouteClock(t, &clock)
+	if _, direct := LocateHub(context.Background(), hub); direct {
+		t.Fatal("nothing answers: the tunnel")
+	}
+	open()
+	clock = clock.Add(routeMemory - time.Minute)
+	if _, direct := LocateHub(context.Background(), hub); direct {
+		t.Fatal("within the memory the LAN is not asked: the tunnel still")
+	}
+	clock = clock.Add(2 * time.Minute)
+	if _, direct := LocateHub(context.Background(), hub); !direct {
+		t.Fatal("after the memory the LAN is asked again, and it answers")
+	}
+	block := sshConfigOf(t, sshDir)
+	if strings.Contains(block, "ProxyCommand") || strings.Contains(block, "HostKeyAlias") || !strings.Contains(block, "HostName 127.0.0.1") {
+		t.Errorf("git must go back to the address:\n%s", block)
+	}
+}
+
+// Without a tunnel nothing changes: a hub that does not answer is still asked directly, and nothing is remembered.
+func TestWithoutATunnelNothingIsRemembered(t *testing.T) {
+	hub, sshDir, _ := tunneledHub(t)
+	hub.TunnelHost, hub.TunnelCommand = "", ""
+	if host, direct := LocateHub(context.Background(), hub); host != hub.Host || !direct {
+		t.Fatalf("host %s, direct %v: without addresses or a tunnel, nothing is probed", host, direct)
+	}
+	if p, _ := routePath(); exists(p) || exists(filepath.Join(sshDir, "config")) {
+		t.Error("nothing must be written")
+	}
+}
+
+// A remembered tunnel belongs to one hub: an edge paired with another one asks its LAN first.
+func TestARememberedTunnelIsForItsOwnHub(t *testing.T) {
+	hub, _, open := tunneledHub(t)
+	LocateHub(context.Background(), hub)
+	open()
+	other := hub
+	other.User = "bob"
+	if _, direct := LocateHub(context.Background(), other); !direct {
+		t.Fatal("another hub's tunnel must not be used")
+	}
+}

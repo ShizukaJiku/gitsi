@@ -574,6 +574,76 @@ func TestThroughRealOpenSSH(t *testing.T) {
 	})
 
 	// The diagnosis shows the layout the hub announces and the gitsi published in its folder.
+	// The tunnel over a real ssh (4.0): the hub's address does not answer, so gitsi, and git through its alias, reach the hub through
+	// a ProxyCommand (a TCP relay built here, standing in for a hosted tunnel's client); the hub must present the key already known
+	// for its address, and without it the tunnel is refused.
+	t.Run("the tunnel carries the hub when its address does not answer", func(t *testing.T) {
+		relay := buildTCPRelay(t, dir)
+		seen := filepath.Join(dir, "relay-hosts.txt")
+		known := filepath.Join(edgeHome, ".ssh", "known_hosts")
+		before, err := os.ReadFile(known)
+		if err != nil {
+			t.Fatalf("the earlier subtests pinned the hub's key in the edge's own known_hosts: %v", err)
+		}
+		lanName := "[127.0.0.1]:" + strconv.Itoa(port)
+		var pinned string
+		for line := range strings.Lines(string(before)) {
+			if f := strings.Fields(line); len(f) >= 3 && f[0] == lanName {
+				pinned += "[127.0.0.2]:" + strconv.Itoa(port) + " " + f[1] + " " + f[2] + "\n"
+			}
+		}
+		if pinned == "" {
+			t.Fatalf("no key for %s in %s", lanName, known)
+		}
+		restore := func() {
+			os.WriteFile(known, before, 0o600)
+			run("", "config", "set", "hub.tunnel_host", "")
+			run("", "config", "set", "hub.tunnel_command", "")
+			run("", "config", "set", "hub.host", "127.0.0.1")
+			os.Remove(filepath.Join(edgeHome, ".gitsi", "route.json"))
+		}
+		defer restore()
+		for _, kv := range [][2]string{
+			{"hub.tunnel_host", "tunnel.example.com"},
+			{"hub.tunnel_command", filepath.ToSlash(relay) + " 127.0.0.1:" + strconv.Itoa(port) + " %h " + filepath.ToSlash(seen)},
+			{"hub.host", "127.0.0.2"}, // nothing listens there: the address does not answer
+		} {
+			if code, out, errb := run("", "config", "set", kv[0], kv[1]); code != 0 {
+				t.Fatalf("config set %s: %d %s%s", kv[0], code, out, errb)
+			}
+		}
+		// first without the key pinned for the address: a tunnel never accepts a new one
+		if code, out, errb := run("", "status"); code == 0 || strings.Contains(out, "answers") {
+			t.Fatalf("an unknown key through the tunnel must be refused: %d\n%s%s", code, out, errb)
+		}
+		if b, _ := os.ReadFile(known); strings.Contains(string(b), "[127.0.0.2]") {
+			t.Fatalf("the tunnel must not pin a key: %s", b)
+		}
+		os.WriteFile(known, append(append([]byte(nil), before...), pinned...), 0o600)
+		if code, out, errb := run("", "status"); code != 0 || !strings.Contains(out, "127.0.0.2 answers through the tunnel (tunnel.example.com)") {
+			t.Fatalf("status through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", "repo", "list"); code != 0 || !strings.Contains(out, "proy-e2e") {
+			t.Fatalf("repo list through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", "take", "-list"); code != 0 {
+			t.Fatalf("take -list through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if b, _ := os.ReadFile(seen); !strings.Contains(string(b), "tunnel.example.com") {
+			t.Fatalf("the relay must be asked for the tunnel's host (%%h): %q", b)
+		}
+		// git follows through the alias of ~/.ssh/config
+		block, _ := os.ReadFile(filepath.Join(edgeHome, ".ssh", "config"))
+		if !strings.Contains(string(block), "ProxyCommand ") || !strings.Contains(string(block), "HostKeyAlias [127.0.0.2]:") {
+			t.Fatalf("git's block must go through the tunnel:\n%s", block)
+		}
+		ls := procx.Background(exec.Command("git", "ls-remote", "gitsi-hub:"+filepath.ToSlash(filepath.Join(hubRepos, "proy-e2e.git"))))
+		ls.Env = append(os.Environ(), "GIT_SSH_COMMAND=ssh -F "+filepath.ToSlash(filepath.Join(edgeHome, ".ssh", "config"))+" -o UserKnownHostsFile="+filepath.ToSlash(known))
+		if out, err := ls.CombinedOutput(); err != nil || !strings.Contains(string(out), "refs/heads/main") {
+			t.Fatalf("git through the tunnel: %v\n%s", err, out)
+		}
+	})
+
 	t.Run("check shows the layout announced by the hub", func(t *testing.T) {
 		_, out, _ := run("", "check")
 		for _, want := range []string{"hub layout", filepath.ToSlash(hubRepos), filepath.ToSlash(filepath.Join(hubRoot, "mailbox")), "hub protocol"} {

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
@@ -39,7 +40,15 @@ type Hub struct {
 	OS string `json:"os,omitempty"`
 	// Addresses are all of the hub's when it moves between networks; Host is the one in use.
 	Addresses []string `json:"addresses,omitempty"`
+	// TunnelHost and TunnelCommand are another way to the same hub, used when none of its addresses answers: a host name and the
+	// command OpenSSH runs to reach it (ProxyCommand, with its %h and %p). The hub is still recognized by the host key known_hosts
+	// has for Host. Only this edge's configuration sets them, never something the hub announces.
+	TunnelHost    string `json:"tunnel_host,omitempty"`
+	TunnelCommand string `json:"tunnel_command,omitempty"`
 }
+
+// Tunneled says whether a tunnel is configured.
+func (h Hub) Tunneled() bool { return h.TunnelHost != "" && h.TunnelCommand != "" }
 
 // SameHub says whether o is the same hub with the same login, whatever address each one uses.
 func (h Hub) SameHub(o Hub) bool {
@@ -82,6 +91,31 @@ func (h Hub) Validate() error {
 		if strings.ContainsAny(v, "'\"`;\r\n") {
 			return fmt.Errorf("%s: invalid key path: %q", key, v)
 		}
+	}
+	if h.TunnelHost != "" {
+		if err := safe.Host(h.TunnelHost); err != nil {
+			return fmt.Errorf("hub.tunnel_host: %w", err)
+		}
+	}
+	if err := ValidTunnelCommand(h.TunnelCommand); err != nil {
+		return fmt.Errorf("hub.tunnel_command: %w", err)
+	}
+	return nil
+}
+
+// maxTunnelCommand bounds the command: it is one line of ~/.ssh/config and one argument of ssh.
+const maxTunnelCommand = 1024
+
+// ValidTunnelCommand refuses what would let the value become more than one ssh_config line: a line break starts another option,
+// or another Host. Half a tunnel is not refused, it is simply not used (Tunneled).
+func ValidTunnelCommand(c string) error {
+	switch {
+	case len(c) > maxTunnelCommand:
+		return fmt.Errorf("longer than %d characters", maxTunnelCommand)
+	case strings.IndexFunc(c, unicode.IsControl) >= 0:
+		return errors.New("it cannot hold line breaks or other control characters")
+	case strings.TrimSpace(c) != c:
+		return errors.New("it cannot start or end with spaces")
 	}
 	return nil
 }

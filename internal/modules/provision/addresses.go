@@ -26,17 +26,39 @@ const (
 	otherAddressTimeout   = 3 * time.Second
 )
 
-// LocateHub returns the address hub answers on, and saves it when it is another one. Without an answer it returns hub.Host, whose
-// error explains itself.
-func LocateHub(ctx context.Context, hub config.Hub) string {
-	if len(hub.Addresses) == 0 || answers(ctx, hub.Host, hub.Port, currentAddressTimeout) {
-		return hub.Host
-	}
+// LocateHub returns the address hub answers on, and saves it when it is another one; direct says it answered. Without an answer
+// it returns hub.Host, whose error explains itself, or, with a tunnel, says to go through it (route.go).
+func LocateHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return hub.Host
+		return hub.Host, true
 	}
 	sshDir := filepath.Join(home, ".ssh")
+	if !hub.Tunneled() {
+		return locateAddress(ctx, sshDir, hub), true
+	}
+	if rememberedTunnel(hub) {
+		return hub.Host, false
+	}
+	host, direct = locateAnswering(ctx, sshDir, hub)
+	rememberRoute(sshDir, hub, !direct)
+	return host, direct
+}
+
+// locateAddress is where to look for a hub without a tunnel: the current address unless another one answers with its key.
+func locateAddress(ctx context.Context, sshDir string, hub config.Hub) string {
+	if len(hub.Addresses) == 0 {
+		return hub.Host
+	}
+	host, _ := locateAnswering(ctx, sshDir, hub)
+	return host
+}
+
+// locateAnswering asks the current address, then the others; found says one answered (with the hub's key, for the others).
+func locateAnswering(ctx context.Context, sshDir string, hub config.Hub) (host string, found bool) {
+	if answers(ctx, hub.Host, hub.Port, currentAddressTimeout) {
+		return hub.Host, true
+	}
 	knownHosts := filepath.Join(sshDir, "known_hosts")
 	want := ""
 	for _, a := range union([]string{hub.Host}, hub.Addresses...) {
@@ -45,7 +67,7 @@ func LocateHub(ctx context.Context, hub config.Hub) string {
 		}
 	}
 	if want == "" {
-		return hub.Host
+		return hub.Host, false
 	}
 	others := slices.DeleteFunc(slices.Clone(hub.Addresses), func(a string) bool { return a == hub.Host })
 	up := make(chan string, len(others))
@@ -66,9 +88,9 @@ func LocateHub(ctx context.Context, hub config.Hub) string {
 			continue
 		}
 		saveAddress(sshDir, hub, a)
-		return a
+		return a, true
 	}
-	return hub.Host
+	return hub.Host, false
 }
 
 // saveAddress leaves address as hub's in the configuration and in the ~/.ssh/config block git uses. It is best effort: this
