@@ -50,11 +50,11 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if *port < 0 || *port > 65535 {
 		return fmt.Errorf("invalid port: %d (0-65535; 0 = 22)", *port)
 	}
-	tunnel := config.Hub{TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}
 	if (*tunnelHost == "") != (*tunnelCommand == "") {
 		return errors.New("-tunnel and -tunnel-command go together: the tunnel's host and the command that reaches it")
 	}
-	if tunnel.Tunneled() {
+	tunneled := *tunnelHost != ""
+	if tunneled {
 		if err := safe.Host(*tunnelHost); err != nil {
 			return fmt.Errorf("-tunnel: %w", err)
 		}
@@ -89,7 +89,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	knownHosts := filepath.Join(sshDir, "known_hosts")
 	hk, herr := VerifyHostKey(ctx, hostScanner, *host, *port, *hostKey, knownHosts)
 	via := ""
-	if herr != nil && errors.Is(herr, ErrUnreadableKey) && tunnel.Tunneled() {
+	if errors.Is(herr, ErrUnreadableKey) && tunneled {
 		if *hostKey == "" {
 			return fmt.Errorf("%s does not answer from this network, and through the tunnel the hub's key is verified with -hostkey: "+
 				"add the fingerprint 'gitsi setup hub' showed (-hostkey SHA256:...), or pair on the hub's network. Nothing was changed", *host)
@@ -98,7 +98,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		via = " through the tunnel"
 	}
 	switch {
-	case herr != nil && *hostKey != "" && via != "" && errors.Is(herr, ErrUnreadableKey):
+	case via != "" && errors.Is(herr, ErrUnreadableKey):
 		return &fault.Error{Kind: fault.Unreachable, Err: herr,
 			Msg:  fmt.Sprintf("could not read the hub's key through the tunnel (%s)", *tunnelHost),
 			Hint: "check that the tunnel's command works and its access has not expired, and that the hub and its tunnel are on; nothing was saved"}
@@ -117,8 +117,8 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// 2b. ~/.ssh/config (only gitsi's block is replaced)
-	if err := writeSSHConfig(sshDir, &config.Config{Hub: config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias,
-		TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}}); err != nil {
+	paired := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias, TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}
+	if err := writeSSHConfig(sshDir, &config.Config{Hub: paired}); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
@@ -126,7 +126,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	// 3. gitsi's configuration
 	var hub config.Hub
 	err = cfg.Update(func(c *config.Config) error {
-		now := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias, TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}
+		now := paired
 		now.Addresses = keepAddresses(knownHosts, c.Hub, now, hk.Fingerprint)
 		if !now.Tunneled() && sameHub(knownHosts, c.Hub, now, hk.Fingerprint) { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
@@ -326,7 +326,6 @@ func exists(p string) bool {
 // hostScanner gets the key the hub presents; a variable so tests can replace it.
 var hostScanner Scanner = SystemScanner
 
-// initConnectionCheck keeps setup's final connection check replaceable in tests.
 // tunnelCheck logs in to hub through its tunnel, whatever answers; a variable for tests.
 var tunnelCheck = func(ctx context.Context, hub config.Hub) error {
 	res, err := hubssh.Tunnel(hub).Run(ctx, transport.LoginProbe)
@@ -336,6 +335,7 @@ var tunnelCheck = func(ctx context.Context, hub config.Hub) error {
 	return err
 }
 
+// initConnectionCheck keeps setup's final connection check replaceable in tests.
 var initConnectionCheck = func(ctx context.Context, t *transport.SSHExec) (transport.Result, error) {
 	return t.Run(ctx, transport.LoginProbe)
 }
