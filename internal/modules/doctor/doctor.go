@@ -199,12 +199,8 @@ func tunnelRoute(ctx context.Context, d Deps, h config.Hub, tunneling bool, rs *
 	case d.ThroughTunnel == nil:
 		return
 	}
-	tr := d.ThroughTunnel(h)
-	if tr == nil {
-		return
-	}
 	start := time.Now()
-	res, err := tr.Run(ctx, transport.LoginProbe)
+	res, err := d.ThroughTunnel(h).Run(ctx, transport.LoginProbe)
 	switch fe, isFault := fault.As(err); {
 	case isFault:
 		add(rs, Warn, "tunnel", "%s", fault.Format(fe))
