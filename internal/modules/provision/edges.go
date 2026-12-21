@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
@@ -205,7 +206,7 @@ func withoutKey(text, fingerprint string) string {
 	return strings.Join(kept, "")
 }
 
-// hubUserOptions are the options that locate the keys of the user running this.
+// hubUserOptions are the options that locate the keys of user.
 func hubUserOptions(user string) HubOptions {
 	o := HubOptions{User: user, ProgramData: os.Getenv("ProgramData")}
 	if o.ProgramData == "" {
@@ -218,6 +219,24 @@ func hubUserOptions(user string) HubOptions {
 		}
 	}
 	return o
+}
+
+// admittedUser is the only user sshd admits on this hub, the one the last `setup hub` wrote in sshd_config: an administrator may
+// run gitsi for another user. Without a value setup hub would write, it is the user running this.
+func admittedUser(sys System, programData string) (string, error) {
+	b, err := sys.ReadFile(filepath.Join(programData, "ssh", "sshd_config"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	for line := range strings.Lines(string(b)) {
+		if matchLine.MatchString(line) {
+			break // what follows is not global
+		}
+		if f := strings.Fields(line); len(f) == 2 && strings.EqualFold(f[0], "AllowUsers") && safe.Name("user", f[1]) == nil {
+			return f[1], nil
+		}
+	}
+	return os.Getenv("USERNAME"), nil
 }
 
 // hubEdgesCmd is `setup hub ls` and `setup hub rm <name>`.
@@ -238,8 +257,11 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if args[0] == "rm" && !isAdmin() {
 		return errors.New("setup hub rm needs administrator rights: open PowerShell as Administrator")
 	}
-	o := hubUserOptions(os.Getenv("USERNAME"))
-	file, _, err := authorizedKeysFile(ctx, sys, o)
+	user, err := admittedUser(sys, hubUserOptions("").ProgramData)
+	if err != nil {
+		return fmt.Errorf("could not read which user sshd admits: %w", err)
+	}
+	file, _, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
 	if err != nil {
 		return err
 	}

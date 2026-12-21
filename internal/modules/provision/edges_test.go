@@ -360,3 +360,42 @@ func TestSetupEdgeProtectsAHub(t *testing.T) {
 		t.Fatal("something changed")
 	}
 }
+
+// The administrator who runs setup hub need not be the user it admits: ls and rm look at the keys of the admitted one.
+func TestSetupHubEdgesOfAnotherUser(t *testing.T) {
+	h := newTestHub(t)
+	if err := h.setup("-user", "user2", "-host", "192.0.2.1", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	keys := AuthorizedKeysPath(false, "", "user2")
+	if h.sys.files[keys] != keyA+"\n" {
+		t.Fatalf("files = %v", h.sys.files)
+	}
+	if err := h.edges("ls"); err != nil || strings.Contains(h.out.String(), "no longer authorized") || !strings.Contains(h.out.String(), "ana@pc") {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	if err := h.edges("rm", "ana@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sys.files[keys]; strings.Contains(got, "AAAAC3NzAAAA") {
+		t.Fatalf("the removed edge still logs in: %q\n%s", got, h.out)
+	}
+}
+
+// What sshd_config says goes into a script: a value setup hub would not write is not used.
+func TestAdmittedUserIgnoresWhatSetupHubDoesNotWrite(t *testing.T) {
+	t.Setenv("USERNAME", "builder")
+	for config, want := range map[string]string{
+		"AllowUsers user2\r\n":           "user2",
+		"":                               "builder",
+		"#AllowUsers user2":              "builder",
+		"AllowUsers user2 user3":         "builder",
+		"AllowUsers a';calc;'":           "builder",
+		"Match User x\nAllowUsers user2": "builder",
+	} {
+		sys := &fakeSystem{files: map[string]string{filepath.Join("pd", "ssh", "sshd_config"): config}}
+		if got, err := admittedUser(sys, "pd"); err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", config, got, err, want)
+		}
+	}
+}
