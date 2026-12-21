@@ -157,7 +157,7 @@ the machine where it runs, and ends by naming the program file to delete.
 ## Commands at a glance
 | Group | Purpose | Commands |
 |---|---|---|
-| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `completion` (Tab in PowerShell) |
+| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `tunnel-token` (the token of the hub's tunnel), `completion` (Tab in PowerShell) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |
@@ -449,6 +449,13 @@ host and the command OpenSSH runs to reach it (`%h` is that host); it is used on
 ```powershell
 gitsi config set hub.tunnel_host ssh.example.com
 gitsi config set hub.tunnel_command "cloudflared access ssh --hostname %h"
+```
+gitsi carries a WebSocket tunnel such as Cloudflare's itself, so the edge needs no tunnel client: save the tunnel's service
+token once (the client id and the secret on stdin, one per line) and name `gitsi tunnel-proxy`:
+
+```powershell
+gitsi setup tunnel-token
+gitsi config set hub.tunnel_command "gitsi tunnel-proxy %h"
 ```
 Through the tunnel the hub must present the key already known for its address: pair on its network first (`setup edge`), or,
 away from it, give `setup edge` the tunnel and the fingerprint `gitsi setup hub` showed. The key read through the tunnel must
