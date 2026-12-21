@@ -256,7 +256,7 @@ func (p *connectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		near, far := net.Pipe()
 		go func() {
-			if relayTCP(p.ctx, far, upstream) == nil {
+			if relayTCP(p.ctx, pipeEnd{far}, upstream) == nil {
 				finish("closed")
 			} else {
 				finish("failed")
@@ -266,6 +266,20 @@ func (p *connectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return near, nil
 	}}
 	(&httputil.ReverseProxy{Rewrite: func(*httputil.ProxyRequest) {}, Transport: transport}).ServeHTTP(w, r)
+}
+
+// pipeEnd is the relay's side of the pipe of one plain HTTP request. A net.Pipe has no half-close, and an answer without a length
+// ends when the server closes: that end closes the whole pipe, which carries nothing after the answer.
+type pipeEnd struct{ net.Conn }
+
+func (c pipeEnd) CloseWrite() error { return c.Close() }
+
+func (c pipeEnd) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if errors.Is(err, io.ErrClosedPipe) { // closed by CloseWrite: the request is over, it did not fail
+		err = io.EOF
+	}
+	return n, err
 }
 
 // tunnel serves CONNECT: bytes pass as they are, so TLS stays between the build tool and the destination.

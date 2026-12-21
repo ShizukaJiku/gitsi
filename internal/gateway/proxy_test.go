@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
@@ -116,5 +118,41 @@ func TestBuildProxyRoutesOfferedHostsThroughTheEdge(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(filepath.Join(edgeDir, "connections.log")); strings.Contains(string(raw), direct.Listener.Addr().String()) {
 		t.Fatalf("the edge dialled a host it does not offer: %s", raw)
+	}
+}
+
+// Over plain HTTP an answer without a length ends when the server closes the connection: the build must see that end.
+func TestBuildProxyEndsAnAnswerDelimitedByTheClose(t *testing.T) {
+	server, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	go func() {
+		conn, err := server.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		if _, err := http.ReadRequest(bufio.NewReader(conn)); err == nil {
+			io.WriteString(conn, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello")
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result := make(chan string, 1)
+	proxy := &connectProxy{ctx: ctx, auth: "secret", dial: func(ctx context.Context, address string) (io.ReadWriteCloser, func(string), error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		return conn, func(r string) { result <- r }, err
+	}}
+	req := httptest.NewRequest(http.MethodGet, "http://"+server.Addr().String()+"/", nil).WithContext(ctx)
+	req.Header.Set("Proxy-Authorization", "secret")
+	answer := httptest.NewRecorder()
+	proxy.ServeHTTP(answer, req)
+	if ctx.Err() != nil || answer.Code != http.StatusOK || answer.Body.String() != "hello" {
+		t.Fatalf("%d %q, %v", answer.Code, answer.Body, ctx.Err())
+	}
+	if r := <-result; r != "closed" {
+		t.Fatalf("the connection was recorded as %q", r)
 	}
 }
