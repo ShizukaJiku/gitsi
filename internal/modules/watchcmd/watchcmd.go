@@ -22,7 +22,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
-	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
@@ -241,13 +240,9 @@ func (s *session) runEdge(ctx context.Context) error {
 	reroute := &rerouter{}  // brings the sessions back from the tunnel once the hub's network answers again
 	c := &watch.Client{
 		Dial: reroute.track(func(ctx context.Context) (io.ReadWriter, func(), error) {
-			conn, err := hubclient.Dial(ctx, env.Transport, watch.Cap, clip.Cap)
+			conn, err := dialNeeding(ctx, env.Transport, watch.Cap, errNoWatch, clip.Cap)
 			if err != nil {
 				return nil, nil, err
-			}
-			if !conn.Has(watch.Cap) {
-				conn.Close()
-				return nil, nil, errNoWatch
 			}
 			hubClip.Store(conn.Has(clip.Cap))
 			if s.clipOn && !conn.Has(clip.Cap) && !told.Swap(true) {
