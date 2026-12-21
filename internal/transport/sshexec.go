@@ -79,8 +79,8 @@ func (s *SSHExec) host() string {
 	return s.Host
 }
 
-// quoteOption quotes an option's value with spaces: ssh splits a -o value on them, as it does a line of ssh_config.
-func quoteOption(v string) string {
+// QuoteOption quotes an option's value with spaces: ssh splits a -o value on them, as it does a line of ssh_config.
+func QuoteOption(v string) string {
 	if strings.ContainsAny(v, " \t") {
 		return `"` + v + `"`
 	}
@@ -145,7 +145,7 @@ func (s *SSHExec) commonOptions(portFlag string, extra ...string) []string {
 		"-o", "WarnWeakCrypto=no",
 	}
 	if s.KnownHosts != "" {
-		a = append(a, "-o", "UserKnownHostsFile="+quoteOption(filepath.ToSlash(s.KnownHosts)))
+		a = append(a, "-o", "UserKnownHostsFile="+QuoteOption(filepath.ToSlash(s.KnownHosts)))
 	}
 	if tunneled {
 		a = append(a, "-o", "ProxyCommand="+s.Proxy.Command, "-o", "HostKeyAlias="+alias)

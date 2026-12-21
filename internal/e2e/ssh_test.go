@@ -687,6 +687,11 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		if code, out, errb := run("", append(pair, "-hostkey", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")...); code == 0 || !strings.Contains(out+errb, "does not match") {
 			t.Fatalf("another fingerprint must be refused: %d\n%s%s", code, out, errb)
 		}
+		// with a temporary folder that has a space, as under a profile named "Jane Doe": the key must still be read
+		spaced := filepath.Join(dir, "tmp with space")
+		os.MkdirAll(spaced, 0o700)
+		t.Setenv("TMP", spaced)
+		t.Setenv("TEMP", spaced)
 		if code, out, errb := run("", append(pair, "-hostkey", fingerprint)...); code != 0 ||
 			!strings.Contains(out, "verified through the tunnel and pinned") || !strings.Contains(out, "Connection to the hub: OK") {
 			t.Fatalf("setup edge through the tunnel: %d\n%s%s", code, out, errb)

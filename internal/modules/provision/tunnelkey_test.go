@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -146,5 +147,24 @@ func TestSetupEdgeAgainKeepsTheTunnel(t *testing.T) {
 	}
 	if saved, _ := config.Load(); saved.Hub.Tunneled() {
 		t.Fatalf("another hub must not keep the tunnel: %+v", saved.Hub)
+	}
+}
+
+// The throwaway known_hosts goes to ssh as one value: unquoted, ssh splits a temporary folder with a space (C:\Users\Jane Doe)
+// into two files, writes the key to the first one, outside the folder, and the pairing always fails.
+func TestTheTunnelScanPassesItsKnownHostsAsOneValue(t *testing.T) {
+	known := filepath.Join("C:", "Users", "Jane Doe", "AppData", "Local", "Temp", "gitsi-hostkey-1", "known_hosts")
+	args := tunnelScanArgs(known, "[192.0.2.1]:2222", "proxy %h", "ana@ssh.example.com", 2222)
+	want := `UserKnownHostsFile="` + filepath.ToSlash(known) + `"`
+	if !slices.Contains(args, want) {
+		t.Fatalf("missing %q in %q", want, args)
+	}
+	for _, w := range []string{"HostKeyAlias=[192.0.2.1]:2222", "ProxyCommand=proxy %h", "PreferredAuthentications=none", "StrictHostKeyChecking=accept-new"} {
+		if !slices.Contains(args, w) {
+			t.Errorf("missing %q in %q", w, args)
+		}
+	}
+	if got := args[len(args)-3:]; !slices.Equal(got, []string{"--", "ana@ssh.example.com", "exit"}) {
+		t.Errorf("target: %q", got)
 	}
 }
