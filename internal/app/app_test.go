@@ -601,3 +601,27 @@ func TestEveryModuleIsolatesTheUserProfileInTests(t *testing.T) {
 		}
 	}
 }
+
+// A configuration this gitsi cannot use says what to do and exits with the configuration code, like any command's error.
+func TestUnusableConfigurationKeepsItsActionAndCode(t *testing.T) {
+	for content, want := range map[string]struct {
+		code int
+		text string
+	}{
+		`{"version": 99}`:  {fault.NotConfigured.ExitCode(), "gitsi update"},
+		`{"role": "edge"}`: {fault.NotConfigured.ExitCode(), "gitsi setup edge"},
+		`{`:                {1, "invalid config"},
+	} {
+		setRole(t, config.RoleEdge)
+		p, err := config.Path()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errOut := run(t, "status"); code != want.code || !strings.Contains(errOut, want.text) {
+			t.Errorf("%s: exit code %d, want %d\n%s", content, code, want.code, errOut)
+		}
+	}
+}

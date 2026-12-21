@@ -79,8 +79,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	cfg, err := config.Load()
 	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
+		return exitCode("gitsi", err, stderr)
 	}
 	mods := Modules()
 	reg, err := newRegistry(mods)
