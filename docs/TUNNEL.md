@@ -79,6 +79,8 @@ gitsi setup edge -host 10.0.0.9 -user ana -tunnel ssh.example.com -tunnel-comman
   before you leave.
 - Away from it, the first command finds the address silent (up to 1.5 s) and goes through the tunnel. The tunnel is then kept
   for 10 minutes. `gitsi status` and `gitsi check` say "through the tunnel".
+- Another network may have a machine on the hub's address. A command that meets another key or no ssh there fails once, and the
+  next ones take the tunnel. A command that fails through the tunnel makes the next one ask the hub's addresses again.
 - Each new ssh through the tunnel costs about 2 to 3 s more than on the LAN. With `gitsi watch` running, short commands go
   through its session (about 1 s), it keeps the route fresh, and it moves back to the LAN once the hub's network answers.
 - git, docker and `ssh <alias>` follow the same route through the `~/.ssh/config` block, each call paying the tunnel's cost.

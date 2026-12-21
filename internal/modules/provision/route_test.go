@@ -213,3 +213,25 @@ func TestAFailedTunnelIsAskedAgain(t *testing.T) {
 		t.Fatal("git goes direct again")
 	}
 }
+
+// A direct run that failed at the hub's address sends the next commands, and git, through the tunnel.
+func TestADirectFailureRemembersTheTunnel(t *testing.T) {
+	hub, sshDir, open := tunneledHub(t)
+	clock := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	withRouteClock(t, &clock)
+	open()
+	if _, direct := LocateHub(context.Background(), hub); !direct {
+		t.Fatal("the address answers")
+	}
+	tr := HubTransport(hub)
+	if tr.Detour == nil {
+		t.Fatal("the transport of a hub with a tunnel can take it after a direct failure")
+	}
+	tr.Detour(hub.Host)
+	if _, direct := LocateHub(context.Background(), hub); direct {
+		t.Fatal("the next command goes through the tunnel")
+	}
+	if !strings.Contains(sshConfigOf(t, sshDir), "ProxyCommand") {
+		t.Fatal("git follows the tunnel")
+	}
+}

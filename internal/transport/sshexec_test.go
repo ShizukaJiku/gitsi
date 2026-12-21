@@ -374,3 +374,30 @@ func TestAnUnreachableTunnelExpiresTheRoute(t *testing.T) {
 		t.Fatalf("an unreachable tunnel expires the route: %d", expired)
 	}
 }
+
+// Away from home another machine may answer on the hub's address: a direct run that meets another key, or no ssh, takes the
+// tunnel next time when the hub has one. Without a tunnel, or for a refused key, nothing changes.
+func TestADirectFailureTakesTheTunnelNextTime(t *testing.T) {
+	detoured := 0
+	s := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: &Proxy{Host: "ssh.example.com", Command: "proxy %h"},
+		Locate: func(_ context.Context, current string) (string, bool) { return current, true },
+		Detour: func(current string) {
+			if current == "192.0.2.1" {
+				detoured++
+			}
+		}}
+	s.Settle(context.Background())
+	if s.classify("Permission denied (publickey)."); detoured != 0 {
+		t.Fatal("a refused key is not the way there")
+	}
+	if s.classify("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @"); detoured != 1 {
+		t.Fatalf("another key at the address: %d", detoured)
+	}
+	if s.classify("ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
+		t.Fatalf("no ssh at the address: %d", detoured)
+	}
+	plain := &SSHExec{Host: "192.0.2.1", User: "u", Detour: s.Detour}
+	if plain.classify("ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
+		t.Fatal("without a tunnel there is nowhere else to go")
+	}
+}

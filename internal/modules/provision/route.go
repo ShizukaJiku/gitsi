@@ -132,20 +132,24 @@ func tunnelBlock(block []string, hub config.Hub) []string {
 // HubTransport is the ssh transport to hub that, before each connection, finds where the hub answers now: another of its
 // addresses (D46) or its tunnel (D48). Without either it is hubssh.New's, which always asks hub.Host.
 func HubTransport(hub config.Hub) *transport.SSHExec {
+	// the callbacks get the address the transport uses now, which may be another of the hub's (D46)
+	atAddress := func(current string) config.Hub {
+		h := hub
+		h.Host = current
+		return h
+	}
 	at := func(find func(context.Context, config.Hub) (string, bool)) func(context.Context, string) (string, bool) {
-		return func(ctx context.Context, current string) (string, bool) {
-			hub := hub
-			hub.Host = current
-			return find(ctx, hub)
-		}
+		return func(ctx context.Context, current string) (string, bool) { return find(ctx, atAddress(current)) }
 	}
 	s := hubssh.New(hub)
 	if hub.Tunneled() {
 		s.Probe = at(ProbeHub)
-		s.Expire = func(current string) {
-			hub := hub
-			hub.Host = current
-			expireRoute(hub)
+		s.Expire = func(current string) { expireRoute(atAddress(current)) }
+		s.Detour = func(current string) {
+			if home, err := os.UserHomeDir(); err == nil {
+				h := atAddress(current)
+				rememberRoute(filepath.Join(home, ".ssh"), h, true, throughTunnel(h))
+			}
 		}
 	}
 	if len(hub.Addresses) > 0 || hub.Tunneled() {

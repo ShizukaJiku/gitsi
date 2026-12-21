@@ -41,6 +41,9 @@ type SSHExec struct {
 	// Expire, optional, is called when a run through the tunnel could not reach the hub: the next connection asks the addresses
 	// again instead of trusting what Locate remembers (the tunnel may be down while the hub's network answers).
 	Expire func(current string)
+	// Detour, optional, is called when a direct run of a hub with a tunnel met another key or no ssh at the hub's address: away
+	// from home another machine may answer there, so the next connections take the tunnel.
+	Detour func(current string)
 	// KnownHosts, optional, is the known_hosts file ssh checks the hub's key in: the one gitsi reads to recognize the hub.
 	// Windows' OpenSSH takes its default from the user's profile and ignores the environment, so the two could differ.
 	KnownHosts string
@@ -233,7 +236,13 @@ func (s *SSHExec) trace(what, command string, start time.Time, outcome string) {
 func (s *SSHExec) classify(stderr string) *fault.Error {
 	w := s.way()
 	e := fault.Classify(stderr, fault.Where{Host: w.host, KeyFile: s.KeyFile})
-	if e == nil || !w.tunneled {
+	if e == nil {
+		return nil
+	}
+	if !w.tunneled {
+		if s.Proxy != nil && s.Detour != nil && (e.Kind == fault.HostKey || e.Kind == fault.Unreachable) {
+			s.Detour(w.addr)
+		}
 		return e
 	}
 	// through the tunnel, the way there is what failed: the hub's address does not answer from this network anyway
