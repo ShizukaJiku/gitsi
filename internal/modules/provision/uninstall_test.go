@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,13 +17,17 @@ import (
 type uninstallSystem struct {
 	realSystem
 	scripts []string
+	runs    []string
 }
 
 func (s *uninstallSystem) PowerShell(_ context.Context, script string) (string, error) {
 	s.scripts = append(s.scripts, script)
 	return "", nil
 }
-func (s *uninstallSystem) Run(context.Context, string, ...string) (string, error) { return "", nil }
+func (s *uninstallSystem) Run(_ context.Context, name string, args ...string) (string, error) {
+	s.runs = append(s.runs, name+" "+strings.Join(args, " "))
+	return "", nil
+}
 
 func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
 	root := t.TempDir()
@@ -122,6 +127,9 @@ func TestUninstallHubAsksThenRemovesOnlyWhatGitsiCreated(t *testing.T) {
 	}
 	if got := read(keys); got != "ssh-ed25519 BBBB me@pc\r\n" {
 		t.Errorf("authorized keys: %q", got)
+	}
+	if want := "icacls " + keys + " /inheritance:r /grant SYSTEM:F /grant *S-1-5-32-544:F"; !slices.Contains(sys.runs, want) {
+		t.Errorf("the rewritten keys file must stay restricted: %q", sys.runs)
 	}
 	if !strings.Contains(strings.Join(sys.scripts, " "), filepath.Join(home, ".gitsi", "bin")) {
 		t.Error("an install under .gitsi/bin must leave the PATH too")

@@ -173,14 +173,8 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 			return restore(err)
 		}
 	}
-	grant := []string{akPath, "/inheritance:r", "/grant", "SYSTEM:F"}
-	if isAdmin {
-		grant = append(grant, "/grant", "*S-1-5-32-544:F")
-	} else {
-		grant = append(grant, "/grant", o.User+":F")
-	}
-	if _, err := sys.Run(ctx, "icacls", grant...); err != nil {
-		return restore(fmt.Errorf("permissions of %s: %w", akPath, err))
+	if err := restrictKeys(ctx, sys, akPath, o.User, isAdmin); err != nil {
+		return restore(err)
 	}
 	sys.Logf("  administrator user: %v  file: %s  new key: %v", isAdmin, akPath, added)
 

@@ -213,21 +213,25 @@ Set-Service -Name sshd -StartupType Manual`)
 			_, err := u.sys.PowerShell(ctx, `Remove-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -ErrorAction SilentlyContinue`)
 			return err
 		}})
-	for _, p := range []string{filepath.Join(u.programData, "ssh", "administrators_authorized_keys"), filepath.Join(u.home, ".ssh", "authorized_keys")} {
+	for i, p := range []string{filepath.Join(u.programData, "ssh", "administrators_authorized_keys"), filepath.Join(u.home, ".ssh", "authorized_keys")} {
 		// a file that cannot be read without administrator rights is still listed: the step reads it again
 		b, err := u.sys.ReadFile(p)
 		if _, found := withoutGitsiKeys(string(b)); errors.Is(err, fs.ErrNotExist) || (err == nil && !found) {
 			continue
 		}
-		list = append(list, step{"remove the keys gitsi generated from " + p, func(context.Context) error {
+		list = append(list, step{"remove the keys gitsi generated from " + p, func(ctx context.Context) error {
 			b, err := u.sys.ReadFile(p)
 			if err != nil {
 				return err
 			}
-			if kept, found := withoutGitsiKeys(string(b)); found {
-				return u.sys.WriteFile(p, []byte(kept))
+			kept, found := withoutGitsiKeys(string(b))
+			if !found {
+				return nil
 			}
-			return nil
+			if err := u.sys.WriteFile(p, []byte(kept)); err != nil {
+				return err
+			}
+			return restrictKeys(ctx, u.sys, p, os.Getenv("USERNAME"), i == 0)
 		}})
 	}
 	return list, true
