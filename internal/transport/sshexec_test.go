@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -195,8 +196,8 @@ func TestEveryConnectionSettlesTheAddress(t *testing.T) {
 	_, _ = s.Forward(ctx, []Forward{{LocalPort: 1, RemotePort: 1}})
 	_ = s.Fetch(ctx, "a", "b")
 	_, _ = s.Exec(ctx, "x", nil, nil)
-	if calls != 5 || s.target() != "ana@192.0.2.2" {
-		t.Errorf("%d looks, target %s", calls, s.target())
+	if calls != 5 || s.target(s.way()) != "ana@192.0.2.2" {
+		t.Errorf("%d looks, target %s", calls, s.target(s.way()))
 	}
 }
 
@@ -314,5 +315,42 @@ func TestRecheckComesBackFromTheTunnel(t *testing.T) {
 	answers = true
 	if !s.Recheck(context.Background()) || s.Tunneling() || !strings.Contains(strings.Join(s.runArgs("x"), " "), "u@192.0.2.2") {
 		t.Fatalf("back on the hub's network: tunneling %v, %q", s.Tunneling(), s.runArgs("x"))
+	}
+}
+
+// One ssh run takes one route: while another connection of the same transport switches between the address and the tunnel
+// (watch dials several sessions at once), the arguments of a run never mix the tunnel's options with the address, or the address
+// with accept-new and the tunnel's host.
+func TestARunNeverMixesTwoRoutes(t *testing.T) {
+	var flip atomic.Bool
+	s := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: &Proxy{Host: "ssh.example.com", Command: "proxy %h"},
+		Locate: func(_ context.Context, current string) (string, bool) { return current, flip.Load() }}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				flip.Store(!flip.Load())
+				s.Settle(context.Background())
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := 0; i < 20000; i++ {
+		check := func(what string, a []string) {
+			joined := strings.Join(a, " ")
+			tunnel := strings.Contains(joined, "ProxyCommand=")
+			if tunnel != strings.Contains(joined, "u@ssh.example.com") || tunnel == strings.Contains(joined, "accept-new") {
+				t.Fatalf("%s mixes two routes: %s", what, joined)
+			}
+		}
+		check("run", s.runArgs("echo"))
+		f, _ := s.forwardArgs([]Forward{{LocalPort: 1, RemotePort: 2}})
+		check("forward", f)
+		check("fetch", s.fetchArgs("/a", "b", false))
 	}
 }
