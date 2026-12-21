@@ -35,6 +35,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `watch` shows notices with a long name or non-ASCII text, such as why a devstack debug failed; it ignored them.
 - `take -show` is recorded in the audit log, as `take` is.
 - `send` on the hub leaves no packed folders in the temporary folder when an item fails.
+- `setup edge`, `setup move` and `setup key` refuse a key path the configuration would refuse, before changing anything; they left the machine without a hub.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
 

@@ -114,6 +114,9 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	if newKey == "" {
 		newKey = filepath.Join(o.SSHDir, "gitsi_ed25519")
 	}
+	if err := config.ValidKeyPath(newKey); err != nil {
+		return "", err
+	}
 	oldKey := o.OldKey
 
 	if samePath(current, newKey) {

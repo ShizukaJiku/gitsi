@@ -50,6 +50,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if *port < 0 || *port > 65535 {
 		return fmt.Errorf("invalid port: %d (0-65535; 0 = 22)", *port)
 	}
+	if _, err := keyPath(*key); err != nil { // now, before the hub's key is pinned
+		return err
+	}
 	if (*tunnelHost == "") != (*tunnelCommand == "") {
 		return errors.New("-tunnel and -tunnel-command go together: the tunnel's host and the command that reaches it")
 	}
@@ -186,14 +189,23 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	return nil
 }
 
-// ensureKey returns the key to log in with: the given one or ~/.ssh/gitsi_ed25519, created when missing.
-func ensureKey(ctx context.Context, env *module.Env, keyFile string) (string, error) {
+// keyPath is the key to log in with: the given one or ~/.ssh/gitsi_ed25519. It refuses a path the configuration would refuse.
+func keyPath(keyFile string) (string, error) {
 	if keyFile == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
 		keyFile = filepath.Join(home, ".ssh", "gitsi_ed25519")
+	}
+	return keyFile, config.ValidKeyPath(keyFile)
+}
+
+// ensureKey returns the key of keyPath, created when missing.
+func ensureKey(ctx context.Context, env *module.Env, keyFile string) (string, error) {
+	keyFile, err := keyPath(keyFile)
+	if err != nil {
+		return "", err
 	}
 	if exists(keyFile) {
 		fmt.Fprintf(env.Stdout, "Key: %s\n", keyFile)
