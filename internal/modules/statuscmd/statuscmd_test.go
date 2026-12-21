@@ -110,7 +110,8 @@ func TestStatusComparesOnlyTheVersionNumber(t *testing.T) {
 // tunnelTransport is a hub reached through its tunnel.
 type tunnelTransport struct{ transport.Transport }
 
-func (tunnelTransport) Tunneling() bool { return true }
+func (tunnelTransport) Tunneling() bool              { return true }
+func (tunnelTransport) Recheck(context.Context) bool { return false }
 
 // Away from home the hub's address does not answer: the line says the tunnel carried the question, so the address shown does not
 // mislead.

@@ -58,7 +58,8 @@ internal/
   testhome           tests only: TestMain with a temporary profile (nothing touches the user's real data)
   -- system adapters --
   transport          Transport interface + SSHExec (ssh.exe/scp.exe): Run, Stream, Forward (-L only); optional
-                     capabilities by type assertion: Executor (live output), Fetcher (download), *Diagnostics (stderr);
+                     capabilities by type assertion: Executor (live output), Fetcher (download), *Diagnostics (stderr),
+                     Router (the tunnel: Tunneling, Recheck);
                      before each connection Locate picks the hub's address, or its Proxy (the tunnel, D48) when none answers
   gitx               git.exe wrapper (injectable Runner)
   clipboard          reading and writing the desktop clipboard (Win32 on Windows)

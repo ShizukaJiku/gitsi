@@ -5,6 +5,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // routeCheckEvery is how often watch, while its sessions go through the hub's tunnel, asks whether the hub's network answers
@@ -66,7 +68,7 @@ func (r *rerouter) closeAll() {
 // run asks, every routeCheckEvery, whether the transport can leave the tunnel (it only asks while it goes through it), and
 // closes the sessions when it can. Without that ability (no tunnel configured, a test transport) it does nothing.
 func (r *rerouter) run(ctx context.Context, tr any, logf func(format string, a ...any)) {
-	t, ok := tr.(interface{ Recheck(context.Context) bool })
+	t, ok := tr.(transport.Router)
 	if !ok {
 		return
 	}

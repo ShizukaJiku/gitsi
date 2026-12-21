@@ -71,6 +71,20 @@ func OSOf(t any) string {
 	return ""
 }
 
+// Router is optional: a Transport that finds its way to the hub, directly or through the tunnel (SSHExec).
+type Router interface {
+	// Tunneling says whether the connections go through the tunnel.
+	Tunneling() bool
+	// Recheck, while tunneling, moves the next connections to the hub's address once it answers, and reports that change.
+	Recheck(ctx context.Context) bool
+}
+
+// Tunneling says whether t is a Router that goes through the tunnel now.
+func Tunneling(t any) bool {
+	r, ok := t.(Router)
+	return ok && r.Tunneling()
+}
+
 // IsWindows says whether hubOS (from OSOf) is Windows: unknown counts as Windows.
 func IsWindows(hubOS string) bool { return hubOS == "" || hubOS == "windows" }
 

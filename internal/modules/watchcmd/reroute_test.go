@@ -13,6 +13,7 @@ import (
 type recheckTr struct{ back atomic.Bool }
 
 func (t *recheckTr) Recheck(context.Context) bool { return t.back.Swap(false) }
+func (t *recheckTr) Tunneling() bool              { return true }
 
 // Back on the hub's network, watch closes its sessions so they reconnect directly; until then, and for sessions already closed
 // by their own loop, nothing is touched.

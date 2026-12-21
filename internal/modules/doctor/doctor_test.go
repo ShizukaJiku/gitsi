@@ -316,7 +316,8 @@ type tunnelTr struct {
 	fail error
 }
 
-func (t tunnelTr) Tunneling() bool { return true }
+func (t tunnelTr) Tunneling() bool                  { return true }
+func (t tunnelTr) Recheck(ctx context.Context) bool { return false }
 func (t tunnelTr) Run(ctx context.Context, c string) (transport.Result, error) {
 	if t.fail != nil {
 		return transport.Result{ExitCode: 255}, t.fail

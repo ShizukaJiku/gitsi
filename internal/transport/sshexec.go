@@ -118,7 +118,10 @@ func HostKeyName(host string, port int) string {
 	return "[" + host + "]:" + strconv.Itoa(port)
 }
 
-var _ Transport = (*SSHExec)(nil)
+var (
+	_ Transport = (*SSHExec)(nil)
+	_ Router    = (*SSHExec)(nil)
+)
 
 // RemoteOS is the hub's system (see OSOf).
 func (s *SSHExec) RemoteOS() string { return s.OS }

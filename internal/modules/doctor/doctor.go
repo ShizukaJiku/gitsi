@@ -122,7 +122,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 	}
 	res, err := tr.Run(ctx, "echo gitsi-ok")
 	via := ""
-	if t, ok := tr.(interface{ Tunneling() bool }); ok && t.Tunneling() {
+	if transport.Tunneling(tr) {
 		via = " through the tunnel (" + h.TunnelHost + ")"
 	}
 	switch fe, isFault := fault.As(err); {

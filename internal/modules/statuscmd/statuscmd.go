@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
@@ -143,7 +144,7 @@ func hubLine(ctx context.Context, env *module.Env) (string, any, error) {
 	}
 	data.Reachable, data.Version, data.SameVersion = true, v, v == version.Version
 	via := ""
-	if t, ok := env.Transport.(interface{ Tunneling() bool }); ok && t.Tunneling() {
+	if transport.Tunneling(env.Transport) {
 		data.Tunnel, via = true, " through the tunnel ("+env.Config.Hub.TunnelHost+")"
 	}
 	text := fmt.Sprintf("%s answers%s, gitsi %s", env.Config.Hub.Host, via, v)
