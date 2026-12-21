@@ -61,7 +61,13 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 		if err != nil {
 			return err
 		}
-		return showItem(env, it, func(dir string) (string, error) { return fetchVerified(ctx, c, env, it, dir) })
+		return showItem(env, it, func(dir string) (string, error) {
+			part, err := fetchVerified(ctx, c, env, it, dir)
+			if err == nil {
+				_ = policy.Audit(env.Config.Policy, "take", fmt.Sprintf("kind=%s name=%s size=%d id=%s show=1", it.Kind, it.Name, it.Size, it.ID))
+			}
+			return part, err
+		})
 	case *rm:
 		return discard(env, items, ids, func(it mailbox.Item) error { return c.Delete(it.ID) })
 	}

@@ -33,6 +33,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The gateway keeps the last 50 configuration revisions, and the older ones a target is still offered with, instead of all of them.
 - `docker` setup, `uninstall` and starting the gateway work from a folder with a typographic apostrophe in its name.
 - `watch` shows notices with a long name or non-ASCII text, such as why a devstack debug failed; it ignored them.
+- `take -show` is recorded in the audit log, as `take` is.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
 

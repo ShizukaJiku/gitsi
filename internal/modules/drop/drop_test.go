@@ -1087,3 +1087,23 @@ func TestTakeKeepsATextThatCouldNotBeShown(t *testing.T) {
 		t.Fatalf("the text must stay in the outbox: %+v, %v", left, err)
 	}
 }
+
+// Reading a text brings it to this machine as much as taking it does.
+func TestTakeShowIsAudited(t *testing.T) {
+	r := newRig(t)
+	r.edge.Config.Policy.AllowTake = true
+	note := r.putOutbox(mailbox.Text, "note.txt", "message from the hub")
+	file := r.putOutbox(mailbox.File, "data.zip", "zip")
+	for _, it := range []mailbox.Item{note, file} {
+		if err := r.m.take(context.Background(), r.edge, []string{"-show", it.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, _ := os.ReadFile(filepath.Join(r.home, ".gitsi", "audit.log"))
+	if !strings.Contains(string(log), "id="+note.ID+" show=1") {
+		t.Errorf("the text read is not in the audit log: %q", log)
+	}
+	if strings.Contains(string(log), file.ID) {
+		t.Errorf("of a file only its details are shown, nothing was brought: %q", log)
+	}
+}
