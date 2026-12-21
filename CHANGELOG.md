@@ -20,6 +20,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `setup hub` puts the previous configuration and firewall port back, and starts sshd again, when it cannot restart with the new one (its port is taken, for instance).
 - `setup move -finish`: the new hub no longer gives new mailbox items the numbers of the ones that were moved.
 - A plain HTTP answer without a length no longer stalls a build that goes through the edge's proxy.
+- With the clipboard shared, copying on both machines at once no longer blocks `watch` for up to 2 minutes and reports a failed send.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
 
