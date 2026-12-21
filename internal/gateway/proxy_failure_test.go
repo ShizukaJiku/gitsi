@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
@@ -87,4 +90,40 @@ func readFrameMessage(r io.Reader, target *message) error {
 		return err
 	}
 	return json.Unmarshal(frame.Payload, target)
+}
+
+// The edge's name comes from the network and names a file with the proxy's password: a hostile one writes nothing.
+func TestBuildProxyRegistersOnlyUnderAValidEdgeName(t *testing.T) {
+	for edge, want := range map[string][]string{"../../escape": nil, "user@my-laptop": {"hub/gateway/proxy/user@my-laptop.json"}} {
+		root := t.TempDir()
+		near, far := net.Pipe()
+		near.SetDeadline(time.Now().Add(5 * time.Second))
+		ended := make(chan error, 1)
+		payload := mustJSON(t, message{Type: "proxy", Edge: edge})
+		go func() {
+			ended <- ServeBuildProxy(t.Context(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, far, far, filepath.Join(root, "hub", "gateway"))
+		}()
+		if ready, err := read(near); err != nil || ready.Type != "ready" {
+			t.Fatalf("%+v %v", ready, err)
+		}
+		// the session reads this once the proxy is registered, and ignores it
+		if err := write(near, message{Type: "window"}); err != nil {
+			t.Fatal(err)
+		}
+		var files []string
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(root, p)
+				files = append(files, filepath.ToSlash(rel))
+			}
+			return err
+		})
+		if err != nil || !slices.Equal(files, want) {
+			t.Errorf("edge %q left %q, want %q (%v)", edge, files, want, err)
+		}
+		near.Close()
+		if err := within(t, "proxy session", ended); err != nil {
+			t.Error(err)
+		}
+	}
 }
