@@ -2,6 +2,7 @@ package mirrorcmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -89,6 +90,9 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 		begin := time.Now()
 		var err error
 		results[n], tips[n], err = syncSelected(ctx, &out, lay.Repos, want[n])
+		if ctx.Err() != nil && results[n].Error != "" {
+			results[n] = repoResult{} // interrupted by another repo's failure: it did not fail
+		}
 		status := "failed"
 		if err == nil {
 			status = "up to date"
@@ -114,13 +118,16 @@ func SyncSelection(ctx context.Context, env *module.Env, want []config.MirrorRep
 	}
 	if syncErr != nil {
 		steps.Fail()
-		return nil, syncErr
 	}
 	steps.Close()
-	if err := st.save(); err != nil {
+	// saved and reported before a failure is returned: the other repos did reach the hub
+	saveErr := st.save()
+	if saveErr == nil {
+		_ = report(ctx, env, st, now())
+	}
+	if err := errors.Join(syncErr, saveErr); err != nil {
 		return nil, err
 	}
-	_ = report(ctx, env, st, now())
 	updated := 0
 	for _, result := range results {
 		if result.Branches[0].Changed {
