@@ -132,6 +132,14 @@ func readWorktreeFile(root *os.Root, dest, name string, digest io.Writer) error 
 			!fs.ValidPath(path.Join(path.Dir(name), normalized)) {
 			return errors.New("symbolic link must point within the working copy")
 		}
+		// the folder before a ".." may be a link itself, and then the text does not say where the target is
+		down := false
+		for part := range strings.SplitSeq(normalized, "/") {
+			if part == ".." && down {
+				return errors.New(`symbolic link with ".." after a folder is not supported in a working copy`)
+			}
+			down = down || part != ".." && part != "." && part != ""
+		}
 		fmt.Fprintf(digest, "%q:link:%q\n", name, link)
 		if dest != "" {
 			return os.Symlink(link, output)

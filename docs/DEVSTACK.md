@@ -462,7 +462,7 @@ gitsi devstack undo --project my-shop
 gitsi devstack follow --project my-shop
 ~~~
 
-A working copy holds files and symbolic links that point inside it. Another Git repository left inside it (an untracked clone) is
+A working copy holds files and symbolic links that point inside it (a `..` only at the start of the target). Another Git repository left inside it (an untracked clone) is
 left out, with a warning. Checked out submodules are not supported: `git submodule deinit <path>` leaves one out, as a build from
 the mirror does.
 
