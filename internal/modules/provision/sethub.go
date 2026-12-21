@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -21,6 +22,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 var (
@@ -183,6 +185,12 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	sys.Logf("  administrator user: %v  file: %s  new key: %v", isAdmin, akPath, added)
 
 	// 5. Firewall: only the edges can reach the SSH port; the ones already admitted stay
+	prevPort := 0 // the port of the rule there was, for when sshd does not start on the new one
+	if running && changed {
+		if out, err := sys.PowerShell(ctx, winps.SSHRulePort); err == nil {
+			prevPort, _ = strconv.Atoi(strings.TrimSpace(out))
+		}
+	}
 	admitted = union(admitted, o.addresses()...)
 	sys.Logf("Firewall: port %d only from %s...", o.Port, strings.Join(admitted, ", "))
 	if _, err := sys.PowerShell(ctx, admitScript(o.Port, admitted)); err != nil {
@@ -211,10 +219,22 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	if running {
 		start = `Restart-Service sshd`
 	}
-	if _, err := sys.PowerShell(ctx, start); err != nil {
+	_, err = sys.PowerShell(ctx, start)
+	if err == nil || !running { // a fresh hub stays stopped: its previous configuration takes passwords
 		return err
 	}
-	return nil
+	// It worked before this run: sshd -t does not see, for instance, that another program has the new port.
+	if rerr := sys.WriteFile(cfgPath, orig); rerr != nil {
+		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("restore previous sshd_config: %w", rerr))
+	}
+	var back error
+	if prevPort > 0 {
+		_, back = sys.PowerShell(ctx, admitScript(prevPort, admitted))
+	}
+	if _, serr := sys.PowerShell(ctx, `Start-Service sshd`); serr != nil || back != nil {
+		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("its previous configuration was restored, but no edge may be able to log in: %w", errors.Join(serr, back)))
+	}
+	return fmt.Errorf("sshd did not start with the new configuration; the previous one was restored and it is running again: %w", err)
 }
 
 // ---- System implementations ----

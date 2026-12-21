@@ -120,3 +120,50 @@ func TestSetupHubStopsBeforeStartingSSHDWhenProvisioningFails(t *testing.T) {
 		})
 	}
 }
+
+// A restart that fails (the new port is taken, say) must not leave a working hub without sshd, nor its firewall on the new port.
+func TestSetupHubRestoresARunningHubWhenTheRestartFails(t *testing.T) {
+	options := opts()
+	options.ProgramData, options.UserProfile = t.TempDir(), t.TempDir()
+	configPath := filepath.Join(options.ProgramData, "ssh", "sshd_config")
+	firewall := &firewallSystem{fakeSystem: fakeSystem{files: map[string]string{configPath: stockSSHD}, adminResp: "False"}}
+	if err := SetupHub(t.Context(), firewall, options); err != nil {
+		t.Fatal(err)
+	}
+	before := firewall.files[configPath]
+	firewall.running, firewall.scripts = true, nil
+	cause := errors.New("the port is taken")
+	options.Port = 2222
+	err := SetupHub(t.Context(), restartFails{firewall, cause}, options)
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "running again") {
+		t.Fatalf("SetupHub error = %v", err)
+	}
+	if firewall.files[configPath] != before {
+		t.Error("the configuration that does not start stayed")
+	}
+	n := len(firewall.scripts)
+	if n == 0 || firewall.scripts[n-1] != "Start-Service sshd" {
+		t.Fatalf("sshd was not started again: %q", firewall.scripts)
+	}
+	var last string
+	for _, s := range firewall.scripts {
+		if strings.Contains(s, "New-NetFirewallRule") {
+			last = s
+		}
+	}
+	if !strings.Contains(last, "-LocalPort 22 ") {
+		t.Errorf("the firewall does not admit the port sshd uses again: %s", last)
+	}
+}
+
+type restartFails struct {
+	*firewallSystem
+	cause error
+}
+
+func (r restartFails) PowerShell(ctx context.Context, script string) (string, error) {
+	if script == "Restart-Service sshd" {
+		return "", r.cause
+	}
+	return r.firewallSystem.PowerShell(ctx, script)
+}
