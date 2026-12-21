@@ -127,3 +127,34 @@ func TestBuildProxyRegistersOnlyUnderAValidEdgeName(t *testing.T) {
 		}
 	}
 }
+
+// After a cut the edge opens a new proxy before the hub sees the old session end: only the last one leaves it without a proxy.
+func TestOnlyTheLastProxySessionOfAnEdgeIsReportedLost(t *testing.T) {
+	directory := t.TempDir()
+	lost := make(chan string, 2)
+	open := func() (end func()) {
+		near, far := net.Pipe()
+		near.SetDeadline(time.Now().Add(5 * time.Second))
+		ended := make(chan error, 1)
+		payload := mustJSON(t, message{Type: "proxy", Edge: "user@my-laptop"})
+		go func() {
+			ended <- ServeBuildProxy(t.Context(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, far, far, directory, func(edge string) { lost <- edge })
+		}()
+		if ready, err := read(near); err != nil || ready.Type != "ready" {
+			t.Fatalf("%+v %v", ready, err)
+		}
+		if err := write(near, message{Type: "window"}); err != nil { // read once the proxy is registered
+			t.Fatal(err)
+		}
+		return func() { near.Close(); _ = within(t, "proxy session", ended) }
+	}
+	endOld, endNew := open(), open()
+	endOld()
+	if len(lost) != 0 {
+		t.Error("the edge was told it has no proxy while the new one works")
+	}
+	endNew()
+	if len(lost) != 1 || <-lost != "user@my-laptop" {
+		t.Error("the edge must be told once that its proxy ended")
+	}
+}

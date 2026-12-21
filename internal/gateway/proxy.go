@@ -157,7 +157,7 @@ func newConnectProxy(ctx context.Context, address string, dial func(context.Cont
 }
 
 // ServeBuildProxy is the hub's side: the proxy listens on loopback, needs a password of its own and lasts as long as the
-// edge's session. lost, when not nil, is told the edge when the session ends.
+// edge's session. lost, when not nil, is told the edge that is left without a proxy when the session ends.
 func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out io.Writer, directory string, lost func(edge string)) error {
 	var request message
 	if err := json.Unmarshal(first.Payload, &request); err != nil || len(request.Hosts) > maxEntries ||
@@ -185,8 +185,7 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 	if ident.Named(request.Edge) {
 		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: address, Since: time.Now(), Hosts: request.Hosts}); err == nil {
 			defer func() {
-				withdraw()
-				if lost != nil {
+				if withdraw() && lost != nil {
 					lost(request.Edge)
 				}
 			}()
