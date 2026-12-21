@@ -202,6 +202,15 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 		sys.Logf("sshd keeps running: its configuration did not change.")
 		return nil
 	}
+	restorePort := func() error {
+		if prevPort == 0 {
+			return nil
+		}
+		if _, err := sys.PowerShell(ctx, admitScript(prevPort, admitted)); err != nil {
+			return fmt.Errorf("the firewall does not admit the edges on port %d again: %w", prevPort, err)
+		}
+		return nil
+	}
 	sys.Logf("Validating and starting sshd...")
 	if _, err := sys.Run(ctx, o.SSHDBinary, "-t"); err != nil {
 		what := "sshd stays stopped until you fix it"
@@ -213,7 +222,7 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 				return errors.Join(fmt.Errorf("invalid sshd_config: %w", err), fmt.Errorf("restore previous sshd_config: %w", rerr))
 			}
 		}
-		return fmt.Errorf("invalid sshd_config, the previous configuration was restored (%s): %w", what, err)
+		return errors.Join(fmt.Errorf("invalid sshd_config, the previous configuration was restored (%s): %w", what, err), restorePort())
 	}
 	start := `Start-Service sshd`
 	if running {
@@ -227,10 +236,7 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	if rerr := sys.WriteFile(cfgPath, orig); rerr != nil {
 		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("restore previous sshd_config: %w", rerr))
 	}
-	var back error
-	if prevPort > 0 {
-		_, back = sys.PowerShell(ctx, admitScript(prevPort, admitted))
-	}
+	back := restorePort()
 	if _, serr := sys.PowerShell(ctx, `Start-Service sshd`); serr != nil || back != nil {
 		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("its previous configuration was restored, but no edge may be able to log in: %w", errors.Join(serr, back)))
 	}

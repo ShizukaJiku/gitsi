@@ -167,3 +167,42 @@ func (r restartFails) PowerShell(ctx context.Context, script string) (string, er
 	}
 	return r.firewallSystem.PowerShell(ctx, script)
 }
+
+// sshd refuses the new configuration and goes on with the previous one: the firewall must admit the edges on its port again.
+func TestSetupHubRestoresTheFirewallPortWhenSSHDRefusesTheConfiguration(t *testing.T) {
+	for _, failRule := range []bool{false, true} {
+		options := opts()
+		options.ProgramData, options.UserProfile = t.TempDir(), t.TempDir()
+		firewall := &firewallSystem{fakeSystem: fakeSystem{adminResp: "False",
+			files: map[string]string{filepath.Join(options.ProgramData, "ssh", "sshd_config"): stockSSHD}}}
+		if err := SetupHub(t.Context(), firewall, options); err != nil {
+			t.Fatal(err)
+		}
+		cause := errors.New("the rule cannot be written")
+		firewall.running, firewall.scripts, firewall.sshdErr = true, nil, errors.New("bad configuration")
+		options.Port = 2222
+		var sys System = firewall
+		if failRule {
+			sys = oldPortFails{firewall, cause}
+		}
+		err := SetupHub(t.Context(), sys, options)
+		if err == nil || !strings.Contains(err.Error(), "invalid sshd_config") || errors.Is(err, cause) != failRule {
+			t.Fatalf("SetupHub error = %v", err)
+		}
+		if last := firewall.scripts[len(firewall.scripts)-1]; !failRule && !strings.Contains(last, "-LocalPort 22 ") {
+			t.Errorf("the firewall does not admit the port sshd keeps: %s", last)
+		}
+	}
+}
+
+type oldPortFails struct {
+	*firewallSystem
+	cause error
+}
+
+func (o oldPortFails) PowerShell(ctx context.Context, script string) (string, error) {
+	if strings.Contains(script, "-LocalPort 22 ") {
+		return "", o.cause
+	}
+	return o.firewallSystem.PowerShell(ctx, script)
+}

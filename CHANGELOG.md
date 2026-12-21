@@ -18,6 +18,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `setup edge` works with a hub whose name starts with `ssh-`, `sk-` or `ecdsa-`; its host key was reported as invalid.
 - `setup hub ls` and `setup hub rm` look at the keys of the user the hub admits, not of the one running them: `rm` left the key authorized when `setup hub -user` had named another user.
 - `setup hub` puts the previous configuration and firewall port back, and starts sshd again, when it cannot restart with the new one (its port is taken, for instance).
+- `setup hub` puts the firewall back on the previous port when sshd refuses the new configuration: edges could not log in again.
 - `setup move -finish`: the new hub no longer gives new mailbox items the numbers of the ones that were moved.
 - A plain HTTP answer without a length no longer stalls a build that goes through the edge's proxy.
 - With the clipboard shared, copying on both machines at once no longer blocks `watch` for up to 2 minutes and reports a failed send.
