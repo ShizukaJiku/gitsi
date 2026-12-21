@@ -357,3 +357,23 @@ func (h *psHub) runScript(ctx context.Context, cmd string) (transport.Result, er
 	}
 	return transport.Result{Stdout: out.String(), Stderr: errb.String(), ExitCode: code}, nil
 }
+
+// The key in use under another name is still the key in use: retiring it would remove the only access.
+func TestRetireRefusesACopyOfTheKeyInUse(t *testing.T) {
+	w := newKeyWorld(t)
+	for _, ext := range []string{"", ".pub"} {
+		b, err := os.ReadFile(w.oldKey + ext)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(w.newKey+ext, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.rotate(t, true); err == nil || !strings.Contains(err.Error(), "the key to retire is the one in use") {
+		t.Fatalf("%v", err)
+	}
+	if !strings.Contains(w.auth(t), blobOf(t, w.newKey)) {
+		t.Fatal("the hub lost the only key that logs in")
+	}
+}

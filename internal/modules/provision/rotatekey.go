@@ -202,6 +202,9 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	if err != nil {
 		return newKey, err
 	}
+	if oldBlob == newBlob { // a copy of the file, or another way to write its path: removing it would lock this edge out
+		return newKey, errors.New("the key to retire is the one in use")
+	}
 	nt := d.Dial(newKey)
 	res, err := nt.Run(ctx, removeKeyScript(oldBlob, newBlob))
 	if err != nil {
