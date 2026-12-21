@@ -179,19 +179,8 @@ func (r *runtime) offers() map[string]offer {
 }
 
 func (r *runtime) offer(name string) offer {
-	current := r.state.active().Targets[name]
-	item := offer{Consumer: current.Consumer}
-	for rev := r.state.Current; rev > 0 && len(item.Revisions) < 1024; rev-- {
-		dest := r.state.History[rev].Targets[name]
-		if dest.Address == "" || dest.Consumer != current.Consumer {
-			break // a deletion or grant change withdraws the earlier versions
-		}
-		if dest != r.state.History[rev-1].Targets[name] {
-			item.Revisions = append(item.Revisions, rev)
-		}
-	}
-	slices.Reverse(item.Revisions)
-	return item
+	revisions, _ := r.state.offered(name)
+	return offer{Consumer: r.state.active().Targets[name].Consumer, Revisions: revisions}
 }
 
 // The waits between connections: the first one, what an unreachable hub grows to, what a refusal grows to (it does not change on

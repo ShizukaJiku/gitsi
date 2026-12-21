@@ -30,6 +30,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - A devstack check with an empty `expect`, which passed whatever the server answered, is refused.
 - gitsi no longer buffers without limit when the other side sends a line that never ends.
 - After a network cut, `watch` no longer says the build proxy was lost while a newer session of it works.
+- The gateway keeps the last 50 configuration revisions, and the older ones a target is still offered with, instead of all of them.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
 

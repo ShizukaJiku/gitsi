@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -133,6 +135,30 @@ func (s state) editable() configuration {
 	return copyConfig(s.active())
 }
 
+// maxRevisions is how many of the latest configuration revisions are kept, besides the older ones the targets still need.
+const maxRevisions = 50
+
+// offered returns the revisions in which the active target name took a value it is still offered with, oldest first, and the
+// revision that ends the search: a deletion or a change of consumer withdraws the earlier ones. It walks the revisions kept.
+func (s state) offered(name string) (revisions []uint64, stop uint64) {
+	current := s.active().Targets[name]
+	kept := slices.Sorted(maps.Keys(s.History))
+	for i := len(kept) - 1; i >= 0; i-- {
+		stop = kept[i]
+		dest := s.History[stop].Targets[name]
+		if stop == 0 || dest.Address == "" || dest.Consumer != current.Consumer || len(revisions) == 1024 {
+			break
+		}
+		if i == 0 || dest != s.History[kept[i-1]].Targets[name] {
+			revisions = append(revisions, stop)
+		}
+	}
+	slices.Reverse(revisions)
+	return revisions, stop
+}
+
+// publish makes cfg the active configuration, as a new revision, and drops the old revisions nothing needs. The one that ends
+// each target's search stays: without it, what it withdrew would be offered again.
 func (s state) publish(cfg configuration) state {
 	history := make(map[uint64]configuration, len(s.History)+1)
 	for revision, old := range s.History {
@@ -140,6 +166,16 @@ func (s state) publish(cfg configuration) state {
 	}
 	s.Current++
 	history[s.Current], s.History, s.Draft = cfg, history, nil
+	needed := map[uint64]bool{}
+	for name := range cfg.Targets {
+		revisions, stop := s.offered(name)
+		for _, revision := range append(revisions, stop) {
+			needed[revision] = true
+		}
+	}
+	maps.DeleteFunc(history, func(revision uint64, _ configuration) bool {
+		return revision+maxRevisions <= s.Current && !needed[revision]
+	})
 	return s
 }
 
