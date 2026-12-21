@@ -37,6 +37,7 @@ type innerCaller struct {
 	calls atomic.Int32
 	os    string
 	last  atomic.Value // the last command line it was asked to run
+	size  atomic.Int64 // the bytes of its last request
 }
 
 func (c *innerCaller) RemoteOS() string { return c.os }
@@ -44,7 +45,8 @@ func (c *innerCaller) RemoteOS() string { return c.os }
 func (c *innerCaller) Call(_ context.Context, command string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
 	c.calls.Add(1)
 	c.last.Store(command)
-	_, _ = io.Copy(io.Discard, stdin)
+	n, _ := io.Copy(io.Discard, stdin)
+	c.size.Store(n)
 	b, _ := hubop.Marshal(hubop.Response{V: hubop.Version, OK: true, Result: json.RawMessage(`"by ssh"`)})
 	_, err := stdout.Write(append(b, '\n'))
 	return 0, err
@@ -319,5 +321,17 @@ func TestASilentSessionEndsAsUnanswered(t *testing.T) {
 	case <-opCtx.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the hub's operation was not cancelled")
+	}
+}
+
+// The relay refuses a request over the limit without a word: it goes whole through ssh, and the hub says why it is too large.
+func TestARequestOverTheLimitGoesThroughSSH(t *testing.T) {
+	r := newRig(t, true)
+	size := int64(hubop.MaxRequest + 1)
+	if _, err := r.via.Call(r.ctx, "gitsi __hub", strings.NewReader(strings.Repeat("x", int(size))), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if r.via.Relayed() || r.inner.calls.Load() != 1 || r.inner.size.Load() != size {
+		t.Fatalf("relayed=%v, ssh calls=%d with %d bytes, want one with %d", r.via.Relayed(), r.inner.calls.Load(), r.inner.size.Load(), size)
 	}
 }
