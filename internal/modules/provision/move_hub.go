@@ -206,6 +206,9 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 	if _, err := os.Stat(files); errors.Is(err, os.ErrNotExist) {
 		return res, nil
 	}
+	if err := reserveNumbers(store, files); err != nil {
+		return res, err
+	}
 	aside := filepath.Join(home, "before-move", time.Now().Format("20060102-150405"))
 	err = filepath.WalkDir(files, func(p string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -235,6 +238,21 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 		return moveFile(p, dest)
 	})
 	return res, err
+}
+
+// reserveNumbers keeps store from giving again the numbers of the mailbox items under files, which they keep.
+func reserveNumbers(store *mailbox.Store, files string) error {
+	moved, highest := &mailbox.Store{Root: filepath.Join(files, "mailbox")}, 0
+	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
+		items, err := moved.List(box)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			highest = max(highest, it.N)
+		}
+	}
+	return store.Reserve(highest)
 }
 
 // rename moves a file within a volume. A variable for tests.

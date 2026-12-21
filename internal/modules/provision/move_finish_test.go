@@ -293,3 +293,21 @@ func TestHandoverRefusesBeforeConnecting(t *testing.T) {
 		}
 	}
 }
+
+// The items that come keep their numbers, so the new hub must not give those numbers again.
+func TestFinishKeepsMailboxNumbersUnique(t *testing.T) {
+	f := newFinishTest(t)
+	f.write(filepath.Join(filepath.FromSlash(f.lay.Mailbox), ".seq"), "40\n")
+	old := &mailbox.Store{Root: filepath.FromSlash(f.lay.Mailbox)}
+	if _, err := old.Add(mailbox.Inbox, mailbox.Text, "numbered", strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.finish(context.Background(), false, true); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	there := &mailbox.Store{Root: filepath.FromSlash(f.dest.lay.Mailbox)}
+	it, err := there.Add(mailbox.Inbox, mailbox.Text, "new", strings.NewReader("y"))
+	if err != nil || it.N <= 41 {
+		t.Fatalf("the new item has number %d (%v), and the moved one 41", it.N, err)
+	}
+}

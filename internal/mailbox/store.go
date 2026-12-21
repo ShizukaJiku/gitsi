@@ -199,17 +199,41 @@ func (s *Store) lock() (func(), error) {
 	return fsx.Lock(filepath.Join(s.Root, ".seq.lock"), seqWait)
 }
 
+// Reserve makes every number given from now on greater than n: items numbered by another hub came with theirs.
+func (s *Store) Reserve(n int) error {
+	release, err := s.lock()
+	if err != nil {
+		return fmt.Errorf("number the items: %w", err)
+	}
+	defer release()
+	last, err := s.last()
+	if err != nil || last >= n {
+		return err
+	}
+	return s.setLast(n)
+}
+
 // bump advances the counter; the caller holds the lock.
 func (s *Store) bump() (int, error) {
-	path := filepath.Join(s.Root, ".seq")
-	n := 0
-	if data, err := os.ReadFile(path); err == nil {
-		n, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-	} else if !errors.Is(err, os.ErrNotExist) {
+	n, err := s.last()
+	if err != nil {
 		return 0, err
 	}
-	n++
-	return n, fsx.WriteFileAtomic(path, []byte(strconv.Itoa(n)+"\n"), 0o600)
+	return n + 1, s.setLast(n + 1)
+}
+
+// last is the last number given; 0 when none was.
+func (s *Store) last() (int, error) {
+	data, err := os.ReadFile(filepath.Join(s.Root, ".seq"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	return n, nil
+}
+
+func (s *Store) setLast(n int) error {
+	return fsx.WriteFileAtomic(filepath.Join(s.Root, ".seq"), []byte(strconv.Itoa(n)+"\n"), 0o600)
 }
 
 // readdress gives an item sent again its new addressing: it is for every recipient again, and its retention, which counts from
