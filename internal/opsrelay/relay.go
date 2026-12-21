@@ -93,25 +93,36 @@ func (r *Relay) logf(format string, a ...any) {
 	}
 }
 
-// maintain keeps a session while it can; between attempts a CLI finds the relay unavailable and goes through ssh on its own.
-func (r *Relay) maintain(ctx context.Context) {
+// keep runs use with each session dial opens and closes it after: it dials again when the session ends or dial fails, until ctx
+// ends. unsupported is dial's error for a hub that does not offer it.
+func (r *Relay) keep(ctx context.Context, name string, dial Dialer, unsupported error, use func(rw io.ReadWriter, closeFn func())) {
 	wait := time.Second
 	for ctx.Err() == nil {
-		rw, closeFn, err := r.Dial(ctx)
-		if err != nil {
-			r.logf("operations session: %v", err)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
+		pause := wait
+		rw, closeFn, err := dial(ctx)
+		switch {
+		case err == nil:
+			use(rw, closeFn)
+			closeFn()
+			wait, pause = time.Second, time.Second
+		case errors.Is(err, unsupported):
+			pause = 10 * time.Minute // an older hub does not change while watch runs
+		default:
 			wait = min(wait*2, 30*time.Second)
-			if errors.Is(err, ErrNoOps) {
-				wait = 10 * time.Minute // an older hub does not change while watch runs
-			}
-			continue
 		}
-		wait = time.Second
+		if err != nil {
+			r.logf("%s: %v", name, err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(pause):
+		}
+	}
+}
+
+// maintain keeps a session while it can; between attempts a CLI finds the relay unavailable and goes through ssh on its own.
+func (r *Relay) maintain(ctx context.Context) {
+	r.keep(ctx, "operations session", r.Dial, ErrNoOps, func(rw io.ReadWriter, _ func()) {
 		s := newSession(rw)
 		r.mu.Lock()
 		r.sess = s
@@ -123,12 +134,7 @@ func (r *Relay) maintain(ctx context.Context) {
 		r.mu.Lock()
 		r.sess = nil
 		r.mu.Unlock()
-		closeFn()
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Second):
-		}
-	}
+	})
 }
 
 func (r *Relay) current() *session {

@@ -73,24 +73,7 @@ func (c Carrier) HandleSession(ctx context.Context, _ proto.Frame, in io.Reader,
 
 // maintainLink keeps the session that carries whole sessions while it can, as maintain does for operations.
 func (r *Relay) maintainLink(ctx context.Context) {
-	wait := time.Second
-	for ctx.Err() == nil {
-		rw, closeFn, err := r.Link(ctx)
-		if err != nil {
-			r.logf("session carrier: %v", err)
-			pause := wait
-			if errors.Is(err, ErrNoSessions) {
-				pause = 10 * time.Minute // an older hub does not change while watch runs
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(pause):
-			}
-			wait = min(wait*2, 30*time.Second)
-			continue
-		}
-		wait = time.Second
+	r.keep(ctx, "session carrier", r.Link, ErrNoSessions, func(rw io.ReadWriter, closeFn func()) {
 		link := gateway.NewLink(rw, closeFn)
 		r.mu.Lock()
 		r.link = link
@@ -99,12 +82,7 @@ func (r *Relay) maintainLink(ctx context.Context) {
 		r.mu.Lock()
 		r.link, r.drained = nil, nil
 		r.mu.Unlock()
-		closeFn()
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Second):
-		}
-	}
+	})
 }
 
 func (r *Relay) currentLink() *gateway.Link {
