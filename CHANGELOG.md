@@ -3,6 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Breaking:** a devstack manifest whose selection has the name of a component is refused when it is read, with a message that
+  says to rename the selection. `--service` took the selection, so that component could not be chosen alone.
+
 ## [3.11.1] - 2026-12-20
 
 ### Fixed
