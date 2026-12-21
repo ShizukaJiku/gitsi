@@ -405,8 +405,8 @@ func warnOpenRules(ctx context.Context, env *module.Env, sys System) {
 	}
 	for _, name := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
 		if name = strings.TrimSpace(name); name != "" {
-			fmt.Fprintf(env.Stdout, "Warning: another firewall rule, '%s', also opens this port and may admit any machine. To close it:\n  Disable-NetFirewallRule -Name '%s'\n",
-				name, strings.ReplaceAll(name, "'", "''"))
+			fmt.Fprintf(env.Stdout, "Warning: another firewall rule, '%s', also opens this port and may admit any machine. To close it:\n  Disable-NetFirewallRule -Name %s\n",
+				name, winps.Quote(name))
 		}
 	}
 }

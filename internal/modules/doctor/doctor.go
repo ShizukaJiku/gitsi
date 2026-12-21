@@ -384,8 +384,8 @@ func windowsSSHChecks(ps func(string) string, rs *[]Result) {
 	add(rs, Pass, "firewall", "gitsi-ssh rule present (only the edges' IPs)")
 	for _, name := range strings.Split(ps(winps.OtherSSHRules), "\n") {
 		if name = strings.TrimSpace(name); name != "" {
-			add(rs, Warn, "other firewall rule", "'%s' also opens the SSH port and may admit any machine; to close it, as Administrator: Disable-NetFirewallRule -Name '%s'",
-				name, strings.ReplaceAll(name, "'", "''"))
+			add(rs, Warn, "other firewall rule", "'%s' also opens the SSH port and may admit any machine; to close it, as Administrator: Disable-NetFirewallRule -Name %s",
+				name, winps.Quote(name))
 		}
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 // uninstaller holds everything uninstall touches, so tests can point it at temporary places.
@@ -310,7 +311,7 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 	if u.self != "" && u.userOnly {
 		fmt.Fprintf(env.Stdout, "The executable remains at %s. Remove it with the tool you used to install it.\n", u.self)
 	} else if u.self != "" {
-		fmt.Fprintf(env.Stdout, "A running program cannot delete itself. To finish:\n  Remove-Item -LiteralPath '%s'\n", strings.ReplaceAll(u.self, "'", "''"))
+		fmt.Fprintf(env.Stdout, "A running program cannot delete itself. To finish:\n  Remove-Item -LiteralPath %s\n", winps.Quote(u.self))
 	}
 	if u.userOnly && u.cfg.Role == config.RoleHub {
 		fmt.Fprintln(env.Stdout, "SSH server settings and authorized keys were left unchanged.")

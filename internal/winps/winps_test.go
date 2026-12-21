@@ -45,3 +45,14 @@ func TestCommandRunsWindowsPowerShellUnderAPowerShell7Environment(t *testing.T) 
 
 // want is the SHA256 of "a".
 const want = "CA978112CA1BBDCAFAC231B39A23DC4DA786EFF8147C4E72B9807785AFEE48BB"
+
+func TestQuoteDoublesEveryQuotePowerShellReads(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\gitsi`: `'C:\gitsi'`, "O'Brien": "'O''Brien'", "O\u2019Brien": "'O\u2019\u2019Brien'",
+		"\u2018\u201a\u201b": "'\u2018\u2018\u201a\u201a\u201b\u201b'", "$x `n \"": "'$x `n \"'",
+	} {
+		if got := Quote(in); got != want {
+			t.Errorf("Quote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
