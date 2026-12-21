@@ -197,30 +197,26 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 			return err
 		}
 	}
+	defer func() {
+		for _, s := range srcs {
+			s.Close()
+		}
+	}()
 	for _, s := range srcs {
 		if s.Excluded > 0 {
 			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude\n", s.Name, s.Excluded)
 		}
 	}
 	if err := checkUncompressed(srcs); err != nil {
-		for _, s := range srcs {
-			s.Close()
-		}
 		return err
 	}
 	st := store(env.Config)
 	for _, s := range srcs {
-		func() {
-			defer s.Close()
-			var it mailbox.Item
-			it, err = st.AddFor(mailbox.Outbox, s.Kind, s.Enc, s.Name, newSectionReader(s), mailbox.Hub, to)
-			if err == nil {
-				fmt.Fprintf(env.Stdout, "Left for the edges: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(to))
-			}
-		}()
+		it, err := st.AddFor(mailbox.Outbox, s.Kind, s.Enc, s.Name, newSectionReader(s), mailbox.Hub, to)
 		if err != nil {
 			return fmt.Errorf("%s: %w", s.Name, err)
 		}
+		fmt.Fprintf(env.Stdout, "Left for the edges: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(to))
 	}
 	return nil
 }

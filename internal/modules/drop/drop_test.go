@@ -1107,3 +1107,26 @@ func TestTakeShowIsAudited(t *testing.T) {
 		t.Errorf("of a file only its details are shown, nothing was brought: %q", log)
 	}
 }
+
+// When one item fails, the folders after it leave no packed copy in the temporary folder.
+func TestAFailedHubSendLeavesNoTemporaryFiles(t *testing.T) {
+	r := newRig(t)
+	tmp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, tmp)
+	}
+	root := mailboxRoot(r.hubEnv)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "outbox"), nil, 0o600); err != nil { // nothing can be stored
+		t.Fatal(err)
+	}
+	r.file("folder/a.txt", "a")
+	if err := r.m.send(context.Background(), r.hubEnv, []string{r.file("a.txt", "a"), filepath.Join(r.home, "src", "folder")}); err == nil {
+		t.Fatal("the send must fail")
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "gitsi-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
