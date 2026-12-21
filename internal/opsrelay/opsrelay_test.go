@@ -95,7 +95,7 @@ func newRig(t *testing.T, dialOK bool) *rig {
 		if !dialOK {
 			return nil, nil, errors.New("no hub")
 		}
-		rw := duplex{toEdgeR, toHubW}
+		rw := proto.ReadWriter{Reader: toEdgeR, Writer: toHubW}
 		if _, err := proto.ClientHello(rw, proto.Hello{Agent: "edge", Caps: []string{Cap}}); err != nil {
 			return nil, nil, err
 		}

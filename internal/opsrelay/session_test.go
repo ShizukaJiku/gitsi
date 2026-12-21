@@ -67,7 +67,7 @@ func newCarrierRig(t *testing.T, linkOK bool) *carrierRig {
 				_ = hub.Serve(ctx, toHubR, toEdgeW, hub.Config{Agent: "outer", Caps: []string{SessionCap}, Handler: hub.Mux{Carrier{Serve: inner}}})
 				toEdgeW.Close()
 			}()
-			rw := duplex{toEdgeR, toHubW}
+			rw := proto.ReadWriter{Reader: toEdgeR, Writer: toHubW}
 			h, err := proto.ClientHello(rw, proto.Hello{Agent: "edge", Caps: []string{SessionCap}})
 			if err != nil {
 				return nil, nil, err
@@ -226,7 +226,7 @@ func TestTheCarrierServesOnlyServeSessions(t *testing.T) {
 		_ = Carrier{Serve: func(context.Context, io.ReadWriter) error { served.Add(1); return nil }}.HandleSession(ctx, proto.Frame{Kind: proto.KindSession}, toHubR, toEdgeW)
 		toEdgeW.Close()
 	}()
-	link := gateway.NewLink(duplex{toEdgeR, toHubW}, func() { toHubW.Close() })
+	link := gateway.NewLink(proto.ReadWriter{Reader: toEdgeR, Writer: toHubW}, func() { toHubW.Close() })
 	go func() { _ = link.Serve(ctx, nil) }()
 	if s, err := link.Open(ctx, "tcp:somewhere"); err == nil || served.Load() != 0 {
 		if s != nil {

@@ -48,7 +48,7 @@ func (Carrier) TakesOver(k proto.Kind) bool { return k == proto.KindSession }
 
 // HandleSession implements hub.SessionHandler. It returns when the edge closes the session, once every inner session has ended.
 func (c Carrier) HandleSession(ctx context.Context, _ proto.Frame, in io.Reader, out io.Writer) error {
-	return gateway.NewLink(duplex{in, out}, nil).Serve(ctx, func(ctx context.Context, target string, accept func() (io.ReadWriteCloser, error)) error {
+	return gateway.NewLink(proto.ReadWriter{Reader: in, Writer: out}, nil).Serve(ctx, func(ctx context.Context, target string, accept func() (io.ReadWriteCloser, error)) error {
 		if target != sessionTarget {
 			return errors.New("this hub carries only serve sessions")
 		}
@@ -63,11 +63,6 @@ func (c Carrier) HandleSession(ctx context.Context, _ proto.Frame, in io.Reader,
 		}
 		return err
 	})
-}
-
-type duplex struct {
-	io.Reader
-	io.Writer
 }
 
 // maintainLink keeps the session that carries whole sessions while it can, as maintain does for operations.
