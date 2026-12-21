@@ -114,3 +114,26 @@ func TestShortenedNoticesAreValid(t *testing.T) {
 		}
 	}
 }
+
+// A session that looks while a notice is being written must still deliver it once it is complete.
+func TestANoticeBeingWrittenIsNotSkipped(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "00000000000000000005-ab.json")
+	tmp := path + ".tmp-1" // as fsx.WriteFileAtomic names it
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, mark := noticesFor(dir, "u@EDGE-1", 0)
+	if len(got) != 0 || mark != 0 {
+		t.Fatalf("half a notice: %+v, mark %d", got, mark)
+	}
+	if err := os.WriteFile(tmp, []byte(`{"edge":"u@EDGE-1","type":"devstack.done","name":"shop/api"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = noticesFor(dir, "u@EDGE-1", mark); len(got) != 1 || got[0].Name != "shop/api" {
+		t.Fatalf("the complete notice was lost: %+v", got)
+	}
+}

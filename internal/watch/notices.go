@@ -80,7 +80,9 @@ func noticesFor(dir, edge string, mark int64) ([]Event, int64) {
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
-		names = append(names, e.Name())
+		if strings.HasSuffix(e.Name(), ".json") { // not the temporary file of one being written: it has the same time
+			names = append(names, e.Name())
+		}
 	}
 	sort.Strings(names)
 	var out []Event

@@ -142,7 +142,7 @@ type session struct {
 func (h *Handler) newSession(req Request, w io.Writer) *session {
 	s := &session{h: h, req: req, w: w, edgeID: req.User + "@" + req.Edge,
 		since:    h.now().Add(-time.Duration(max(req.ClipAgeMS, 0)) * time.Millisecond),
-		lastClip: req.ClipSeen, announced: req.Announced,
+		lastClip: req.ClipSeen, announced: req.Announced, noticeMark: h.now().UnixNano(),
 		seenOutbox: set(req.Outbox), seenJobs: set(req.Jobs), seenHeads: map[string]string{}}
 	for k, c := range req.Heads {
 		s.seenHeads[k] = c
@@ -293,11 +293,11 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 	if err := req.validate(); err != nil {
 		return err
 	}
+	s := h.newSession(req, w) // before the edge shows as connected: a notice posted from then on is for this session
 	st := EdgeState{Edge: req.Edge, User: req.User, Version: req.Version, Reactions: req.Reactions, Since: h.now(), LastPing: h.now(), Connected: true}
 	h.saveState(st)
 	defer func() { st.Connected = false; h.saveState(st) }()
 
-	s := h.newSession(req, w)
 	if err := s.send(Event{Type: EvHello, Version: h.HubVersion}); err != nil {
 		return err
 	}
@@ -314,7 +314,6 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 			return err
 		}
 	}
-	s.noticeMark = h.now().UnixNano()
 	poll, ping, clipPoll := h.intervals()
 	if err := s.check(); err != nil {
 		return err
