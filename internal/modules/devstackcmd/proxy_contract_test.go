@@ -48,7 +48,7 @@ func (h proxyTestHandler) HandleSession(ctx context.Context, frame proto.Frame, 
 	if !gateway.IsProxyRequest(frame) {
 		return errors.New("expected a build proxy request")
 	}
-	return gateway.ServeBuildProxy(ctx, frame, in, out, string(h))
+	return gateway.ServeBuildProxy(ctx, frame, in, out, string(h), nil)
 }
 
 func TestBuildProxyRegistersSharedDestinationsAndHidesCredentialsFromListings(t *testing.T) {

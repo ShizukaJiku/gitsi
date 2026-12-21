@@ -22,7 +22,7 @@ func TestBuildProxyRejectsInvalidRequestsAndSetupFailures(t *testing.T) {
 		"bad host":  mustJSON(t, message{Type: "proxy", Hosts: []string{"not a host"}}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := ServeBuildProxy(context.Background(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, nil, nil, t.TempDir())
+			err := ServeBuildProxy(context.Background(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, nil, nil, t.TempDir(), nil)
 			if err == nil {
 				t.Fatal("invalid request was accepted")
 			}
@@ -35,7 +35,7 @@ func TestBuildProxyRejectsInvalidRequestsAndSetupFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := mustJSON(t, message{Type: "proxy"})
-	if err := ServeBuildProxy(context.Background(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, nil, nil, filepath.Join(file, "child")); err == nil {
+	if err := ServeBuildProxy(context.Background(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, nil, nil, filepath.Join(file, "child"), nil); err == nil {
 		t.Fatal("setup failure was ignored")
 	}
 }
@@ -101,7 +101,7 @@ func TestBuildProxyRegistersOnlyUnderAValidEdgeName(t *testing.T) {
 		ended := make(chan error, 1)
 		payload := mustJSON(t, message{Type: "proxy", Edge: edge})
 		go func() {
-			ended <- ServeBuildProxy(t.Context(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, far, far, filepath.Join(root, "hub", "gateway"))
+			ended <- ServeBuildProxy(t.Context(), proto.Frame{Kind: proto.KindGateway, Payload: payload}, far, far, filepath.Join(root, "hub", "gateway"), nil)
 		}()
 		if ready, err := read(near); err != nil || ready.Type != "ready" {
 			t.Fatalf("%+v %v", ready, err)

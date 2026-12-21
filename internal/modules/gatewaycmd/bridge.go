@@ -20,6 +20,7 @@ import (
 type bridge struct {
 	address   string
 	directory string
+	proxyLost func(edge string) // tells that edge, through its watch, that its build proxy ended
 }
 
 // HubHandler hands the gateway capability to the local daemon through the existing SSH server.
@@ -28,11 +29,12 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 	if err != nil || env.Config.Role != config.RoleHub {
 		return &bridge{}, nil
 	}
+	b := &bridge{address: opts.Control, directory: opts.Directory}
 	if home, err := os.UserHomeDir(); err == nil {
 		notices := watch.NoticeDir(layout.ForHub(env.Config, home).Home)
-		gateway.ProxyEnded = func(edge string) { _ = watch.PostNotice(notices, watch.Notice{Edge: edge, Type: watch.EvProxyLost}) }
+		b.proxyLost = func(edge string) { _ = watch.PostNotice(notices, watch.Notice{Edge: edge, Type: watch.EvProxyLost}) }
 	}
-	return &bridge{opts.Control, opts.Directory}, []string{gateway.Capability, gateway.ProxyCapability}
+	return b, []string{gateway.Capability, gateway.ProxyCapability}
 }
 
 func (b *bridge) Handles(k proto.Kind) bool { return k == proto.KindGateway }
@@ -50,7 +52,7 @@ func (b *bridge) HandleSession(ctx context.Context, first proto.Frame, in io.Rea
 		return errors.New("gateway is unavailable on this hub")
 	}
 	if gateway.IsProxyRequest(first) { // served by this session itself: it needs no gateway daemon
-		return gateway.ServeBuildProxy(ctx, first, in, out, b.directory)
+		return gateway.ServeBuildProxy(ctx, first, in, out, b.directory, b.proxyLost)
 	}
 	if err := gateway.CheckSSHFrame(first); err != nil {
 		return err

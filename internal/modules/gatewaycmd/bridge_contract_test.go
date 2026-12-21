@@ -3,13 +3,17 @@ package gatewaycmd
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 func TestBridgeRequiresADedicatedGatewayChannel(t *testing.T) {
@@ -23,9 +27,9 @@ func TestBridgeRequiresADedicatedGatewayChannel(t *testing.T) {
 }
 
 func TestHubHandlerPublishesCapabilityOnlyForHubRole(t *testing.T) {
-	oldNotice := gateway.ProxyEnded
-	t.Cleanup(func() { gateway.ProxyEnded = oldNotice })
-	dir := t.TempDir()
+	dir, home := t.TempDir(), t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
 	t.Setenv("GITSI_GATEWAY_DIR", dir)
 	t.Setenv("GITSI_GATEWAY_CONTROL", "127.0.0.1:9182")
 	edgeHandler, caps := HubHandler(&module.Env{Config: &config.Config{Role: config.RoleEdge}})
@@ -57,7 +61,22 @@ func TestHubHandlerPublishesCapabilityOnlyForHubRole(t *testing.T) {
 	if !ok || b.address != "127.0.0.1:9182" || b.directory != dir {
 		t.Fatalf("hub bridge = %#v", hubHandler)
 	}
-	if gateway.ProxyEnded == nil {
-		t.Fatal("hub did not register proxy-loss notices")
+	b.proxyLost("ana@pc")
+	if posted, _ := os.ReadDir(watch.NoticeDir(filepath.Join(home, ".gitsi"))); len(posted) != 1 {
+		t.Fatalf("the edge is not told that its proxy was lost: %v", posted)
 	}
+}
+
+// Each session the carrier carries builds its handlers in its own goroutine (scripts/race.ps1 sees a shared variable).
+func TestHubHandlersAreBuiltAtOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	t.Setenv("GITSI_GATEWAY_CONTROL", "127.0.0.1:9182")
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() { HubHandler(&module.Env{Config: &config.Config{Role: config.RoleHub}}) })
+	}
+	both.Wait()
 }

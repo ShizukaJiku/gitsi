@@ -156,12 +156,9 @@ func newConnectProxy(ctx context.Context, address string, dial func(context.Cont
 		"http://gitsi:" + password + "@" + address
 }
 
-// ProxyEnded, when set, is told which edge's build proxy session ended (the hub's watch uses it to tell that edge).
-var ProxyEnded func(edge string)
-
 // ServeBuildProxy is the hub's side: the proxy listens on loopback, needs a password of its own and lasts as long as the
-// edge's session.
-func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out io.Writer, directory string) error {
+// edge's session. lost, when not nil, is told the edge when the session ends.
+func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out io.Writer, directory string, lost func(edge string)) error {
 	var request message
 	if err := json.Unmarshal(first.Payload, &request); err != nil || len(request.Hosts) > maxEntries ||
 		slices.ContainsFunc(request.Hosts, func(host string) bool { return !addressOK(host) }) {
@@ -189,8 +186,8 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: address, Since: time.Now(), Hosts: request.Hosts}); err == nil {
 			defer func() {
 				withdraw()
-				if ProxyEnded != nil {
-					ProxyEnded(request.Edge)
+				if lost != nil {
+					lost(request.Edge)
 				}
 			}()
 		}

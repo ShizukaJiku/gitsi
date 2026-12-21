@@ -52,7 +52,7 @@ func TestBuildProxyRoutesOfferedHostsThroughTheEdge(t *testing.T) {
 		if err == nil && !IsProxyRequest(first) {
 			t.Error("not recognised as a proxy request")
 		}
-		served <- ServeBuildProxy(context.Background(), first, hubSide, hubSide, hubDir)
+		served <- ServeBuildProxy(context.Background(), first, hubSide, hubSide, hubDir, nil)
 	}()
 	address, stop, err := OfferBuildHosts(context.Background(), edge, func() { edge.Close(); hubSide.Close() }, edgeDir, "me@pc", hosts, func() bool { return true })
 	if err != nil {
