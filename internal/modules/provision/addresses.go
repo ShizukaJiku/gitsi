@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // A hub that moves between networks has an address on each (hub.addresses). The edge uses the current one while it answers;
@@ -120,9 +121,7 @@ func knownFingerprint(path, host string, port int) string {
 	if err != nil {
 		return ""
 	}
-	if portOr22(port) != 22 {
-		host = "[" + host + "]:" + strconv.Itoa(port)
-	}
+	host = transport.HostKeyName(host, port)
 	for line := range strings.Lines(string(b)) {
 		f := strings.Fields(line)
 		if len(f) >= 3 && f[1] == "ssh-ed25519" && slices.Contains(strings.Split(f[0], ","), host) {

@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -18,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // uninstaller holds everything uninstall touches, so tests can point it at temporary places.
@@ -134,10 +134,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	}
 	if h := u.cfg.Hub; h.Host != "" {
 		known := filepath.Join(sshDir, "known_hosts")
-		name := h.Host
-		if h.Port != 0 && h.Port != 22 {
-			name = "[" + h.Host + "]:" + strconv.Itoa(h.Port)
-		}
+		name := transport.HostKeyName(h.Host, h.Port)
 		if _, err := os.Stat(known); err == nil {
 			add("forget the hub's host key ("+name+") in "+known, func(ctx context.Context) error {
 				_, err := u.sys.Run(ctx, "ssh-keygen", "-R", name, "-f", known)
