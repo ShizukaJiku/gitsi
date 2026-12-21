@@ -257,10 +257,10 @@ func (c *Conn) send(op byte, p []byte) error {
 		return err
 	}
 	h = append(h, mask[:]...)
-	frame := make([]byte, len(h)+len(p))
-	copy(frame, h)
-	for i, b := range p {
-		frame[len(h)+i] = b ^ mask[i%4]
+	frame := append(h, p...)
+	body := frame[len(h):]
+	for i := range body {
+		body[i] ^= mask[i%4]
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
