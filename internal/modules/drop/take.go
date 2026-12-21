@@ -190,8 +190,6 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 	switch {
 	case it.Kind == mailbox.Text:
 		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (%s). Paste with Ctrl+V.\n", it.Name, human(it.Size))
-	case len(content.PNG) > 0:
-		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (image and file, %s). Paste with Ctrl+V.\n  Saved in %s\n", it.Name, human(it.Size), where)
 	default:
 		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (%s, %s). Paste with Ctrl+V in Explorer, an email or a chat.\n  Saved in %s\n", it.Name, it.Kind, human(it.Size), where)
 	}
@@ -203,9 +201,10 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 	return nil
 }
 
+// isImage reports whether the clipboard can hold the file as an image too: the formats with a decoder in the standard library.
 func isImage(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".png", ".jpg", ".jpeg", ".bmp", ".gif":
+	case ".png", ".jpg", ".jpeg", ".gif":
 		return true
 	}
 	return false

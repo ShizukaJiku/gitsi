@@ -12,6 +12,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `take` and `discard` accept item numbers above 999, and digits that are no item's number can be the start of an id.
+- `take -clip` of a `.bmp`, a damaged image or one too large for the clipboard copies the file instead of failing.
 
 ## [4.0.0] - 2026-12-20
 

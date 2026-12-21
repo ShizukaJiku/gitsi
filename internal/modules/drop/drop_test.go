@@ -753,6 +753,13 @@ func TestReceiveClipPutsFilesAndFoldersAsPaths(t *testing.T) {
 	if g := rec.got[1]; len(g.Files) != 1 || string(g.PNG) != "\u0089PNGdata" {
 		t.Fatalf("an image goes as an image and as a file: %+v", g)
 	}
+	bmp := r.putOutbox(mailbox.File, "scan.bmp", "BMdata") // the clipboard has no decoder for it
+	if err := r.m.take(context.Background(), r.edge, []string{"-clip", bmp.ID[:8]}); err != nil {
+		t.Fatal(err)
+	}
+	if g := rec.got[2]; len(g.Files) != 1 || len(g.PNG) != 0 {
+		t.Fatalf("a bitmap goes only as a file: %+v", g)
+	}
 
 	// a folder: the hub leaves it with 'send' and it pastes whole
 	src := filepath.Join(r.home, "results")
@@ -764,7 +771,7 @@ func TestReceiveClipPutsFilesAndFoldersAsPaths(t *testing.T) {
 	if err := r.m.take(context.Background(), r.edge, []string{"-clip", "-last"}); err != nil {
 		t.Fatal(err)
 	}
-	g := rec.got[2]
+	g := rec.got[3]
 	if len(g.Files) != 1 || filepath.Base(g.Files[0]) != "results" || readFile(t, filepath.Join(g.Files[0], "sub", "a.txt")) != "A" {
 		t.Fatalf("the folder pastes whole: %+v", g)
 	}
