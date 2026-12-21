@@ -233,3 +233,12 @@ func TestFilesChangedSeesAReplacedFile(t *testing.T) {
 		t.Fatal("a replaced binary is a change")
 	}
 }
+
+// The operations session gets the same guard as the carrier.
+func TestOperationsSessionsWatchTheHubsFiles(t *testing.T) {
+	m := New(func(*module.Env) (hub.Router, []string) { return opsrelay.Router{}, nil }).(mod)
+	_, mux := m.config(&module.Env{Config: config.Default()}, nil, func() bool { return true })
+	if r, ok := mux[0].(opsrelay.Router); !ok || r.Stale == nil || !r.Stale() {
+		t.Fatalf("%+v", mux[0])
+	}
+}

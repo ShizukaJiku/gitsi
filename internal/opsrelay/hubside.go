@@ -15,7 +15,12 @@ import (
 
 // Router is the hub's side: a hub.Router and hub.SessionHandler that serves operations for the rest of the session. Lookup is the
 // one `gitsi __hub` uses (role check included), so an operation has one gate whatever way it arrives.
-type Router struct{ Lookup hubop.Lookup }
+type Router struct {
+	Lookup hubop.Lookup
+	// Stale, optional, says the hub changed since this serve loop started, as Carrier.Stale: the session answers new operations
+	// with "busy" (they go through ssh, to the new gitsi) and ends once the running ones do, so that watch opens another.
+	Stale func() bool
+}
 
 // Handles implements hub.Router.
 func (Router) Handles(k proto.Kind) bool { return k == proto.KindOp || k == proto.KindOpCancel }
@@ -38,6 +43,7 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 		running = map[uint32]context.CancelFunc{}
 		wg      sync.WaitGroup
 		slots   = make(chan struct{}, maxConcurrent)
+		drained chan struct{} // set once stale; closed when no operation is left
 	)
 	defer func() { stop(); wg.Wait() }()
 	send := func(o outFrame) {
@@ -51,6 +57,14 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 			var op opFrame
 			if err := json.Unmarshal(f.Payload, &op); err != nil || len(op.Body) > hubop.MaxRequest {
 				return errors.New("invalid operation frame")
+			}
+			if drained == nil && r.Stale != nil && r.Stale() {
+				drained = make(chan struct{})
+				go func() { wg.Wait(); close(drained) }() // no operation starts from here on
+			}
+			if drained != nil {
+				send(outFrame{S: op.S, Done: true, Busy: true})
+				return nil
 			}
 			mu.Lock()
 			if _, dup := running[op.S]; dup {
@@ -94,16 +108,39 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 	if err := handle(first); err != nil {
 		return err
 	}
+	type received struct {
+		f   proto.Frame
+		err error
+	}
+	frames, gone := make(chan received), make(chan struct{})
+	defer close(gone)
+	go func() { // apart, so that a stale session can end while the edge says nothing
+		for {
+			f, err := proto.ReadFrame(in)
+			select {
+			case frames <- received{f, err}:
+			case <-gone:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	for {
-		f, err := proto.ReadFrame(in)
-		if errors.Is(err, io.EOF) {
+		select {
+		case <-drained:
 			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if err := handle(f); err != nil {
-			return err
+		case got := <-frames:
+			if errors.Is(got.err, io.EOF) {
+				return nil
+			}
+			if got.err != nil {
+				return got.err
+			}
+			if err := handle(got.f); err != nil {
+				return err
+			}
 		}
 	}
 }

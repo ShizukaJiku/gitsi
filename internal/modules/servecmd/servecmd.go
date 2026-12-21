@@ -57,17 +57,18 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
-	cfg, mux := m.config(env, hubInfo(env.Config))
+	exe, _ := os.Executable()
+	cfgPath, _ := config.Path()
+	stale := filesChanged(exe, cfgPath)
+	cfg, mux := m.config(env, hubInfo(env.Config), stale)
 	cfg.Log = env.Stderr
 	if mux != nil {
 		// A session the edge's watch holds can carry whole sessions (internal/opsrelay): each one is this same serve loop, with its
 		// own handlers (some keep state per session) and without a carrier inside, so nothing nests. Its trace is not written: no
 		// one reads this process's stderr for it.
 		info := cfg.Info
-		exe, _ := os.Executable()
-		cfgPath, _ := config.Path()
-		carrier := opsrelay.Carrier{Stale: filesChanged(exe, cfgPath), Serve: func(ctx context.Context, rw io.ReadWriter) error {
-			inner, innerMux := m.config(env, info)
+		carrier := opsrelay.Carrier{Stale: stale, Serve: func(ctx context.Context, rw io.ReadWriter) error {
+			inner, innerMux := m.config(env, info, stale)
 			inner.Handler = append(hub.Mux{carriedGuard{}}, innerMux...)
 			return hub.Serve(ctx, rw, rw, inner)
 		}}
@@ -112,11 +113,15 @@ func (carriedGuard) Handle(_ context.Context, f proto.Frame, _ io.Writer) error 
 }
 
 // config is one serve session's configuration: fresh handlers from the factories, and the capabilities they announce. mux is its
-// Handler, nil without factories.
-func (m mod) config(env *module.Env, info map[string]string) (cfg hub.Config, mux hub.Mux) {
+// Handler, nil without factories. stale is what ends an operations session (opsrelay.Router).
+func (m mod) config(env *module.Env, info map[string]string, stale func() bool) (cfg hub.Config, mux hub.Mux) {
 	cfg = hub.Config{Agent: "gitsi/" + version.Version, Info: info}
 	for _, f := range m.factories {
 		h, caps := f(env)
+		if ops, ok := h.(opsrelay.Router); ok {
+			ops.Stale = stale
+			h = ops
+		}
 		mux = append(mux, h)
 		cfg.Caps = append(cfg.Caps, caps...)
 	}

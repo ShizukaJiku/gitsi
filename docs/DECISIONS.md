@@ -262,8 +262,9 @@ stale file whose port another process took gets nothing; at most 8 operations at
 is interrupted cancels its operation on the hub or ends its session; whatever has effects or is long among operations (`up`, `plan`,
 jobs) keeps its own ssh. The edge's policy is still checked by `CallHub` before anything. Without `watch`, with another hub, with a
 watch older than sessions (its endpoint does not say `sessions`), without a session or over the limit, nothing was forwarded and the
-call goes through ssh as before; so does a session asked for once the hub's gitsi or its configuration changed on disk since the
-carrier started (its serve loop would answer with the old version and layout). Once the hub may have seen an operation, a failure
+call goes through ssh as before; so does an operation or a session asked for once the hub's gitsi or its configuration changed on
+disk since the serve loop that would answer it started (it would use the old version and layout); that operations session ends when
+the ones it is running do, and `watch` opens another. Once the hub may have seen an operation, a failure
 is an unanswered call and is never repeated, and
 a session falls back only while it has not been greeted. `gitsi -v` says when a call or a session went through `watch`; the hub's
 own trace of a carried session (`[hub]` lines) is not shown.
