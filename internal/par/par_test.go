@@ -43,3 +43,24 @@ func TestEachStopsAtTheFirstFailure(t *testing.T) {
 		t.Fatalf("err=%v started=%d", err, started.Load())
 	}
 }
+
+// nil means that every task ran: a caller that was cancelled must not read it after some of them.
+func TestEachReportsThatTheCallerWasCancelled(t *testing.T) {
+	for _, stopAt := range []int32{0, 3} { // before the first task, and while the third runs
+		ctx, cancel := context.WithCancel(context.Background())
+		if stopAt == 0 {
+			cancel()
+		}
+		var ran atomic.Int32
+		err := Each(ctx, 0, 50, func(context.Context, int) error { // a limit below 1 is one at a time
+			if ran.Add(1) == stopAt {
+				cancel()
+			}
+			return nil
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || ran.Load() != stopAt {
+			t.Errorf("cancelled at %d: %v after %d tasks", stopAt, err, ran.Load())
+		}
+	}
+}
