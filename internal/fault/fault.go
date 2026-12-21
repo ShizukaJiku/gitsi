@@ -193,3 +193,12 @@ func Format(e *Error) string {
 	}
 	return s
 }
+
+// Line is err on one line, for a report row or the end of a sentence: what Format says of a categorized failure (its cause and
+// action), without the line break; a plain error's message otherwise.
+func Line(err error) string {
+	if fe, ok := As(err); ok {
+		return strings.Replace(Format(fe), "\n  -> ", " -> ", 1)
+	}
+	return err.Error()
+}

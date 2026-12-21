@@ -145,7 +145,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 	case lerr == nil:
 		add(&rs, Pass, "hub layout", "repos: %s | mailbox: %s | gitsi: %s", lay.Repos, lay.Mailbox, lay.Binary)
 	default:
-		add(&rs, Warn, "hub layout", "could not be learned: %s", describe(lerr))
+		add(&rs, Warn, "hub layout", "could not be learned: %s", fault.Line(lerr))
 	}
 
 	probe, prefix, shell := windowsProbe(lay, lerr), "ps=", "PowerShell"
@@ -279,17 +279,6 @@ func resolveLayout(ctx context.Context, cfg *config.Config, o Options) (layout.L
 		return o.Layout(ctx)
 	}
 	return layout.Layout{}, fault.New(fault.NotConfigured, "there is no way to learn the hub's layout", "")
-}
-
-// describe summarizes an error (with its action when it is a fault) in one line.
-func describe(err error) string {
-	if fe, ok := fault.As(err); ok {
-		if fe.Hint != "" {
-			return fe.Error() + " -> " + fe.Hint
-		}
-		return fe.Error()
-	}
-	return err.Error()
 }
 
 func field(s, key string) string {

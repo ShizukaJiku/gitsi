@@ -259,11 +259,3 @@ func printLayout(w io.Writer, l layout.Layout) {
 	fmt.Fprintln(w, "  mailbox:  "+l.Mailbox)
 	fmt.Fprintln(w, "  gitsi:    "+l.Binary)
 }
-
-// describe summarizes an error (with its action when it is a fault) in one line.
-func describe(err error) string {
-	if fe, ok := fault.As(err); ok && fe.Hint != "" {
-		return fe.Error() + " -> " + fe.Hint
-	}
-	return err.Error()
-}

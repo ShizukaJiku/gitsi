@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
@@ -97,7 +98,7 @@ func runVerify(ctx context.Context, w io.Writer, cfg *config.Config, tr transpor
 func updateCheck(ctx context.Context, cfg *config.Config, tr transport.Transport, vo VerifyOptions) Result {
 	lay, err := resolveLayout(ctx, cfg, Options{Layout: vo.Layout})
 	if err != nil {
-		return Result{Warn, "gitsi published on the hub", "could not learn where the hub publishes it: " + describe(err)}
+		return Result{Warn, "gitsi published on the hub", "could not learn where the hub publishes it: " + fault.Line(err)}
 	}
 	remote := lay.Binary
 	res, err := tr.Run(ctx, "(Get-FileHash -Algorithm SHA256 -LiteralPath '"+remote+"').Hash")

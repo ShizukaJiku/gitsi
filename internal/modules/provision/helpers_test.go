@@ -2,13 +2,11 @@ package provision
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 )
 
@@ -47,19 +45,5 @@ func TestPrintLayoutOnePathPerLine(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
 	if len(lines) != 3 || !strings.Contains(lines[0], "D:/r") || !strings.Contains(lines[1], "D:/m") || !strings.Contains(lines[2], "D:/g/gitsi.exe") {
 		t.Fatalf("%q", b.String())
-	}
-}
-
-func TestDescribeAddsTheActionOfAFault(t *testing.T) {
-	plain := errors.New("no network")
-	if describe(plain) != "no network" {
-		t.Fatal(describe(plain))
-	}
-	fe := fault.New(fault.NotConfigured, "the hub is missing", "gitsi setup edge")
-	if got := describe(fe); !strings.Contains(got, "the hub is missing") || !strings.Contains(got, "-> gitsi setup edge") {
-		t.Fatal(got)
-	}
-	if got := describe(fault.New(fault.Other, "message only", "")); strings.Contains(got, "->") {
-		t.Fatalf("without an action it must add no arrow: %s", got)
 	}
 }

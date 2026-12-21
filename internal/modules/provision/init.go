@@ -156,11 +156,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		if hub.Tunneled() && !t.Tunneling() { // the way away from home, tried while the user can still fix it here
 			start := time.Now()
 			if err := tunnelCheck(ctx, hub); err != nil {
-				msg := err.Error()
-				if fe, ok := fault.As(err); ok {
-					msg = fault.Format(fe)
-				}
-				fmt.Fprintf(env.Stdout, "Tunnel to the hub: it does not work yet, so away from this network the hub cannot be reached:\n  %s\n", msg)
+				fmt.Fprintf(env.Stdout, "Tunnel to the hub: it does not work yet, so away from this network the hub cannot be reached:\n  %s\n", fault.Line(err))
 			} else {
 				fmt.Fprintf(env.Stdout, "Tunnel to the hub: OK (%.1f s)\n", time.Since(start).Seconds())
 			}
@@ -282,7 +278,7 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 	r := &hubview.Resolver{Transport: t, Config: env.Config}
 	lay, a, err := r.Announce(ctx)
 	if err != nil {
-		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", describe(err))
+		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", fault.Line(err))
 		return
 	}
 	version := ""
