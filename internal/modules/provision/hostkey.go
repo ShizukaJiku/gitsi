@@ -31,17 +31,19 @@ import (
 // and the known_hosts/ssh-keyscan format "host type base64".
 func Fingerprint(keyLine string) (string, error) {
 	f := strings.Fields(keyLine)
+	err := fmt.Errorf("no OpenSSH public key recognized in %.40q", keyLine)
 	for i, w := range f {
 		if (strings.HasPrefix(w, "ssh-") || strings.HasPrefix(w, "ecdsa-") || strings.HasPrefix(w, "sk-")) && i+1 < len(f) {
-			blob, err := base64.StdEncoding.DecodeString(f[i+1])
-			if err != nil || len(blob) == 0 {
-				return "", fmt.Errorf("invalid public key: %v", err)
+			blob, derr := base64.StdEncoding.DecodeString(f[i+1])
+			if derr != nil { // not a key, or a host whose name starts like a type (ssh-hub): the key may come next
+				err = fmt.Errorf("invalid public key: %w", derr)
+				continue
 			}
 			sum := sha256.Sum256(blob)
 			return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
 		}
 	}
-	return "", fmt.Errorf("no OpenSSH public key recognized in %.40q", keyLine)
+	return "", err
 }
 
 // NormalizeFingerprint accepts the fingerprint with or without the "SHA256:" prefix and returns it with the prefix.

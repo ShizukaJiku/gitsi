@@ -71,6 +71,8 @@ func TestFingerprintMatchesSSHKeygen(t *testing.T) {
 		"rsa":                {rsaPub, rsaFP},
 		"ssh-keyscan format": {"192.0.2.3 " + strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1], edFP},
 		"[host]:port format": {"[10.0.0.1]:2222 " + strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1], edFP},
+		"host called ssh-*":  {"ssh-hub " + strings.Join(strings.Fields(edPub)[:2], " "), edFP},
+		"host called sk-*":   {"sk-box,192.0.2.3 " + strings.Join(strings.Fields(edPub)[:2], " "), edFP},
 		"no comment":         {strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1], edFP},
 	} {
 		got, err := Fingerprint(c.line)
@@ -78,7 +80,7 @@ func TestFingerprintMatchesSSHKeygen(t *testing.T) {
 			t.Errorf("%s: %q %v (want %s)", name, got, err, c.want)
 		}
 	}
-	for _, bad := range []string{"", "hola", "ssh-ed25519", "ssh-ed25519 !!!no-base64!!!", "ssh-ed25519 "} {
+	for _, bad := range []string{"", "hola", "ssh-ed25519", "ssh-ed25519 !!!no-base64!!!", "ssh-ed25519 ", "ssh-hub ssh-ed25519 !!!no-base64!!!"} {
 		if _, err := Fingerprint(bad); err == nil {
 			t.Errorf("%q should fail", bad)
 		}
