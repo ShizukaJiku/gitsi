@@ -91,3 +91,40 @@ func TestInstallSocketsStartsAndStopsListenerWorker(t *testing.T) {
 	newSock.Close()
 	r.workers.Wait()
 }
+
+// The key is the only credential of the control port, which may be open beyond this machine.
+func TestControlRefusesAnAdminWithoutTheKey(t *testing.T) {
+	stopped := false
+	r := &runtime{ctx: t.Context(), stop: func() { stopped = true }, key: "the-right-key", state: state{}.publish(empty())}
+	ask := func(key, verb string) message {
+		t.Helper()
+		near, far := net.Pipe()
+		defer near.Close()
+		done := make(chan struct{})
+		go func() { defer close(done); r.acceptControl(far) }()
+		near.SetDeadline(time.Now().Add(5 * time.Second))
+		if err := write(near, message{Type: "admin", Key: key, Command: &Command{Verb: verb}}); err != nil {
+			t.Fatal(err)
+		}
+		answer, err := read(near)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		return answer
+	}
+	for _, key := range []string{"wrong", ""} {
+		for _, verb := range []string{"status", "down"} {
+			if got := ask(key, verb); got.Failure != "gateway control authentication failed" || got.Data != nil || stopped {
+				t.Errorf("key %q, %s: %+v, stopped: %v", key, verb, got, stopped)
+			}
+		}
+	}
+	if got := ask("the-right-key", "down"); got.Failure != "" || !stopped {
+		t.Fatalf("the right key must work: %+v", got)
+	}
+	r.key = "" // a runtime without a key must not match an empty one
+	if got := ask("", "status"); got.Failure == "" {
+		t.Error("an empty key was accepted")
+	}
+}
