@@ -24,8 +24,8 @@ import (
 
 // Header names of an access service token, as Cloudflare Access reads them.
 const (
-	HeaderClientID     = "CF-Access-Client-Id"
-	HeaderClientSecret = "CF-Access-Client-Secret"
+	headerClientID     = "CF-Access-Client-Id"
+	headerClientSecret = "CF-Access-Client-Secret"
 )
 
 const (
@@ -43,16 +43,13 @@ const (
 	dialTimeout = 10 * time.Second
 )
 
-// ErrRefused is an upgrade the tunnel did not accept (a missing or expired token, a policy that leaves this machine out, or the
-// hub's side of the tunnel down). The error is a *RefusedError with the HTTP status.
-var ErrRefused = errors.New("the tunnel refused the connection")
-
-// RefusedError is an upgrade answered with Status instead of 101.
+// RefusedError is an upgrade the tunnel answered with Status instead of 101: a missing or expired token, a policy that leaves this
+// machine out, or the hub's side of the tunnel down.
 type RefusedError struct{ Status int }
 
-func (e *RefusedError) Error() string { return fmt.Sprintf("%v (HTTP %d)", ErrRefused, e.Status) }
-
-func (e *RefusedError) Is(target error) bool { return target == ErrRefused }
+func (e *RefusedError) Error() string {
+	return fmt.Sprintf("the tunnel refused the connection (HTTP %d)", e.Status)
+}
 
 // HubDown says the tunnel's provider answered but the hub's side of the tunnel did not (Cloudflare: 502, 530).
 func (e *RefusedError) HubDown() bool { return e.Status >= 500 }
@@ -88,9 +85,8 @@ func Dial(ctx context.Context, host string, header http.Header, tlsc *tls.Config
 	if err != nil {
 		return nil, fmt.Errorf("reach %s: %w", addr, err)
 	}
-	if dl, ok := dctx.Deadline(); ok {
-		_ = raw.SetDeadline(dl)
-	}
+	dl, _ := dctx.Deadline()
+	_ = raw.SetDeadline(dl)
 	c, err := upgrade(raw, name, header)
 	if err != nil {
 		raw.Close()
@@ -107,7 +103,7 @@ func upgrade(raw net.Conn, host string, header http.Header) (*Conn, error) {
 		return nil, err
 	}
 	key := base64.StdEncoding.EncodeToString(nonce)
-	req := &http.Request{Method: http.MethodGet, URL: urlOf(host), Host: host, Header: http.Header{}, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1}
+	req := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: "https", Host: host, Path: "/"}, Host: host, Header: http.Header{}, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1}
 	for k, vs := range header {
 		for _, v := range vs {
 			req.Header.Add(k, v)
@@ -134,8 +130,6 @@ func upgrade(raw net.Conn, host string, header http.Header) (*Conn, error) {
 	}
 	return &Conn{conn: raw, br: br}, nil
 }
-
-func urlOf(host string) *url.URL { return &url.URL{Scheme: "https", Host: host, Path: "/"} }
 
 func acceptKey(key string) string {
 	sum := sha1.Sum([]byte(key + acceptGUID))
@@ -183,11 +177,11 @@ func (c *Conn) next() error {
 		if _, err := io.ReadFull(c.br, e[:]); err != nil {
 			return err
 		}
-		if v := binary.BigEndian.Uint64(e[:]); v > 1<<62 {
+		v := binary.BigEndian.Uint64(e[:])
+		if v > 1<<62 {
 			return errors.New("websocket frame too large")
-		} else {
-			n = int64(v)
 		}
+		n = int64(v)
 	}
 	if masked { // a server never masks (RFC 6455, 5.1)
 		return errors.New("the tunnel sent a masked frame")

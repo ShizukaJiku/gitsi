@@ -20,9 +20,9 @@ type Token struct {
 	ClientSecret string `json:"client_secret"`
 }
 
-// TokenFile is where the edge keeps its token, next to the configuration, readable only by the user (`setup tunnel-token`). It is
+// tokenFile is where the edge keeps its token, next to the configuration, readable only by the user (`setup tunnel-token`). It is
 // not in config.json, which `gitsi config` prints.
-const TokenFile = "tunnel-token.json"
+const tokenFile = "tunnel-token.json"
 
 // TokenPath is the token's file.
 func TokenPath() (string, error) {
@@ -30,7 +30,7 @@ func TokenPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(p), TokenFile), nil
+	return filepath.Join(filepath.Dir(p), tokenFile), nil
 }
 
 // Valid checks a token before it is saved or sent: both halves, no spaces or control characters (it goes in a header).
@@ -48,7 +48,7 @@ func (t Token) Valid() error {
 
 // Header is the token as the upgrade request carries it.
 func (t Token) Header() http.Header {
-	return http.Header{HeaderClientID: {t.ClientID}, HeaderClientSecret: {t.ClientSecret}}
+	return http.Header{headerClientID: {t.ClientID}, headerClientSecret: {t.ClientSecret}}
 }
 
 // LoadToken reads the edge's token: its file, or else the variables cloudflared reads (TUNNEL_SERVICE_TOKEN_ID and

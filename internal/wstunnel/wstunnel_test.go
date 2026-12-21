@@ -142,7 +142,7 @@ func TestPipeCarriesTheStreamThroughTheTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := <-tn.headers
-	if h.Get(HeaderClientID) != "id.access" || h.Get(HeaderClientSecret) != "s3cret" || h.Get("Sec-WebSocket-Version") != "13" {
+	if h.Get(headerClientID) != "id.access" || h.Get(headerClientSecret) != "s3cret" || h.Get("Sec-WebSocket-Version") != "13" {
 		t.Errorf("headers: %v", h)
 	}
 	big := bytes.Repeat([]byte("0123456789abcdef"), 70000/16) // over 65535: the 64-bit length
@@ -161,7 +161,7 @@ func TestARefusedUpgradeIsReportedClearly(t *testing.T) {
 	tn := newTunnel(t, echo)
 	tn.status = http.StatusForbidden
 	_, err := Dial(context.Background(), tn.host(), nil, tn.tls())
-	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "403") {
+	if !errors.As(err, new(*RefusedError)) || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("%v", err)
 	}
 	tn.status, tn.accept = 0, "bm90IHRoZSBrZXk="
