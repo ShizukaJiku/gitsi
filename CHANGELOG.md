@@ -11,6 +11,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `check` goes on through the tunnel when the hub's address does not answer, and a failure through it says what to look at (the tunnel's command, its access, the hub and its tunnel). `setup key` goes through the tunnel too.
 
 ### Changed
+- While `gitsi watch` runs, `send`, `take`, `take -list`, `status` and the hub's greeting go through a session `watch` keeps open
+  instead of a new ssh each, as the quick hub operations already did. Through a tunnel this saves seconds per command. A hub
+  without it (older than this version) keeps working as before.
 - ssh checks the hub's key in the `known_hosts` of the home folder gitsi uses, the same file gitsi reads to recognize the hub.
 
 ## [3.11.1] - 2026-12-20

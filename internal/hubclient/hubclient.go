@@ -94,7 +94,17 @@ func try(ctx context.Context, tr transport.Transport, m method, caps []string) (
 	if err != nil {
 		return nil, err
 	}
-	rw := proto.Armor(st)
+	return negotiate(ctx, st, proto.Armor(st), m.name, caps)
+}
+
+// Over negotiates a session on a channel that already reaches a hub's serve loop with no remote shell in between (a session the
+// edge's watch carries, internal/opsrelay): no launch command and no armor. method names the carrier for -v.
+func Over(ctx context.Context, st transport.Stream, method string, caps ...string) (*Conn, error) {
+	return negotiate(ctx, st, st, method, caps)
+}
+
+// negotiate greets the hub over rw, which runs over st, and closes st when the greeting fails.
+func negotiate(ctx context.Context, st transport.Stream, rw io.ReadWriter, name string, caps []string) (*Conn, error) {
 	type result struct {
 		h   proto.Hello
 		err error
@@ -117,7 +127,7 @@ func try(ctx context.Context, tr transport.Transport, m method, caps []string) (
 			}
 			return nil, r.err
 		}
-		return &Conn{RW: rw, Hello: r.h, Method: m.name, stream: st}, nil
+		return &Conn{RW: rw, Hello: r.h, Method: name, stream: st}, nil
 	case <-time.After(HandshakeTimeout):
 		fe, tail := closeAndDiagnose(st)
 		if fe != nil {

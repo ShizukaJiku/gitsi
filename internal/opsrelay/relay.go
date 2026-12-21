@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/localauth"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -28,10 +29,14 @@ type Relay struct {
 	Dir  string // where the endpoint is published (DefaultDir)
 	Hub  string // HubID of the hub Dial reaches
 	Dial Dialer
+	// Link, optional, opens the session that carries whole serve sessions: already greeted, with SessionCap checked and the
+	// KindSession frame sent, so what follows is a gateway.Link. nil: the relay serves operations only.
+	Link Dialer
 	Logf func(format string, a ...any) // nil: silent
 
 	mu   sync.Mutex
 	sess *session
+	link *gateway.Link
 	key  string
 	conn chan struct{} // slots for clients at once
 }
@@ -51,7 +56,7 @@ func (r *Relay) Run(ctx context.Context) error {
 	r.key = localauth.NewKey()
 	r.conn = make(chan struct{}, maxClients)
 	file := filepath.Join(r.Dir, endpointName)
-	data, _ := json.Marshal(endpoint{Hub: r.Hub, Port: ln.Addr().(*net.TCPAddr).Port, Key: r.key})
+	data, _ := json.Marshal(endpoint{Hub: r.Hub, Port: ln.Addr().(*net.TCPAddr).Port, Key: r.key, Sessions: r.Link != nil})
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
 	}
@@ -62,6 +67,9 @@ func (r *Relay) Run(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
 	go r.maintain(ctx)
+	if r.Link != nil {
+		go r.maintainLink(ctx)
+	}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -146,6 +154,10 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 		if errors.Is(err, localauth.ErrDenied) {
 			_ = enc.Encode(message{T: "denied"})
 		}
+		return
+	}
+	if isSessionRequest(body) {
+		r.session(ctx, c, enc)
 		return
 	}
 	s := r.current()

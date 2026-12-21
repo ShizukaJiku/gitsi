@@ -76,6 +76,9 @@ type endpoint struct {
 	Hub  string `json:"hub"`
 	Port int    `json:"port"`
 	Key  string `json:"key"`
+	// Sessions says this relay also carries whole sessions (OpenSession): a CLI never asks an older watch for one, which would
+	// take the request for an operation.
+	Sessions bool `json:"sessions,omitempty"`
 }
 
 const endpointName = "endpoint.json"

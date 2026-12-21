@@ -14,7 +14,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
-	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -52,9 +51,9 @@ func (m mod) Commands() []module.Command {
 	}
 }
 
-// sshOpen opens the real session: `gitsi serve --stdio` on the hub over SSH.
+// sshOpen opens the real session: `gitsi serve --stdio` on the hub, through the carrier of a running watch or over its own SSH.
 func sshOpen(ctx context.Context, env *module.Env) (*session, error) {
-	c, err := hubclient.Dial(ctx, env.Transport, mailbox.CapDrop) // the hub knows where its gitsi and its mailbox are
+	c, err := env.DialHub(ctx, mailbox.CapDrop) // the hub knows where its gitsi and its mailbox are
 	if err != nil {
 		return nil, err
 	}

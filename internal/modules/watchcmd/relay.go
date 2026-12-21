@@ -7,11 +7,13 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
-// startRelay keeps, while watch runs, the session that carries the edge's quick hub operations, so that a command does not start
-// an ssh of its own (opsrelay, S1). It is its own connection: the one of the notices keeps doing what it did. Without the
-// session, or with a hub that lacks it, every command goes through ssh as before.
+// startRelay keeps, while watch runs, the session that carries the edge's quick hub operations and the one that carries the short
+// sessions of commands (the mailbox, the greeting), so that a command does not start an ssh of its own (opsrelay, D35). They are
+// their own connections: the one of the notices keeps doing what it did. Without them, or with a hub that lacks them, every
+// command goes through ssh as before.
 func (s *session) startRelay(ctx context.Context, env *module.Env) {
 	dir, err := opsrelay.DefaultDir()
 	if err != nil || env.Transport == nil {
@@ -26,6 +28,21 @@ func (s *session) startRelay(ctx context.Context, env *module.Env) {
 			if !conn.Has(opsrelay.Cap) {
 				conn.Close()
 				return nil, nil, opsrelay.ErrNoOps
+			}
+			return conn.RW, func() { conn.Close() }, nil
+		},
+		Link: func(ctx context.Context) (io.ReadWriter, func(), error) {
+			conn, err := hubclient.Dial(ctx, env.Transport, opsrelay.SessionCap)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !conn.Has(opsrelay.SessionCap) {
+				conn.Close()
+				return nil, nil, opsrelay.ErrNoSessions
+			}
+			if err := proto.WriteJSON(conn.RW, proto.KindSession, struct{}{}); err != nil {
+				conn.Close()
+				return nil, nil, err
 			}
 			return conn.RW, func() { conn.Close() }, nil
 		}}

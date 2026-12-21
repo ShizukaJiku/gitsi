@@ -113,8 +113,10 @@ When the last heartbeat is older than 90 s, the edge shows as disconnected (the 
   hub's heartbeat). The hub notices the edge left because writing the heartbeat fails.
 - First connection (the edge has no saved state yet): the hub sends a `baseline` notice with what already exists (outbox, finished
   jobs, branches) and the edge saves it without showing it; that way weeks-old jobs do not appear as new.
-- Besides the shared clipboard's items (`KindClip`, `CLIP.md`), a watch session does not mix other operations (send/take open
-  their own session).
+- Besides the shared clipboard's items (`KindClip`, `CLIP.md`), a watch session does not mix other operations. `watch` keeps two
+  more sessions for the edge's commands (D35): one with quick hub operations (`ops/1`) and one that carries short whole sessions
+  (`session/1`: the mailbox of send/take/status and the hub's greeting), each as a stream with its own flow control. Without
+  `watch`, those commands open their own ssh.
 - Cost on the hub: every 2 s, the published binary's size and date (the hash only when they change), an outbox listing, the jobs'
   `exit` files and the bridge repos' refs. Negligible.
 
