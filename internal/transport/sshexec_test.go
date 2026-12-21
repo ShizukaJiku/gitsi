@@ -15,7 +15,7 @@ import (
 // Invariant (the edge exposes nothing): tunnels always bind to 127.0.0.1 and never use -R or GatewayPorts.
 func TestForwardArgsLoopbackOnly(t *testing.T) {
 	s := &SSHExec{Host: "192.0.2.10", User: "user", KeyFile: "k"}
-	args, err := s.forwardArgs([]Forward{{LocalPort: 5432, RemotePort: 5432}, {LocalPort: 6379, RemoteHost: "127.0.0.1", RemotePort: 6379}})
+	args, err := s.forwardArgs(s.way(), []Forward{{LocalPort: 5432, RemotePort: 5432}, {LocalPort: 6379, RemoteHost: "127.0.0.1", RemotePort: 6379}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,17 +39,17 @@ func TestForwardArgsLoopbackOnly(t *testing.T) {
 
 func TestForwardArgsValidation(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "u"}
-	if _, err := s.forwardArgs(nil); err == nil {
+	if _, err := s.forwardArgs(s.way(), nil); err == nil {
 		t.Fatal("no tunnels must fail")
 	}
-	if _, err := s.forwardArgs([]Forward{{LocalPort: 0, RemotePort: 1}}); err == nil {
+	if _, err := s.forwardArgs(s.way(), []Forward{{LocalPort: 0, RemotePort: 1}}); err == nil {
 		t.Fatal("an invalid local port must fail")
 	}
 }
 
 func TestRunArgs(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "u", Port: 2222, KeyFile: "key"}
-	a := strings.Join(s.runArgs("echo hi"), " ")
+	a := strings.Join(s.runArgs(s.way(), "echo hi"), " ")
 	for _, want := range []string{"BatchMode=yes", "-o IgnoreUnknown=WarnWeakCrypto,UseKeychain -o WarnWeakCrypto=no", "-i key", "-p 2222", "u@h", "echo hi"} {
 		if !strings.Contains(a, want) {
 			t.Fatalf("missing %q in %s", want, a)
@@ -59,7 +59,7 @@ func TestRunArgs(t *testing.T) {
 
 func TestFetchArgsShareBaseOptionsAndUseScpPortFlag(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "u", Port: 2200, KeyFile: "k"}
-	got := strings.Join(s.fetchArgs("C:/x/gitsi.exe", "dst", false), " ")
+	got := strings.Join(s.fetchArgs(s.way(), "C:/x/gitsi.exe", "dst", false), " ")
 	for _, want := range []string{"BatchMode=yes", "IdentitiesOnly=yes", "-i k", "-P 2200", "u@h:C:/x/gitsi.exe dst"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
@@ -73,7 +73,7 @@ func TestFetchArgsShareBaseOptionsAndUseScpPortFlag(t *testing.T) {
 // Second barrier against a user or host starting with a dash: "--" right before the target, in ssh, tunnels and scp.
 func TestTargetAlwaysFollowsEndOfOptions(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "-oProxyCommand", KeyFile: "k"}
-	fw, err := s.forwardArgs([]Forward{{LocalPort: 1, RemotePort: 2}})
+	fw, err := s.forwardArgs(s.way(), []Forward{{LocalPort: 1, RemotePort: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,9 +81,9 @@ func TestTargetAlwaysFollowsEndOfOptions(t *testing.T) {
 		args   []string
 		target string
 	}{
-		"run":     {s.runArgs("echo hi"), "-oProxyCommand@h"},
+		"run":     {s.runArgs(s.way(), "echo hi"), "-oProxyCommand@h"},
 		"forward": {fw, "-oProxyCommand@h"},
-		"fetch":   {s.fetchArgs("C:/x", "dst", false), "-oProxyCommand@h:C:/x"},
+		"fetch":   {s.fetchArgs(s.way(), "C:/x", "dst", false), "-oProxyCommand@h:C:/x"},
 	} {
 		i := indexOf(c.args, c.target)
 		if i < 1 || c.args[i-1] != "--" {
@@ -125,13 +125,13 @@ func TestLegacySCP(t *testing.T) {
 func TestFetchArgsQuotesPathsWithSpacesOnlyForLegacySCP(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "u"}
 	remote := "C:/Users/Juan Perez/gitsi/gitsi.exe"
-	if a := s.fetchArgs(remote, "dst", true); indexOf(a, `u@h:"`+remote+`"`) < 0 {
+	if a := s.fetchArgs(s.way(), remote, "dst", true); indexOf(a, `u@h:"`+remote+`"`) < 0 {
 		t.Errorf("legacy: not quoted: %q", a)
 	}
-	if a := s.fetchArgs(remote, "dst", false); indexOf(a, "u@h:"+remote) < 0 {
+	if a := s.fetchArgs(s.way(), remote, "dst", false); indexOf(a, "u@h:"+remote) < 0 {
 		t.Errorf("sftp: it must go as is: %q", a)
 	}
-	if a := s.fetchArgs("C:/x/gitsi.exe", "dst", true); indexOf(a, "u@h:C:/x/gitsi.exe") < 0 {
+	if a := s.fetchArgs(s.way(), "C:/x/gitsi.exe", "dst", true); indexOf(a, "u@h:C:/x/gitsi.exe") < 0 {
 		t.Errorf("legacy without spaces: unchanged: %q", a)
 	}
 }
@@ -213,7 +213,7 @@ func TestARunWithNoAnswerGoesThroughTheTunnel(t *testing.T) {
 		if got := s.Settle(context.Background()); got != "192.0.2.1" || !s.Tunneling() {
 			t.Fatalf("settled %s, tunneling %v: the hub keeps its address as its name", got, s.Tunneling())
 		}
-		args := s.runArgs("x")
+		args := s.runArgs(s.way(), "x")
 		joined := strings.Join(args, " ")
 		for _, want := range []string{`ProxyCommand="C:/a b/proxy.exe" %h %p`, "HostKeyAlias=" + tc.alias, "StrictHostKeyChecking=yes", "-- u@ssh.example.com x"} {
 			if !strings.Contains(joined, want) {
@@ -233,14 +233,14 @@ func TestAnAnsweringAddressDoesNotUseTheTunnel(t *testing.T) {
 	s := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: &Proxy{Host: "ssh.example.com", Command: "proxy %h"},
 		Locate: func(context.Context, string) (string, bool) { return "192.0.2.2", true }}
 	s.Settle(context.Background())
-	joined := strings.Join(s.runArgs("x"), " ")
+	joined := strings.Join(s.runArgs(s.way(), "x"), " ")
 	if s.Tunneling() || strings.Contains(joined, "ProxyCommand") || strings.Contains(joined, "HostKeyAlias") || !strings.Contains(joined, "u@192.0.2.2") {
 		t.Fatalf("tunneling %v: %s", s.Tunneling(), joined)
 	}
 	// and without a tunnel, a hub that does not answer is still asked directly: its error explains itself
 	s = &SSHExec{Host: "192.0.2.1", User: "u", Locate: func(context.Context, string) (string, bool) { return "192.0.2.1", false }}
 	s.Settle(context.Background())
-	if s.Tunneling() || !strings.Contains(strings.Join(s.runArgs("x"), " "), "u@192.0.2.1") {
+	if s.Tunneling() || !strings.Contains(strings.Join(s.runArgs(s.way(), "x"), " "), "u@192.0.2.1") {
 		t.Fatal("no tunnel configured, no tunnel used")
 	}
 }
@@ -249,15 +249,15 @@ func TestAnAnsweringAddressDoesNotUseTheTunnel(t *testing.T) {
 // has spaces: Windows' OpenSSH would otherwise use the profile's file whatever the environment says.
 func TestTheKnownHostsFileIsGitsis(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "u", KnownHosts: filepath.FromSlash("C:/Users/Jane Doe/.ssh/known_hosts")}
-	args := s.runArgs("x")
+	args := s.runArgs(s.way(), "x")
 	if !slices.Contains(args, `UserKnownHostsFile="C:/Users/Jane Doe/.ssh/known_hosts"`) {
 		t.Fatalf("%q", args)
 	}
 	s.KnownHosts = filepath.FromSlash("C:/Users/u/.ssh/known_hosts")
-	if !slices.Contains(s.runArgs("x"), "UserKnownHostsFile=C:/Users/u/.ssh/known_hosts") {
-		t.Fatalf("%q", s.runArgs("x"))
+	if !slices.Contains(s.runArgs(s.way(), "x"), "UserKnownHostsFile=C:/Users/u/.ssh/known_hosts") {
+		t.Fatalf("%q", s.runArgs(s.way(), "x"))
 	}
-	if s.KnownHosts = ""; strings.Contains(strings.Join(s.runArgs("x"), " "), "UserKnownHostsFile") {
+	if s.KnownHosts = ""; strings.Contains(strings.Join(s.runArgs(s.way(), "x"), " "), "UserKnownHostsFile") {
 		t.Fatal("without one, ssh's own default")
 	}
 }
@@ -272,18 +272,18 @@ func TestAFailureThroughTheTunnelNamesIt(t *testing.T) {
 		{"kex_exchange_identification: Connection closed by remote host", "through the tunnel (ssh.example.com)", "access has not expired"},
 		{"No ED25519 host key is known for [192.0.2.1]:2222 and you have requested strict checking.\r\nHost key verification failed.", "is not known on this machine", "-hostkey"},
 	} {
-		e := s.classify(tc.stderr)
+		e := s.classify(s.way(), tc.stderr)
 		if e == nil || !strings.Contains(e.Msg, tc.msg) || !strings.Contains(e.Hint, tc.hint) {
 			t.Errorf("%q: %+v", tc.stderr, e)
 		}
 	}
 	// what has nothing to do with the way there keeps its own explanation
-	if e := s.classify("Permission denied (publickey)."); e == nil || e.Kind != fault.Auth {
+	if e := s.classify(s.way(), "Permission denied (publickey)."); e == nil || e.Kind != fault.Auth {
 		t.Errorf("auth: %+v", e)
 	}
 	// and without the tunnel the address is named as before
 	direct := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: s.Proxy}
-	if e := direct.classify("ssh: connect to host 192.0.2.1 port 22: Connection timed out"); e == nil || strings.Contains(e.Msg, "tunnel") {
+	if e := direct.classify(direct.way(), "ssh: connect to host 192.0.2.1 port 22: Connection timed out"); e == nil || strings.Contains(e.Msg, "tunnel") {
 		t.Errorf("direct: %+v", e)
 	}
 }
@@ -313,8 +313,8 @@ func TestRecheckComesBackFromTheTunnel(t *testing.T) {
 		t.Fatal("the address does not answer: still the tunnel")
 	}
 	answers = true
-	if !s.Recheck(context.Background()) || s.Tunneling() || !strings.Contains(strings.Join(s.runArgs("x"), " "), "u@192.0.2.2") {
-		t.Fatalf("back on the hub's network: tunneling %v, %q", s.Tunneling(), s.runArgs("x"))
+	if !s.Recheck(context.Background()) || s.Tunneling() || !strings.Contains(strings.Join(s.runArgs(s.way(), "x"), " "), "u@192.0.2.2") {
+		t.Fatalf("back on the hub's network: tunneling %v, %q", s.Tunneling(), s.runArgs(s.way(), "x"))
 	}
 }
 
@@ -348,10 +348,10 @@ func TestARunNeverMixesTwoRoutes(t *testing.T) {
 				t.Fatalf("%s mixes two routes: %s", what, joined)
 			}
 		}
-		check("run", s.runArgs("echo"))
-		f, _ := s.forwardArgs([]Forward{{LocalPort: 1, RemotePort: 2}})
+		check("run", s.runArgs(s.way(), "echo"))
+		f, _ := s.forwardArgs(s.way(), []Forward{{LocalPort: 1, RemotePort: 2}})
 		check("forward", f)
-		check("fetch", s.fetchArgs("/a", "b", false))
+		check("fetch", s.fetchArgs(s.way(), "/a", "b", false))
 	}
 }
 
@@ -367,10 +367,10 @@ func TestAnUnreachableTunnelExpiresTheRoute(t *testing.T) {
 			}
 		}}
 	s.Settle(context.Background())
-	if s.classify("Permission denied (publickey)."); expired != 0 {
+	if s.classify(s.way(), "Permission denied (publickey)."); expired != 0 {
 		t.Fatal("a refused key is not the way there")
 	}
-	if s.classify("kex_exchange_identification: Connection closed by remote host"); expired != 1 {
+	if s.classify(s.way(), "kex_exchange_identification: Connection closed by remote host"); expired != 1 {
 		t.Fatalf("an unreachable tunnel expires the route: %d", expired)
 	}
 }
@@ -387,17 +387,17 @@ func TestADirectFailureTakesTheTunnelNextTime(t *testing.T) {
 			}
 		}}
 	s.Settle(context.Background())
-	if s.classify("Permission denied (publickey)."); detoured != 0 {
+	if s.classify(s.way(), "Permission denied (publickey)."); detoured != 0 {
 		t.Fatal("a refused key is not the way there")
 	}
-	if s.classify("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @"); detoured != 1 {
+	if s.classify(s.way(), "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @"); detoured != 1 {
 		t.Fatalf("another key at the address: %d", detoured)
 	}
-	if s.classify("ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
+	if s.classify(s.way(), "ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
 		t.Fatalf("no ssh at the address: %d", detoured)
 	}
 	plain := &SSHExec{Host: "192.0.2.1", User: "u", Detour: s.Detour}
-	if plain.classify("ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
+	if plain.classify(plain.way(), "ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
 		t.Fatal("without a tunnel there is nowhere else to go")
 	}
 }

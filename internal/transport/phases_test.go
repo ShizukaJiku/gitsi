@@ -79,11 +79,11 @@ func TestLockedBufferKeepsTheTail(t *testing.T) {
 // Without -v gitsi adds nothing to ssh's arguments; with it, -v goes before the target, never after it.
 func TestRunArgsAddVerboseOnlyWhenTracing(t *testing.T) {
 	s := &SSHExec{Host: "192.0.2.10", User: "u"}
-	if slices.Contains(s.runArgs("echo hi"), "-v") {
+	if slices.Contains(s.runArgs(s.way(), "echo hi"), "-v") {
 		t.Fatal("-v without a trace")
 	}
 	s.Trace = func(string) {}
-	a := s.runArgs("echo hi")
+	a := s.runArgs(s.way(), "echo hi")
 	if v, end := slices.Index(a, "-v"), slices.Index(a, endOfOptions); v < 0 || v > end {
 		t.Fatalf("%v", a)
 	}

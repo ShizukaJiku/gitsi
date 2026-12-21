@@ -46,12 +46,12 @@ func newSSH(bin string) *SSHExec {
 
 func TestConnectTimeoutIsAlwaysSet(t *testing.T) {
 	s := newSSH("ssh")
-	for name, args := range map[string][]string{"run": s.runArgs("x"), "fetch": s.fetchArgs("r", "l", false)} {
+	for name, args := range map[string][]string{"run": s.runArgs(s.way(), "x"), "fetch": s.fetchArgs(s.way(), "r", "l", false)} {
 		if !strings.Contains(strings.Join(args, " "), "ConnectTimeout=10") {
 			t.Errorf("%s: ConnectTimeout is missing (an unreachable hub would hang the command): %v", name, args)
 		}
 	}
-	fw, _ := s.forwardArgs([]Forward{{LocalPort: 1, RemotePort: 2}})
+	fw, _ := s.forwardArgs(s.way(), []Forward{{LocalPort: 1, RemotePort: 2}})
 	if !strings.Contains(strings.Join(fw, " "), "ConnectTimeout=10") {
 		t.Error("tunnels too")
 	}
@@ -122,6 +122,35 @@ func TestStreamExposesStderrAndFault(t *testing.T) {
 	}
 	if fe := d.Fault(); fe == nil || fe.Kind != fault.Auth || !strings.Contains(fe.Hint, "KEY") {
 		t.Fatalf("%+v", fe)
+	}
+}
+
+// A session's failure is read against the route that session took: watch opens several sessions on one transport, and another
+// one may have moved the route back to the hub's address since. Read as direct, a tunnel's failure would lose its cause and send
+// the next connections to the tunnel (Detour) though the hub answers on its address.
+func TestAStreamFailureIsReadOnItsOwnRoute(t *testing.T) {
+	direct := false
+	var expired, detoured int
+	s := newSSH(fakeSSH(t, "kex_exchange_identification: Connection closed by remote host", 255))
+	s.Proxy = &Proxy{Host: "ssh.example.com", Command: "proxy %h"}
+	s.Locate = func(_ context.Context, current string) (string, bool) { return current, direct }
+	s.Expire = func(string) { expired++ }
+	s.Detour = func(string) { detoured++ }
+	st, err := s.Stream(context.Background(), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	d := st.(StreamDiagnostics)
+	deadline := time.Now().Add(3 * time.Second)
+	for d.Stderr() == "" && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	direct = true
+	s.Settle(context.Background()) // another session finds the hub's address again
+	fe := d.Fault()
+	if fe == nil || !strings.Contains(fe.Msg, "through the tunnel") || expired != 1 || detoured != 0 {
+		t.Fatalf("%+v; expired %d, detoured %d", fe, expired, detoured)
 	}
 }
 

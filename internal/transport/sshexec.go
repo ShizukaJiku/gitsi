@@ -221,7 +221,7 @@ func (s *SSHExec) ConfigArgs() []string {
 const endOfOptions = "--"
 
 // trace reports a run when a Trace is configured. It shortens the remote command (it may carry base64 payloads).
-func (s *SSHExec) trace(what, command string, start time.Time, outcome string) {
+func (s *SSHExec) trace(w way, what, command string, start time.Time, outcome string) {
 	if s.Trace == nil {
 		return
 	}
@@ -229,12 +229,12 @@ func (s *SSHExec) trace(what, command string, start time.Time, outcome string) {
 	if len(c) > 140 {
 		c = c[:140] + "..."
 	}
-	s.Trace(fmt.Sprintf("%s %s: %s  [%s, %d ms]", what, s.target(s.way()), c, outcome, time.Since(start).Milliseconds()))
+	s.Trace(fmt.Sprintf("%s %s: %s  [%s, %d ms]", what, s.target(w), c, outcome, time.Since(start).Milliseconds()))
 }
 
-// classify turns ssh/scp stderr into a failure with a cause and an action (nil when it does not recognize it).
-func (s *SSHExec) classify(stderr string) *fault.Error {
-	w := s.way()
+// classify turns the stderr of a run that took w into a failure with a cause and an action (nil when it does not recognize it).
+// It reads w, not the route now: another connection may have changed it since that run started.
+func (s *SSHExec) classify(w way, stderr string) *fault.Error {
 	e := fault.Classify(stderr, fault.Where{Host: w.host, KeyFile: s.KeyFile})
 	if e == nil {
 		return nil
@@ -294,8 +294,7 @@ func (l *lockedBuffer) String() string {
 }
 
 // runArgs builds the arguments for a remote command. With a Trace, ssh runs with -v so sshPhases can time its milestones.
-func (s *SSHExec) runArgs(command string) []string {
-	w := s.way()
+func (s *SSHExec) runArgs(w way, command string) []string {
 	a := s.options(w)
 	if s.Trace != nil {
 		a = append(a, "-v")
@@ -336,11 +335,10 @@ func withPhases(outcome string, p *sshPhases) string {
 }
 
 // forwardArgs builds the arguments for local tunnels. Only -L, always on 127.0.0.1.
-func (s *SSHExec) forwardArgs(forwards []Forward) ([]string, error) {
+func (s *SSHExec) forwardArgs(w way, forwards []Forward) ([]string, error) {
 	if len(forwards) == 0 {
 		return nil, errors.New("no tunnels to open")
 	}
-	w := s.way()
 	a := append(s.options(w), "-N", "-o", "ExitOnForwardFailure=yes",
 		// ssh 9.5 and later delays small packets to hide typing rhythm, about 60 ms per database query; a tunnel carries no typing.
 		// An older ssh does not know the option and would refuse to start without IgnoreUnknown.
@@ -361,8 +359,9 @@ func (s *SSHExec) forwardArgs(forwards []Forward) ([]string, error) {
 // Run implements Transport.
 func (s *SSHExec) Run(ctx context.Context, command string) (Result, error) {
 	s.Settle(ctx)
+	w := s.way()
 	start := time.Now()
-	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
+	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(w, command)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	ph := s.phases(&errb)
@@ -372,12 +371,12 @@ func (s *SSHExec) Run(ctx context.Context, command string) (Result, error) {
 	err := procx.Background(cmd).Run()
 	outcome := withPhases("", ph) // flushes the last line into errb before it is read
 	res := Result{Stdout: out.String(), Stderr: errb.String()}
-	defer func() { s.trace("ssh", command, start, fmt.Sprintf("exit %d", res.ExitCode)+outcome) }()
+	defer func() { s.trace(w, "ssh", command, start, fmt.Sprintf("exit %d", res.ExitCode)+outcome) }()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		res.ExitCode = ee.ExitCode()
 		if res.ExitCode == 255 { // 255 is ssh itself failing (network, key, host key), not the remote command
-			if fe := s.classify(res.Stderr); fe != nil {
+			if fe := s.classify(w, res.Stderr); fe != nil {
 				return res, fe
 			}
 		}
@@ -392,6 +391,7 @@ type sshStream struct {
 	out    io.ReadCloser
 	stderr *lockedBuffer
 	s      *SSHExec
+	w      way       // the route it took, which explains its failure
 	once   sync.Once // Close is called from several goroutines (cancellation, reader error, defer) and exec.Cmd.Wait is not concurrent-safe
 
 	ph      *sshPhases // with gitsi -v: when the hub's first byte arrived, reported on Close
@@ -403,7 +403,7 @@ type sshStream struct {
 func (st *sshStream) Stderr() string { return st.stderr.String() }
 
 // Fault classifies the accumulated stderr (nil when unrecognized).
-func (st *sshStream) Fault() *fault.Error { return st.s.classify(st.stderr.String()) }
+func (st *sshStream) Fault() *fault.Error { return st.s.classify(st.w, st.stderr.String()) }
 
 func (st *sshStream) Read(p []byte) (int, error) {
 	n, err := st.out.Read(p)
@@ -422,7 +422,7 @@ func (st *sshStream) Close() error {
 		}
 		_ = st.cmd.Wait()
 		if st.ph != nil {
-			st.s.trace("ssh (channel)", st.command, st.start, withPhases("closed", st.ph))
+			st.s.trace(st.w, "ssh (channel)", st.command, st.start, withPhases("closed", st.ph))
 		}
 	})
 	return nil
@@ -431,8 +431,9 @@ func (st *sshStream) Close() error {
 // Stream implements Transport.
 func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 	s.Settle(ctx)
-	s.trace("ssh (channel)", command, time.Now(), "open")
-	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
+	w := s.way()
+	s.trace(w, "ssh (channel)", command, time.Now(), "open")
+	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(w, command)...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -451,17 +452,18 @@ func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 	if err := procx.Background(cmd).Start(); err != nil {
 		return nil, err
 	}
-	return &sshStream{cmd: cmd, in: in, out: out, stderr: errb, s: s, ph: ph, command: command, start: start}, nil
+	return &sshStream{cmd: cmd, in: in, out: out, stderr: errb, s: s, w: w, ph: ph, command: command, start: start}, nil
 }
 
 type sshTunnel struct {
 	cmd    *exec.Cmd
 	stderr *lockedBuffer
 	s      *SSHExec
+	w      way
 }
 
 // Fault classifies why the tunnel ended (nil when unrecognized).
-func (t *sshTunnel) Fault() *fault.Error { return t.s.classify(t.stderr.String()) }
+func (t *sshTunnel) Fault() *fault.Error { return t.s.classify(t.w, t.stderr.String()) }
 
 func (t *sshTunnel) Wait() error { return t.cmd.Wait() }
 func (t *sshTunnel) Close() error {
@@ -474,12 +476,13 @@ func (t *sshTunnel) Close() error {
 // Forward implements Transport.
 func (s *SSHExec) Forward(ctx context.Context, forwards []Forward) (Tunnel, error) {
 	s.Settle(ctx)
+	w := s.way()
 	var desc []string
 	for _, f := range forwards {
 		desc = append(desc, fmt.Sprintf("127.0.0.1:%d->%d", f.LocalPort, f.RemotePort))
 	}
-	s.trace("ssh -L", strings.Join(desc, " "), time.Now(), "open")
-	args, err := s.forwardArgs(forwards)
+	s.trace(w, "ssh -L", strings.Join(desc, " "), time.Now(), "open")
+	args, err := s.forwardArgs(w, forwards)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +492,7 @@ func (s *SSHExec) Forward(ctx context.Context, forwards []Forward) (Tunnel, erro
 	if err := procx.Background(cmd).Start(); err != nil {
 		return nil, err
 	}
-	return &sshTunnel{cmd: cmd, stderr: errb, s: s}, nil
+	return &sshTunnel{cmd: cmd, stderr: errb, s: s, w: w}, nil
 }
 
 // Fetcher brings a file from the hub to the edge (scp). Download only: the reverse operation does not exist.
@@ -503,11 +506,10 @@ var _ Fetcher = (*SSHExec)(nil)
 // goes through the hub's shell, which would split a path with spaces or parentheses, so it is quoted. Double quotes work for PowerShell, cmd and
 // a direct start alike, and the paths that reach here (safe.Path) carry no quotes or metacharacters. In SFTP mode (9.0 and later)
 // the path is not interpreted by a shell and quotes would become part of the name, so it goes as is.
-func (s *SSHExec) fetchArgs(remotePath, localPath string, legacy bool) []string {
+func (s *SSHExec) fetchArgs(w way, remotePath, localPath string, legacy bool) []string {
 	if legacy && strings.ContainsAny(remotePath, " \t(),") {
 		remotePath = `"` + remotePath + `"`
 	}
-	w := s.way()
 	a := s.commonOptions(w, "-P", "-q")
 	return append(a, endOfOptions, s.target(w)+":"+remotePath, localPath)
 }
@@ -540,14 +542,15 @@ func (s *SSHExec) Fetch(ctx context.Context, remotePath, localPath string) error
 	}
 	// scp has no -V: the version is asked to ssh, which ships in the same OpenSSH. Only when it matters (a path with spaces).
 	legacy := strings.ContainsAny(remotePath, " \t") && legacySCP(sshVersion(ctx, s.binary()))
-	cmd := openSSHCommand(ctx, bin, s.fetchArgs(remotePath, localPath, legacy)...)
+	w := s.way()
+	cmd := openSSHCommand(ctx, bin, s.fetchArgs(w, remotePath, localPath, legacy)...)
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	start := time.Now()
 	runErr := procx.Background(cmd).Run()
-	s.trace("scp", remotePath+" -> "+localPath, start, map[bool]string{true: "ok", false: "failed"}[runErr == nil])
+	s.trace(w, "scp", remotePath+" -> "+localPath, start, map[bool]string{true: "ok", false: "failed"}[runErr == nil])
 	if err := runErr; err != nil {
-		if fe := s.classify(errb.String()); fe != nil {
+		if fe := s.classify(w, errb.String()); fe != nil {
 			return fe
 		}
 		return fmt.Errorf("scp failed: %w: %s", err, errb.String())
@@ -568,8 +571,9 @@ func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Wr
 // Call implements Caller. A nil stdin is an empty input.
 func (s *SSHExec) Call(ctx context.Context, command string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
 	s.Settle(ctx)
+	w := s.way()
 	start := time.Now()
-	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(command)...)
+	cmd := openSSHCommand(ctx, s.binary(), s.runArgs(w, command)...)
 	cmd.Stdin = stdin
 	errb := &lockedBuffer{}
 	cmd.Stdout, cmd.Stderr = stdout, io.MultiWriter(stderr, errb) // live for the user and a copy to classify
@@ -579,11 +583,11 @@ func (s *SSHExec) Call(ctx context.Context, command string, stdin io.Reader, std
 	}
 	err = procx.Background(cmd).Run()
 	outcome := withPhases("", ph)
-	defer func() { s.trace("ssh (live)", command, start, fmt.Sprintf("exit %d", code)+outcome) }()
+	defer func() { s.trace(w, "ssh (live)", command, start, fmt.Sprintf("exit %d", code)+outcome) }()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		if ee.ExitCode() == 255 { // ssh itself failed (network, key, host key), not the remote command
-			if fe := s.classify(errb.String()); fe != nil {
+			if fe := s.classify(w, errb.String()); fe != nil {
 				return 255, fe
 			}
 		}
