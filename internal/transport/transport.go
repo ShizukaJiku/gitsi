@@ -7,6 +7,7 @@ package transport
 import (
 	"context"
 	"io"
+	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 )
@@ -84,6 +85,12 @@ func Tunneling(t any) bool {
 	r, ok := t.(Router)
 	return ok && r.Tunneling()
 }
+
+// LoginProbe is the command that tries a login to the hub: it changes nothing there, and LoggedIn recognizes its answer.
+const LoginProbe = "echo gitsi-ok"
+
+// LoggedIn says whether res is the answer of LoginProbe, so the hub's shell ran it.
+func LoggedIn(res Result) bool { return strings.Contains(res.Stdout, "gitsi-ok") }
 
 // IsWindows says whether hubOS (from OSOf) is Windows: unknown counts as Windows.
 func IsWindows(hubOS string) bool { return hubOS == "" || hubOS == "windows" }

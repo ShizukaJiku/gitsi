@@ -92,11 +92,11 @@ func hubReply(res transport.Result) (word, rest string) {
 }
 
 func loginWorks(ctx context.Context, t transport.Transport) error {
-	res, err := t.Run(ctx, "echo gitsi-ok")
+	res, err := t.Run(ctx, transport.LoginProbe)
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(res.Stdout, "gitsi-ok") {
+	if !transport.LoggedIn(res) {
 		return fmt.Errorf("unexpected answer from the hub: %s", strings.TrimSpace(res.Stdout+" "+res.Stderr))
 	}
 	return nil

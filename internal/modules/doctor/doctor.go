@@ -120,7 +120,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		add(&rs, Fail, "transport", "no SSH transport configured")
 		return rs
 	}
-	res, err := tr.Run(ctx, "echo gitsi-ok")
+	res, err := tr.Run(ctx, transport.LoginProbe)
 	via := ""
 	if transport.Tunneling(tr) {
 		via = " through the tunnel (" + h.TunnelHost + ")"
@@ -132,7 +132,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 	case err != nil:
 		add(&rs, Fail, "SSH login", "could not run ssh: %v", err)
 		return rs
-	case !strings.Contains(res.Stdout, "gitsi-ok"):
+	case !transport.LoggedIn(res):
 		add(&rs, Fail, "SSH login", "failed (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		return rs
 	}
@@ -204,13 +204,13 @@ func tunnelRoute(ctx context.Context, d Deps, h config.Hub, tunneling bool, rs *
 		return
 	}
 	start := time.Now()
-	res, err := tr.Run(ctx, "echo gitsi-ok")
+	res, err := tr.Run(ctx, transport.LoginProbe)
 	switch fe, isFault := fault.As(err); {
 	case isFault:
 		add(rs, Warn, "tunnel", "%s", fault.Format(fe))
 	case err != nil:
 		add(rs, Warn, "tunnel", "%s could not be tried: %v", h.TunnelHost, err)
-	case !strings.Contains(res.Stdout, "gitsi-ok"):
+	case !transport.LoggedIn(res):
 		add(rs, Warn, "tunnel", "%s did not reach the hub (exit code %d): %s", h.TunnelHost, res.ExitCode, strings.TrimSpace(res.Stderr))
 	default:
 		add(rs, Pass, "tunnel", "%s also reaches the hub (%.1f s), for when this network does not", h.TunnelHost, time.Since(start).Seconds())

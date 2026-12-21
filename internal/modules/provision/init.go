@@ -248,7 +248,7 @@ var interactive = func(env *module.Env) bool {
 }
 
 func loggedIn(res transport.Result, err error) bool {
-	return err == nil && strings.Contains(res.Stdout, "gitsi-ok")
+	return err == nil && transport.LoggedIn(res)
 }
 
 // awaitsHub reports whether err is what a hub that does not admit this machine yet looks like.
@@ -329,15 +329,15 @@ var hostScanner Scanner = SystemScanner
 // initConnectionCheck keeps setup's final connection check replaceable in tests.
 // tunnelCheck logs in to hub through its tunnel, whatever answers; a variable for tests.
 var tunnelCheck = func(ctx context.Context, hub config.Hub) error {
-	res, err := hubssh.Tunnel(hub).Run(ctx, "echo gitsi-ok")
-	if err == nil && !strings.Contains(res.Stdout, "gitsi-ok") {
+	res, err := hubssh.Tunnel(hub).Run(ctx, transport.LoginProbe)
+	if err == nil && !transport.LoggedIn(res) {
 		err = fmt.Errorf("no answer through the tunnel (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 	return err
 }
 
 var initConnectionCheck = func(ctx context.Context, t *transport.SSHExec) (transport.Result, error) {
-	return t.Run(ctx, "echo gitsi-ok")
+	return t.Run(ctx, transport.LoginProbe)
 }
 
 // localIPToward returns the IP this machine uses toward the hub (the one the hub will see), to give the complete command. It
