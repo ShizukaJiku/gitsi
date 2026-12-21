@@ -4,13 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
@@ -143,12 +139,11 @@ func (r *Relay) session(ctx context.Context, c net.Conn, enc interface{ Encode(a
 // another hub, an older watch, no carrier, too busy): nothing reached the hub, and the caller goes through ssh. With ok, conn
 // carries a fresh `gitsi serve --stdio` session, greeting first, without armor: no remote shell sits in between.
 func OpenSession(ctx context.Context, dir, hub string) (conn net.Conn, ok bool) {
-	raw, err := os.ReadFile(filepath.Join(dir, endpointName))
-	var ep endpoint
-	if err != nil || json.Unmarshal(raw, &ep) != nil || ep.Hub != hub || ep.Port <= 0 || ep.Key == "" || !ep.Sessions {
+	ep, found := readEndpoint(dir, hub)
+	if !found || !ep.Sessions {
 		return nil, false
 	}
-	c, err := (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ep.Port)))
+	c, err := dialEndpoint(ctx, ep)
 	if err != nil {
 		return nil, false
 	}
