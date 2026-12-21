@@ -63,3 +63,32 @@ func TestArmorBidirectional(t *testing.T) {
 		t.Fatalf("%+v %v", f, err)
 	}
 }
+
+type endless struct{ read int }
+
+func (e *endless) Read(p []byte) (int, error) {
+	if e.read > 4*MaxPayload {
+		return 0, errors.New("the reader went on without a limit")
+	}
+	for i := range p {
+		p[i] = 'A'
+	}
+	e.read += len(p)
+	return len(p), nil
+}
+
+// The frame's cap also bounds what is buffered while its line has not ended; the largest legal frame still fits.
+func TestArmorBoundsALineWithoutAnEnd(t *testing.T) {
+	source := &endless{}
+	if _, err := ReadFrame(NewArmorReader(source)); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("%v after %d bytes", err, source.read)
+	}
+	var wire bytes.Buffer
+	if err := WriteFrame(NewArmorWriter(&wire), Frame{Kind: KindChunk, Payload: make([]byte, MaxPayload)}); err != nil {
+		t.Fatal(err)
+	}
+	crlf := io.MultiReader(bytes.NewReader(wire.Bytes()[:wire.Len()-1]), strings.NewReader("\r\n"))
+	if f, err := ReadFrame(NewArmorReader(crlf)); err != nil || len(f.Payload) != MaxPayload {
+		t.Fatalf("the largest frame: %d bytes, %v", len(f.Payload), err)
+	}
+}

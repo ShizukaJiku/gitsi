@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -34,12 +35,29 @@ type armorReader struct {
 	buf []byte
 }
 
+// maxLine is the longest line of a legal frame (6 bytes of header), with some room for the line ending.
+const maxLine = (MaxPayload+6+2)/3*4 + 64
+
+// line reads up to the next line ending, without buffering more than a legal frame takes.
+func (a *armorReader) line() (line []byte, err error) {
+	for {
+		part, err := a.r.ReadSlice('\n')
+		if len(line)+len(part) > maxLine {
+			return nil, fmt.Errorf("the channel carries no valid frames: a line is too long (more than %d bytes)", maxLine)
+		}
+		line = append(line, part...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
+		}
+	}
+}
+
 // NewArmorReader is the counterpart of NewArmorWriter. It tolerates CRLF and blank lines.
 func NewArmorReader(r io.Reader) io.Reader { return &armorReader{r: bufio.NewReaderSize(r, 64<<10)} }
 
 func (a *armorReader) Read(p []byte) (int, error) {
 	for len(a.buf) == 0 {
-		line, err := a.r.ReadBytes('\n')
+		line, err := a.line()
 		line = bytes.TrimSpace(line)
 		if len(line) > 0 {
 			dec := make([]byte, base64.StdEncoding.DecodedLen(len(line)))

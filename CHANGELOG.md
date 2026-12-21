@@ -28,6 +28,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - A build that fails no longer lets another one start before the rest are cancelled.
 - A devstack working copy refuses a symbolic link that leaves it through another link.
 - A devstack check with an empty `expect`, which passed whatever the server answered, is refused.
+- gitsi no longer buffers without limit when the other side sends a line that never ends.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
 
