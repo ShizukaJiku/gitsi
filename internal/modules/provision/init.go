@@ -323,13 +323,7 @@ func exists(p string) bool {
 var hostScanner Scanner = SystemScanner
 
 // tunnelCheck logs in to hub through its tunnel, whatever answers; a variable for tests.
-var tunnelCheck = func(ctx context.Context, hub config.Hub) error {
-	res, err := hubssh.Tunnel(hub).Run(ctx, transport.LoginProbe)
-	if err == nil && !transport.LoggedIn(res) {
-		err = fmt.Errorf("no answer through the tunnel (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
-	}
-	return err
-}
+var tunnelCheck = func(ctx context.Context, hub config.Hub) error { return transport.Login(ctx, hubssh.Tunnel(hub)) }
 
 // initConnectionCheck keeps setup's final connection check replaceable in tests.
 var initConnectionCheck = func(ctx context.Context, t *transport.SSHExec) (transport.Result, error) {

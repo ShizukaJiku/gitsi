@@ -101,7 +101,7 @@ func (a answering) Run(context.Context, string) (transport.Result, error) {
 }
 
 func TestKeyRotationRefusals(t *testing.T) {
-	refuses(t, "login answer", loginWorks(context.Background(), answering{stdout: "welcome"}), "unexpected answer")
+	refuses(t, "login answer", transport.Login(context.Background(), answering{stdout: "welcome"}), "unexpected answer")
 	env, out, home := cfgEnv(t, config.RoleEdge)
 	key := filepath.Join(home, ".ssh", "gitsi_ed25519")
 	env.Config.Hub.KeyFile = key

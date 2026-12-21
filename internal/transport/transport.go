@@ -6,6 +6,7 @@ package transport
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 
@@ -91,6 +92,19 @@ const LoginProbe = "echo gitsi-ok"
 
 // LoggedIn says whether res is the answer of LoginProbe, so the hub's shell ran it.
 func LoggedIn(res Result) bool { return strings.Contains(res.Stdout, "gitsi-ok") }
+
+// Login tries a login to the hub through t with LoginProbe. A failure ssh explains stays the transport's error (a *fault.Error);
+// a shell that answered something else gives its exit code and output.
+func Login(ctx context.Context, t Transport) error {
+	res, err := t.Run(ctx, LoginProbe)
+	if err != nil {
+		return err
+	}
+	if !LoggedIn(res) {
+		return fmt.Errorf("unexpected answer from the hub to a login (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stdout+" "+res.Stderr))
+	}
+	return nil
+}
 
 // IsWindows says whether hubOS (from OSOf) is Windows: unknown counts as Windows.
 func IsWindows(hubOS string) bool { return hubOS == "" || hubOS == "windows" }

@@ -120,21 +120,13 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		add(&rs, Fail, "transport", "no SSH transport configured")
 		return rs
 	}
-	res, err := tr.Run(ctx, transport.LoginProbe)
+	if err := transport.Login(ctx, tr); err != nil {
+		add(&rs, Fail, "SSH login", "%s", fault.Line(err))
+		return rs
+	}
 	via := ""
 	if transport.Tunneling(tr) {
 		via = " through the tunnel (" + h.TunnelHost + ")"
-	}
-	switch fe, isFault := fault.As(err); {
-	case isFault:
-		add(&rs, Fail, "SSH login", "%s", fault.Format(fe))
-		return rs
-	case err != nil:
-		add(&rs, Fail, "SSH login", "could not run ssh: %v", err)
-		return rs
-	case !transport.LoggedIn(res):
-		add(&rs, Fail, "SSH login", "failed (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
-		return rs
 	}
 	add(&rs, Pass, "SSH login", "key authentication works%s", via)
 	tunnelRoute(ctx, d, h, via != "", &rs)
@@ -152,7 +144,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 	if !transport.IsWindows(h.OS) {
 		probe, prefix, shell = unixProbe(lay, lerr), "sh=", "POSIX shell on"
 	}
-	res, err = tr.Run(ctx, probe)
+	res, err := tr.Run(ctx, probe)
 	out := strings.TrimSpace(res.Stdout)
 	switch {
 	case err == nil && strings.HasPrefix(out, prefix):
@@ -200,17 +192,11 @@ func tunnelRoute(ctx context.Context, d Deps, h config.Hub, tunneling bool, rs *
 		return
 	}
 	start := time.Now()
-	res, err := d.ThroughTunnel(h).Run(ctx, transport.LoginProbe)
-	switch fe, isFault := fault.As(err); {
-	case isFault:
-		add(rs, Warn, "tunnel", "%s", fault.Format(fe))
-	case err != nil:
-		add(rs, Warn, "tunnel", "%s could not be tried: %v", h.TunnelHost, err)
-	case !transport.LoggedIn(res):
-		add(rs, Warn, "tunnel", "%s did not reach the hub (exit code %d): %s", h.TunnelHost, res.ExitCode, strings.TrimSpace(res.Stderr))
-	default:
-		add(rs, Pass, "tunnel", "%s also reaches the hub (%.1f s), for when this network does not", h.TunnelHost, time.Since(start).Seconds())
+	if err := transport.Login(ctx, d.ThroughTunnel(h)); err != nil {
+		add(rs, Warn, "tunnel", "%s", fault.Line(err)) // a failure through the tunnel names it (transport)
+		return
 	}
+	add(rs, Pass, "tunnel", "%s also reaches the hub (%.1f s), for when this network does not", h.TunnelHost, time.Since(start).Seconds())
 }
 
 // hostOS is this machine's OS. A variable for tests.
