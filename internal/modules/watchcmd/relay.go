@@ -27,18 +27,19 @@ func (s *session) startRelay(ctx context.Context, env *module.Env, reroute *rero
 				return nil, nil, err
 			}
 			return conn.RW, func() { conn.Close() }, nil
-		}),
-		Link: reroute.track(func(ctx context.Context) (io.ReadWriter, func(), error) {
-			conn, err := dialNeeding(ctx, env.Transport, opsrelay.SessionCap, opsrelay.ErrNoSessions)
-			if err != nil {
-				return nil, nil, err
-			}
-			if err := proto.WriteJSON(conn.RW, proto.KindSession, struct{}{}); err != nil {
-				conn.Close()
-				return nil, nil, err
-			}
-			return conn.RW, func() { conn.Close() }, nil
 		})}
+	// leaving the tunnel, the carrier ends after the sessions it carries: a command already greeted cannot go back to ssh
+	r.Link = reroute.drained(func(ctx context.Context) (io.ReadWriter, func(), error) {
+		conn, err := dialNeeding(ctx, env.Transport, opsrelay.SessionCap, opsrelay.ErrNoSessions)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := proto.WriteJSON(conn.RW, proto.KindSession, struct{}{}); err != nil {
+			conn.Close()
+			return nil, nil, err
+		}
+		return conn.RW, func() { conn.Close() }, nil
+	}, r.Drain)
 	go func() {
 		if err := r.Run(ctx); err != nil {
 			env.Debugf("operations relay not started: %v", err)

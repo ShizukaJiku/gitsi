@@ -60,3 +60,24 @@ func TestWatchLeavesTheTunnelWhenTheHubAnswersAgain(t *testing.T) {
 	// a transport that cannot leave a tunnel makes run return at once
 	r.run(context.Background(), struct{}{}, nil)
 }
+
+// The carrier of short sessions is drained instead of closed: what it carries ends first (opsrelay.Relay.Drain), and its loop
+// closing it afterwards closes it only once.
+func TestLeavingTheTunnelDrainsTheCarrier(t *testing.T) {
+	r := &rerouter{}
+	closed := 0
+	var later func()
+	drain := func(closeFn func()) { later = closeFn }
+	_, closeLink, _ := r.drained(func(context.Context) (io.ReadWriter, func(), error) {
+		return &bytes.Buffer{}, func() { closed++ }, nil
+	}, drain)(context.Background())
+	r.closeAll()
+	if closed != 0 || later == nil {
+		t.Fatalf("the carrier is drained, not closed: closed %d", closed)
+	}
+	later()
+	closeLink()
+	if closed != 1 {
+		t.Fatalf("closed %d times", closed)
+	}
+}

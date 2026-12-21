@@ -26,7 +26,11 @@ type rerouter struct {
 }
 
 // track wraps dial so that the sessions it opens can be closed by closeAll.
-func (r *rerouter) track(dial dialer) dialer {
+func (r *rerouter) track(dial dialer) dialer { return r.drained(dial, nil) }
+
+// drained is track for a session that carries others: closeAll hands its close to drain, which runs it once what it carries
+// ended, instead of cutting it. nil drain closes at once.
+func (r *rerouter) drained(dial dialer, drain func(closeFn func())) dialer {
 	return func(ctx context.Context) (io.ReadWriter, func(), error) {
 		rw, closeFn, err := dial(ctx)
 		if err != nil {
@@ -41,6 +45,9 @@ func (r *rerouter) track(dial dialer) dialer {
 		r.next++
 		closeOnce := func() { once.Do(closeFn) }
 		r.open[id] = closeOnce
+		if drain != nil {
+			r.open[id] = func() { drain(closeOnce) }
+		}
 		r.mu.Unlock()
 		return rw, func() {
 			r.mu.Lock()

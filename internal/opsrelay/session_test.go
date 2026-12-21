@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
@@ -36,6 +37,7 @@ type carrierRig struct {
 	inner  atomic.Int32 // inner sessions being served now
 	served atomic.Int32 // inner sessions served in all
 	links  atomic.Int32 // carriers the relay opened
+	relay  *Relay
 }
 
 const testHub = "u@h:22"
@@ -80,6 +82,7 @@ func newCarrierRig(t *testing.T, linkOK bool) *carrierRig {
 			}
 			return rw, func() { toHubW.Close(); toEdgeR.Close() }, nil
 		}}
+	r.relay = relay
 	go func() { _ = relay.Run(ctx) }()
 	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(r.dir, endpointName)); return err == nil })
 	if linkOK {
@@ -233,5 +236,31 @@ func TestTheCarrierServesOnlyServeSessions(t *testing.T) {
 			s.Close()
 		}
 		t.Fatalf("err=%v served=%d: any target but serve must be refused", err, served.Load())
+	}
+}
+
+// Leaving the tunnel does not cut what the carrier carries: a draining carrier gives no new session (the command goes through
+// ssh, by the new route) and closes once its last session ends.
+func TestADrainedCarrierClosesAfterItsSessions(t *testing.T) {
+	r := newCarrierRig(t, true)
+	c := r.open(t)
+	closed := make(chan struct{})
+	var once sync.Once
+	r.relay.Drain(func() { once.Do(func() { close(closed) }) })
+	if conn, ok := OpenSession(r.ctx, r.dir, testHub); ok {
+		conn.Close()
+		t.Fatal("a draining carrier gives no new session")
+	}
+	roundTrip(t, c, []byte("still carried"))
+	select {
+	case <-closed:
+		t.Fatal("closed while a session was open")
+	default:
+	}
+	c.Close()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not closed after its last session")
 	}
 }

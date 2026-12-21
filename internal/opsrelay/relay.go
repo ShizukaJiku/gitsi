@@ -37,8 +37,11 @@ type Relay struct {
 	mu   sync.Mutex
 	sess *session
 	link *gateway.Link
-	key  string
-	conn chan struct{} // slots for clients at once
+	// carried counts the sessions the link carries now; drained, when set, closes the link once that count reaches zero.
+	carried int
+	drained func()
+	key     string
+	conn    chan struct{} // slots for clients at once
 }
 
 const maxClients = 16

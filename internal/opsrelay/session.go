@@ -91,7 +91,7 @@ func (r *Relay) maintainLink(ctx context.Context) {
 		r.mu.Unlock()
 		_ = link.Serve(ctx, nil) // this side only opens streams; it returns when the session ends
 		r.mu.Lock()
-		r.link = nil
+		r.link, r.drained = nil, nil
 		r.mu.Unlock()
 		closeFn()
 		select {
@@ -107,15 +107,52 @@ func (r *Relay) currentLink() *gateway.Link {
 	return r.link
 }
 
+// Drain retires the link without cutting what it carries: it gives no new session (a command then goes through ssh) and
+// closeFn runs once the sessions it carries end, at once when there are none. watch uses it to leave the tunnel.
+func (r *Relay) Drain(closeFn func()) {
+	r.mu.Lock()
+	r.link = nil
+	if r.carried > 0 {
+		r.drained = closeFn
+		r.mu.Unlock()
+		return
+	}
+	r.mu.Unlock()
+	closeFn()
+}
+
+// carry takes the current link for one session; done must be called when the session ends.
+func (r *Relay) carry() (link *gateway.Link, done func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.link == nil {
+		return nil, nil
+	}
+	r.carried++
+	return r.link, func() {
+		r.mu.Lock()
+		r.carried--
+		var closeFn func()
+		if r.carried == 0 {
+			closeFn, r.drained = r.drained, nil
+		}
+		r.mu.Unlock()
+		if closeFn != nil {
+			closeFn()
+		}
+	}
+}
+
 // session serves a CLI that asked for a whole session: it opens a stream to the hub's serve loop and, once open, the CLI's
 // connection carries that session's bytes both ways until either side ends it. Nothing reached the hub's handlers unless the
 // stream opened, so every earlier failure answers "unavailable" and the CLI goes through ssh.
 func (r *Relay) session(ctx context.Context, c net.Conn, enc interface{ Encode(any) error }) {
-	link := r.currentLink()
+	link, done := r.carry()
 	if link == nil {
 		_ = enc.Encode(message{T: "unavailable"})
 		return
 	}
+	defer done()
 	st, err := link.Open(ctx, sessionTarget)
 	if err != nil {
 		r.logf("session carrier: %v", err)
