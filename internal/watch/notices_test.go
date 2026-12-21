@@ -1,8 +1,12 @@
 package watch
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNoticesGoToTheirEdgeOnceAndAreValidated(t *testing.T) {
@@ -29,5 +33,48 @@ func TestNoticesGoToTheirEdgeOnceAndAreValidated(t *testing.T) {
 	other, _ := noticesFor(dir, "other@pc", 0)
 	if len(other) != 1 || strings.ContainsRune(other[0].Detail, 0x1b) {
 		t.Fatalf("control characters must not travel: %+v", other)
+	}
+}
+
+// The writer and the session must agree on the folder: a notice posted while the edge listens reaches it, an earlier one does not.
+func TestAPostedNoticeReachesTheListeningEdge(t *testing.T) {
+	w := newWorld(t)
+	dir := NoticeDir(filepath.Dir(w.stateDir))
+	post := func(name string) {
+		t.Helper()
+		if err := PostNotice(dir, Notice{Edge: "u@EDGE-1", Type: EvDevstack, Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post("shop/before")
+	w.run(t)
+	states := func() []string { s, _ := filepath.Glob(filepath.Join(w.stateDir, "*.json")); return s }
+	waitFor(t, "the session starts", func() bool { return len(states()) > 0 })
+	post("shop/api")
+	waitFor(t, "the notice reaches the edge", func() bool { return strings.Contains(w.out.String(), "shop/api is deployed") })
+	if strings.Contains(w.out.String(), "shop/before") {
+		t.Errorf("a notice from before the session is not news:\n%s", w.out)
+	}
+}
+
+// Nothing piles up: posting deletes the notices no session can still take.
+func TestPostingDeletesOldNotices(t *testing.T) {
+	dir := t.TempDir()
+	at := func(age time.Duration) string {
+		p := filepath.Join(dir, fmt.Sprintf("%020d-00.json", time.Now().Add(-age).UnixNano()))
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	old, recent := at(noticeTTL+time.Minute), at(noticeTTL-time.Minute)
+	if err := PostNotice(dir, Notice{Edge: "me@pc", Type: EvDevstack}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the old notice is still there: %v", err)
+	}
+	if _, err := os.Stat(recent); err != nil {
+		t.Errorf("a notice that still waits was deleted: %v", err)
 	}
 }
