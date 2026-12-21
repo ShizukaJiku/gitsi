@@ -367,3 +367,43 @@ func TestEdgeChecksExplainAFailingTunnel(t *testing.T) {
 	}
 	t.Fatalf("no login result: %+v", rs)
 }
+
+// At home the address answers, and the tunnel the edge relies on away from home is tried too: a wrong command or an expired
+// access shows up while the user can still fix it.
+func TestEdgeChecksTryTheTunnelAtHome(t *testing.T) {
+	good := tunnelTr{fakeTr: fakeTr{out: map[string]string{"probe": "ps=5.1.26100 git=True repos=True"}}}
+	for _, tc := range []struct {
+		through transport.Transport
+		level   Level
+		detail  string
+	}{
+		{good, Pass, "ssh.example.com also reaches the hub"},
+		{tunnelTr{fail: fault.New(fault.Unreachable, "could not reach the hub through the tunnel (ssh.example.com)", "check hub.tunnel_command")}, Warn, "hub.tunnel_command"},
+	} {
+		d := deps(nil, netstatSample)
+		d.ThroughTunnel = func(config.Hub) transport.Transport { return tc.through }
+		tr := fakeTr{out: map[string]string{"probe": "ps=5.1.26100 git=True repos=True"}}
+		var got *Result
+		for _, r := range EdgeChecks(context.Background(), tunneledCfg(), tr, d, Options{Layout: annLayout}) {
+			if r.Name == "tunnel" {
+				got = &r
+			}
+		}
+		if got == nil || got.Level != tc.level || !strings.Contains(got.Detail, tc.detail) {
+			t.Errorf("want %v %q, got %+v", tc.level, tc.detail, got)
+		}
+	}
+	// through the tunnel already, it is not tried twice; without a tunnel, no line
+	d := deps(errors.New("timeout"), netstatSample)
+	d.ThroughTunnel = func(config.Hub) transport.Transport { t.Fatal("tried twice"); return nil }
+	for _, r := range EdgeChecks(context.Background(), tunneledCfg(), good, d, Options{Layout: annLayout}) {
+		if r.Name == "tunnel" && (r.Level != Pass || !strings.Contains(r.Detail, "carries the connection now")) {
+			t.Errorf("%+v", r)
+		}
+	}
+	for _, r := range EdgeChecks(context.Background(), cfg(), fakeTr{out: good.out}, deps(nil, netstatSample), Options{Layout: annLayout}) {
+		if r.Name == "tunnel" {
+			t.Errorf("no tunnel configured: %+v", r)
+		}
+	}
+}

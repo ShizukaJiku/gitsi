@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -152,6 +153,18 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	if loggedIn(res, err) {
 		fmt.Fprintln(env.Stdout, "Connection to the hub: OK")
+		if hub.Tunneled() && !t.Tunneling() { // the way away from home, tried while the user can still fix it here
+			start := time.Now()
+			if err := tunnelCheck(ctx, hub); err != nil {
+				msg := err.Error()
+				if fe, ok := fault.As(err); ok {
+					msg = fault.Format(fe)
+				}
+				fmt.Fprintf(env.Stdout, "Tunnel to the hub: it does not work yet, so away from this network the hub cannot be reached:\n  %s\n", msg)
+			} else {
+				fmt.Fprintf(env.Stdout, "Tunnel to the hub: OK (%.1f s)\n", time.Since(start).Seconds())
+			}
+		}
 		if herr != nil { // it could not be read before the hub admitted this machine
 			if hk, err := VerifyHostKey(ctx, hostScanner, *host, *port, "", ""); err == nil {
 				fmt.Fprintf(env.Stdout, "Hub fingerprint: %s\n  (check that it is the one 'gitsi setup hub' showed)\n", hk.Fingerprint)
@@ -314,6 +327,15 @@ func exists(p string) bool {
 var hostScanner Scanner = SystemScanner
 
 // initConnectionCheck keeps setup's final connection check replaceable in tests.
+// tunnelCheck logs in to hub through its tunnel, whatever answers; a variable for tests.
+var tunnelCheck = func(ctx context.Context, hub config.Hub) error {
+	res, err := hubssh.Tunnel(hub).Run(ctx, "echo gitsi-ok")
+	if err == nil && !strings.Contains(res.Stdout, "gitsi-ok") {
+		err = fmt.Errorf("no answer through the tunnel (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	return err
+}
+
 var initConnectionCheck = func(ctx context.Context, t *transport.SSHExec) (transport.Result, error) {
 	return t.Run(ctx, "echo gitsi-ok")
 }

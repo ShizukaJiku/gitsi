@@ -3,6 +3,7 @@
 package hubssh
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -20,5 +21,16 @@ func New(h config.Hub) *transport.SSHExec {
 	if h.Tunneled() {
 		s.Proxy = &transport.Proxy{Host: h.TunnelHost, Command: h.TunnelCommand}
 	}
+	return s
+}
+
+// Tunnel is the transport to h that always goes through its tunnel, whatever answers: the way the edge takes away from the hub's
+// network, so it can be tried from it. Nil when h has no tunnel.
+func Tunnel(h config.Hub) *transport.SSHExec {
+	if !h.Tunneled() {
+		return nil
+	}
+	s := New(h)
+	s.Locate = func(_ context.Context, current string) (string, bool) { return current, false }
 	return s
 }

@@ -37,7 +37,9 @@ func withLogin(t *testing.T, seen **transport.SSHExec) {
 		tr.Binary = filepath.Join(t.TempDir(), "no-ssh") // what follows must not reach a real ssh
 		return transport.Result{Stdout: "gitsi-ok"}, nil
 	}
-	t.Cleanup(func() { initConnectionCheck = old })
+	oldTunnel := tunnelCheck
+	tunnelCheck = func(context.Context, config.Hub) error { return nil }
+	t.Cleanup(func() { initConnectionCheck, tunnelCheck = old, oldTunnel })
 }
 
 var tunnelFlags = []string{"-host", "192.0.2.1", "-user", "ana", "-port", "2222", "-tunnel", "ssh.example.com", "-tunnel-command", "proxy access ssh --hostname %h"}
@@ -166,5 +168,33 @@ func TestTheTunnelScanPassesItsKnownHostsAsOneValue(t *testing.T) {
 	}
 	if got := args[len(args)-3:]; !slices.Equal(got, []string{"--", "ana@ssh.example.com", "exit"}) {
 		t.Errorf("target: %q", got)
+	}
+}
+
+// Paired on the hub's network, setup edge also tries the tunnel and says whether it works: away from home is too late to learn.
+func TestSetupEdgeTriesTheTunnelAtHome(t *testing.T) {
+	env, out, home := edgeEnv(t)
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	withScanner(t, scanner("[192.0.2.1]:2222 "+edPub, nil))
+	var tr *transport.SSHExec
+	withLogin(t, &tr)
+	tunnelCheck = func(_ context.Context, hub config.Hub) error {
+		if hub.TunnelHost != "ssh.example.com" {
+			t.Errorf("tried %+v", hub)
+		}
+		return errors.New("websocket: bad handshake")
+	}
+	if err := initCmd(context.Background(), env, append(tunnelFlags, "-hostkey", edFP)); err != nil {
+		t.Fatalf("a tunnel that does not work yet must not fail the pairing: %v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "Tunnel to the hub: it does not work yet") || !strings.Contains(out.String(), "bad handshake") {
+		t.Errorf("output:\n%s", out)
+	}
+	out.Reset()
+	tunnelCheck = func(context.Context, config.Hub) error { return nil }
+	if err := initCmd(context.Background(), env, append(tunnelFlags, "-hostkey", edFP)); err != nil || !strings.Contains(out.String(), "Tunnel to the hub: OK") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -457,7 +457,8 @@ match it:
 ```powershell
 gitsi setup edge -host 10.0.0.9 -user ana -tunnel ssh.example.com -tunnel-command "cloudflared access ssh --hostname %h" -hostkey SHA256:...
 ```
-`gitsi status` and `gitsi check` say when the connection went through the tunnel. Once used, the tunnel is kept for 10 minutes before the addresses are asked
+`gitsi status` and `gitsi check` say when the connection went through the tunnel. On the hub's network, `check` and
+`setup edge` try the tunnel as well, so a wrong command or an expired access shows up before you leave. Once used, the tunnel is kept for 10 minutes before the addresses are asked
 again, and the block git uses follows it.
 
 ## Global options and output

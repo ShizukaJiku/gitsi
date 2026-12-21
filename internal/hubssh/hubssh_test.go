@@ -1,6 +1,7 @@
 package hubssh
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -70,5 +71,17 @@ func TestOnlyNewBuildsTheSSHTransport(t *testing.T) {
 	}
 	if len(offenders) > 0 {
 		t.Fatalf("build the ssh transport with hubssh.New, not by hand: %v", offenders)
+	}
+}
+
+// Tunnel goes through the tunnel whatever answers, so a check at home can try the way the edge takes away from home.
+func TestTunnelAlwaysGoesThroughTheTunnel(t *testing.T) {
+	h := config.Hub{Host: "192.0.2.1", User: "ana", TunnelHost: "ssh.example.com", TunnelCommand: "proxy %h"}
+	s := Tunnel(h)
+	if s.Settle(context.Background()) != "192.0.2.1" || !s.Tunneling() {
+		t.Fatal("it must go through the tunnel, naming the hub by its address")
+	}
+	if Tunnel(config.Hub{Host: "192.0.2.1", User: "ana"}) != nil {
+		t.Fatal("without a tunnel there is nothing to try")
 	}
 }

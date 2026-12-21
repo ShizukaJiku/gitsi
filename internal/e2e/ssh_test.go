@@ -664,11 +664,18 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		for _, kv := range [][2]string{
 			{"hub.tunnel_host", "tunnel.example.com"},
 			{"hub.tunnel_command", filepath.ToSlash(relay) + " 127.0.0.1:" + strconv.Itoa(port) + " %h " + filepath.ToSlash(seen)},
-			{"hub.host", "127.0.0.2"}, // nothing listens there: the address does not answer
 		} {
 			if code, out, errb := run("", "config", "set", kv[0], kv[1]); code != 0 {
 				t.Fatalf("config set %s: %d %s%s", kv[0], code, out, errb)
 			}
+		}
+		// at home the address answers, and check tries the tunnel too, while it can still be fixed
+		if _, out, errb := run("", "check"); !strings.Contains(out, "tunnel.example.com also reaches the hub") {
+			t.Fatalf("check at home must try the tunnel:\n%s%s", out, errb)
+		}
+		// away from home: nothing listens on 127.0.0.2
+		if code, out, errb := run("", "config", "set", "hub.host", "127.0.0.2"); code != 0 {
+			t.Fatalf("config set hub.host: %d %s%s", code, out, errb)
 		}
 		// first without the key pinned for the address: a tunnel never accepts a new one
 		if code, out, errb := run("", "status"); code == 0 || strings.Contains(out, "answers") {

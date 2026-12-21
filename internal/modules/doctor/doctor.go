@@ -137,6 +137,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		return rs
 	}
 	add(&rs, Pass, "SSH login", "key authentication works%s", via)
+	tunnelRoute(ctx, d, h, via != "", &rs)
 
 	// The folder layout is decided by the hub: it is asked (never configured on the edge).
 	lay, lerr := resolveLayout(ctx, cfg, o)
@@ -184,6 +185,36 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		serveCheck(ctx, cfg, tr, &rs)
 	}
 	return rs
+}
+
+// tunnelRoute tries the hub's tunnel while its address answers: it is the way away from home, and a wrong command or an
+// expired access should show up while the user is still on the hub's network to fix it (D48).
+func tunnelRoute(ctx context.Context, d Deps, h config.Hub, tunneling bool, rs *[]Result) {
+	switch {
+	case !h.Tunneled():
+		return
+	case tunneling:
+		add(rs, Pass, "tunnel", "%s carries the connection now", h.TunnelHost)
+		return
+	case d.ThroughTunnel == nil:
+		return
+	}
+	tr := d.ThroughTunnel(h)
+	if tr == nil {
+		return
+	}
+	start := time.Now()
+	res, err := tr.Run(ctx, "echo gitsi-ok")
+	switch fe, isFault := fault.As(err); {
+	case isFault:
+		add(rs, Warn, "tunnel", "%s", fault.Format(fe))
+	case err != nil:
+		add(rs, Warn, "tunnel", "%s could not be tried: %v", h.TunnelHost, err)
+	case !strings.Contains(res.Stdout, "gitsi-ok"):
+		add(rs, Warn, "tunnel", "%s did not reach the hub (exit code %d): %s", h.TunnelHost, res.ExitCode, strings.TrimSpace(res.Stderr))
+	default:
+		add(rs, Pass, "tunnel", "%s also reaches the hub (%.1f s), for when this network does not", h.TunnelHost, time.Since(start).Seconds())
+	}
 }
 
 // hostOS is this machine's OS. A variable for tests.
