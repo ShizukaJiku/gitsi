@@ -221,14 +221,18 @@ func (s *SSHExec) trace(what, command string, start time.Time, outcome string) {
 
 // classify turns ssh/scp stderr into a failure with a cause and an action (nil when it does not recognize it).
 func (s *SSHExec) classify(stderr string) *fault.Error {
-	e := fault.Classify(stderr, fault.Where{Host: s.host(), KeyFile: s.KeyFile})
-	if e == nil || !s.Tunneling() {
+	s.mu.Lock()
+	tunneled, host, name := s.tunneled, s.Host, HostKeyName(s.Host, s.Port)
+	s.mu.Unlock()
+	if tunneled {
+		host = s.Proxy.Host
+	}
+	e := fault.Classify(stderr, fault.Where{Host: host, KeyFile: s.KeyFile})
+	if e == nil || !tunneled {
 		return e
 	}
 	// through the tunnel, the way there is what failed: the hub's address does not answer from this network anyway
-	s.mu.Lock()
-	name, tunnel := HostKeyName(s.Host, s.Port), *s.Proxy
-	s.mu.Unlock()
+	tunnel := s.Proxy
 	var t *fault.Error
 	switch {
 	case e.Kind == fault.HostKey && strings.Contains(stderr, "host key is known for"): // OpenSSH: "No ED25519 host key is known for ..."
