@@ -354,3 +354,23 @@ func TestARunNeverMixesTwoRoutes(t *testing.T) {
 		check("fetch", s.fetchArgs("/a", "b", false))
 	}
 }
+
+// A run that could not reach the hub through the tunnel lets the next connection ask the addresses again: the tunnel may be
+// down while the hub's network answers, and the memory must not keep every command on it.
+func TestAnUnreachableTunnelExpiresTheRoute(t *testing.T) {
+	expired := 0
+	s := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: &Proxy{Host: "ssh.example.com", Command: "proxy %h"},
+		Locate: func(context.Context, string) (string, bool) { return "192.0.2.1", false },
+		Expire: func(current string) {
+			if current == "192.0.2.1" {
+				expired++
+			}
+		}}
+	s.Settle(context.Background())
+	if s.classify("Permission denied (publickey)."); expired != 0 {
+		t.Fatal("a refused key is not the way there")
+	}
+	if s.classify("kex_exchange_identification: Connection closed by remote host"); expired != 1 {
+		t.Fatalf("an unreachable tunnel expires the route: %d", expired)
+	}
+}

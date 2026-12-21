@@ -38,6 +38,9 @@ type SSHExec struct {
 	Proxy *Proxy
 	// Probe, optional, asks the hub's addresses again, ignoring what Locate remembers: Recheck uses it to leave the tunnel.
 	Probe func(ctx context.Context, current string) (host string, direct bool)
+	// Expire, optional, is called when a run through the tunnel could not reach the hub: the next connection asks the addresses
+	// again instead of trusting what Locate remembers (the tunnel may be down while the hub's network answers).
+	Expire func(current string)
 	// KnownHosts, optional, is the known_hosts file ssh checks the hub's key in: the one gitsi reads to recognize the hub.
 	// Windows' OpenSSH takes its default from the user's profile and ignores the environment, so the two could differ.
 	KnownHosts string
@@ -96,6 +99,7 @@ func (s *SSHExec) Tunneling() bool {
 // transport changes the route (Settle, Recheck).
 type way struct {
 	host     string // where ssh connects: the hub's address, or the tunnel's host
+	addr     string // the hub's address
 	alias    string // the hub's name in known_hosts
 	tunneled bool
 }
@@ -103,7 +107,7 @@ type way struct {
 func (s *SSHExec) way() way {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	w := way{host: s.Host, alias: HostKeyName(s.Host, s.Port), tunneled: s.tunneled}
+	w := way{host: s.Host, addr: s.Host, alias: HostKeyName(s.Host, s.Port), tunneled: s.tunneled}
 	if s.tunneled {
 		w.host = s.Proxy.Host
 	}
@@ -244,6 +248,9 @@ func (s *SSHExec) classify(stderr string) *fault.Error {
 			"the hub's address does not answer from this network. Check that the tunnel's command (hub.tunnel_command) works and its access has not expired, and that the hub and its tunnel are on. Details: gitsi check")
 	default:
 		return e
+	}
+	if t.Kind == fault.Unreachable && s.Expire != nil {
+		s.Expire(w.addr)
 	}
 	t.Err = e.Err
 	return t

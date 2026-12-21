@@ -187,3 +187,29 @@ func TestProbeHubRenewsTheTunnelOrComesBack(t *testing.T) {
 		t.Error("without a tunnel there is nothing to come back from")
 	}
 }
+
+// A tunnel that failed is not trusted for the rest of the memory: the next command asks the addresses, and back home git's block
+// goes direct again.
+func TestAFailedTunnelIsAskedAgain(t *testing.T) {
+	hub, sshDir, open := tunneledHub(t)
+	clock := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	withRouteClock(t, &clock)
+	if _, direct := LocateHub(context.Background(), hub); direct {
+		t.Fatal("nothing answers")
+	}
+	tr := HubTransport(hub)
+	if tr.Expire == nil {
+		t.Fatal("the transport of a hub with a tunnel can expire its route")
+	}
+	tr.Expire(hub.Host)
+	if rememberedTunnel(hub) || !throughTunnel(hub) {
+		t.Fatal("the memory expires but still says the tunnel was the way")
+	}
+	open()
+	if host, direct := LocateHub(context.Background(), hub); !direct || host != hub.Host {
+		t.Fatalf("the address answers: %s %v", host, direct)
+	}
+	if strings.Contains(sshConfigOf(t, sshDir), "ProxyCommand") {
+		t.Fatal("git goes direct again")
+	}
+}

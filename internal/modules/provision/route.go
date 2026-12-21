@@ -73,6 +73,20 @@ func throughTunnel(hub config.Hub) bool { return readRoute().tunneled(hub) }
 // rememberedTunnel says whether the tunnel was the way to hub recently enough to skip asking its addresses.
 func rememberedTunnel(hub config.Hub) bool { return readRoute().recent(hub) }
 
+// expireRoute keeps that the tunnel was the way to hub but no longer trusts it: the next connection asks the addresses, and
+// when one answers git's block goes back there.
+func expireRoute(hub config.Hub) {
+	r := readRoute()
+	if !r.recent(hub) {
+		return
+	}
+	if p, err := routePath(); err == nil {
+		r.At = time.Time{}
+		b, _ := json.Marshal(r)
+		_ = fsx.WriteFileAtomic(p, b, 0o600)
+	}
+}
+
 // rememberRoute records the way that worked (was is the one remembered before) and, when it changed, rewrites the ~/.ssh/config
 // block so git, docker and `ssh <alias>` follow it. It is best effort: this command already knows its way.
 func rememberRoute(sshDir string, hub config.Hub, tunnel, was bool) {
@@ -128,6 +142,11 @@ func HubTransport(hub config.Hub) *transport.SSHExec {
 	s := hubssh.New(hub)
 	if hub.Tunneled() {
 		s.Probe = at(ProbeHub)
+		s.Expire = func(current string) {
+			hub := hub
+			hub.Host = current
+			expireRoute(hub)
+		}
 	}
 	if len(hub.Addresses) > 0 || hub.Tunneled() {
 		s.Locate = at(LocateHub)
