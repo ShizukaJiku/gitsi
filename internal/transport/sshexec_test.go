@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -257,5 +258,31 @@ func TestTheKnownHostsFileIsGitsis(t *testing.T) {
 	}
 	if s.KnownHosts = ""; strings.Contains(strings.Join(s.runArgs("x"), " "), "UserKnownHostsFile") {
 		t.Fatal("without one, ssh's own default")
+	}
+}
+
+// Through the tunnel a failure names it: "could not connect to 192.0.2.1" would send the user to check a network the edge is not on.
+func TestAFailureThroughTheTunnelNamesIt(t *testing.T) {
+	s := &SSHExec{Host: "192.0.2.1", User: "u", Port: 2222, Proxy: &Proxy{Host: "ssh.example.com", Command: "proxy %h"},
+		Locate: func(context.Context, string) (string, bool) { return "192.0.2.1", false }}
+	s.Settle(context.Background())
+	for _, tc := range []struct{ stderr, msg, hint string }{
+		{"websocket: bad handshake\r\nConnection closed by UNKNOWN port 65535", "through the tunnel (ssh.example.com)", "hub.tunnel_command"},
+		{"kex_exchange_identification: Connection closed by remote host", "through the tunnel (ssh.example.com)", "access has not expired"},
+		{"No ED25519 host key is known for [192.0.2.1]:2222 and you have requested strict checking.\r\nHost key verification failed.", "is not known on this machine", "-hostkey"},
+	} {
+		e := s.classify(tc.stderr)
+		if e == nil || !strings.Contains(e.Msg, tc.msg) || !strings.Contains(e.Hint, tc.hint) {
+			t.Errorf("%q: %+v", tc.stderr, e)
+		}
+	}
+	// what has nothing to do with the way there keeps its own explanation
+	if e := s.classify("Permission denied (publickey)."); e == nil || e.Kind != fault.Auth {
+		t.Errorf("auth: %+v", e)
+	}
+	// and without the tunnel the address is named as before
+	direct := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: s.Proxy}
+	if e := direct.classify("ssh: connect to host 192.0.2.1 port 22: Connection timed out"); e == nil || strings.Contains(e.Msg, "tunnel") {
+		t.Errorf("direct: %+v", e)
 	}
 }

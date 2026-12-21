@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -111,4 +113,18 @@ func tunnelBlock(block []string, hub config.Hub) []string {
 		}
 	}
 	return out
+}
+
+// HubTransport is the ssh transport to hub that, before each connection, finds where the hub answers now: another of its
+// addresses (D46) or its tunnel (D48). Without either it is hubssh.New's, which always asks hub.Host.
+func HubTransport(hub config.Hub) *transport.SSHExec {
+	s := hubssh.New(hub)
+	if len(hub.Addresses) > 0 || hub.Tunneled() {
+		s.Locate = func(ctx context.Context, current string) (string, bool) {
+			hub := hub
+			hub.Host = current
+			return LocateHub(ctx, hub)
+		}
+	}
+	return s
 }

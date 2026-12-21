@@ -21,7 +21,8 @@ is open, the hub runs commands there with that user's rights.
   gitsi does not implement SSH itself.
 - With `hub.tunnel_host` and `hub.tunnel_command` (edge, optional): when no address of the hub answers, ssh runs that command as
   its `ProxyCommand` to reach the hub through a tunnel the user hosts. The hub must present the host key already known for its
-  address (`StrictHostKeyChecking yes`): a tunnel never pins a new key (`DECISIONS.md` D48). gitsi ships no tunnel client.
+  address (`StrictHostKeyChecking yes`): a tunnel never pins a new key (`DECISIONS.md` D48). gitsi ships no tunnel client. `setup edge -tunnel` reads the hub's key
+  through it into a throwaway `known_hosts`, without logging in, and pins it only when it matches `-hostkey`.
 - A TCP probe of the hub's SSH port (`gitsi check` diagnosis) and a UDP `Dial` that sends no data, to learn the local IP that
   reaches the hub.
 - Listeners: only on `127.0.0.1`. All of them:

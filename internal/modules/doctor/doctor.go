@@ -104,19 +104,31 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		port = 22
 	}
 	addr := net.JoinHostPort(h.Host, strconv.Itoa(port))
-	if err := d.Dial(addr, 4*time.Second); err != nil {
+	switch err := d.Dial(addr, 4*time.Second); {
+	case err != nil && h.Tunneled():
+		// away from the hub's network its address does not answer, and that is what the tunnel is for (D48)
+		add(&rs, Info, "TCP to the hub", "%s does not answer from this network: the tunnel (%s) carries the connection", addr, h.TunnelHost)
+	case err != nil:
 		add(&rs, Fail, "TCP to the hub", "%s does not answer: %v (is the network, a VPN or the hub's firewall blocking it?)", addr, err)
 		listenerChecks(ctx, d, &rs, servicePorts(cfg), false)
 		return rs
+	default:
+		add(&rs, Pass, "TCP to the hub", "%s reachable", addr)
 	}
-	add(&rs, Pass, "TCP to the hub", "%s reachable", addr)
 
 	if tr == nil {
 		add(&rs, Fail, "transport", "no SSH transport configured")
 		return rs
 	}
 	res, err := tr.Run(ctx, "echo gitsi-ok")
-	switch {
+	via := ""
+	if t, ok := tr.(interface{ Tunneling() bool }); ok && t.Tunneling() {
+		via = " through the tunnel (" + h.TunnelHost + ")"
+	}
+	switch fe, isFault := fault.As(err); {
+	case isFault:
+		add(&rs, Fail, "SSH login", "%s", fault.Format(fe))
+		return rs
 	case err != nil:
 		add(&rs, Fail, "SSH login", "could not run ssh: %v", err)
 		return rs
@@ -124,7 +136,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		add(&rs, Fail, "SSH login", "failed (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		return rs
 	}
-	add(&rs, Pass, "SSH login", "key authentication works")
+	add(&rs, Pass, "SSH login", "key authentication works%s", via)
 
 	// The folder layout is decided by the hub: it is asked (never configured on the edge).
 	lay, lerr := resolveLayout(ctx, cfg, o)

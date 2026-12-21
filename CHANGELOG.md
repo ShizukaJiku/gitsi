@@ -7,6 +7,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - `hub.tunnel_host` and `hub.tunnel_command`: an edge away from the hub's network reaches it through a tunnel the user hosts, used only when no address answers. The hub must present the host key already known for its address; `status` says when the tunnel was used, and git follows the same way.
+- `setup edge -tunnel <host> -tunnel-command <command>` pairs away from the hub's network: the key read through the tunnel must match `-hostkey`. Pairing again on the hub's network keeps its tunnel.
+- `check` goes on through the tunnel when the hub's address does not answer, and a failure through it says what to look at (the tunnel's command, its access, the hub and its tunnel). `setup key` goes through the tunnel too.
 
 ### Changed
 - ssh checks the hub's key in the `known_hosts` of the home folder gitsi uses, the same file gitsi reads to recognize the hub.

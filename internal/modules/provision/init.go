@@ -13,7 +13,6 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
-	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -32,6 +31,8 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	alias := fs.String("alias", "gitsi-hub", "SSH alias git uses")
 	hostKey := fs.String("hostkey", "", "the hub's SHA256 fingerprint (shown by 'gitsi setup hub'): verified and pinned in known_hosts")
 	yes := fs.Bool("yes", false, "on a hub, do not ask before turning it into an edge")
+	tunnelHost := fs.String("tunnel", "", "host of a tunnel to the hub, used when no address answers (with -tunnel-command)")
+	tunnelCommand := fs.String("tunnel-command", "", "the command OpenSSH runs to reach the tunnel (ProxyCommand; %h is its host)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -47,6 +48,18 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	if *port < 0 || *port > 65535 {
 		return fmt.Errorf("invalid port: %d (0-65535; 0 = 22)", *port)
+	}
+	tunnel := config.Hub{TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}
+	if (*tunnelHost == "") != (*tunnelCommand == "") {
+		return errors.New("-tunnel and -tunnel-command go together: the tunnel's host and the command that reaches it")
+	}
+	if tunnel.Tunneled() {
+		if err := safe.Host(*tunnelHost); err != nil {
+			return fmt.Errorf("-tunnel: %w", err)
+		}
+		if err := config.ValidTunnelCommand(*tunnelCommand); err != nil {
+			return fmt.Errorf("-tunnel-command: %w", err)
+		}
 	}
 
 	if ip := net.ParseIP(*host); (ip == nil || !ip.IsLoopback()) && !strings.EqualFold(*host, "localhost") && isThisMachine(ctx, *host) {
@@ -70,12 +83,28 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	// 1. Hub fingerprint, before anything is written: with -hostkey a different or unreadable key stops here, so neither the key,
 	// nor ~/.ssh/config (whose alias git uses with accept-new), nor the configuration point to a machine that failed the check.
 	// Without -hostkey it is shown for the user to compare.
-	hk, herr := VerifyHostKey(ctx, hostScanner, *host, *port, *hostKey, filepath.Join(sshDir, "known_hosts"))
+	// Away from the hub's network its address does not answer: the key is read through the tunnel instead, and only a key that
+	// matches -hostkey is accepted, because anyone can stand behind a tunnel's name (D48).
+	knownHosts := filepath.Join(sshDir, "known_hosts")
+	hk, herr := VerifyHostKey(ctx, hostScanner, *host, *port, *hostKey, knownHosts)
+	via := ""
+	if herr != nil && errors.Is(herr, ErrUnreadableKey) && tunnel.Tunneled() {
+		if *hostKey == "" {
+			return fmt.Errorf("%s does not answer from this network, and through the tunnel the hub's key is verified with -hostkey: "+
+				"add the fingerprint 'gitsi setup hub' showed (-hostkey SHA256:...), or pair on the hub's network. Nothing was changed", *host)
+		}
+		hk, herr = VerifyHostKey(ctx, tunnelScanner(*tunnelHost, *tunnelCommand, *user), *host, *port, *hostKey, knownHosts)
+		via = " through the tunnel"
+	}
 	switch {
+	case herr != nil && *hostKey != "" && via != "" && errors.Is(herr, ErrUnreadableKey):
+		return &fault.Error{Kind: fault.Unreachable, Err: herr,
+			Msg:  fmt.Sprintf("could not read the hub's key through the tunnel (%s)", *tunnelHost),
+			Hint: "check that the tunnel's command works and its access has not expired, and that the hub and its tunnel are on; nothing was saved"}
 	case herr != nil && *hostKey != "":
 		return hostKeyFailure(herr, *host, *port)
 	case hk.Pinned:
-		fmt.Fprintf(env.Stdout, "Hub fingerprint verified and pinned: %s\n", hk.Fingerprint)
+		fmt.Fprintf(env.Stdout, "Hub fingerprint verified%s and pinned: %s\n", via, hk.Fingerprint)
 	case herr == nil:
 		fmt.Fprintf(env.Stdout, "Hub fingerprint: %s\n  (check that it is the one 'gitsi setup hub' showed; with -hostkey it is verified and pinned automatically)\n", hk.Fingerprint)
 	}
@@ -87,15 +116,21 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// 2b. ~/.ssh/config (only gitsi's block is replaced)
-	if err := writeSSHConfig(sshDir, &config.Config{Hub: config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}}); err != nil {
+	if err := writeSSHConfig(sshDir, &config.Config{Hub: config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias,
+		TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}}); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
 
 	// 3. gitsi's configuration
+	var hub config.Hub
 	err = cfg.Update(func(c *config.Config) error {
-		now := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
-		now.Addresses = keepAddresses(filepath.Join(sshDir, "known_hosts"), c.Hub, now, hk.Fingerprint)
+		now := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias, TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}
+		now.Addresses = keepAddresses(knownHosts, c.Hub, now, hk.Fingerprint)
+		if !now.Tunneled() && sameHub(knownHosts, c.Hub, now, hk.Fingerprint) { // pairing again on its network keeps its tunnel
+			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
+		}
+		hub = now
 		c.Role, c.Hub = config.RoleEdge, now
 		if c.RemoteName == "" {
 			c.RemoteName = "hub"
@@ -108,8 +143,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	p, _ := config.Path()
 	fmt.Fprintf(env.Stdout, "Configuration saved in %s\n", p)
 
-	// 4. Test the connection. Until the hub admits this machine, its firewall ignores it or sshd rejects its key.
-	t := hubssh.New(config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile})
+	// 4. Test the connection, through the tunnel when the hub's address does not answer. Until the hub admits this machine, its
+	// firewall ignores it or sshd rejects its key.
+	t := HubTransport(hub)
 	res, err := waitAdmitted(ctx, env, t)
 	if err != nil && ctx.Err() != nil {
 		return err

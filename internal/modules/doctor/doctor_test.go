@@ -309,3 +309,61 @@ func (p *probeTr) Run(ctx context.Context, c string) (transport.Result, error) {
 	p.onRun(c)
 	return p.fakeTr.Run(ctx, c)
 }
+
+// tunnelTr is a hub reached through its tunnel; fail, when set, is what ssh's failure through it was.
+type tunnelTr struct {
+	fakeTr
+	fail error
+}
+
+func (t tunnelTr) Tunneling() bool { return true }
+func (t tunnelTr) Run(ctx context.Context, c string) (transport.Result, error) {
+	if t.fail != nil {
+		return transport.Result{ExitCode: 255}, t.fail
+	}
+	return t.fakeTr.Run(ctx, c)
+}
+
+func tunneledCfg() *config.Config {
+	c := cfg()
+	c.Hub.TunnelHost, c.Hub.TunnelCommand = "ssh.example.com", "proxy %h"
+	return c
+}
+
+// Away from home the hub's address does not answer, and that is not the failure: check goes on through the tunnel and says so.
+func TestEdgeChecksGoThroughTheTunnel(t *testing.T) {
+	tr := tunnelTr{fakeTr: fakeTr{out: map[string]string{"probe": "ps=5.1.26100 git=True repos=True"}}}
+	rs := EdgeChecks(context.Background(), tunneledCfg(), tr, deps(errors.New("timeout"), netstatSample), Options{Layout: annLayout})
+	byName := map[string]Result{}
+	for _, r := range rs {
+		byName[r.Name] = r
+		if r.Level == Fail {
+			t.Errorf("nothing fails: %+v", r)
+		}
+	}
+	if r := byName["TCP to the hub"]; r.Level != Info || !strings.Contains(r.Detail, "the tunnel (ssh.example.com)") {
+		t.Errorf("TCP: %+v", r)
+	}
+	if r := byName["SSH login"]; r.Level != Pass || !strings.Contains(r.Detail, "through the tunnel (ssh.example.com)") {
+		t.Errorf("login: %+v", r)
+	}
+	if byName["hub shell"].Level != Pass {
+		t.Errorf("the rest runs through the tunnel too: %+v", rs)
+	}
+}
+
+// When the tunnel fails too, check says what to look at, with ssh's own words (where the tunnel's command explains itself).
+func TestEdgeChecksExplainAFailingTunnel(t *testing.T) {
+	fe := fault.New(fault.Unreachable, "could not reach the hub through the tunnel (ssh.example.com)", "check that the tunnel's command (hub.tunnel_command) works")
+	fe.Err = errors.New("websocket: bad handshake")
+	rs := EdgeChecks(context.Background(), tunneledCfg(), tunnelTr{fail: fe}, deps(errors.New("timeout"), netstatSample), Options{Layout: annLayout})
+	for _, r := range rs {
+		if r.Name == "SSH login" {
+			if r.Level != Fail || !strings.Contains(r.Detail, "hub.tunnel_command") || !strings.Contains(r.Detail, "bad handshake") {
+				t.Fatalf("%+v", r)
+			}
+			return
+		}
+	}
+	t.Fatalf("no login result: %+v", rs)
+}

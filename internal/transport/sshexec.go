@@ -195,7 +195,27 @@ func (s *SSHExec) trace(what, command string, start time.Time, outcome string) {
 
 // classify turns ssh/scp stderr into a failure with a cause and an action (nil when it does not recognize it).
 func (s *SSHExec) classify(stderr string) *fault.Error {
-	return fault.Classify(stderr, fault.Where{Host: s.host(), KeyFile: s.KeyFile})
+	e := fault.Classify(stderr, fault.Where{Host: s.host(), KeyFile: s.KeyFile})
+	if e == nil || !s.Tunneling() {
+		return e
+	}
+	// through the tunnel, the way there is what failed: the hub's address does not answer from this network anyway
+	s.mu.Lock()
+	name, tunnel := HostKeyName(s.Host, s.Port), *s.Proxy
+	s.mu.Unlock()
+	var t *fault.Error
+	switch {
+	case e.Kind == fault.HostKey && strings.Contains(stderr, "host key is known for"): // OpenSSH: "No ED25519 host key is known for ..."
+		t = fault.New(fault.HostKey, "the hub's key for "+name+" is not known on this machine, and a tunnel never pins a new one",
+			"pair on the hub's network first (gitsi setup edge), or give its fingerprint: gitsi setup edge ... -tunnel "+tunnel.Host+" -hostkey SHA256:...")
+	case e.Kind == fault.Unreachable || e.Kind == fault.NotConfigured && strings.Contains(e.Msg, "does not resolve"):
+		t = fault.New(fault.Unreachable, "could not reach the hub through the tunnel ("+tunnel.Host+")",
+			"the hub's address does not answer from this network. Check that the tunnel's command (hub.tunnel_command) works and its access has not expired, and that the hub and its tunnel are on. Details: gitsi check")
+	default:
+		return e
+	}
+	t.Err = e.Err
+	return t
 }
 
 // lockedBuffer is a bytes.Buffer safe between the goroutine copying the process's stderr and whoever reads it.

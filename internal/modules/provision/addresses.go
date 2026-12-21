@@ -143,10 +143,16 @@ func knownFingerprint(path, host string, port int) string {
 	return ""
 }
 
+// sameHub says whether now is the hub before was: same user and port, and the key pinned for before's address is the one now
+// presents.
+func sameHub(knownHosts string, before, now config.Hub, fingerprint string) bool {
+	return before.Host != "" && before.User == now.User && before.Port == now.Port && fingerprint != "" && knownFingerprint(knownHosts, before.Host, before.Port) == fingerprint
+}
+
 // keepAddresses are the addresses of now, a hub just paired: those of before too when it is the same hub on another network,
 // that is, when before's host key is fingerprint.
 func keepAddresses(knownHosts string, before, now config.Hub, fingerprint string) []string {
-	if before.Host == "" || before.User != now.User || before.Port != now.Port || fingerprint == "" || knownFingerprint(knownHosts, before.Host, before.Port) != fingerprint {
+	if !sameHub(knownHosts, before, now, fingerprint) {
 		return nil
 	}
 	if before.Host == now.Host {

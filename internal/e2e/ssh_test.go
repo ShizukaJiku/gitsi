@@ -21,6 +21,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
+	"github.com/ShizukaJiku/gitsi/internal/modules/provision"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -586,14 +587,14 @@ func TestThroughRealOpenSSH(t *testing.T) {
 			t.Fatalf("the earlier subtests pinned the hub's key in the edge's own known_hosts: %v", err)
 		}
 		lanName := "[127.0.0.1]:" + strconv.Itoa(port)
-		var pinned string
+		var fingerprint string
 		for line := range strings.Lines(string(before)) {
-			if f := strings.Fields(line); len(f) >= 3 && f[0] == lanName {
-				pinned += "[127.0.0.2]:" + strconv.Itoa(port) + " " + f[1] + " " + f[2] + "\n"
+			if f := strings.Fields(line); len(f) >= 3 && f[0] == lanName && f[1] == "ssh-ed25519" {
+				fingerprint, _ = provision.Fingerprint(line)
 			}
 		}
-		if pinned == "" {
-			t.Fatalf("no key for %s in %s", lanName, known)
+		if fingerprint == "" {
+			t.Fatalf("no ed25519 key for %s in %s", lanName, known)
 		}
 		restore := func() {
 			os.WriteFile(known, before, 0o600)
@@ -619,7 +620,23 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		if b, _ := os.ReadFile(known); strings.Contains(string(b), "[127.0.0.2]") {
 			t.Fatalf("the tunnel must not pin a key: %s", b)
 		}
-		os.WriteFile(known, append(append([]byte(nil), before...), pinned...), 0o600)
+		// pairing away from home: the key is read through the tunnel and pinned only because it matches -hostkey
+		tunnelCmd := filepath.ToSlash(relay) + " 127.0.0.1:" + strconv.Itoa(port) + " %h " + filepath.ToSlash(seen)
+		pair := []string{"setup", "edge", "-host", "127.0.0.2", "-user", user, "-port", strconv.Itoa(port), "-key", key,
+			"-tunnel", "tunnel.example.com", "-tunnel-command", tunnelCmd}
+		if code, out, errb := run("", pair...); code == 0 || !strings.Contains(out+errb, "-hostkey") {
+			t.Fatalf("without -hostkey a tunnel must not pair: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", append(pair, "-hostkey", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")...); code == 0 || !strings.Contains(out+errb, "does not match") {
+			t.Fatalf("another fingerprint must be refused: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", append(pair, "-hostkey", fingerprint)...); code != 0 ||
+			!strings.Contains(out, "verified through the tunnel and pinned") || !strings.Contains(out, "Connection to the hub: OK") {
+			t.Fatalf("setup edge through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", "check"); !strings.Contains(out, "key authentication works through the tunnel (tunnel.example.com)") || strings.Contains(out, "[FAIL] hub protocol") {
+			t.Fatalf("check through the tunnel: %d\n%s%s", code, out, errb)
+		}
 		if code, out, errb := run("", "status"); code != 0 || !strings.Contains(out, "127.0.0.2 answers through the tunnel (tunnel.example.com)") {
 			t.Fatalf("status through the tunnel: %d\n%s%s", code, out, errb)
 		}

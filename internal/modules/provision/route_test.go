@@ -123,3 +123,33 @@ func TestARememberedTunnelIsForItsOwnHub(t *testing.T) {
 		t.Fatal("another hub's tunnel must not be used")
 	}
 }
+
+// The transport gitsi builds for an edge follows the route: through the tunnel while the hub's address does not answer.
+func TestHubTransportGoesThroughTheTunnel(t *testing.T) {
+	hub, _, open := tunneledHub(t)
+	s := HubTransport(hub)
+	if s.Settle(context.Background()); !s.Tunneling() {
+		t.Fatal("nothing answers: through the tunnel")
+	}
+	open()
+	if err := os.Remove(mustRoutePath(t)); err != nil {
+		t.Fatal(err)
+	}
+	if s.Settle(context.Background()); s.Tunneling() {
+		t.Fatal("the address answers: directly")
+	}
+	plain := hub
+	plain.TunnelHost, plain.TunnelCommand = "", ""
+	if HubTransport(plain).Locate != nil {
+		t.Error("without addresses or a tunnel there is nothing to look for")
+	}
+}
+
+func mustRoutePath(t *testing.T) string {
+	t.Helper()
+	p, err := routePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
