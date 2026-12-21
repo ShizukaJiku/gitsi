@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/modules/agentcmd"
@@ -34,6 +35,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/servecmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/services"
 	"github.com/ShizukaJiku/gitsi/internal/modules/statuscmd"
+	"github.com/ShizukaJiku/gitsi/internal/modules/tunnelcmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/update"
 	"github.com/ShizukaJiku/gitsi/internal/modules/watchcmd"
 	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
@@ -46,7 +48,7 @@ import (
 // Modules returns the registered modules. To add a feature, add it here.
 func Modules() []module.Module {
 	mods := []module.Module{
-		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
+		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), tunnelcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
 			statuscmd.Probe{Label: "outbox", Roles: module.Hub, Run: drop.Waiting},
@@ -200,24 +202,32 @@ func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode 
 		HubOps: module.IndexHubOps(hubOps(Modules()))}
 	// a hand-edited config.json with an invalid value gets no transport: authorize explains it (and 'gitsi config set' fixes it)
 	if cfg.Role == config.RoleEdge && cfg.Hub.Host != "" && cfg.Hub.Validate() == nil {
-		ssh := &transport.SSHExec{Host: cfg.Hub.Host, User: cfg.Hub.User, Port: cfg.Hub.Port, KeyFile: cfg.Hub.KeyFile, OS: cfg.Hub.OS}
-		if hub := cfg.Hub; len(hub.Addresses) > 0 {
-			ssh.Locate = func(ctx context.Context, current string) string {
-				hub := hub
-				hub.Host = current
-				return provision.LocateHub(ctx, hub)
-			}
-		}
+		ssh := provision.HubTransport(cfg.Hub)
 		if env.Verbose {
 			ssh.Trace = func(line string) { fmt.Fprintln(stderr, "[ssh] "+line) }
 		}
 		env.Transport = ssh
-		if dir, err := opsrelay.DefaultDir(); err == nil { // a running watch's session carries the quick operations (S1)
+		if dir, err := opsrelay.DefaultDir(); err == nil { // a running watch's sessions carry quick operations and short sessions (D35)
 			env.Relay = func(c transport.Caller) transport.Caller {
 				return &opsrelay.Via{Inner: c, Dir: dir, Hub: opsrelay.HubID(cfg.Hub)}
 			}
+			env.Sessions = func(ctx context.Context, caps []string) (*hubclient.Conn, bool) {
+				conn, ok := opsrelay.OpenSession(ctx, dir, opsrelay.HubID(cfg.Hub))
+				if !ok {
+					return nil, false
+				}
+				c, err := hubclient.Over(ctx, conn, "watch", caps...)
+				if err != nil { // no greeting, so nothing ran: ssh can still serve the command
+					env.Debugf("hub: the carrier of watch did not greet: %v", err)
+					return nil, false
+				}
+				return c, true
+			}
 		}
-		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf}
+		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf,
+			Dial: func(ctx context.Context, _ transport.Transport, caps ...string) (*hubclient.Conn, error) {
+				return env.DialHub(ctx, caps...)
+			}}
 		env.LayoutFn = res.Layout
 		env.RefreshLayoutFn = res.Refresh
 	}

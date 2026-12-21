@@ -157,7 +157,7 @@ the machine where it runs, and ends by naming the program file to delete.
 ## Commands at a glance
 | Group | Purpose | Commands |
 |---|---|---|
-| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `completion` (Tab in PowerShell) |
+| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `tunnel-token` (the token of the hub's tunnel), `completion` (Tab in PowerShell) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |
@@ -430,7 +430,7 @@ gitsi config get hub.user          # one value
 gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects the connection, also updates the ~/.ssh/config block git uses
 gitsi config path                  # where the file is
 ```
-Edge keys: `hub.host`, `hub.addresses`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. Both machines: `clip.hotkey`, `clip.auto`,
+Edge keys: `hub.host`, `hub.addresses`, `hub.tunnel_host`, `hub.tunnel_command`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. Both machines: `clip.hotkey`, `clip.auto`,
 `clip.max_size_mb`. **Hub-only** keys: `home`, `repos_dir`, `mailbox.shared` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
 by hand: `setup edge` learns it from the hub's greeting.
 
@@ -442,6 +442,33 @@ block git uses:
 gitsi config set hub.addresses 10.0.0.9,192.168.137.1
 ```
 Plain `git` does not look for the hub: after changing network, run any gitsi command that talks to it, or keep `gitsi watch` running.
+
+Away from the hub's network, a tunnel you host can carry the connection (the hub opens no port to the internet). Give the tunnel's
+host and the command OpenSSH runs to reach it (`%h` is that host); it is used only while no address answers:
+
+```powershell
+gitsi config set hub.tunnel_host ssh.example.com
+gitsi config set hub.tunnel_command "cloudflared access ssh --hostname %h"
+```
+gitsi carries a WebSocket tunnel such as Cloudflare's itself, so the edge needs no tunnel client: save the tunnel's service
+token once (the client id and the secret on stdin, one per line) and name `gitsi tunnel-proxy`. How to host the tunnel and what
+to do when it fails: [`docs/TUNNEL.md`](docs/TUNNEL.md).
+
+```powershell
+gitsi setup tunnel-token
+gitsi config set hub.tunnel_command "gitsi tunnel-proxy %h"
+```
+Through the tunnel the hub must present the key already known for its address: pair on its network first (`setup edge`), or,
+away from it, give `setup edge` the tunnel and the fingerprint `gitsi setup hub` showed. The key read through the tunnel must
+match it:
+
+```powershell
+gitsi setup edge -host 10.0.0.9 -user ana -tunnel ssh.example.com -tunnel-command "cloudflared access ssh --hostname %h" -hostkey SHA256:...
+```
+`gitsi status` and `gitsi check` say when the connection went through the tunnel. On the hub's network, `check` and
+`setup edge` try the tunnel as well, so a wrong command or an expired access shows up before you leave. Once used, the tunnel is kept for 10 minutes before the addresses are asked
+again, and the block git uses follows it. With `gitsi watch` running, it asks every 5 minutes instead, so no command waits for
+the LAN, and its sessions move back off the tunnel once the hub's network answers.
 
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):
@@ -504,6 +531,7 @@ sshd on Windows, fuzzing, `staticcheck`, CodeQL and `govulncheck`; what it canno
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
 - [`docs/AGENT.md`](docs/AGENT.md) - agents that use the other machine: commands on an edge that opens a session, a way out through the hub, and what to know first
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
+- [`docs/TUNNEL.md`](docs/TUNNEL.md) - reaching the hub through a tunnel from another network: hosting it, the edge's token, failures
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)
 - [`docs/DEVSTACK.md`](docs/DEVSTACK.md) - manifest, selection and Compose workspace for `gitsi devstack`
 - [`docs/CLIP.md`](docs/CLIP.md) - the shared clipboard between hub and edge (design and behavior)

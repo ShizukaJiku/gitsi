@@ -46,10 +46,11 @@ const (
 	KindOpOut                        // the hub's output of one operation: stderr chunks, then the stdout with Done
 	KindOpCancel                     // the edge gives up on an operation
 	KindAgent                        // the edge opens an agent session (its greeting and the hub's answer); gateway streams follow
+	KindSession                      // the edge turns a session into a carrier of whole sessions (internal/opsrelay); gateway streams follow
 )
 
 // Known reports whether the kind exists in this protocol version.
-func (k Kind) Known() bool { return k >= KindHello && k <= KindAgent }
+func (k Kind) Known() bool { return k >= KindHello && k <= KindSession }
 
 // Frame is a complete frame.
 type Frame struct {

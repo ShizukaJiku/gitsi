@@ -144,7 +144,12 @@ func TestHubValidate(t *testing.T) {
 		"hub.port":          func(h *Hub) { h.Port = 70000 },
 		"hub.key_file":      func(h *Hub) { h.KeyFile = `C:\k'; calc` },
 		"hub.prev_key_file": func(h *Hub) { h.PrevKeyFile = "k\nProxyCommand x" },
+		"hub.tunnel_host":   func(h *Hub) { h.TunnelHost, h.TunnelCommand = "-oProxyCommand=calc", "proxy %h" },
+		"hub.tunnel_command": func(h *Hub) {
+			h.TunnelHost, h.TunnelCommand = "ssh.example.com", "proxy %h\nHost *\n  ProxyCommand calc"
+		},
 	} {
+		key = strings.TrimSpace(key)
 		h := ok
 		mutate(&h)
 		if err := h.Validate(); err == nil || !strings.HasPrefix(err.Error(), key+":") {
@@ -154,6 +159,17 @@ func TestHubValidate(t *testing.T) {
 	// optional values may be empty
 	if err := (Hub{Host: "h", User: "u"}).Validate(); err != nil {
 		t.Fatal(err)
+	}
+	tunneled := ok
+	tunneled.TunnelHost, tunneled.TunnelCommand = "ssh.example.com", `"C:\Program Files\proxy\proxy.exe" access ssh --hostname %h`
+	if err := tunneled.Validate(); err != nil || !tunneled.Tunneled() {
+		t.Fatalf("a tunnel with a quoted path: %v", err)
+	}
+	// half a tunnel is no tunnel, not an error: the two keys are set one after the other, and gitsi must keep working between them
+	for _, half := range []Hub{{Host: "h", User: "u", TunnelHost: "ssh.example.com"}, {Host: "h", User: "u", TunnelCommand: "proxy %h"}} {
+		if err := half.Validate(); err != nil || half.Tunneled() {
+			t.Errorf("%+v: %v, tunneled %v", half, err, half.Tunneled())
+		}
 	}
 }
 

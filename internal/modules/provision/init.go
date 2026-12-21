@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -31,6 +32,8 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	alias := fs.String("alias", "gitsi-hub", "SSH alias git uses")
 	hostKey := fs.String("hostkey", "", "the hub's SHA256 fingerprint (shown by 'gitsi setup hub'): verified and pinned in known_hosts")
 	yes := fs.Bool("yes", false, "on a hub, do not ask before turning it into an edge")
+	tunnelHost := fs.String("tunnel", "", "host of a tunnel to the hub, used when no address answers (with -tunnel-command)")
+	tunnelCommand := fs.String("tunnel-command", "", "the command OpenSSH runs to reach the tunnel (ProxyCommand; %h is its host)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -46,6 +49,18 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	if *port < 0 || *port > 65535 {
 		return fmt.Errorf("invalid port: %d (0-65535; 0 = 22)", *port)
+	}
+	if (*tunnelHost == "") != (*tunnelCommand == "") {
+		return errors.New("-tunnel and -tunnel-command go together: the tunnel's host and the command that reaches it")
+	}
+	tunneled := *tunnelHost != ""
+	if tunneled {
+		if err := safe.Host(*tunnelHost); err != nil {
+			return fmt.Errorf("-tunnel: %w", err)
+		}
+		if err := config.ValidTunnelCommand(*tunnelCommand); err != nil {
+			return fmt.Errorf("-tunnel-command: %w", err)
+		}
 	}
 
 	if ip := net.ParseIP(*host); (ip == nil || !ip.IsLoopback()) && !strings.EqualFold(*host, "localhost") && isThisMachine(ctx, *host) {
@@ -69,12 +84,28 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	// 1. Hub fingerprint, before anything is written: with -hostkey a different or unreadable key stops here, so neither the key,
 	// nor ~/.ssh/config (whose alias git uses with accept-new), nor the configuration point to a machine that failed the check.
 	// Without -hostkey it is shown for the user to compare.
-	hk, herr := VerifyHostKey(ctx, hostScanner, *host, *port, *hostKey, filepath.Join(sshDir, "known_hosts"))
+	// Away from the hub's network its address does not answer: the key is read through the tunnel instead, and only a key that
+	// matches -hostkey is accepted, because anyone can stand behind a tunnel's name (D48).
+	knownHosts := filepath.Join(sshDir, "known_hosts")
+	hk, herr := VerifyHostKey(ctx, hostScanner, *host, *port, *hostKey, knownHosts)
+	via := ""
+	if errors.Is(herr, ErrUnreadableKey) && tunneled {
+		if *hostKey == "" {
+			return fmt.Errorf("%s does not answer from this network, and through the tunnel the hub's key is verified with -hostkey: "+
+				"add the fingerprint 'gitsi setup hub' showed (-hostkey SHA256:...), or pair on the hub's network. Nothing was changed", *host)
+		}
+		hk, herr = VerifyHostKey(ctx, tunnelScanner(*tunnelHost, *tunnelCommand, *user), *host, *port, *hostKey, knownHosts)
+		via = " through the tunnel"
+	}
 	switch {
+	case via != "" && errors.Is(herr, ErrUnreadableKey):
+		return &fault.Error{Kind: fault.Unreachable, Err: herr,
+			Msg:  fmt.Sprintf("could not read the hub's key through the tunnel (%s)", *tunnelHost),
+			Hint: "check that the tunnel's command works and its access has not expired, and that the hub and its tunnel are on; nothing was saved"}
 	case herr != nil && *hostKey != "":
 		return hostKeyFailure(herr, *host, *port)
 	case hk.Pinned:
-		fmt.Fprintf(env.Stdout, "Hub fingerprint verified and pinned: %s\n", hk.Fingerprint)
+		fmt.Fprintf(env.Stdout, "Hub fingerprint verified%s and pinned: %s\n", via, hk.Fingerprint)
 	case herr == nil:
 		fmt.Fprintf(env.Stdout, "Hub fingerprint: %s\n  (check that it is the one 'gitsi setup hub' showed; with -hostkey it is verified and pinned automatically)\n", hk.Fingerprint)
 	}
@@ -86,15 +117,21 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// 2b. ~/.ssh/config (only gitsi's block is replaced)
-	if err := writeSSHConfig(sshDir, &config.Config{Hub: config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}}); err != nil {
+	paired := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias, TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}
+	if err := writeSSHConfig(sshDir, &config.Config{Hub: paired}); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
 
 	// 3. gitsi's configuration
+	var hub config.Hub
 	err = cfg.Update(func(c *config.Config) error {
-		now := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias}
-		now.Addresses = keepAddresses(filepath.Join(sshDir, "known_hosts"), c.Hub, now, hk.Fingerprint)
+		now := paired
+		now.Addresses = keepAddresses(knownHosts, c.Hub, now, hk.Fingerprint)
+		if !now.Tunneled() && sameHub(knownHosts, c.Hub, now, hk.Fingerprint) { // pairing again on its network keeps its tunnel
+			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
+		}
+		hub = now
 		c.Role, c.Hub = config.RoleEdge, now
 		if c.RemoteName == "" {
 			c.RemoteName = "hub"
@@ -107,14 +144,23 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	p, _ := config.Path()
 	fmt.Fprintf(env.Stdout, "Configuration saved in %s\n", p)
 
-	// 4. Test the connection. Until the hub admits this machine, its firewall ignores it or sshd rejects its key.
-	t := &transport.SSHExec{Host: *host, User: *user, Port: *port, KeyFile: keyFile}
+	// 4. Test the connection, through the tunnel when the hub's address does not answer. Until the hub admits this machine, its
+	// firewall ignores it or sshd rejects its key.
+	t := HubTransport(hub)
 	res, err := waitAdmitted(ctx, env, t)
 	if err != nil && ctx.Err() != nil {
 		return err
 	}
 	if loggedIn(res, err) {
 		fmt.Fprintln(env.Stdout, "Connection to the hub: OK")
+		if hub.Tunneled() && !t.Tunneling() { // the way away from home, tried while the user can still fix it here
+			start := time.Now()
+			if err := tunnelCheck(ctx, hub); err != nil {
+				fmt.Fprintf(env.Stdout, "Tunnel to the hub: it does not work yet, so away from this network the hub cannot be reached:\n  %s\n", fault.Line(err))
+			} else {
+				fmt.Fprintf(env.Stdout, "Tunnel to the hub: OK (%.1f s)\n", time.Since(start).Seconds())
+			}
+		}
 		if herr != nil { // it could not be read before the hub admitted this machine
 			if hk, err := VerifyHostKey(ctx, hostScanner, *host, *port, "", ""); err == nil {
 				fmt.Fprintf(env.Stdout, "Hub fingerprint: %s\n  (check that it is the one 'gitsi setup hub' showed)\n", hk.Fingerprint)
@@ -198,7 +244,7 @@ var interactive = func(env *module.Env) bool {
 }
 
 func loggedIn(res transport.Result, err error) bool {
-	return err == nil && strings.Contains(res.Stdout, "gitsi-ok")
+	return err == nil && transport.LoggedIn(res)
 }
 
 // awaitsHub reports whether err is what a hub that does not admit this machine yet looks like.
@@ -232,7 +278,7 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 	r := &hubview.Resolver{Transport: t, Config: env.Config}
 	lay, a, err := r.Announce(ctx)
 	if err != nil {
-		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", describe(err))
+		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", fault.Line(err))
 		return
 	}
 	version := ""
@@ -276,9 +322,12 @@ func exists(p string) bool {
 // hostScanner gets the key the hub presents; a variable so tests can replace it.
 var hostScanner Scanner = SystemScanner
 
+// tunnelCheck logs in to hub through its tunnel, whatever answers; a variable for tests.
+var tunnelCheck = func(ctx context.Context, hub config.Hub) error { return transport.Login(ctx, hubssh.Tunnel(hub)) }
+
 // initConnectionCheck keeps setup's final connection check replaceable in tests.
 var initConnectionCheck = func(ctx context.Context, t *transport.SSHExec) (transport.Result, error) {
-	return t.Run(ctx, "echo gitsi-ok")
+	return t.Run(ctx, transport.LoginProbe)
 }
 
 // localIPToward returns the IP this machine uses toward the hub (the one the hub will see), to give the complete command. It

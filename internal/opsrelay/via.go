@@ -4,13 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
-	"net"
-	"os"
-	"path/filepath"
-	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -55,12 +50,11 @@ func (v *Via) Call(ctx context.Context, command string, stdin io.Reader, stdout,
 
 // relay returns handled=false when nothing was forwarded to the hub.
 func (v *Via) relay(ctx context.Context, body []byte, stdout, stderr io.Writer) (code int, handled bool, err error) {
-	raw, rerr := os.ReadFile(filepath.Join(v.Dir, endpointName))
-	var ep endpoint
-	if rerr != nil || json.Unmarshal(raw, &ep) != nil || ep.Hub != v.Hub || ep.Port <= 0 || ep.Key == "" {
+	ep, found := readEndpoint(v.Dir, v.Hub)
+	if !found {
 		return 0, false, nil
 	}
-	conn, derr := (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ep.Port)))
+	conn, derr := dialEndpoint(ctx, ep)
 	if derr != nil {
 		return 0, false, nil
 	}

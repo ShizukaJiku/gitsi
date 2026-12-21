@@ -65,6 +65,24 @@ func settings() []setting {
 				c.Hub.Addresses = list
 				return nil
 			}},
+		{"hub.tunnel_host", "(edge) host of a tunnel to the hub, used when no address answers (empty: none)", func(c *config.Config) string { return c.Hub.TunnelHost },
+			func(c *config.Config, v string) error {
+				if v != "" {
+					if err := safe.Host(v); err != nil {
+						return err
+					}
+				}
+				c.Hub.TunnelHost = v
+				return nil
+			}, true, false},
+		{"hub.tunnel_command", "(edge) command ssh runs to reach the tunnel (ProxyCommand: %h, %p)", func(c *config.Config) string { return c.Hub.TunnelCommand },
+			func(c *config.Config, v string) error {
+				if err := config.ValidTunnelCommand(v); err != nil {
+					return err
+				}
+				c.Hub.TunnelCommand = v
+				return nil
+			}, true, false},
 		{"hub.user", "user on the hub", func(c *config.Config) string { return c.Hub.User },
 			func(c *config.Config, v string) error {
 				if err := safe.Name("user", v); err != nil {
@@ -310,6 +328,13 @@ func setSetting(env *module.Env, key, value string) error {
 		}
 		_ = policy.Audit(env.Config.Policy, "config.watch.notify", progress.OnOff(env.Config.Watch.Notify))
 	}
+	if h := env.Config.Hub; (key == "hub.tunnel_host" || key == "hub.tunnel_command") && !h.Tunneled() && h.TunnelHost+h.TunnelCommand != "" {
+		other := "hub.tunnel_command"
+		if h.TunnelHost == "" {
+			other = "hub.tunnel_host"
+		}
+		fmt.Fprintf(env.Stdout, "The tunnel is used once %s is set too.\n", other)
+	}
 	if key == "hub.key_file" {
 		if _, err := os.Stat(value); err != nil {
 			fmt.Fprintf(env.Stdout, "Warning: %s does not exist yet.\n", value)
@@ -347,6 +372,9 @@ func writeSSHConfig(sshDir string, cfg *config.Config) error {
 	}
 	alias := cfg.Hub.HostAlias()
 	block := HostBlock(alias, cfg.Hub.Host, cfg.Hub.User, cfg.Hub.Port, cfg.Hub.KeyFile)
+	if throughTunnel(cfg.Hub) { // the way that worked last: git follows gitsi
+		block = tunnelBlock(block, cfg.Hub)
+	}
 	return writeOwnOnly(file, []byte(strings.Join(MergeSSHConfig(existing, alias, block), "\n")+"\n"))
 }
 

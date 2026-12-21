@@ -10,7 +10,10 @@
 package opsrelay
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -76,6 +79,23 @@ type endpoint struct {
 	Hub  string `json:"hub"`
 	Port int    `json:"port"`
 	Key  string `json:"key"`
+	// Sessions says this relay also carries whole sessions (OpenSession): a CLI never asks an older watch for one, which would
+	// take the request for an operation.
+	Sessions bool `json:"sessions,omitempty"`
 }
 
 const endpointName = "endpoint.json"
+
+// readEndpoint is the running relay's endpoint for hub; ok is false without one (no watch, another hub, a damaged file).
+func readEndpoint(dir, hub string) (ep endpoint, ok bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, endpointName))
+	if err != nil || json.Unmarshal(raw, &ep) != nil || ep.Hub != hub || ep.Port <= 0 || ep.Key == "" {
+		return endpoint{}, false
+	}
+	return ep, true
+}
+
+// dialEndpoint connects to the relay at ep, on loopback.
+func dialEndpoint(ctx context.Context, ep endpoint) (net.Conn, error) {
+	return (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(ep.Port)))
+}

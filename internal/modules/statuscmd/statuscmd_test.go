@@ -11,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
@@ -103,5 +104,30 @@ func TestStatusComparesOnlyTheVersionNumber(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "(same as this machine)") || strings.Contains(out.String(), "gitsi update") {
 		t.Fatal(out.String())
+	}
+}
+
+// tunnelTransport is a hub reached through its tunnel.
+type tunnelTransport struct{ transport.Transport }
+
+func (tunnelTransport) Tunneling() bool              { return true }
+func (tunnelTransport) Recheck(context.Context) bool { return false }
+
+// Away from home the hub's address does not answer: the line says the tunnel carried the question, so the address shown does not
+// mislead.
+func TestStatusSaysWhenTheHubIsReachedThroughTheTunnel(t *testing.T) {
+	env, out := edgeEnv(version.Version, nil)
+	env.Config.Hub.TunnelHost = "ssh.example.com"
+	env.Transport = tunnelTransport{}
+	if err := New().(mod).run(context.Background(), env, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "10.0.0.9 answers through the tunnel (ssh.example.com), gitsi") {
+		t.Fatal(out.String())
+	}
+	env.JSON, env.Stdout = true, out
+	out.Reset()
+	if err := New().(mod).run(context.Background(), env, nil); err != nil || !strings.Contains(out.String(), `"tunnel": true`) {
+		t.Fatalf("%v %s", err, out)
 	}
 }

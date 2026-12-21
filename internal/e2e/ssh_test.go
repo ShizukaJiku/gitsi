@@ -21,6 +21,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
+	"github.com/ShizukaJiku/gitsi/internal/modules/provision"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -197,6 +198,63 @@ func TestThroughRealOpenSSH(t *testing.T) {
 		<-done
 		if _, got, diag = run("", "-v", "repo", "list"); strings.Contains(diag, via) || got != want {
 			t.Fatalf("without watch it must go through ssh with the same answer:\n%s\n%s", diag, got)
+		}
+	})
+
+	// D35 over a real ssh: while watch runs, the short sessions of commands (the greeting of status, the mailbox of send and take)
+	// travel through its carrier, contents included; without watch they open their own ssh again.
+	t.Run("short sessions go through the carrier of watch", func(t *testing.T) {
+		const via = "session through the carrier of watch"
+		ctx, cancel := context.WithCancel(context.Background())
+		var out, errb lockedBuf
+		done := make(chan int, 1)
+		go func() { done <- app.Run(ctx, []string{"watch"}, strings.NewReader(""), &out, &errb) }()
+		stop := func() { cancel(); <-done }
+		deadline := time.Now().Add(40 * time.Second)
+		var code int
+		var got, diag string
+		for time.Now().Before(deadline) {
+			if code, got, diag = run("", "-v", "status"); code == 0 && strings.Contains(diag, via) {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		if code != 0 || !strings.Contains(diag, via) || !strings.Contains(got, "answers, gitsi") {
+			stop()
+			t.Fatalf("status did not use the carrier (code %d):\n%s\n%s\nwatch: %s%s", code, got, diag, out.String(), errb.String())
+		}
+		payload := strings.Repeat("carried through watch ", 40000) // ~860 KB: several windows of the stream's flow control
+		dir := t.TempDir()
+		src := filepath.Join(dir, "carried.txt")
+		os.WriteFile(src, []byte(payload), 0o600)
+		if code, sent, diag := run("", "-v", "send", src); code != 0 || !strings.Contains(diag, via) {
+			stop()
+			t.Fatalf("send through the carrier: code %d\n%s\n%s", code, sent, diag)
+		}
+		var arrived bool
+		for _, it := range func() []mailbox.Item { l, _ := st.List(mailbox.Inbox); return l }() {
+			if it.Name == "carried.txt" {
+				arrived = it.Size == int64(len(payload))
+			}
+			st.Remove(mailbox.Inbox, it.ID)
+		}
+		if !arrived {
+			stop()
+			t.Fatal("what send carried through watch did not reach the hub's inbox whole")
+		}
+		st.Add(mailbox.Outbox, mailbox.File, "carried-back.txt", strings.NewReader(payload))
+		dest := filepath.Join(dir, "in")
+		if code, took, diag := run("", "-v", "take", "-dir", dest); code != 0 || !strings.Contains(diag, via) {
+			stop()
+			t.Fatalf("take through the carrier: code %d\n%s\n%s", code, took, diag)
+		}
+		if b, err := os.ReadFile(filepath.Join(dest, "carried-back.txt")); err != nil || string(b) != payload {
+			stop()
+			t.Fatalf("the file taken through the carrier differs: %d bytes, %v", len(b), err)
+		}
+		stop()
+		if code, got, diag = run("", "-v", "status"); code != 0 || strings.Contains(diag, via) {
+			t.Fatalf("without watch status must open its own ssh (code %d):\n%s\n%s", code, got, diag)
 		}
 	})
 
@@ -574,6 +632,104 @@ func TestThroughRealOpenSSH(t *testing.T) {
 	})
 
 	// The diagnosis shows the layout the hub announces and the gitsi published in its folder.
+	// The tunnel over a real ssh (4.0): the hub's address does not answer, so gitsi, and git through its alias, reach the hub through
+	// a ProxyCommand (a TCP relay built here, standing in for a hosted tunnel's client); the hub must present the key already known
+	// for its address, and without it the tunnel is refused.
+	t.Run("the tunnel carries the hub when its address does not answer", func(t *testing.T) {
+		relay := buildTCPRelay(t, dir)
+		seen := filepath.Join(dir, "relay-hosts.txt")
+		known := filepath.Join(edgeHome, ".ssh", "known_hosts")
+		before, err := os.ReadFile(known)
+		if err != nil {
+			t.Fatalf("the earlier subtests pinned the hub's key in the edge's own known_hosts: %v", err)
+		}
+		lanName := "[127.0.0.1]:" + strconv.Itoa(port)
+		var fingerprint string
+		for line := range strings.Lines(string(before)) {
+			if f := strings.Fields(line); len(f) >= 3 && f[0] == lanName && f[1] == "ssh-ed25519" {
+				fingerprint, _ = provision.Fingerprint(line)
+			}
+		}
+		if fingerprint == "" {
+			t.Fatalf("no ed25519 key for %s in %s", lanName, known)
+		}
+		restore := func() {
+			os.WriteFile(known, before, 0o600)
+			run("", "config", "set", "hub.tunnel_host", "")
+			run("", "config", "set", "hub.tunnel_command", "")
+			run("", "config", "set", "hub.host", "127.0.0.1")
+			os.Remove(filepath.Join(edgeHome, ".gitsi", "route.json"))
+		}
+		defer restore()
+		for _, kv := range [][2]string{
+			{"hub.tunnel_host", "tunnel.example.com"},
+			{"hub.tunnel_command", filepath.ToSlash(relay) + " 127.0.0.1:" + strconv.Itoa(port) + " %h " + filepath.ToSlash(seen)},
+		} {
+			if code, out, errb := run("", "config", "set", kv[0], kv[1]); code != 0 {
+				t.Fatalf("config set %s: %d %s%s", kv[0], code, out, errb)
+			}
+		}
+		// at home the address answers, and check tries the tunnel too, while it can still be fixed
+		if _, out, errb := run("", "check"); !strings.Contains(out, "tunnel.example.com also reaches the hub") {
+			t.Fatalf("check at home must try the tunnel:\n%s%s", out, errb)
+		}
+		// away from home: nothing listens on 127.0.0.2
+		if code, out, errb := run("", "config", "set", "hub.host", "127.0.0.2"); code != 0 {
+			t.Fatalf("config set hub.host: %d %s%s", code, out, errb)
+		}
+		// first without the key pinned for the address: a tunnel never accepts a new one
+		if code, out, errb := run("", "status"); code == 0 || strings.Contains(out, "answers") {
+			t.Fatalf("an unknown key through the tunnel must be refused: %d\n%s%s", code, out, errb)
+		}
+		if b, _ := os.ReadFile(known); strings.Contains(string(b), "[127.0.0.2]") {
+			t.Fatalf("the tunnel must not pin a key: %s", b)
+		}
+		// pairing away from home: the key is read through the tunnel and pinned only because it matches -hostkey
+		tunnelCmd := filepath.ToSlash(relay) + " 127.0.0.1:" + strconv.Itoa(port) + " %h " + filepath.ToSlash(seen)
+		pair := []string{"setup", "edge", "-host", "127.0.0.2", "-user", user, "-port", strconv.Itoa(port), "-key", key,
+			"-tunnel", "tunnel.example.com", "-tunnel-command", tunnelCmd}
+		if code, out, errb := run("", pair...); code == 0 || !strings.Contains(out+errb, "-hostkey") {
+			t.Fatalf("without -hostkey a tunnel must not pair: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", append(pair, "-hostkey", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")...); code == 0 || !strings.Contains(out+errb, "does not match") {
+			t.Fatalf("another fingerprint must be refused: %d\n%s%s", code, out, errb)
+		}
+		// with a temporary folder that has a space, as under a profile named "Jane Doe": the key must still be read
+		spaced := filepath.Join(dir, "tmp with space")
+		os.MkdirAll(spaced, 0o700)
+		t.Setenv("TMP", spaced)
+		t.Setenv("TEMP", spaced)
+		if code, out, errb := run("", append(pair, "-hostkey", fingerprint)...); code != 0 ||
+			!strings.Contains(out, "verified through the tunnel and pinned") || !strings.Contains(out, "Connection to the hub: OK") {
+			t.Fatalf("setup edge through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", "check"); !strings.Contains(out, "key authentication works through the tunnel (tunnel.example.com)") || strings.Contains(out, "[FAIL] hub protocol") {
+			t.Fatalf("check through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", "status"); code != 0 || !strings.Contains(out, "127.0.0.2 answers through the tunnel (tunnel.example.com)") {
+			t.Fatalf("status through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", "repo", "list"); code != 0 || !strings.Contains(out, "proy-e2e") {
+			t.Fatalf("repo list through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if code, out, errb := run("", "take", "-list"); code != 0 {
+			t.Fatalf("take -list through the tunnel: %d\n%s%s", code, out, errb)
+		}
+		if b, _ := os.ReadFile(seen); !strings.Contains(string(b), "tunnel.example.com") {
+			t.Fatalf("the relay must be asked for the tunnel's host (%%h): %q", b)
+		}
+		// git follows through the alias of ~/.ssh/config
+		block, _ := os.ReadFile(filepath.Join(edgeHome, ".ssh", "config"))
+		if !strings.Contains(string(block), "ProxyCommand ") || !strings.Contains(string(block), "HostKeyAlias [127.0.0.2]:") {
+			t.Fatalf("git's block must go through the tunnel:\n%s", block)
+		}
+		ls := procx.Background(exec.Command("git", "ls-remote", "gitsi-hub:"+filepath.ToSlash(filepath.Join(hubRepos, "proy-e2e.git"))))
+		ls.Env = append(os.Environ(), "GIT_SSH_COMMAND=ssh -F "+filepath.ToSlash(filepath.Join(edgeHome, ".ssh", "config"))+" -o UserKnownHostsFile="+filepath.ToSlash(known))
+		if out, err := ls.CombinedOutput(); err != nil || !strings.Contains(string(out), "refs/heads/main") {
+			t.Fatalf("git through the tunnel: %v\n%s", err, out)
+		}
+	})
+
 	t.Run("check shows the layout announced by the hub", func(t *testing.T) {
 		_, out, _ := run("", "check")
 		for _, want := range []string{"hub layout", filepath.ToSlash(hubRepos), filepath.ToSlash(filepath.Join(hubRoot, "mailbox")), "hub protocol"} {

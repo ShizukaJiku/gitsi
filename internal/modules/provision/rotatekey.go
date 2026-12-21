@@ -91,17 +91,6 @@ func hubReply(res transport.Result) (word, rest string) {
 	return "", strings.TrimSpace(res.Stdout + " " + res.Stderr)
 }
 
-func loginWorks(ctx context.Context, t transport.Transport) error {
-	res, err := t.Run(ctx, "echo gitsi-ok")
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(res.Stdout, "gitsi-ok") {
-		return fmt.Errorf("unexpected answer from the hub: %s", strings.TrimSpace(res.Stdout+" "+res.Stderr))
-	}
-	return nil
-}
-
 func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(filepath.FromSlash(a)), filepath.Clean(filepath.FromSlash(b)))
 }
@@ -172,7 +161,7 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 		}
 
 		// 2. Test a login with only the new one
-		if err := loginWorks(ctx, d.Dial(newKey)); err != nil {
+		if err := transport.Login(ctx, d.Dial(newKey)); err != nil {
 			return "", fmt.Errorf("the new key is registered but logging in with it failed; this machine keeps using %s: %w", current, err)
 		}
 		fmt.Fprintln(d.Out, "Login with the new key: OK")
@@ -230,7 +219,7 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	default:
 		return newKey, fmt.Errorf("unexpected answer from the hub while retiring the key (exit code %d): %s", res.ExitCode, rest)
 	}
-	if err := loginWorks(ctx, nt); err != nil {
+	if err := transport.Login(ctx, nt); err != nil {
 		return newKey, fmt.Errorf("after retiring the previous one, logging in with the new one failed (check the hub as administrator): %w", err)
 	}
 	err = cfg.Update(func(c *config.Config) error {
@@ -274,7 +263,9 @@ func setupKeyCmd(ctx context.Context, env *module.Env, args []string) error {
 	d := KeyDeps{
 		Current: env.Transport,
 		Dial: func(k string) transport.Transport {
-			return &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: k, OS: h.OS}
+			h := h
+			h.KeyFile = k
+			return HubTransport(h) // away from home too: through the tunnel
 		},
 		Keygen: sshKeygen,
 		Out:    env.Stdout,

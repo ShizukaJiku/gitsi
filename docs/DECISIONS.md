@@ -245,18 +245,28 @@ flight (each ends and its client retries), and an operation with effects is neve
 state first. A network parameter that changes a format (frame size, credit window) is a protocol change: it changes only with a
 capability both sides announced, never as a constant edited on one side.
 
-**D35 - Quick operations share the session of `watch`.** Win32-OpenSSH has no ControlMaster, so every command started an ssh
-(connect, authenticate, start PowerShell: hundreds of ms). While `watch` runs, it keeps one more `gitsi serve --stdio` session
-with the capability `ops/1` and listens on `127.0.0.1` (random port; `~/.gitsi/ops/endpoint.json` holds port and key). A command
-whose operation is marked `Quick` (lists and statuses: `repo.list`, `jobs.list`, `services.docker-ps`, `devstack.status|registered`)
-hands its `__hub` request to that relay, and the hub runs the same `hubop.Serve` and the same lookup (role check included) in
-the session. Rules: nothing is exposed (the hub never connects to the edge; the listener is loopback only); the key never crosses
-the socket (the relay proves it knows it before the CLI sends the request, and the request carries an HMAC), so a stale file whose
-port another process took gets nothing; at most 8 operations at once and one more goes through ssh; a command that is interrupted
-cancels its operation on the hub; whatever has effects, is long or answers big (`up`, `plan`, jobs, transfers) keeps its own
-ssh. The edge's policy is still checked by `CallHub` before anything. Without `watch`, with another hub, without a session or
-over the limit, nothing was forwarded and the call goes through ssh as before; once the hub may have seen the request, a failure
-is an unanswered call and is never repeated. `gitsi -v` says when a call went through the session.
+**D35 - Quick operations and short sessions share the sessions of `watch`.** Win32-OpenSSH has no ControlMaster, so every command
+started an ssh (connect, authenticate, start PowerShell: hundreds of ms on a LAN, seconds through a tunnel). While `watch` runs, it
+keeps two more `gitsi serve --stdio` sessions and listens on `127.0.0.1` (random port; `~/.gitsi/ops/endpoint.json` holds port and
+key). In the one with the capability `ops/1`, a command whose operation is marked `Quick` (lists and statuses: `repo.list`,
+`jobs.list`, `services.docker-ps`, `devstack.status|registered`) hands its `__hub` request to that relay, and the hub runs the same
+`hubop.Serve` and the same lookup (role check included). The other, with the capability `session/1`, carries whole sessions: after
+a `KindSession` frame it becomes a stream link (the gateway's streams, with their flow control), and each stream is a fresh serve
+loop with the same greeting and handlers of its own, never another carrier. Commands that use a session briefly take it from there
+(`Env.DialHub`: the mailbox of `send`, `take` and `status`, and the hub's greeting for its version and layout); transfers come along,
+since the flow control keeps one from stalling the rest. What lasts as long as a terminal (`watch` itself, an agent session, the
+gateway) and what diagnoses the ssh path (`doctor`, `check`, `setup`) keeps its own ssh, so its life never depends on another
+process. Rules: nothing is exposed (the hub never connects to the edge and never opens a stream; the listener is loopback only); the
+key never crosses the socket (the relay proves it knows it before the CLI sends the request, and the request carries an HMAC), so a
+stale file whose port another process took gets nothing; at most 8 operations at once and one more goes through ssh; a command that
+is interrupted cancels its operation on the hub or ends its session; whatever has effects or is long among operations (`up`, `plan`,
+jobs) keeps its own ssh. The edge's policy is still checked by `CallHub` before anything. Without `watch`, with another hub, with a
+watch older than sessions (its endpoint does not say `sessions`), without a session or over the limit, nothing was forwarded and the
+call goes through ssh as before; so does a session asked for once the hub's gitsi or its configuration changed on disk since the
+carrier started (its serve loop would answer with the old version and layout). Once the hub may have seen an operation, a failure
+is an unanswered call and is never repeated, and
+a session falls back only while it has not been greeted. `gitsi -v` says when a call or a session went through `watch`; the hub's
+own trace of a carried session (`[hub]` lines) is not shown.
 
 ## Uninstall
 
@@ -286,3 +296,7 @@ Devstack targets are checked only by built-in protocol checks: a manifest cannot
 **D45 - A hub hands over to another in two steps, and going back deletes nothing.** `setup move` only copies, so it can be repeated while the old hub keeps working; `-finish` closes SSH before the last copy, because a push that arrived after it would be lost. The old hub's state is set aside instead of deleted, and what `-undo` needs is saved before the first change, so a run that was cut can be undone too. `-undo` lists what was done on the new hub but does not merge it: choosing between two versions of a branch is the user's decision.
 
 **D46 - An address says where to look for the hub; its host key says who it is.** A portable hub answers on a different address on each network, so the edge keeps a list and, before each connection, checks that the current one answers. It changes only to an address that presents the key `known_hosts` already has for that hub: a new address is never trusted because it answered. The edge asks and the hub does not announce itself, so nothing new listens on either side.
+
+**D48 - Away from the hub's network, the edge reaches it through a tunnel that the edge names and the hub's key vouches for.** The hub listens on no new port: a tunnel that the user hosts (`hub.tunnel_host`, and the command OpenSSH runs to get there, `hub.tunnel_command`) is used only when no address of D46 answers. ssh then names the hub's key by its address (`HostKeyAlias`) and requires it (`StrictHostKeyChecking yes`): anyone can stand behind a tunnel's name, so it never pins a key on its own: pairing happens on the hub's own network, or away from it with the fingerprint the hub showed (`setup edge -tunnel ... -hostkey`), checked against the key read through the tunnel before anything is saved. The way that worked is remembered for 10 minutes so a command away from home does not wait for the LAN first (`watch` asks every 5 minutes and moves its sessions back off the tunnel once the hub's network answers), and the `~/.ssh/config` block follows it so git reaches the hub the same way. An address only says where to look: a direct run that meets another key or no ssh there (another machine on the same address, away from home) remembers the tunnel instead, and a run that fails through the tunnel makes the next connection ask the addresses again. gitsi does not choose the tunnel: any command that turns stdin and stdout into a connection to the hub's sshd serves (D49 ships one; setting it up: `TUNNEL.md`).
+
+**D49 - gitsi carries ssh through a WebSocket tunnel itself, so an edge installs nothing else.** The machines that most need the tunnel, laptops on a company network or a VPN that hides the hub's network, are often the ones where nothing can be installed. `gitsi tunnel-proxy %h` is a `ProxyCommand` like any other (`hub.tunnel_command` stays open to any client): TLS to the host, verified with the system's certificates, a WebSocket upgrade with the access service token in its headers, and the bytes in binary frames. It uses the standard library only, and ssh still encrypts and checks the hub's key inside it. The token lives in `~/.gitsi/tunnel-token.json`, readable only by the user and read from stdin by `setup tunnel-token`. It is never in `config.json`, which `gitsi config` prints, nor in an environment variable every process can read, although cloudflared's variables are accepted when there is no file.

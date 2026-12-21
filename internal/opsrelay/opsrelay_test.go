@@ -19,11 +19,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
-type duplex struct {
-	io.Reader
-	io.Writer
-}
-
 // rig is a hub's serve loop and an edge's relay joined by pipes, and a CLI's Via over the relay's endpoint.
 type rig struct {
 	t       *testing.T
@@ -100,7 +95,7 @@ func newRig(t *testing.T, dialOK bool) *rig {
 		if !dialOK {
 			return nil, nil, errors.New("no hub")
 		}
-		rw := duplex{toEdgeR, toHubW}
+		rw := proto.ReadWriter{Reader: toEdgeR, Writer: toHubW}
 		if _, err := proto.ClientHello(rw, proto.Hello{Agent: "edge", Caps: []string{Cap}}); err != nil {
 			return nil, nil, err
 		}

@@ -309,3 +309,102 @@ func (p *probeTr) Run(ctx context.Context, c string) (transport.Result, error) {
 	p.onRun(c)
 	return p.fakeTr.Run(ctx, c)
 }
+
+// tunnelTr is a hub reached through its tunnel; fail, when set, is what ssh's failure through it was.
+type tunnelTr struct {
+	fakeTr
+	fail error
+}
+
+func (t tunnelTr) Tunneling() bool                  { return true }
+func (t tunnelTr) Recheck(ctx context.Context) bool { return false }
+func (t tunnelTr) Run(ctx context.Context, c string) (transport.Result, error) {
+	if t.fail != nil {
+		return transport.Result{ExitCode: 255}, t.fail
+	}
+	return t.fakeTr.Run(ctx, c)
+}
+
+func tunneledCfg() *config.Config {
+	c := cfg()
+	c.Hub.TunnelHost, c.Hub.TunnelCommand = "ssh.example.com", "proxy %h"
+	return c
+}
+
+// Away from home the hub's address does not answer, and that is not the failure: check goes on through the tunnel and says so.
+func TestEdgeChecksGoThroughTheTunnel(t *testing.T) {
+	tr := tunnelTr{fakeTr: fakeTr{out: map[string]string{"probe": "ps=5.1.26100 git=True repos=True"}}}
+	rs := EdgeChecks(context.Background(), tunneledCfg(), tr, deps(errors.New("timeout"), netstatSample), Options{Layout: annLayout})
+	byName := map[string]Result{}
+	for _, r := range rs {
+		byName[r.Name] = r
+		if r.Level == Fail {
+			t.Errorf("nothing fails: %+v", r)
+		}
+	}
+	if r := byName["TCP to the hub"]; r.Level != Info || !strings.Contains(r.Detail, "the tunnel (ssh.example.com)") {
+		t.Errorf("TCP: %+v", r)
+	}
+	if r := byName["SSH login"]; r.Level != Pass || !strings.Contains(r.Detail, "through the tunnel (ssh.example.com)") {
+		t.Errorf("login: %+v", r)
+	}
+	if byName["hub shell"].Level != Pass {
+		t.Errorf("the rest runs through the tunnel too: %+v", rs)
+	}
+}
+
+// When the tunnel fails too, check says what to look at, with ssh's own words (where the tunnel's command explains itself).
+func TestEdgeChecksExplainAFailingTunnel(t *testing.T) {
+	fe := fault.New(fault.Unreachable, "could not reach the hub through the tunnel (ssh.example.com)", "check that the tunnel's command (hub.tunnel_command) works")
+	fe.Err = errors.New("websocket: bad handshake")
+	rs := EdgeChecks(context.Background(), tunneledCfg(), tunnelTr{fail: fe}, deps(errors.New("timeout"), netstatSample), Options{Layout: annLayout})
+	for _, r := range rs {
+		if r.Name == "SSH login" {
+			if r.Level != Fail || !strings.Contains(r.Detail, "hub.tunnel_command") || !strings.Contains(r.Detail, "bad handshake") {
+				t.Fatalf("%+v", r)
+			}
+			return
+		}
+	}
+	t.Fatalf("no login result: %+v", rs)
+}
+
+// At home the address answers, and the tunnel the edge relies on away from home is tried too: a wrong command or an expired
+// access shows up while the user can still fix it.
+func TestEdgeChecksTryTheTunnelAtHome(t *testing.T) {
+	good := tunnelTr{fakeTr: fakeTr{out: map[string]string{"probe": "ps=5.1.26100 git=True repos=True"}}}
+	for _, tc := range []struct {
+		through transport.Transport
+		level   Level
+		detail  string
+	}{
+		{good, Pass, "ssh.example.com also reaches the hub"},
+		{tunnelTr{fail: fault.New(fault.Unreachable, "could not reach the hub through the tunnel (ssh.example.com)", "check hub.tunnel_command")}, Warn, "hub.tunnel_command"},
+	} {
+		d := deps(nil, netstatSample)
+		d.ThroughTunnel = func(config.Hub) transport.Transport { return tc.through }
+		tr := fakeTr{out: map[string]string{"probe": "ps=5.1.26100 git=True repos=True"}}
+		var got *Result
+		for _, r := range EdgeChecks(context.Background(), tunneledCfg(), tr, d, Options{Layout: annLayout}) {
+			if r.Name == "tunnel" {
+				got = &r
+			}
+		}
+		if got == nil || got.Level != tc.level || !strings.Contains(got.Detail, tc.detail) {
+			t.Errorf("want %v %q, got %+v", tc.level, tc.detail, got)
+		}
+	}
+	// through the tunnel already, it is not tried twice; without a tunnel, no line
+	d := deps(errors.New("timeout"), netstatSample)
+	d.ThroughTunnel = func(config.Hub) transport.Transport { t.Fatal("tried twice"); return nil }
+	for _, r := range EdgeChecks(context.Background(), tunneledCfg(), good, d, Options{Layout: annLayout}) {
+		if r.Name == "tunnel" && (r.Level != Pass || !strings.Contains(r.Detail, "carries the connection now")) {
+			t.Errorf("%+v", r)
+		}
+	}
+	for _, r := range EdgeChecks(context.Background(), cfg(), fakeTr{out: good.out}, deps(nil, netstatSample), Options{Layout: annLayout}) {
+		if r.Name == "tunnel" {
+			t.Errorf("no tunnel configured: %+v", r)
+		}
+	}
+}

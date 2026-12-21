@@ -13,7 +13,7 @@ import (
 
 // cmdRef recognizes, at the start of a segment, "gitsi <word> [<word>]" and what follows up to where the quoted command ends:
 // quotes, a backtick, PowerShell separators (; |), a comment (#) or the end of the segment.
-var cmdRef = regexp.MustCompile("^gitsi ([a-z]+)(?: ([a-z]+))?([^'\"`;|#]*)")
+var cmdRef = regexp.MustCompile("^gitsi ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?([^'\"`;|#]*)")
 
 // optRef is a quoted option (-dest, --active).
 var optRef = regexp.MustCompile(`^--?([a-z][a-z-]*)$`)

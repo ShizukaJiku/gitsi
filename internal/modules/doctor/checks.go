@@ -10,7 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
@@ -43,6 +46,8 @@ type Deps struct {
 	Dial       func(addr string, timeout time.Duration) error
 	Interfaces func() []string
 	FileExists func(string) bool
+	// ThroughTunnel, when set, is a transport to h that always goes through its tunnel (nil without one).
+	ThroughTunnel func(h config.Hub) transport.Transport
 }
 
 // systemDeps is the seam through which commands get the machine's dependencies; tests replace it.
@@ -51,7 +56,8 @@ var systemDeps = SystemDeps
 // SystemDeps are the real dependencies.
 func SystemDeps() Deps {
 	return Deps{
-		LookPath: exec.LookPath,
+		LookPath:      exec.LookPath,
+		ThroughTunnel: func(h config.Hub) transport.Transport { return hubssh.Tunnel(h) }, // asked only for a hub with a tunnel
 		Output: func(ctx context.Context, name string, args ...string) (string, error) {
 			cmd := exec.CommandContext(ctx, name, args...)
 			cmd.Env = winps.Env(os.Environ()) // the hub's diagnostics run powershell.exe

@@ -183,6 +183,10 @@ func (m Manifest) validateGroups() error {
 		if !namePattern.MatchString(name) || len(selection) == 0 {
 			return fmt.Errorf("invalid selection %q", name)
 		}
+		// --service takes a selection before a component, so a selection with a component's name would hide that component
+		if _, ok := m.Components[name]; ok {
+			return fmt.Errorf("selection %q has the name of a component, which --service could then not choose alone: rename the selection (for example %q)", name, name+"-all")
+		}
 		if err := m.checkComponents(selection); err != nil {
 			return err
 		}

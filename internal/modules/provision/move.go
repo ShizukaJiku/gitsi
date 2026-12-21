@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -92,7 +93,7 @@ func dialNewHub(ctx context.Context, env *module.Env, host, user string, port in
 	if err != nil {
 		return nil, err
 	}
-	t := &transport.SSHExec{Host: host, User: user, Port: port, KeyFile: keyFile}
+	t := hubssh.New(config.Hub{Host: host, User: user, Port: port, KeyFile: keyFile})
 	login := initConnectionCheck
 	if wait {
 		login = func(ctx context.Context, t *transport.SSHExec) (transport.Result, error) {

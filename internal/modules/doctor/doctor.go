@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -103,27 +104,32 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		port = 22
 	}
 	addr := net.JoinHostPort(h.Host, strconv.Itoa(port))
-	if err := d.Dial(addr, 4*time.Second); err != nil {
+	switch err := d.Dial(addr, 4*time.Second); {
+	case err != nil && h.Tunneled():
+		// away from the hub's network its address does not answer, and that is what the tunnel is for (D48)
+		add(&rs, Info, "TCP to the hub", "%s does not answer from this network: the tunnel (%s) carries the connection", addr, h.TunnelHost)
+	case err != nil:
 		add(&rs, Fail, "TCP to the hub", "%s does not answer: %v (is the network, a VPN or the hub's firewall blocking it?)", addr, err)
 		listenerChecks(ctx, d, &rs, servicePorts(cfg), false)
 		return rs
+	default:
+		add(&rs, Pass, "TCP to the hub", "%s reachable", addr)
 	}
-	add(&rs, Pass, "TCP to the hub", "%s reachable", addr)
 
 	if tr == nil {
 		add(&rs, Fail, "transport", "no SSH transport configured")
 		return rs
 	}
-	res, err := tr.Run(ctx, "echo gitsi-ok")
-	switch {
-	case err != nil:
-		add(&rs, Fail, "SSH login", "could not run ssh: %v", err)
-		return rs
-	case !strings.Contains(res.Stdout, "gitsi-ok"):
-		add(&rs, Fail, "SSH login", "failed (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	if err := transport.Login(ctx, tr); err != nil {
+		add(&rs, Fail, "SSH login", "%s", fault.Line(err))
 		return rs
 	}
-	add(&rs, Pass, "SSH login", "key authentication works")
+	via := ""
+	if transport.Tunneling(tr) {
+		via = " through the tunnel (" + h.TunnelHost + ")"
+	}
+	add(&rs, Pass, "SSH login", "key authentication works%s", via)
+	tunnelRoute(ctx, d, h, via != "", &rs)
 
 	// The folder layout is decided by the hub: it is asked (never configured on the edge).
 	lay, lerr := resolveLayout(ctx, cfg, o)
@@ -131,14 +137,14 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 	case lerr == nil:
 		add(&rs, Pass, "hub layout", "repos: %s | mailbox: %s | gitsi: %s", lay.Repos, lay.Mailbox, lay.Binary)
 	default:
-		add(&rs, Warn, "hub layout", "could not be learned: %s", describe(lerr))
+		add(&rs, Warn, "hub layout", "could not be learned: %s", fault.Line(lerr))
 	}
 
 	probe, prefix, shell := windowsProbe(lay, lerr), "ps=", "PowerShell"
 	if !transport.IsWindows(h.OS) {
 		probe, prefix, shell = unixProbe(lay, lerr), "sh=", "POSIX shell on"
 	}
-	res, err = tr.Run(ctx, probe)
+	res, err := tr.Run(ctx, probe)
 	out := strings.TrimSpace(res.Stdout)
 	switch {
 	case err == nil && strings.HasPrefix(out, prefix):
@@ -171,6 +177,26 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		serveCheck(ctx, cfg, tr, &rs)
 	}
 	return rs
+}
+
+// tunnelRoute tries the hub's tunnel while its address answers: it is the way away from home, and a wrong command or an
+// expired access should show up while the user is still on the hub's network to fix it (D48).
+func tunnelRoute(ctx context.Context, d Deps, h config.Hub, tunneling bool, rs *[]Result) {
+	switch {
+	case !h.Tunneled():
+		return
+	case tunneling:
+		add(rs, Pass, "tunnel", "%s carries the connection now", h.TunnelHost)
+		return
+	case d.ThroughTunnel == nil:
+		return
+	}
+	start := time.Now()
+	if err := transport.Login(ctx, d.ThroughTunnel(h)); err != nil {
+		add(rs, Warn, "tunnel", "%s", fault.Line(err)) // a failure through the tunnel names it (transport)
+		return
+	}
+	add(rs, Pass, "tunnel", "%s also reaches the hub (%.1f s), for when this network does not", h.TunnelHost, time.Since(start).Seconds())
 }
 
 // hostOS is this machine's OS. A variable for tests.
@@ -214,7 +240,7 @@ var sshShown = []string{"hostname", "user", "port", "identityfile", "proxycomman
 // sshOptions shows what OpenSSH will really apply to the hub (ssh -G evaluates ~/.ssh/config without connecting).
 func sshOptions(ctx context.Context, d Deps, h config.Hub, rs *[]Result) {
 	// the same options gitsi's own runs pass (key, BatchMode, timeout...), or -G would describe an ssh gitsi never runs
-	ssh := transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: h.KeyFile, OS: h.OS}
+	ssh := hubssh.New(h)
 	out, err := d.Output(ctx, "ssh", ssh.ConfigArgs()...)
 	if err != nil {
 		add(rs, Warn, "SSH options", "ssh -G failed: %v", err)
@@ -239,17 +265,6 @@ func resolveLayout(ctx context.Context, cfg *config.Config, o Options) (layout.L
 		return o.Layout(ctx)
 	}
 	return layout.Layout{}, fault.New(fault.NotConfigured, "there is no way to learn the hub's layout", "")
-}
-
-// describe summarizes an error (with its action when it is a fault) in one line.
-func describe(err error) string {
-	if fe, ok := fault.As(err); ok {
-		if fe.Hint != "" {
-			return fe.Error() + " -> " + fe.Hint
-		}
-		return fe.Error()
-	}
-	return err.Error()
 }
 
 func field(s, key string) string {

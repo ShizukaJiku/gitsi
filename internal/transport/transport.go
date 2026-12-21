@@ -6,7 +6,9 @@ package transport
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 )
@@ -69,6 +71,39 @@ func OSOf(t any) string {
 		return o.RemoteOS()
 	}
 	return ""
+}
+
+// Router is optional: a Transport that finds its way to the hub, directly or through the tunnel (SSHExec).
+type Router interface {
+	// Tunneling says whether the connections go through the tunnel.
+	Tunneling() bool
+	// Recheck, while tunneling, moves the next connections to the hub's address once it answers, and reports that change.
+	Recheck(ctx context.Context) bool
+}
+
+// Tunneling says whether t is a Router that goes through the tunnel now.
+func Tunneling(t any) bool {
+	r, ok := t.(Router)
+	return ok && r.Tunneling()
+}
+
+// LoginProbe is the command that tries a login to the hub: it changes nothing there, and LoggedIn recognizes its answer.
+const LoginProbe = "echo gitsi-ok"
+
+// LoggedIn says whether res is the answer of LoginProbe, so the hub's shell ran it.
+func LoggedIn(res Result) bool { return strings.Contains(res.Stdout, "gitsi-ok") }
+
+// Login tries a login to the hub through t with LoginProbe. A failure ssh explains stays the transport's error (a *fault.Error);
+// a shell that answered something else gives its exit code and output.
+func Login(ctx context.Context, t Transport) error {
+	res, err := t.Run(ctx, LoginProbe)
+	if err != nil {
+		return err
+	}
+	if !LoggedIn(res) {
+		return fmt.Errorf("unexpected answer from the hub to a login (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stdout+" "+res.Stderr))
+	}
+	return nil
 }
 
 // IsWindows says whether hubOS (from OSOf) is Windows: unknown counts as Windows.

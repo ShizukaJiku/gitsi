@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
@@ -122,6 +123,7 @@ type hubData struct {
 	Version      string `json:"version,omitempty"`
 	LocalVersion string `json:"local_version"`
 	SameVersion  bool   `json:"same_version"`
+	Tunnel       bool   `json:"tunnel,omitempty"` // reached through the tunnel (hub.tunnel_host): its address did not answer
 }
 
 // hubLine asks the hub (without the cache) and compares its version with this machine's.
@@ -141,7 +143,11 @@ func hubLine(ctx context.Context, env *module.Env) (string, any, error) {
 		v = f[0]
 	}
 	data.Reachable, data.Version, data.SameVersion = true, v, v == version.Version
-	text := fmt.Sprintf("%s answers, gitsi %s", env.Config.Hub.Host, v)
+	via := ""
+	if transport.Tunneling(env.Transport) {
+		data.Tunnel, via = true, " through the tunnel ("+env.Config.Hub.TunnelHost+")"
+	}
+	text := fmt.Sprintf("%s answers%s, gitsi %s", env.Config.Hub.Host, via, v)
 	switch {
 	case v == version.Version:
 		text += " (same as this machine)"

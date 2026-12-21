@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -280,7 +281,7 @@ func (m *handover) undo(ctx context.Context, unreachable error, dry, yes bool) e
 	}
 	switch {
 	case err != nil:
-		fmt.Fprintf(out, "\nThe new hub (%s) could not be asked what was done on it since then: %s\n", move.Hub.Host, describe(err))
+		fmt.Fprintf(out, "\nThe new hub (%s) could not be asked what was done on it since then: %s\n", move.Hub.Host, fault.Line(err))
 	case len(made) > 0:
 		fmt.Fprintf(out, "\nThis stays on the new hub (%s) and does NOT come back:\n  %s\n", move.Hub.Host, strings.Join(made, "\n  "))
 	default:

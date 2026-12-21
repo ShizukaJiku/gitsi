@@ -5,8 +5,11 @@ package servecmd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 )
@@ -53,18 +57,73 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
-	cfg := hub.Config{Agent: "gitsi/" + version.Version, Info: hubInfo(env.Config), Log: env.Stderr}
-	if len(m.factories) > 0 {
-		var mux hub.Mux
-		for _, f := range m.factories {
-			h, caps := f(env)
-			mux = append(mux, h)
-			cfg.Caps = append(cfg.Caps, caps...)
-		}
-		cfg.Handler = mux
+	cfg, mux := m.config(env, hubInfo(env.Config))
+	cfg.Log = env.Stderr
+	if mux != nil {
+		// A session the edge's watch holds can carry whole sessions (internal/opsrelay): each one is this same serve loop, with its
+		// own handlers (some keep state per session) and without a carrier inside, so nothing nests. Its trace is not written: no
+		// one reads this process's stderr for it.
+		info := cfg.Info
+		exe, _ := os.Executable()
+		cfgPath, _ := config.Path()
+		carrier := opsrelay.Carrier{Stale: filesChanged(exe, cfgPath), Serve: func(ctx context.Context, rw io.ReadWriter) error {
+			inner, innerMux := m.config(env, info)
+			inner.Handler = append(hub.Mux{carriedGuard{}}, innerMux...)
+			return hub.Serve(ctx, rw, rw, inner)
+		}}
+		cfg.Handler = append(mux, carrier)
+		cfg.Caps = append(cfg.Caps, opsrelay.SessionCap)
 	}
 	// the wire is base64 text (proto.Armor): the remote shell may reinterpret binary bytes
 	return hub.Serve(ctx, proto.NewArmorReader(env.Stdin), proto.NewArmorWriter(env.Stdout), cfg)
+}
+
+// filesChanged reports, each time it is called, whether any of paths changed since it was made: its size or modification time,
+// or a missing file that appeared. Here: the hub's gitsi replaced by an update, or its configuration edited.
+func filesChanged(paths ...string) func() bool {
+	stamp := func() []string {
+		s := make([]string, len(paths))
+		for i, p := range paths {
+			if fi, err := os.Stat(p); err == nil && p != "" {
+				s[i] = strconv.FormatInt(fi.Size(), 10) + " " + fi.ModTime().String()
+			}
+		}
+		return s
+	}
+	start := stamp()
+	return func() bool { return !slices.Equal(stamp(), start) }
+}
+
+// carriedGuard refuses, inside a carried session, what must keep a session of its own: an agent session (D43: only its owner
+// opens it, in a terminal, and nothing else carries it), watch's notices, the gateway and another carrier. It comes first in the
+// mux, so it answers before the handler that would serve the kind; the session goes on.
+type carriedGuard struct{}
+
+func (carriedGuard) Handles(k proto.Kind) bool {
+	switch k {
+	case proto.KindAgent, proto.KindWatch, proto.KindGateway, proto.KindSession:
+		return true
+	}
+	return false
+}
+
+func (carriedGuard) Handle(_ context.Context, f proto.Frame, _ io.Writer) error {
+	return fmt.Errorf("frame %d does not travel through the session of watch: it needs a session of its own over ssh", f.Kind)
+}
+
+// config is one serve session's configuration: fresh handlers from the factories, and the capabilities they announce. mux is its
+// Handler, nil without factories.
+func (m mod) config(env *module.Env, info map[string]string) (cfg hub.Config, mux hub.Mux) {
+	cfg = hub.Config{Agent: "gitsi/" + version.Version, Info: info}
+	for _, f := range m.factories {
+		h, caps := f(env)
+		mux = append(mux, h)
+		cfg.Caps = append(cfg.Caps, caps...)
+	}
+	if mux != nil {
+		cfg.Handler = mux
+	}
+	return cfg, mux
 }
 
 // hubInfo is what this hub announces to the edge: its folder layout (decided here, not on the edge), its version, its system

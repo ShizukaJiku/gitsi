@@ -58,7 +58,9 @@ internal/
   testhome           tests only: TestMain with a temporary profile (nothing touches the user's real data)
   -- system adapters --
   transport          Transport interface + SSHExec (ssh.exe/scp.exe): Run, Stream, Forward (-L only); optional
-                     capabilities by type assertion: Executor (live output), Fetcher (download), *Diagnostics (stderr)
+                     capabilities by type assertion: Executor (live output), Fetcher (download), *Diagnostics (stderr),
+                     Router (the tunnel: Tunneling, Recheck);
+                     before each connection Locate picks the hub's address, or its Proxy (the tunnel, D48) when none answers
   gitx               git.exe wrapper (injectable Runner)
   clipboard          reading and writing the desktop clipboard (Win32 on Windows)
   desktop            the user's desktop through the Windows API (syscall): hotkey, clipboard listener and counter, direct
@@ -69,6 +71,9 @@ internal/
   -- protocol and mailbox --
   proto              versioned hub<->edge frames and the base64 text wire (armor) (leaf)
   hub                protocol server (Serve + Handler); it does not know the CLI
+  hubssh             the one ssh transport to a hub, built from the edge's configuration (every command, setup and doctor)
+  wstunnel           the edge's tunnel client: TLS, the WebSocket upgrade with a service token, RFC 6455 frames (standard library)
+  wstunnel/wstest    tests only: a local TLS WebSocket server for the tests of wstunnel and tunnel-proxy
   hubclient          opens the `serve --stdio` session through Transport (the hub finds its gitsi in its own config)
   mailbox            mailbox store (Store), the hub's Handler and the edge's Client; pure domain, no CLI
   archive            safe tar of folders and of what Explorer copies (no links, no paths that escape)
@@ -76,7 +81,7 @@ internal/
                      the session also carries the shared clipboard both ways
   clip               the shared clipboard: the item, its frames, the hub's slot and the Sharer (read, filter, send, receive, write)
   localauth          how two gitsi processes of the same user recognize each other over loopback: a key that never crosses the socket
-  opsrelay           the quick hub operations share the session of watch (decision D35)
+  opsrelay           quick hub operations and short serve sessions share the sessions of watch (decision D35)
   shellcmd           a script in PowerShell, cmd, bash or sh with its exit code and its output as UTF-8
   agentexec          agent sessions (AGENT.md): the edge runs the hub's commands, the hub publishes the session on its loopback
   gateway            TCP destinations through the edge's session, build proxy and agent egress (GATEWAY.md)
@@ -89,7 +94,8 @@ internal/
   bridge             how the edge reaches the hub's bare repos: their git URL and the hub operation that creates one
   -- features (one package per CLI group) --
   modules/
-    provision        setup edge | hub | key, config      (OpenSSH, firewall, keys, ~/.ssh/config)
+    provision        setup edge | hub | key, config      (OpenSSH, firewall, keys, ~/.ssh/config; HubTransport: the route to
+                                                          the hub, another address or the tunnel, remembered in route.json)
     repo             share get sync publish list status (get on the hub: working clone of the local bridge)
     mirrorcmd        mirror add ls rm sync (edge)       (origin branches into the bridge's hidden refs/gitsi/mirror/*)
     drop             send take (both roles)             (mailbox: files, folders, text, clipboard)
@@ -100,6 +106,7 @@ internal/
     policycmd        policy
     update           update [-check | -publish]
     watchcmd         watch (both: notices and clipboard; -tray, -autostart on the hub), edges (hub)
+    tunnelcmd        tunnel-proxy (edge, hidden)            (the ProxyCommand that carries ssh through the hub's tunnel)
     cleancmd         clean [-dry-run]                    (applies retention on the spot)
     dockercmd        docker                              (edge: sets up the official docker against the hub's Docker)
     statuscmd        status                              (gathers the read-only probes app hands it: drop.Pending,

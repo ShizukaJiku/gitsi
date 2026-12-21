@@ -5,12 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -90,5 +98,138 @@ func TestHubInfoAnnouncesSystemAndHubOps(t *testing.T) {
 	info := hubInfo(config.Default())
 	if info["os"] != runtime.GOOS || info["arch"] != runtime.GOARCH || info["hub-ops"] != "1" || info["layout.repos"] == "" {
 		t.Fatalf("%v", info)
+	}
+}
+
+type pipeRW struct {
+	io.Reader
+	io.Writer
+}
+
+type nopRouter struct{}
+
+func (nopRouter) Handles(proto.Kind) bool                              { return false }
+func (nopRouter) Handle(context.Context, proto.Frame, io.Writer) error { return nil }
+
+// A session that watch holds can carry whole serve sessions: each one greets with this hub's capabilities, has handlers of its
+// own (the factories run again: some handlers keep state per session) and offers no carrier inside.
+func TestServeCarriesWholeSessionsWithTheirOwnHandlers(t *testing.T) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var made atomic.Int32
+	m := New(func(*module.Env) (hub.Router, []string) { made.Add(1); return nopRouter{}, []string{"fake"} }).(mod)
+	env := &module.Env{Stdin: inR, Stdout: outW, Stderr: io.Discard, Config: config.Default()}
+	done := make(chan error, 1)
+	go func() { done <- m.run(ctx, env, []string{"--stdio"}); outW.Close() }()
+	wire := proto.Armor(pipeRW{outR, inW})
+	h, err := proto.ClientHello(wire, proto.Hello{Agent: "edge"})
+	if err != nil || !slices.Contains(h.Caps, "fake") || !slices.Contains(h.Caps, opsrelay.SessionCap) {
+		t.Fatalf("outer greeting %+v, %v", h, err)
+	}
+	if err := proto.WriteJSON(wire, proto.KindSession, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	link := gateway.NewLink(wire, func() { inW.Close() })
+	go func() { _ = link.Serve(ctx, nil) }()
+	st, err := link.Open(ctx, "serve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := hubclient.Over(ctx, st, "watch", "fake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Has("fake") || c.Has(opsrelay.SessionCap) || c.Hello.Info["version"] == "" || made.Load() != 2 {
+		t.Fatalf("inner greeting %+v, handlers made %d", c.Hello, made.Load())
+	}
+	c.Close()
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("serve ended with %v", err)
+	}
+}
+
+// An agent session (D43), watch's notices, the gateway and another carrier never travel inside a carried session: the hub answers
+// an error before any handler sees the frame, and the session goes on.
+func TestACarriedSessionRefusesWhatNeedsItsOwnSession(t *testing.T) {
+	for _, k := range []proto.Kind{proto.KindAgent, proto.KindWatch, proto.KindGateway, proto.KindSession} {
+		if !(carriedGuard{}).Handles(k) {
+			t.Errorf("kind %d must be refused inside a carried session", k)
+		}
+	}
+	for _, k := range []proto.Kind{proto.KindList, proto.KindPutBegin, proto.KindGetBegin, proto.KindOp, proto.KindMirror} {
+		if (carriedGuard{}).Handles(k) {
+			t.Errorf("kind %d must be served inside a carried session", k)
+		}
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var served atomic.Int32
+	m := New(func(*module.Env) (hub.Router, []string) { return takeAll{&served}, []string{"fake"} }).(mod)
+	env := &module.Env{Stdin: inR, Stdout: outW, Stderr: io.Discard, Config: config.Default()}
+	go func() { _ = m.run(ctx, env, []string{"--stdio"}); outW.Close() }()
+	wire := proto.Armor(pipeRW{outR, inW})
+	if _, err := proto.ClientHello(wire, proto.Hello{Agent: "edge"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.WriteJSON(wire, proto.KindSession, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	link := gateway.NewLink(wire, func() { inW.Close() })
+	go func() { _ = link.Serve(ctx, nil) }()
+	st, err := link.Open(ctx, "serve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c, err := hubclient.Over(ctx, st, "watch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.WriteJSON(c.RW, proto.KindAgent, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := proto.ReadFrame(c.RW); err != nil || f.Kind != proto.KindError || served.Load() != 0 {
+		t.Fatalf("kind %d, err %v, served %d: the agent frame must be refused before its handler", f.Kind, err, served.Load())
+	}
+	if err := proto.WriteJSON(c.RW, proto.KindList, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := proto.ReadFrame(c.RW); err != nil || f.Kind != proto.KindOK || served.Load() != 1 {
+		t.Fatalf("kind %d, err %v, served %d: the session must go on", f.Kind, err, served.Load())
+	}
+}
+
+// takeAll serves every kind but the carrier's with an OK, counting what reached it.
+type takeAll struct{ n *atomic.Int32 }
+
+func (takeAll) Handles(k proto.Kind) bool { return k != proto.KindSession }
+func (t takeAll) Handle(_ context.Context, _ proto.Frame, w io.Writer) error {
+	t.n.Add(1)
+	return proto.WriteFrame(w, proto.Frame{Kind: proto.KindOK})
+}
+
+// The hub's gitsi or its configuration changing on disk is what makes a long serve loop stale.
+func TestFilesChangedSeesAReplacedFile(t *testing.T) {
+	dir := t.TempDir()
+	exe, cfg := filepath.Join(dir, "gitsi.exe"), filepath.Join(dir, "config.json")
+	for _, p := range []string{exe, cfg} {
+		if err := os.WriteFile(p, []byte("v1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed := filesChanged(exe, cfg, filepath.Join(dir, "missing"))
+	if changed() {
+		t.Fatal("nothing changed yet")
+	}
+	if err := os.WriteFile(exe, []byte("v2, a new build"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !changed() {
+		t.Fatal("a replaced binary is a change")
 	}
 }

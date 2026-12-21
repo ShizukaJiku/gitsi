@@ -105,6 +105,25 @@ func TestAsAndWrapping(t *testing.T) {
 	}
 }
 
+// Line puts a failure in one report row or sentence: the cause ssh gave and the action stay, the wrapping and the line break go.
+func TestLine(t *testing.T) {
+	withCause := New(Unreachable, "could not reach the hub through the tunnel (ssh.example.com)", "check hub.tunnel_command")
+	withCause.Err = errors.New("websocket: bad handshake")
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("wrapped: %w", New(Auth, "login rejected", "check the SSH key")), "login rejected -> check the SSH key"},
+		{New(NotConfigured, "layout missing", ""), "layout missing"},
+		{withCause, "could not reach the hub through the tunnel (ssh.example.com) [websocket: bad handshake] -> check hub.tunnel_command"},
+		{errors.New("connection refused"), "connection refused"},
+	} {
+		if got := Line(tc.err); got != tc.want {
+			t.Errorf("Line(%v) = %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
 // ssh prints both "Identity file ... not accessible" and "Permission denied": the real cause is the missing key.
 func TestMissingKeyBeatsPermissionDenied(t *testing.T) {
 	stderr := strings.Join([]string{

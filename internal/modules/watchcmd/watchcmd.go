@@ -22,7 +22,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
-	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
@@ -238,22 +237,19 @@ func (s *session) runEdge(ctx context.Context) error {
 	id.Reactions = r.names()
 	var hubClip atomic.Bool // the hub of the current session shares its clipboard
 	var told atomic.Bool    // the user was already told it does not
+	reroute := &rerouter{}  // brings the sessions back from the tunnel once the hub's network answers again
 	c := &watch.Client{
-		Dial: func(ctx context.Context) (io.ReadWriter, func(), error) {
-			conn, err := hubclient.Dial(ctx, env.Transport, watch.Cap, clip.Cap)
+		Dial: reroute.track(func(ctx context.Context) (io.ReadWriter, func(), error) {
+			conn, err := dialNeeding(ctx, env.Transport, watch.Cap, errNoWatch, clip.Cap)
 			if err != nil {
 				return nil, nil, err
-			}
-			if !conn.Has(watch.Cap) {
-				conn.Close()
-				return nil, nil, errNoWatch
 			}
 			hubClip.Store(conn.Has(clip.Cap))
 			if s.clipOn && !conn.Has(clip.Cap) && !told.Swap(true) {
 				s.printf("the hub's gitsi does not offer the shared clipboard (it is older than 1.3.0): on the hub, gitsi update -publish")
 			}
 			return conn.RW, func() { conn.Close() }, nil
-		},
+		}),
 		Fatal:    fatal,
 		Identity: id,
 		React: func(ctx context.Context, e watch.Event) bool {
@@ -282,7 +278,8 @@ func (s *session) runEdge(ctx context.Context) error {
 	if err := s.startUI(ctx); err != nil {
 		return err
 	}
-	s.startRelay(ctx, env)
+	s.startRelay(ctx, env, reroute)
+	go reroute.run(ctx, env.Transport, s.printf)
 	mirrorCtx, stopMirror := context.WithCancel(ctx)
 	mirrorDone := make(chan struct{})
 	go func() {

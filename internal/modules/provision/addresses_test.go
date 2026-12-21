@@ -40,7 +40,7 @@ func movedHub(t *testing.T, presented string) (hub config.Hub, sshDir string) {
 
 func TestLocateHubFollowsTheSameHubToAnotherAddress(t *testing.T) {
 	hub, sshDir := movedHub(t, strings.Join(strings.Fields(edPub)[:2], " "))
-	if got := LocateHub(context.Background(), hub); got != "127.0.0.1" {
+	if got, _ := LocateHub(context.Background(), hub); got != "127.0.0.1" {
 		t.Fatalf("address: %s", got)
 	}
 	saved, err := config.Load()
@@ -59,7 +59,7 @@ func TestLocateHubFollowsTheSameHubToAnotherAddress(t *testing.T) {
 func TestLocateHubIgnoresAnotherMachine(t *testing.T) {
 	other := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	hub, sshDir := movedHub(t, other)
-	if got := LocateHub(context.Background(), hub); got != hub.Host {
+	if got, _ := LocateHub(context.Background(), hub); got != hub.Host {
 		t.Fatalf("address: %s", got)
 	}
 	if saved, err := config.Load(); err != nil || saved.Hub.Host != hub.Host || exists(filepath.Join(sshDir, "config")) {
@@ -69,7 +69,7 @@ func TestLocateHubIgnoresAnotherMachine(t *testing.T) {
 	if err := os.Remove(filepath.Join(sshDir, "known_hosts")); err != nil {
 		t.Fatal(err)
 	}
-	if got := LocateHub(context.Background(), hub); got != hub.Host {
+	if got, _ := LocateHub(context.Background(), hub); got != hub.Host {
 		t.Errorf("without a known key: %s", got)
 	}
 }

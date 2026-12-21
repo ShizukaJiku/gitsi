@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // A hub that moves between networks has an address on each (hub.addresses). The edge uses the current one while it answers;
@@ -26,17 +27,30 @@ const (
 	otherAddressTimeout   = 3 * time.Second
 )
 
-// LocateHub returns the address hub answers on, and saves it when it is another one. Without an answer it returns hub.Host, whose
-// error explains itself.
-func LocateHub(ctx context.Context, hub config.Hub) string {
-	if len(hub.Addresses) == 0 || answers(ctx, hub.Host, hub.Port, currentAddressTimeout) {
-		return hub.Host
-	}
+// LocateHub returns the address hub answers on, and saves it when it is another one; direct says it answered. Without an answer
+// it returns hub.Host, whose error explains itself, or, with a tunnel, says to go through it (route.go).
+func LocateHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return hub.Host
+		return hub.Host, true
 	}
 	sshDir := filepath.Join(home, ".ssh")
+	if !hub.Tunneled() { // the current address unless another one answers with its key
+		host, _ = locateAnswering(ctx, sshDir, hub)
+		return host, true
+	}
+	r := readRoute()
+	if r.recent(hub) {
+		return hub.Host, false
+	}
+	return probeHub(ctx, sshDir, hub, r)
+}
+
+// locateAnswering asks the current address, then the others; found says one answered (with the hub's key, for the others).
+func locateAnswering(ctx context.Context, sshDir string, hub config.Hub) (host string, found bool) {
+	if answers(ctx, hub.Host, hub.Port, currentAddressTimeout) {
+		return hub.Host, true
+	}
 	knownHosts := filepath.Join(sshDir, "known_hosts")
 	want := ""
 	for _, a := range union([]string{hub.Host}, hub.Addresses...) {
@@ -45,7 +59,7 @@ func LocateHub(ctx context.Context, hub config.Hub) string {
 		}
 	}
 	if want == "" {
-		return hub.Host
+		return hub.Host, false
 	}
 	others := slices.DeleteFunc(slices.Clone(hub.Addresses), func(a string) bool { return a == hub.Host })
 	up := make(chan string, len(others))
@@ -66,9 +80,9 @@ func LocateHub(ctx context.Context, hub config.Hub) string {
 			continue
 		}
 		saveAddress(sshDir, hub, a)
-		return a
+		return a, true
 	}
-	return hub.Host
+	return hub.Host, false
 }
 
 // saveAddress leaves address as hub's in the configuration and in the ~/.ssh/config block git uses. It is best effort: this
@@ -107,9 +121,7 @@ func knownFingerprint(path, host string, port int) string {
 	if err != nil {
 		return ""
 	}
-	if portOr22(port) != 22 {
-		host = "[" + host + "]:" + strconv.Itoa(port)
-	}
+	host = transport.HostKeyName(host, port)
 	for line := range strings.Lines(string(b)) {
 		f := strings.Fields(line)
 		if len(f) >= 3 && f[1] == "ssh-ed25519" && slices.Contains(strings.Split(f[0], ","), host) {
@@ -121,10 +133,16 @@ func knownFingerprint(path, host string, port int) string {
 	return ""
 }
 
+// sameHub says whether now is the hub before was: same user and port, and the key pinned for before's address is the one now
+// presents.
+func sameHub(knownHosts string, before, now config.Hub, fingerprint string) bool {
+	return before.Host != "" && before.User == now.User && before.Port == now.Port && fingerprint != "" && knownFingerprint(knownHosts, before.Host, before.Port) == fingerprint
+}
+
 // keepAddresses are the addresses of now, a hub just paired: those of before too when it is the same hub on another network,
 // that is, when before's host key is fingerprint.
 func keepAddresses(knownHosts string, before, now config.Hub, fingerprint string) []string {
-	if before.Host == "" || before.User != now.User || before.Port != now.Port || fingerprint == "" || knownFingerprint(knownHosts, before.Host, before.Port) != fingerprint {
+	if !sameHub(knownHosts, before, now, fingerprint) {
 		return nil
 	}
 	if before.Host == now.Host {
