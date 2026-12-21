@@ -13,6 +13,7 @@ is now refused (see below).
 ### Added
 - `hub.tunnel_host` and `hub.tunnel_command`: an edge away from the hub's network reaches it through a tunnel the user hosts, used only when no address answers. The hub must present the host key already known for its address; `status` says when the tunnel was used, and git follows the same way.
 - `setup edge -tunnel <host> -tunnel-command <command>` pairs away from the hub's network: the key read through the tunnel must match `-hostkey`. Pairing again on the hub's network keeps its tunnel.
+- `docs/TUNNEL.md`: hosting the tunnel on the hub, the edge's token, and what each failure means.
 - `gitsi tunnel-proxy %h` carries ssh through a WebSocket tunnel such as Cloudflare's, so an edge needs no tunnel client of its own. `setup tunnel-token` saves the tunnel's service token from stdin in a file only the user can read.
 - With `gitsi watch` running, its sessions leave the tunnel once the hub's network answers again, and no command waits for the LAN away from home.
 - `check` goes on through the tunnel when the hub's address does not answer, and a failure through it says what to look at (the tunnel's command, its access, the hub and its tunnel). On the hub's network, `check` and `setup edge -tunnel` try the tunnel too, so a problem shows up while it can still be fixed there. `setup key` goes through the tunnel too.

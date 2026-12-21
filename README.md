@@ -451,7 +451,8 @@ gitsi config set hub.tunnel_host ssh.example.com
 gitsi config set hub.tunnel_command "cloudflared access ssh --hostname %h"
 ```
 gitsi carries a WebSocket tunnel such as Cloudflare's itself, so the edge needs no tunnel client: save the tunnel's service
-token once (the client id and the secret on stdin, one per line) and name `gitsi tunnel-proxy`:
+token once (the client id and the secret on stdin, one per line) and name `gitsi tunnel-proxy`. How to host the tunnel and what
+to do when it fails: [`docs/TUNNEL.md`](docs/TUNNEL.md).
 
 ```powershell
 gitsi setup tunnel-token
@@ -530,6 +531,7 @@ sshd on Windows, fuzzing, `staticcheck`, CodeQL and `govulncheck`; what it canno
 - [`docs/WORKFLOW.md`](docs/WORKFLOW.md) - the edge <-> hub <-> origin workflow
 - [`docs/AGENT.md`](docs/AGENT.md) - agents that use the other machine: commands on an edge that opens a session, a way out through the hub, and what to know first
 - [`docs/WATCH.md`](docs/WATCH.md) - design of `gitsi watch` (hub notices and reactions)
+- [`docs/TUNNEL.md`](docs/TUNNEL.md) - reaching the hub through a tunnel from another network: hosting it, the edge's token, failures
 - [`docs/MIRROR.md`](docs/MIRROR.md) - design of `gitsi mirror` (origin branches the edge keeps on the bridge)
 - [`docs/DEVSTACK.md`](docs/DEVSTACK.md) - manifest, selection and Compose workspace for `gitsi devstack`
 - [`docs/CLIP.md`](docs/CLIP.md) - the shared clipboard between hub and edge (design and behavior)
