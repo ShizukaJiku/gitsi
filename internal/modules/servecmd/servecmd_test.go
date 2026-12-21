@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -209,4 +211,25 @@ func (takeAll) Handles(k proto.Kind) bool { return k != proto.KindSession }
 func (t takeAll) Handle(_ context.Context, _ proto.Frame, w io.Writer) error {
 	t.n.Add(1)
 	return proto.WriteFrame(w, proto.Frame{Kind: proto.KindOK})
+}
+
+// The hub's gitsi or its configuration changing on disk is what makes a long serve loop stale.
+func TestFilesChangedSeesAReplacedFile(t *testing.T) {
+	dir := t.TempDir()
+	exe, cfg := filepath.Join(dir, "gitsi.exe"), filepath.Join(dir, "config.json")
+	for _, p := range []string{exe, cfg} {
+		if err := os.WriteFile(p, []byte("v1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	changed := filesChanged(exe, cfg, filepath.Join(dir, "missing"))
+	if changed() {
+		t.Fatal("nothing changed yet")
+	}
+	if err := os.WriteFile(exe, []byte("v2, a new build"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !changed() {
+		t.Fatal("a replaced binary is a change")
+	}
 }

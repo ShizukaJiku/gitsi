@@ -33,6 +33,9 @@ var sessionRequest = []byte(`{"session":"serve"}`)
 // handlers). The edge's watch holds the session; the hub never opens a stream.
 type Carrier struct {
 	Serve func(ctx context.Context, rw io.ReadWriter) error
+	// Stale, optional, says the hub changed since this carrier's serve loop started (its gitsi updated, its configuration
+	// edited): a session it served would answer with the old version and layout, so it gives none and the command uses ssh.
+	Stale func() bool
 }
 
 // Handles implements hub.Router.
@@ -51,6 +54,9 @@ func (c Carrier) HandleSession(ctx context.Context, _ proto.Frame, in io.Reader,
 	return gateway.NewLink(proto.ReadWriter{Reader: in, Writer: out}, nil).Serve(ctx, func(ctx context.Context, target string, accept func() (io.ReadWriteCloser, error)) error {
 		if target != sessionTarget {
 			return errors.New("this hub carries only serve sessions")
+		}
+		if c.Stale != nil && c.Stale() {
+			return errors.New("the hub's gitsi or its configuration changed since the session of watch started")
 		}
 		rw, err := accept()
 		if err != nil {

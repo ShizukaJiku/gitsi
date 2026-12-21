@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -63,7 +64,9 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 		// own handlers (some keep state per session) and without a carrier inside, so nothing nests. Its trace is not written: no
 		// one reads this process's stderr for it.
 		info := cfg.Info
-		carrier := opsrelay.Carrier{Serve: func(ctx context.Context, rw io.ReadWriter) error {
+		exe, _ := os.Executable()
+		cfgPath, _ := config.Path()
+		carrier := opsrelay.Carrier{Stale: filesChanged(exe, cfgPath), Serve: func(ctx context.Context, rw io.ReadWriter) error {
 			inner, innerMux := m.config(env, info)
 			inner.Handler = append(hub.Mux{carriedGuard{}}, innerMux...)
 			return hub.Serve(ctx, rw, rw, inner)
@@ -73,6 +76,22 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	}
 	// the wire is base64 text (proto.Armor): the remote shell may reinterpret binary bytes
 	return hub.Serve(ctx, proto.NewArmorReader(env.Stdin), proto.NewArmorWriter(env.Stdout), cfg)
+}
+
+// filesChanged reports, each time it is called, whether any of paths changed since it was made: its size or modification time,
+// or a missing file that appeared. Here: the hub's gitsi replaced by an update, or its configuration edited.
+func filesChanged(paths ...string) func() bool {
+	stamp := func() []string {
+		s := make([]string, len(paths))
+		for i, p := range paths {
+			if fi, err := os.Stat(p); err == nil && p != "" {
+				s[i] = strconv.FormatInt(fi.Size(), 10) + " " + fi.ModTime().String()
+			}
+		}
+		return s
+	}
+	start := stamp()
+	return func() bool { return !slices.Equal(stamp(), start) }
 }
 
 // carriedGuard refuses, inside a carried session, what must keep a session of its own: an agent session (D43: only its owner

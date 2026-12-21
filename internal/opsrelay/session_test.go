@@ -38,6 +38,7 @@ type carrierRig struct {
 	served atomic.Int32 // inner sessions served in all
 	links  atomic.Int32 // carriers the relay opened
 	relay  *Relay
+	stale  atomic.Bool // the hub's gitsi changed since its carrier started
 }
 
 const testHub = "u@h:22"
@@ -66,7 +67,7 @@ func newCarrierRig(t *testing.T, linkOK bool) *carrierRig {
 			toHubR, toHubW := io.Pipe()
 			toEdgeR, toEdgeW := io.Pipe()
 			go func() {
-				_ = hub.Serve(ctx, toHubR, toEdgeW, hub.Config{Agent: "outer", Caps: []string{SessionCap}, Handler: hub.Mux{Carrier{Serve: inner}}})
+				_ = hub.Serve(ctx, toHubR, toEdgeW, hub.Config{Agent: "outer", Caps: []string{SessionCap}, Handler: hub.Mux{Carrier{Serve: inner, Stale: r.stale.Load}}})
 				toEdgeW.Close()
 			}()
 			rw := proto.ReadWriter{Reader: toEdgeR, Writer: toHubW}
@@ -262,5 +263,18 @@ func TestADrainedCarrierClosesAfterItsSessions(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("not closed after its last session")
+	}
+}
+
+// A carrier whose hub changed (its gitsi updated, its configuration edited) gives no session: its serve loop would answer with
+// the old version and layout, so the command goes through ssh and gets the new one.
+func TestAStaleCarrierGivesNoSession(t *testing.T) {
+	r := newCarrierRig(t, true)
+	c := r.open(t)
+	c.Close()
+	r.stale.Store(true)
+	if conn, ok := OpenSession(r.ctx, r.dir, testHub); ok {
+		conn.Close()
+		t.Fatal("a stale carrier gives no session")
 	}
 }
