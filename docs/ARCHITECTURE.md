@@ -69,6 +69,7 @@ internal/
   -- protocol and mailbox --
   proto              versioned hub<->edge frames and the base64 text wire (armor) (leaf)
   hub                protocol server (Serve + Handler); it does not know the CLI
+  hubssh             the one ssh transport to a hub, built from the edge's configuration (every command, setup and doctor)
   hubclient          opens the `serve --stdio` session through Transport (the hub finds its gitsi in its own config)
   mailbox            mailbox store (Store), the hub's Handler and the edge's Client; pure domain, no CLI
   archive            safe tar of folders and of what Explorer copies (no links, no paths that escape)

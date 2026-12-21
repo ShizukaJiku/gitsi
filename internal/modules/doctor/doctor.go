@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -214,7 +215,7 @@ var sshShown = []string{"hostname", "user", "port", "identityfile", "proxycomman
 // sshOptions shows what OpenSSH will really apply to the hub (ssh -G evaluates ~/.ssh/config without connecting).
 func sshOptions(ctx context.Context, d Deps, h config.Hub, rs *[]Result) {
 	// the same options gitsi's own runs pass (key, BatchMode, timeout...), or -G would describe an ssh gitsi never runs
-	ssh := transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: h.KeyFile, OS: h.OS}
+	ssh := hubssh.New(h)
 	out, err := d.Output(ctx, "ssh", ssh.ConfigArgs()...)
 	if err != nil {
 		add(rs, Warn, "SSH options", "ssh -G failed: %v", err)

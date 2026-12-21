@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -274,7 +275,9 @@ func setupKeyCmd(ctx context.Context, env *module.Env, args []string) error {
 	d := KeyDeps{
 		Current: env.Transport,
 		Dial: func(k string) transport.Transport {
-			return &transport.SSHExec{Host: h.Host, User: h.User, Port: h.Port, KeyFile: k, OS: h.OS}
+			h := h
+			h.KeyFile = k
+			return hubssh.New(h)
 		},
 		Keygen: sshKeygen,
 		Out:    env.Stdout,

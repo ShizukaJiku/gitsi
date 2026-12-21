@@ -1,0 +1,62 @@
+package hubssh
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+)
+
+func TestNewCarriesEverythingTheConfigurationSays(t *testing.T) {
+	h := config.Hub{Host: "192.0.2.3", User: "user", Port: 2222, KeyFile: `C:\keys\gitsi_ed25519`, OS: "windows", Alias: "gitsi-hub",
+		Addresses: []string{"192.0.2.3", "192.0.2.4"}}
+	s := New(h)
+	if s.Host != h.Host || s.User != h.User || s.Port != h.Port || s.KeyFile != h.KeyFile || s.OS != h.OS {
+		t.Fatalf("%+v from %+v", s, h)
+	}
+	if s.Locate != nil || s.Trace != nil {
+		t.Fatal("finding another address and tracing are the caller's choice, not the constructor's")
+	}
+}
+
+// Every way of reaching a hub over ssh is built by New: whatever the configuration adds to the connection (a tunnel) then reaches
+// every command, setup and diagnosis alike, instead of the one place someone remembered.
+func TestOnlyNewBuildsTheSSHTransport(t *testing.T) {
+	root := filepath.Join("..", "..")
+	var offenders []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if name := d.Name(); name == ".git" || name == ".claude" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		slash := filepath.ToSlash(path)
+		if strings.Contains(slash, "/internal/hubssh/") || strings.Contains(slash, "/internal/transport/") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(b), "transport.SSHExec{") {
+			offenders = append(offenders, slash)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("build the ssh transport with hubssh.New, not by hand: %v", offenders)
+	}
+}

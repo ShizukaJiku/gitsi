@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -108,7 +109,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	fmt.Fprintf(env.Stdout, "Configuration saved in %s\n", p)
 
 	// 4. Test the connection. Until the hub admits this machine, its firewall ignores it or sshd rejects its key.
-	t := &transport.SSHExec{Host: *host, User: *user, Port: *port, KeyFile: keyFile}
+	t := hubssh.New(config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile})
 	res, err := waitAdmitted(ctx, env, t)
 	if err != nil && ctx.Err() != nil {
 		return err
