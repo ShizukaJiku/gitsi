@@ -59,4 +59,7 @@ func TestNativeJobs(t *testing.T) {
 	if jobs, err := nativeList(root); err != nil || len(jobs) != 2 || jobs[1].State != "exited" {
 		t.Fatal(jobs, err)
 	}
+	if c, err := nativeLogs(filepath.Join(root, a.ID), 0); err != nil || c.Exit != "137" { // as on a Windows hub
+		t.Fatalf("a stopped job: %+v %v", c, err)
+	}
 }
