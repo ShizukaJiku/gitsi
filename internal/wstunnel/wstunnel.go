@@ -61,6 +61,7 @@ type Conn struct {
 	br   *bufio.Reader
 	wmu  sync.Mutex
 	wbuf []byte // the frame being sent, reused under wmu
+	shut bool   // this side sent its close: it sends nothing more (RFC 6455, 5.5.1)
 	left int64  // bytes of the current data frame not read yet
 	done bool   // the peer closed
 }
@@ -242,6 +243,13 @@ func (c *Conn) send(op byte, p []byte) error {
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.shut {
+		if op == opBinary {
+			return net.ErrClosed
+		}
+		return nil // a pong or a close in answer after ours: the peer expects nothing more
+	}
+	c.shut = op == opClose
 	h := append(c.wbuf[:0], 0x80|op)
 	switch n := len(p); {
 	case n < 126:

@@ -162,3 +162,38 @@ func TestConcurrentWritesKeepTheirFrames(t *testing.T) {
 		}
 	}
 }
+
+// After its close frame the client sends nothing (RFC 6455, 5.5.1): no pong to a late ping and no second close in answer to the
+// peer's. A peer that already closed its socket would answer those with a reset, which discards what the client still had to read.
+func TestNothingIsSentAfterTheClose(t *testing.T) {
+	after := make(chan []byte, 4)
+	tn := wstest.New(t, func(t *testing.T, br *bufio.Reader, w io.Writer) {
+		if op, _ := wstest.ReadFrame(t, br); op != opClose {
+			t.Errorf("first frame %d, want the close", op)
+		}
+		wstest.WriteFrame(w, true, opPing, []byte("late"))
+		wstest.WriteFrame(w, true, opClose, []byte{0x03, 0xe8})
+		for {
+			op, p := wstest.ReadFrame(t, br)
+			if op == 0 {
+				close(after)
+				return
+			}
+			after <- append([]byte{op}, p...)
+		}
+	})
+	c, err := Dial(context.Background(), tn.Host(), nil, tn.TLS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, c); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	for f := range after {
+		t.Errorf("sent after the close: opcode %d", f[0])
+	}
+}
