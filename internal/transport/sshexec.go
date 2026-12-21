@@ -36,6 +36,8 @@ type SSHExec struct {
 	Locate func(ctx context.Context, current string) (host string, direct bool)
 	// Proxy, optional, is another way to the same hub: a tunnel (config hub.tunnel_host and hub.tunnel_command).
 	Proxy *Proxy
+	// Probe, optional, asks the hub's addresses again, ignoring what Locate remembers: Recheck uses it to leave the tunnel.
+	Probe func(ctx context.Context, current string) (host string, direct bool)
 	// KnownHosts, optional, is the known_hosts file ssh checks the hub's key in: the one gitsi reads to recognize the hub.
 	// Windows' OpenSSH takes its default from the user's profile and ignores the environment, so the two could differ.
 	KnownHosts string
@@ -60,6 +62,27 @@ func (s *SSHExec) Settle(ctx context.Context) string {
 		s.tunneled = !direct && s.Proxy != nil
 	}
 	return s.Host
+}
+
+// Recheck, while the connections go through the tunnel, asks whether the hub answers on its addresses again and, when it does,
+// makes the next connections go there. It reports that change: a long session (watch) then reconnects to leave the tunnel.
+// The probe runs without the lock, so connections opened meanwhile are not held up by it.
+func (s *SSHExec) Recheck(ctx context.Context) bool {
+	s.mu.Lock()
+	if !s.tunneled || s.Probe == nil {
+		s.mu.Unlock()
+		return false
+	}
+	current := s.Host
+	s.mu.Unlock()
+	host, direct := s.Probe(ctx, current)
+	if !direct {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Host, s.tunneled = host, false
+	return true
 }
 
 // Tunneling says whether the connections go through the tunnel.

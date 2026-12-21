@@ -459,7 +459,8 @@ gitsi setup edge -host 10.0.0.9 -user ana -tunnel ssh.example.com -tunnel-comman
 ```
 `gitsi status` and `gitsi check` say when the connection went through the tunnel. On the hub's network, `check` and
 `setup edge` try the tunnel as well, so a wrong command or an expired access shows up before you leave. Once used, the tunnel is kept for 10 minutes before the addresses are asked
-again, and the block git uses follows it.
+again, and the block git uses follows it. With `gitsi watch` running, it asks every 5 minutes instead, so no command waits for
+the LAN, and its sessions move back off the tunnel once the hub's network answers.
 
 ## Global options and output
 They go **before** the command (after it they belong to the command, so they never clash with its flags):

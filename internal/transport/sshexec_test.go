@@ -286,3 +286,33 @@ func TestAFailureThroughTheTunnelNamesIt(t *testing.T) {
 		t.Errorf("direct: %+v", e)
 	}
 }
+
+// Recheck asks again, ignoring any memory, whether the hub answers on its address while the connections go through the tunnel:
+// a long session (watch) uses it to come back to the hub's network.
+func TestRecheckComesBackFromTheTunnel(t *testing.T) {
+	answers := false
+	probes := 0
+	s := &SSHExec{Host: "192.0.2.1", User: "u", Proxy: &Proxy{Host: "ssh.example.com", Command: "proxy %h"},
+		Locate: func(context.Context, string) (string, bool) { return "192.0.2.1", false },
+		Probe: func(_ context.Context, current string) (string, bool) {
+			probes++
+			if current != "192.0.2.1" {
+				t.Errorf("probed from %s", current)
+			}
+			return "192.0.2.2", answers
+		}}
+	if s.Recheck(context.Background()) {
+		t.Fatal("not through the tunnel yet: nothing to come back from")
+	}
+	if probes != 0 {
+		t.Fatal("a direct route is not probed")
+	}
+	s.Settle(context.Background())
+	if s.Recheck(context.Background()) || !s.Tunneling() {
+		t.Fatal("the address does not answer: still the tunnel")
+	}
+	answers = true
+	if !s.Recheck(context.Background()) || s.Tunneling() || !strings.Contains(strings.Join(s.runArgs("x"), " "), "u@192.0.2.2") {
+		t.Fatalf("back on the hub's network: tunneling %v, %q", s.Tunneling(), s.runArgs("x"))
+	}
+}

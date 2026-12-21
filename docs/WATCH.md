@@ -45,6 +45,9 @@ gitsi watch -- ssh -- gitsi serve --stdio  -------->  watch session (one process
 4. The hub sends a heartbeat every 30 s; the edge sends nothing but clipboard items (`CLIP.md`). When the edge goes 75 s without receiving anything (network down,
    hub off), it closes the session and retries with growing waits (5 s, 10 s, 30 s, 1 min, up to 5 min), showing the state in the
    terminal.
+5. With a tunnel to the hub (`DECISIONS.md` D48), a session keeps the way it opened with. While watch's sessions go through the
+   tunnel, it asks every 5 minutes whether the hub's network answers again. When it does, it closes them and they reconnect
+   directly. Each question also renews the edge's memory of the tunnel, so away from home no command waits for the LAN first.
 
 None of this needs a new process on the hub besides the session itself: each connected edge's `serve --stdio` does the watching and
 dies with the session.

@@ -119,6 +119,13 @@ func tunnelBlock(block []string, hub config.Hub) []string {
 // addresses (D46) or its tunnel (D48). Without either it is hubssh.New's, which always asks hub.Host.
 func HubTransport(hub config.Hub) *transport.SSHExec {
 	s := hubssh.New(hub)
+	if hub.Tunneled() {
+		s.Probe = func(ctx context.Context, current string) (string, bool) {
+			hub := hub
+			hub.Host = current
+			return ProbeHub(ctx, hub)
+		}
+	}
 	if len(hub.Addresses) > 0 || hub.Tunneled() {
 		s.Locate = func(ctx context.Context, current string) (string, bool) {
 			hub := hub
@@ -127,4 +134,18 @@ func HubTransport(hub config.Hub) *transport.SSHExec {
 		}
 	}
 	return s
+}
+
+// ProbeHub asks hub's addresses whatever the memory says, and records the answer: through the tunnel still, the memory starts
+// again, so commands do not wait for the LAN while something (watch) keeps asking; when an address answers, the tunnel is
+// forgotten and git's block goes there again.
+func ProbeHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return hub.Host, false
+	}
+	sshDir := filepath.Join(home, ".ssh")
+	host, direct = locateAnswering(ctx, sshDir, hub)
+	rememberRoute(sshDir, hub, !direct)
+	return host, direct
 }

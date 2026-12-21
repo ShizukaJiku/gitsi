@@ -153,3 +153,37 @@ func mustRoutePath(t *testing.T) string {
 	}
 	return p
 }
+
+// ProbeHub asks the addresses whatever is remembered: away from home it renews the memory, so short commands do not wait for the
+// LAN while watch keeps asking; back home it forgets the tunnel and git's block goes direct again.
+func TestProbeHubRenewsTheTunnelOrComesBack(t *testing.T) {
+	hub, sshDir, open := tunneledHub(t)
+	clock := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	withRouteClock(t, &clock)
+	if _, direct := ProbeHub(context.Background(), hub); direct {
+		t.Fatal("nothing answers")
+	}
+	clock = clock.Add(routeMemory - time.Minute)
+	if _, direct := ProbeHub(context.Background(), hub); direct {
+		t.Fatal("still nothing")
+	}
+	clock = clock.Add(5 * time.Minute) // past the first memory, within the renewed one
+	if !rememberedTunnel(hub) {
+		t.Fatal("the probe must renew the memory")
+	}
+	open()
+	if host, direct := ProbeHub(context.Background(), hub); !direct || host != hub.Host {
+		t.Fatalf("the address answers: %s %v", host, direct)
+	}
+	if throughTunnel(hub) || strings.Contains(sshConfigOf(t, sshDir), "ProxyCommand") {
+		t.Fatal("back home the tunnel is forgotten and git goes direct")
+	}
+	if HubTransport(hub).Probe == nil {
+		t.Error("the transport of a hub with a tunnel can come back")
+	}
+	plain := hub
+	plain.TunnelHost, plain.TunnelCommand = "", ""
+	if HubTransport(plain).Probe != nil {
+		t.Error("without a tunnel there is nothing to come back from")
+	}
+}
