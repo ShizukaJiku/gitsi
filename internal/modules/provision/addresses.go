@@ -34,24 +34,15 @@ func LocateHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 		return hub.Host, true
 	}
 	sshDir := filepath.Join(home, ".ssh")
-	if !hub.Tunneled() {
-		return locateAddress(ctx, sshDir, hub), true
+	if !hub.Tunneled() { // the current address unless another one answers with its key
+		host, _ = locateAnswering(ctx, sshDir, hub)
+		return host, true
 	}
-	if rememberedTunnel(hub) {
+	r := readRoute()
+	if r.recent(hub) {
 		return hub.Host, false
 	}
-	host, direct = locateAnswering(ctx, sshDir, hub)
-	rememberRoute(sshDir, hub, !direct)
-	return host, direct
-}
-
-// locateAddress is where to look for a hub without a tunnel: the current address unless another one answers with its key.
-func locateAddress(ctx context.Context, sshDir string, hub config.Hub) string {
-	if len(hub.Addresses) == 0 {
-		return hub.Host
-	}
-	host, _ := locateAnswering(ctx, sshDir, hub)
-	return host
+	return probeHub(ctx, sshDir, hub, r)
 }
 
 // locateAnswering asks the current address, then the others; found says one answered (with the hub's key, for the others).

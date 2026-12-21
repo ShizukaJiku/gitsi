@@ -57,36 +57,36 @@ func readRoute() route {
 	return r
 }
 
-// throughTunnel says whether the edge last reached hub through its tunnel, however long ago.
-func throughTunnel(hub config.Hub) bool {
-	r := readRoute()
+// tunneled says whether r is the edge's last way to hub through its tunnel, however long ago.
+func (r route) tunneled(hub config.Hub) bool {
 	return hub.Tunneled() && r.Tunnel && r.Hub == routeKey(hub)
 }
 
-// rememberedTunnel says whether the tunnel was the way to hub recently enough to skip asking its addresses.
-func rememberedTunnel(hub config.Hub) bool {
-	r := readRoute()
-	return throughTunnel(hub) && routeNow().Sub(r.At) < routeMemory
+// recent says whether r's tunnel to hub was the way recently enough to skip asking its addresses.
+func (r route) recent(hub config.Hub) bool {
+	return r.tunneled(hub) && routeNow().Sub(r.At) < routeMemory
 }
 
-// rememberRoute records the way that worked and, when it changed, rewrites the ~/.ssh/config block so git, docker and
-// `ssh <alias>` follow it. It is best effort: this command already knows its way.
-func rememberRoute(sshDir string, hub config.Hub, tunnel bool) {
-	was := throughTunnel(hub)
+// throughTunnel says whether the edge last reached hub through its tunnel, however long ago.
+func throughTunnel(hub config.Hub) bool { return readRoute().tunneled(hub) }
+
+// rememberedTunnel says whether the tunnel was the way to hub recently enough to skip asking its addresses.
+func rememberedTunnel(hub config.Hub) bool { return readRoute().recent(hub) }
+
+// rememberRoute records the way that worked (was is the one remembered before) and, when it changed, rewrites the ~/.ssh/config
+// block so git, docker and `ssh <alias>` follow it. It is best effort: this command already knows its way.
+func rememberRoute(sshDir string, hub config.Hub, tunnel, was bool) {
 	p, err := routePath()
 	if err != nil {
 		return
 	}
-	if !tunnel {
-		if !was {
-			return
-		}
-		_ = os.Remove(p)
-	} else {
+	if tunnel {
 		b, _ := json.Marshal(route{Hub: routeKey(hub), Tunnel: true, At: routeNow()})
 		if err := fsx.WriteFileAtomic(p, b, 0o600); err != nil {
 			return
 		}
+	} else if was {
+		_ = os.Remove(p)
 	}
 	if was == tunnel {
 		return
@@ -118,20 +118,19 @@ func tunnelBlock(block []string, hub config.Hub) []string {
 // HubTransport is the ssh transport to hub that, before each connection, finds where the hub answers now: another of its
 // addresses (D46) or its tunnel (D48). Without either it is hubssh.New's, which always asks hub.Host.
 func HubTransport(hub config.Hub) *transport.SSHExec {
-	s := hubssh.New(hub)
-	if hub.Tunneled() {
-		s.Probe = func(ctx context.Context, current string) (string, bool) {
+	at := func(find func(context.Context, config.Hub) (string, bool)) func(context.Context, string) (string, bool) {
+		return func(ctx context.Context, current string) (string, bool) {
 			hub := hub
 			hub.Host = current
-			return ProbeHub(ctx, hub)
+			return find(ctx, hub)
 		}
 	}
+	s := hubssh.New(hub)
+	if hub.Tunneled() {
+		s.Probe = at(ProbeHub)
+	}
 	if len(hub.Addresses) > 0 || hub.Tunneled() {
-		s.Locate = func(ctx context.Context, current string) (string, bool) {
-			hub := hub
-			hub.Host = current
-			return LocateHub(ctx, hub)
-		}
+		s.Locate = at(LocateHub)
 	}
 	return s
 }
@@ -144,8 +143,12 @@ func ProbeHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 	if err != nil {
 		return hub.Host, false
 	}
-	sshDir := filepath.Join(home, ".ssh")
+	return probeHub(ctx, filepath.Join(home, ".ssh"), hub, readRoute())
+}
+
+// probeHub asks hub's addresses and records the way, given what the edge remembered (r).
+func probeHub(ctx context.Context, sshDir string, hub config.Hub, r route) (host string, direct bool) {
 	host, direct = locateAnswering(ctx, sshDir, hub)
-	rememberRoute(sshDir, hub, !direct)
+	rememberRoute(sshDir, hub, !direct, r.tunneled(hub))
 	return host, direct
 }
