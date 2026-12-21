@@ -84,3 +84,19 @@ func TestLatestJarIgnoresMavenSideArtifacts(t *testing.T) {
 		t.Fatal("empty Maven output directory was accepted")
 	}
 }
+
+// The failure is about to cancel the other builds: none may start in the turn it leaves.
+func TestAFailedBuildKeepsItsTurn(t *testing.T) {
+	failure := errors.New("the compiler failed")
+	for _, want := range []error{failure, nil} {
+		e := Engine{Work: t.TempDir(), buildSlots: make(chan struct{}, 1), Run: func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+			return nil, want
+		}}
+		if err := e.runBuild(t.Context(), &Build{Command: []string{"make"}}, map[string]string{}); !errors.Is(err, want) {
+			t.Fatalf("%v, want %v", err, want)
+		}
+		if taken := len(e.buildSlots) == 1; taken != (want != nil) {
+			t.Errorf("build error %v: turn taken = %v", want, taken)
+		}
+	}
+}
