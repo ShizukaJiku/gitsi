@@ -2,6 +2,7 @@ package mailview
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,5 +37,50 @@ func TestListOnTheHubReadsTheInbox(t *testing.T) {
 	items, err := List(context.Background(), cfg, nil)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("%v %v", items, err)
+	}
+}
+
+// An edge admitted under a name that is not user@machine cannot be told apart: then nobody knows who shares the mailbox.
+func TestMachinesAreUnknownWithAnOddEdgeName(t *testing.T) {
+	for _, c := range []struct{ edges, want []string }{
+		{[]string{"me@A", "me@B"}, []string{mailbox.Hub, "me@A", "me@B"}},
+		{[]string{"me@A", "laptop"}, nil},
+		{[]string{"me@A", mailbox.Hub}, nil},
+	} {
+		cfg := config.Default()
+		for _, name := range c.edges {
+			cfg.Edges = append(cfg.Edges, config.Edge{Name: name})
+		}
+		if got := Machines(cfg); !slices.Equal(got, c.want) || (got == nil) != (c.want == nil) {
+			t.Errorf("%q: %q, want %q", c.edges, got, c.want)
+		}
+	}
+}
+
+// An item for everyone stays until the retention while an edge that may not have taken it cannot be told apart.
+func TestASharedItemStaysWhileAnEdgeIsUnknown(t *testing.T) {
+	for odd, stays := range map[string]bool{"laptop": true, "": false} {
+		home := t.TempDir()
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("HOME", home)
+		cfg := config.Default()
+		cfg.Role, cfg.Mailbox.Shared = config.RoleHub, true
+		cfg.Edges = []config.Edge{{Name: "me@A"}}
+		if odd != "" {
+			cfg.Edges = append(cfg.Edges, config.Edge{Name: odd})
+		}
+		if _, err := Store(cfg).AddFor(mailbox.Outbox, mailbox.Text, "", "a.txt", strings.NewReader("x"), "me@A", nil); err != nil {
+			t.Fatal(err)
+		}
+		items, err := HubItems(cfg)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("%+v %v", items, err)
+		}
+		if err := Taken(cfg, items[0]); err != nil {
+			t.Fatal(err)
+		}
+		if left, err := Store(cfg).List(mailbox.Outbox); err != nil || (len(left) == 1) != stays {
+			t.Errorf("odd edge %q: left %+v, %v", odd, left, err)
+		}
 	}
 }
