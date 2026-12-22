@@ -97,7 +97,7 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 		return fmt.Errorf("%w (on the hub, %s; here, %s; running the same share again goes on)", err, onHub, here)
 	}
 
-	url := cfg.Hub.HostAlias() + ":" + bare
+	url := bridge.URL(cfg, lay.Repos, *name)
 	if err := g.SetRemote(ctx, *remote, url); err != nil {
 		return left(err, "nothing changed")
 	}
