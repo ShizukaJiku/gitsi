@@ -207,10 +207,7 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
 	compose := func(args ...string) ([]byte, error) {
-		if effective != "" {
-			return e.composeEffective(ctx, c, effective, args...)
-		}
-		return e.compose(ctx, c, args...)
+		return e.composeIn(ctx, c, effective, args...)
 	}
 	if item.Kind == "job" {
 		model, err := e.readServiceModel(c, effective)
@@ -290,14 +287,8 @@ func (e Engine) stopServices(ctx context.Context, prior Plan, next Engine, keep 
 				return err
 			}
 		}
-		var err error
 		e.report("Stopping " + item.Name)
-		if effective != "" {
-			_, err = e.composeEffective(ctx, c, effective, "stop", c.Service)
-		} else {
-			_, err = e.compose(ctx, c, "stop", c.Service)
-		}
-		if err != nil {
+		if _, err := e.composeIn(ctx, c, effective, "stop", c.Service); err != nil {
 			return componentFailure(item.Name, fmt.Errorf("stop: %w", err))
 		}
 		if s != nil {

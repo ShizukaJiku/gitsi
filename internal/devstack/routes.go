@@ -148,11 +148,7 @@ func (e Engine) reloadRoutes(ctx context.Context, effective string) error {
 	proxy := e.Manifest.Components[name]
 	execProxy := func(args ...string) error {
 		args = append([]string{"exec", "-T", proxy.Service}, args...)
-		if effective != "" {
-			_, err := e.composeEffective(ctx, proxy, effective, args...)
-			return err
-		}
-		_, err := e.compose(ctx, proxy, args...)
+		_, err := e.composeIn(ctx, proxy, effective, args...)
 		return err
 	}
 	if err := execProxy("nginx", "-t"); err != nil {
