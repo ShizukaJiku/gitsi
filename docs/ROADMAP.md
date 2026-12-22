@@ -12,6 +12,7 @@ Planned improvements, in suggested order. When one is done it leaves this list, 
    - Unix hubs can publish a native executable, prepare a Git snapshot, run shell commands and supervise background jobs.
      Setup leaves SSH and the firewall to the operator. See the README for clipboard requirements.
    - Implement the tray, hotkeys and private clipboard handling on Linux and macOS. Finish macOS image and file support.
+   - `gitsi setup key` against Unix hubs: it edits the hub's key file with PowerShell, so today it needs a Windows hub.
    - Continue migrating Windows provisioning. The detached supervisor and the clipboard adapter use native Windows APIs.
      Run the desktop acceptance tests and preserve access to legacy job records.
    - Run the [gitsi-lab matrix](TESTING.md) over Tailscale for all nine hub/edge pairs. The Linux and Windows
