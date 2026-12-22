@@ -193,15 +193,19 @@ func syncSelected(ctx context.Context, env *module.Env, reposDir string, repo co
 	if result.Error != "" {
 		return result, "", fmt.Errorf("%s: mirror of %s failed: %s", repo.Name, strings.Join(repo.Branches, ", "), result.Error)
 	}
+	// recorded as a failure, without a commit nobody confirmed
+	unconfirmed := func(why string) (repoResult, string, error) {
+		return repoResult{Name: repo.Name, Error: why}, "", fmt.Errorf("%s: %s", repo.Name, why)
+	}
 	if len(result.Branches) != 1 || result.Branches[0].Tip == "" {
-		return result, "", fmt.Errorf("%s: expected one confirmed branch", repo.Name)
+		return unconfirmed("expected one confirmed branch")
 	}
 	confirm, done := context.WithTimeout(ctx, perRepo)
 	defer done()
 	remote, err = g.Out(confirm, "ls-remote", "--refs", "--exit-code", bridgeURL, bridgeRef(branch))
 	fields := strings.Fields(remote)
 	if err != nil || len(fields) != 2 || fields[1] != bridgeRef(branch) || fields[0] != result.Branches[0].Tip {
-		return result, "", fmt.Errorf("%s: bridge did not confirm the synchronized branch %s", repo.Name, branch)
+		return unconfirmed("bridge did not confirm the synchronized branch " + branch)
 	}
 	return result, fields[0], nil
 }
