@@ -45,7 +45,7 @@ func prURL(remoteURL, base, branch string) string {
 // authored by this machine's Git user. The commit is built aside and only origin receives it: the local branch, the index and
 // the bridge keep their history, so 'sync' with the hub never diverges because of a publish.
 func publish(ctx context.Context, env *module.Env, args []string) error {
-	fs := newFlags("publish", env.Stderr)
+	fs := module.NewFlagSet("publish", env.Stderr)
 	remote := fs.String("remote", "origin", "target remote")
 	baseFlag := fs.String("base", "", "branch the PR goes to (default: the shared branch this one comes from)")
 	if err := fs.Parse(args); err != nil {
@@ -85,7 +85,7 @@ func publish(ctx context.Context, env *module.Env, args []string) error {
 	if st, _ := g.Out(ctx, "status", "--porcelain"); st != "" {
 		fmt.Fprintln(env.Stderr, "Warning: there are uncommitted changes; they are not included in what is published.")
 	}
-	if _, behind, ok := aheadBehind(ctx, g, br, env.Config.RemoteName); ok && behind > 0 {
+	if _, behind, ok := g.AheadBehind(ctx, br, env.Config.RemoteName); ok && behind > 0 {
 		fmt.Fprintf(env.Stderr, "Warning: the bridge has %d commit(s) that are not here; 'gitsi sync' brings them.\n", behind)
 	}
 

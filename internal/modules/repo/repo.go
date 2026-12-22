@@ -5,8 +5,6 @@
 package repo
 
 import (
-	"flag"
-	"io"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -36,9 +34,4 @@ func splitName(args []string) (string, []string) {
 		return args[0], args[1:]
 	}
 	return "", args
-}
-
-func newFlags(name string, w io.Writer) *flag.FlagSet {
-	fs := module.NewFlagSet(name, w)
-	return fs
 }

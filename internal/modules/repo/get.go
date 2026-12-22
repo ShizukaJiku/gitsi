@@ -26,7 +26,7 @@ func get(ctx context.Context, env *module.Env, args []string) error {
 	if nameArg == "" {
 		return errors.New("usage: gitsi repo get <repo-name> [-dest <path>]   (see the available ones with 'gitsi repo list')")
 	}
-	fs := newFlags("repo get", env.Stderr)
+	fs := module.NewFlagSet("repo get", env.Stderr)
 	dest := fs.String("dest", "", "target folder (default .\\<name>)")
 	if err := fs.Parse(rest); err != nil {
 		return err

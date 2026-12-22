@@ -24,7 +24,7 @@ import (
 func share(ctx context.Context, env *module.Env, args []string) error {
 	cfg := env.Config
 	nameArg, rest := splitName(args)
-	fs := newFlags("share", env.Stderr)
+	fs := module.NewFlagSet("share", env.Stderr)
 	name := fs.String("name", nameArg, "repo name on the hub (default: the folder's)")
 	branch := fs.String("branch", "", "main branch (default: the current one)")
 	remote := fs.String("remote", cfg.RemoteName, "name of the local remote")

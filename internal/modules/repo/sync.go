@@ -56,7 +56,7 @@ func isBridgeURL(url, alias string) bool {
 // nobody loses work unseen: the edge replaces on the bridge what it had already seen (it asks when the hub has new commits), and
 // the hub adopts a branch the edge replaced.
 func syncCmd(ctx context.Context, env *module.Env, args []string) error {
-	fs := newFlags("sync", env.Stderr)
+	fs := module.NewFlagSet("sync", env.Stderr)
 	remote := fs.String("remote", "", "remote to use (default: the bridge's; on the hub, origin when there is no other)")
 	if err := fs.Parse(args); err != nil {
 		return err
