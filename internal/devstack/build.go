@@ -172,15 +172,8 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 	defer func() {
 		e.report(fmt.Sprintf("Images: %d reused, %d built, %d held in %s", reused, built, held, time.Since(started).Round(time.Millisecond)))
 	}()
-	var mu sync.Mutex // the progress lines, and the state while builds run
-	if progress := e.Progress; progress != nil {
-		var out sync.Mutex
-		e.Progress = func(message string) {
-			out.Lock()
-			defer out.Unlock()
-			progress(message)
-		}
-	}
+	var mu sync.Mutex // the state while builds run
+	e.serializeProgress(nil)
 	var builds []Planned
 	for _, item := range p.Components {
 		if strings.HasPrefix(item.Action, "build image and ") {

@@ -76,6 +76,26 @@ func TestParallelStartReportsEveryFailureWhenKeeping(t *testing.T) {
 	}
 }
 
+// The tasks of a stage report at once: every message passes whole, one at a time, except the ones the stage leaves out.
+func TestSerializeProgress(t *testing.T) {
+	var got []string // not guarded: that is what serializeProgress is for
+	e := Engine{Progress: func(message string) { got = append(got, message) }}
+	e.serializeProgress(func(message string) bool { return strings.HasPrefix(message, "Starting ") })
+	var tasks sync.WaitGroup
+	for range 100 {
+		tasks.Go(func() { e.report("Starting api"); e.report("ready") })
+	}
+	tasks.Wait()
+	if len(got) != 100 || slices.Contains(got, "Starting api") {
+		t.Fatalf("%d messages, want the 100 that are not left out: %q", len(got), got[:min(len(got), 5)])
+	}
+	quiet := Engine{}
+	quiet.serializeProgress(nil)
+	if quiet.Progress != nil {
+		t.Fatal("without progress there is nothing to serialize")
+	}
+}
+
 // A rendered model is the one Compose reads; without one it reads the project's files.
 func TestComposeInReadsTheRenderedModel(t *testing.T) {
 	e := fixture(t)

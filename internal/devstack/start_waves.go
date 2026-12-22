@@ -163,18 +163,9 @@ func (e Engine) upGroup(ctx context.Context, group *startGroup, s *State, preser
 func (e Engine) upParallel(ctx context.Context, limit int, singles []*startGroup, s *State, preserve bool) error {
 	e.report(fmt.Sprintf("Starting %d services, %d at a time", len(singles), limit))
 	live := newLiveSet(len(singles), "ready")
-	if progress := e.Progress; progress != nil {
-		var out sync.Mutex
-		e.Progress = func(message string) {
-			// each service's own start lines would overwrite the shared count on the row
-			if strings.HasPrefix(message, "Starting ") || strings.HasPrefix(message, "Started ") {
-				return
-			}
-			out.Lock()
-			defer out.Unlock()
-			progress(message)
-		}
-	}
+	e.serializeProgress(func(message string) bool { // each service's own start lines would overwrite the shared count on the row
+		return strings.HasPrefix(message, "Starting ") || strings.HasPrefix(message, "Started ")
+	})
 	defer live.watch(e.report)()
 	var mu sync.Mutex
 	var failures []error
