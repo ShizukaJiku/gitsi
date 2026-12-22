@@ -1,7 +1,6 @@
 package provision
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -309,21 +309,10 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 
 // confirmNoLongerHub asks before turning a hub into an edge: its edges would stop finding it.
 func confirmNoLongerHub(env *module.Env) error {
-	if !ask(env, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nTo take what it holds to the new hub: gitsi setup move.\nContinue?") {
+	if !prompt.Confirm(env.Stdin, env.Stdout, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nTo take what it holds to the new hub: gitsi setup move.\nContinue?") {
 		return errors.New("cancelled: nothing was changed (with -yes it does not ask)")
 	}
 	return nil
-}
-
-// ask asks a yes/no question; anything but yes is no.
-func ask(env *module.Env, question string) bool {
-	fmt.Fprint(env.Stdout, question+" (y/N): ")
-	line := ""
-	if env.Stdin != nil {
-		line, _ = bufio.NewReader(env.Stdin).ReadString('\n')
-	}
-	a := strings.ToLower(strings.TrimSpace(line))
-	return a == "y" || a == "yes"
 }
 
 func exists(p string) bool {

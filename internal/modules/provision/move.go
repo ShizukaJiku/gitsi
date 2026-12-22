@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -167,7 +168,7 @@ func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bo
 		fmt.Fprintln(env.Stdout, "\nThe new hub already holds all of it.")
 		return nil
 	}
-	if !yes && !ask(env, "\nThis hub keeps working as it is. Copy it?") {
+	if !yes && !prompt.Confirm(env.Stdin, env.Stdout, "\nThis hub keeps working as it is. Copy it?") {
 		return errors.New("cancelled: nothing was copied")
 	}
 

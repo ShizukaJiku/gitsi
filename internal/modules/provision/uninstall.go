@@ -1,7 +1,6 @@
 package provision
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
@@ -296,9 +296,7 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 		return errors.New("uninstalling a hub needs administrator rights: open PowerShell as Administrator (nothing was changed)")
 	}
 	if !yes {
-		fmt.Fprint(env.Stderr, "This cannot be undone. Continue? (y/N): ")
-		line, _ := bufio.NewReader(env.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		if !prompt.Confirm(env.Stdin, env.Stderr, "This cannot be undone. Continue?") {
 			return errors.New("cancelled: nothing was changed")
 		}
 	}
