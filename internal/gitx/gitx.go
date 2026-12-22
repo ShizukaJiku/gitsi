@@ -30,13 +30,7 @@ var locale = []string{"LC_ALL=C", "LANGUAGE=C"}
 
 // ExecRunner is the real Runner: it runs git.exe.
 func ExecRunner(ctx context.Context, dir string, args ...string) (string, string, error) {
-	cmd := gitCommand(ctx, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), locale...)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := procx.Background(cmd).Run()
-	return out.String(), errb.String(), err
+	return EnvRunner()(ctx, dir, args...)
 }
 
 // EnvRunner is ExecRunner with extra environment variables (e.g. GIT_INDEX_FILE to build a commit without touching the user's
