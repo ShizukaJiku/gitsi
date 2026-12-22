@@ -3,7 +3,9 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [4.0.1] - Unreleased
+## [4.0.1] - 2026-12-21
+
+Fixes from an audit of the whole repository. Hubs and edges of 4.0.0 keep working with this version.
 
 ### Security
 - The edge checks every mailbox item the hub sends (name, id, kind, encoding) before it uses them in local paths; it leaves an
