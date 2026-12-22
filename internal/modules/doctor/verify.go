@@ -26,14 +26,8 @@ import (
 
 // verify is the end-to-end verification run on the real EDGE: it gathers everything that cannot be tested from another machine
 // (network, firewall, the SSH session's PATH, binaries) in a report that can be pasted as is. By default it changes nothing;
-// with -active it also tests sending and remote running, only when the policy already allows them.
-func verify(ctx context.Context, env *module.Env, args []string) error {
-	fs := module.NewFlagSet("check", env.Stderr)
-	active := fs.Bool("active", false, "also send a test text to the mailbox and run 'hostname' (only when the send/exec policy is enabled)")
-	out := fs.String("out", "", "report file (default ~/.gitsi/verify-report.txt)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+// with active it also tests sending and remote running, only when the policy already allows them.
+func verify(ctx context.Context, env *module.Env, active bool, path string) error {
 	var buf bytes.Buffer
 	hubVersion := ""
 	fresh := func(ctx context.Context) (l layout.Layout, err error) {
@@ -45,9 +39,8 @@ func verify(ctx context.Context, env *module.Env, args []string) error {
 		return sum, hubVersion, err
 	}
 	err := runVerify(ctx, &buf, env.Config, env.Transport, systemDeps(),
-		VerifyOptions{Active: *active, Tunnel: true, Mode: Mode{Quiet: env.Quiet, JSON: env.JSON}, Layout: fresh, Published: published, SSHConfig: env.Verbose})
+		VerifyOptions{Active: active, Tunnel: true, Mode: Mode{Quiet: env.Quiet, JSON: env.JSON}, Layout: fresh, Published: published, SSHConfig: env.Verbose})
 
-	path := *out
 	if path == "" {
 		if home, herr := os.UserHomeDir(); herr == nil {
 			path = filepath.Join(home, ".gitsi", "verify-report.txt")

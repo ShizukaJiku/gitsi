@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -14,20 +15,16 @@ import (
 //	--active  also tests sending and running (only when the send/exec policy is already enabled)
 func check(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("check", env.Stderr)
-	active := fs.Bool("active", false, "also test sending and running when the policy allows it")
+	active := fs.Bool("active", false, "also send a test text to the mailbox and run 'hostname' (only when the send/exec policy is enabled)")
 	out := fs.String("out", "", "report file (default ~/.gitsi/verify-report.txt)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if env.Config.Role == config.RoleHub {
+		if *active || *out != "" {
+			return errors.New("-active and -out only apply on an edge: here, run gitsi check without them")
+		}
 		return report(env.Stdout, HubChecks(ctx, env.Config, systemDeps()), Mode{Quiet: env.Quiet, JSON: env.JSON})
 	}
-	var a []string
-	if *active {
-		a = append(a, "-active")
-	}
-	if *out != "" {
-		a = append(a, "-out", *out)
-	}
-	return verify(ctx, env, a)
+	return verify(ctx, env, *active, *out)
 }

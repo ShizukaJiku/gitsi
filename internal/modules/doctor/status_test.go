@@ -93,7 +93,7 @@ func TestVerifyCommandWritesTheReportFile(t *testing.T) {
 	e, out := statusEnv(tr)
 	e.Config = cfg()
 	report := filepath.Join(t.TempDir(), "sub", "report.txt")
-	if err := verify(context.Background(), e, []string{"-out", report}); err != nil {
+	if err := check(context.Background(), e, []string{"-out", report}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	b, err := os.ReadFile(report)
@@ -107,10 +107,10 @@ func TestVerifyCommandWritesTheReportFile(t *testing.T) {
 	// with -q only the report remains, without side notes
 	e, out = statusEnv(tunnelHub{newHubTr(t)})
 	e.Config, e.Quiet = cfg(), true
-	if err := verify(context.Background(), e, []string{"-out", report}); err != nil || strings.Contains(out.String(), "Report saved") {
+	if err := check(context.Background(), e, []string{"-out", report}); err != nil || strings.Contains(out.String(), "Report saved") {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if err := verify(context.Background(), e, []string{"-missing"}); err == nil {
+	if err := check(context.Background(), e, []string{"-missing"}); err == nil {
 		t.Fatal("an unknown flag must fail")
 	}
 }

@@ -415,3 +415,14 @@ func TestVPNAdaptersKnowsEveryProduct(t *testing.T) {
 		t.Fatalf("%v", v)
 	}
 }
+
+// The hub's diagnosis writes no report and sends nothing: an option it would ignore is refused.
+func TestCheckOnTheHubRefusesTheEdgesOptions(t *testing.T) {
+	e, _ := statusEnv(nil)
+	e.Config.Role = "hub"
+	for _, args := range [][]string{{"-out", "report.txt"}, {"-active"}} {
+		if err := check(context.Background(), e, args); err == nil || !strings.Contains(err.Error(), "on an edge") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
