@@ -13,13 +13,20 @@ The release waits for main's CI run on the tagged commit and runs CI again only 
 | macOS | `go vet`, the tests with the native pasteboard, and the built binary runs |
 | Cross-compile | every target builds: windows, linux and darwin, amd64 and arm64 (vet runs on each system's job) |
 | CLI contracts | the black-box lab scenarios against a real OpenSSH on Linux, with an instrumented binary for coverage |
-| Package smoke | each native runner verifies all six archive checksums, extracts its platform archive and runs the installed native binary |
 | End-to-end (Windows) | the real binary against a real `sshd` started for the run: every command family, `watch` and the session it shares, and compatibility with gitsi 1.9.0, built from its commit (an edge on it updates from this hub; this edge stops clearly against that hub) |
 | Fuzz | the parsers that read foreign bytes (frames, the base64 channel, the `__hub` envelope, archives, clipboard data) survive 20 s of random input |
 | govulncheck | no known vulnerability in the standard library in use |
 | staticcheck | no dead code, deprecated calls or suspicious constructs, for Windows, Linux and macOS (`staticcheck.conf`) |
 | CodeQL | GitHub's security queries over the Go code, on each PR and weekly |
 | Coverage | required: 85% of project Go statements, unioned from native Windows, Linux and macOS tests and the instrumented CLI lab |
+
+## What the release workflow proves (on the tag only)
+
+A pull request does not run this: the archives are first built and extracted when the release is tagged, before it is published.
+
+| Job | Proves |
+|---|---|
+| Package smoke (`verify-packages`) | each native runner verifies all six archive checksums, extracts its platform archive and runs the installed native binary |
 
 ## What the CI cannot prove: do it by hand
 
