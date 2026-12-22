@@ -44,3 +44,41 @@ func TestBusyRightBeforeTheSessionEndsIsStillBusy(t *testing.T) {
 		}
 	}
 }
+
+// Told that the hub retires the session, the edge gives it no new operation and ends it once the ones it has are answered.
+func TestARetiredSessionEndsOnceItsOperationsDo(t *testing.T) {
+	toHubR, toHubW := io.Pipe()
+	toEdgeR, toEdgeW := io.Pipe()
+	defer toEdgeW.Close()
+	go func() { _, _ = io.Copy(io.Discard, toHubR) }()
+	s := newSession(proto.ReadWriter{Reader: toEdgeR, Writer: toHubW})
+	id1, c1, err := s.start([]byte("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, c2, err := s.start([]byte("b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proto.WriteJSON(toEdgeW, proto.KindOpOut, outFrame{S: id2, Done: true, Busy: true, Retire: true}); err != nil {
+		t.Fatal(err)
+	}
+	if o := <-c2.out; !o.Busy {
+		t.Fatalf("%+v", o)
+	}
+	if _, _, err := s.start([]byte("c")); err == nil {
+		t.Fatal("a retired session took an operation")
+	}
+	s.finish(id2, c2)
+	select {
+	case <-s.dead:
+		t.Fatal("the session ended with an operation running")
+	default:
+	}
+	s.finish(id1, c1)
+	select {
+	case <-s.dead:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the retired session goes on")
+	}
+}

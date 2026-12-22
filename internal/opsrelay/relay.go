@@ -247,6 +247,8 @@ type session struct {
 	live map[uint32]*call
 	dead chan struct{}
 	once sync.Once
+
+	retired bool // the hub takes no more operations here: it ends once live is empty
 }
 
 type call struct {
@@ -275,6 +277,10 @@ func (s *session) start(body []byte) (uint32, *call, error) {
 	default:
 	}
 	s.mu.Lock()
+	if s.retired {
+		s.mu.Unlock()
+		return 0, nil, errors.New("the hub is retiring the session")
+	}
 	if len(s.live) >= maxConcurrent {
 		s.mu.Unlock()
 		return 0, nil, errBusy
@@ -298,7 +304,15 @@ func (s *session) finish(id uint32, c *call) {
 		delete(s.live, id)
 		close(c.gone)
 	}
+	s.endIfRetired()
 	s.mu.Unlock()
+}
+
+// endIfRetired ends a retired session without operations; the caller holds s.mu.
+func (s *session) endIfRetired() {
+	if s.retired && len(s.live) == 0 {
+		s.fail()
+	}
 }
 
 func (s *session) cancel(id uint32) { _ = s.write(proto.KindOpCancel, cancelFrame{S: id}) }
@@ -319,6 +333,8 @@ func (s *session) read() {
 		}
 		s.mu.Lock()
 		c := s.live[o.S]
+		s.retired = s.retired || o.Retire
+		s.endIfRetired()
 		s.mu.Unlock()
 		if c == nil {
 			continue // its client left

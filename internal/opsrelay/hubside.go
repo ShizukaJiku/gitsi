@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -18,9 +19,13 @@ import (
 type Router struct {
 	Lookup hubop.Lookup
 	// Stale, optional, says the hub changed since this serve loop started, as Carrier.Stale: the session answers new operations
-	// with "busy" (they go through ssh, to the new gitsi) and ends once the running ones do, so that watch opens another.
+	// with "busy" (they go through ssh, to the new gitsi) and the edge ends it once the running ones do, to open another.
 	Stale func() bool
 }
+
+// retireGrace is how long a stale session with nothing running waits for the edge to end it: an edge of 4.0.0 does not know how to,
+// and what it sent meanwhile gets its answer. A variable so a test can shorten it.
+var retireGrace = 5 * time.Second
 
 // Handles implements hub.Router.
 func (Router) Handles(k proto.Kind) bool { return k == proto.KindOp || k == proto.KindOpCancel }
@@ -43,7 +48,9 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 		running = map[uint32]context.CancelFunc{}
 		wg      sync.WaitGroup
 		slots   = make(chan struct{}, maxConcurrent)
+		stale   bool
 		drained chan struct{} // set once stale; closed when no operation is left
+		end     <-chan time.Time
 	)
 	defer func() { stop(); wg.Wait() }()
 	send := func(o outFrame) {
@@ -58,12 +65,12 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 			if err := json.Unmarshal(f.Payload, &op); err != nil || len(op.Body) > hubop.MaxRequest {
 				return errors.New("invalid operation frame")
 			}
-			if drained == nil && r.Stale != nil && r.Stale() {
-				drained = make(chan struct{})
+			if !stale && r.Stale != nil && r.Stale() {
+				stale, drained = true, make(chan struct{})
 				go func() { wg.Wait(); close(drained) }() // no operation starts from here on
 			}
-			if drained != nil {
-				send(outFrame{S: op.S, Done: true, Busy: true})
+			if stale {
+				send(outFrame{S: op.S, Done: true, Busy: true, Retire: true})
 				return nil
 			}
 			mu.Lock()
@@ -130,6 +137,8 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 	for {
 		select {
 		case <-drained:
+			drained, end = nil, time.After(retireGrace)
+		case <-end:
 			return nil
 		case got := <-frames:
 			if errors.Is(got.err, io.EOF) {

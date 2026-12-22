@@ -47,13 +47,16 @@ type opFrame struct {
 }
 
 // outFrame is the payload of proto.KindOpOut. Err carries stderr chunks (events); Done ends the operation with its stdout in Out.
-// Busy with Done means the hub ran nothing.
+// Busy with Done means the hub ran nothing. Retire says the hub changed and this session takes no more operations: the edge closes
+// it once those it has are answered.
 type outFrame struct {
 	S    uint32 `json:"s"`
 	Err  []byte `json:"err,omitempty"`
 	Out  []byte `json:"out,omitempty"`
 	Done bool   `json:"done,omitempty"`
 	Busy bool   `json:"busy,omitempty"`
+
+	Retire bool `json:"retire,omitempty"`
 }
 
 // cancelFrame is the payload of proto.KindOpCancel.
