@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -651,5 +652,113 @@ func TestAcquireWaitsForTheHolderAndNamesItWhenItGivesUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	if _, err = acquire(ctx, busyLock, holder, time.Minute, time.Minute, func(string) { cancel() }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Ctrl+C must end the wait: %v", err)
+	}
+}
+
+// opened counts the attempts to open a session with the hub, which only the report of a cycle does.
+type opened struct {
+	fakeHub
+	n *atomic.Int64
+}
+
+func (o opened) Stream(ctx context.Context, cmd string) (transport.Stream, error) {
+	o.n.Add(1)
+	return o.fakeHub.Stream(ctx, cmd)
+}
+
+// signal tells seen, which has room for one, when a line with mark is written.
+type signal struct {
+	w    io.Writer
+	mark string
+	seen chan struct{}
+}
+
+func (s *signal) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), s.mark) {
+		select {
+		case s.seen <- struct{}{}:
+		default:
+		}
+	}
+	return s.w.Write(p)
+}
+
+// What reached the hub is in the state and reported, also when another repo fails; one merely interrupted by that failure is not
+// recorded as failed.
+func TestDevstackSyncSavesTheStateEvenWhenARepoFails(t *testing.T) {
+	r := newRig(t)
+	good, bad, cut := r.origin("good", "main"), r.origin("bad", "main"), r.origin("cut", "main")
+	var want []config.MirrorRepo
+	for _, name := range []string{"good", "bad", "cut"} {
+		want = append(want, config.MirrorRepo{Name: name, URL: "https://origin.test/" + name + ".git", Branches: []string{"main"}})
+	}
+	sessions := &atomic.Int64{}
+	r.env.Transport = opened{fakeHub{t, r.repos}, sessions}
+	done := &signal{w: r.out, mark: "good ", seen: make(chan struct{}, 1)}
+	r.env.Stderr = done
+	if _, err := SyncSelection(t.Context(), r.env, want); err != nil {
+		t.Fatal(err)
+	}
+	first := loadState()
+	for name, work := range map[string]string{"good": good, "bad": bad, "cut": cut} {
+		if s := first.get(name, "main"); s.Tip != run(t, work, "rev-parse", "HEAD") || s.CheckedAt.IsZero() || s.Error != "" {
+			t.Errorf("%s after a full cycle: %+v", name, s)
+		}
+	}
+	if sessions.Swap(0) == 0 {
+		t.Error("the hub was not told about the full cycle")
+	}
+	<-done.seen
+
+	tip := r.commit(good, "news")
+	run(t, good, "push", "-q", "origin", "main")
+	run(t, cut, "commit", "-q", "--allow-empty", "-m", "news")
+	run(t, cut, "push", "-q", "origin", "main")
+	if err := os.RemoveAll(filepath.Join(r.tmp, "origins", "bad.git")); err != nil {
+		t.Fatal(err)
+	}
+	// bad fails only once good has finished and cut is in the middle of its fetch, which lasts until it is interrupted
+	fetching := make(chan struct{})
+	wait := sync.OnceFunc(func() {
+		for _, c := range []chan struct{}{done.seen, fetching} {
+			select {
+			case <-c:
+			case <-time.After(10 * time.Second):
+				t.Error("the other repos did not get there")
+			}
+		}
+	})
+	inner := newGit
+	newGit = func(dir string) *gitx.Git {
+		g := inner(dir)
+		git, name := g.Run, filepath.Base(dir)
+		g.Run = func(ctx context.Context, d string, args ...string) (string, string, error) {
+			if strings.HasPrefix(name, "cut") && slices.Contains(args, "fetch") {
+				close(fetching)
+				<-ctx.Done()
+				return "", "", ctx.Err()
+			}
+			if strings.HasPrefix(name, "bad") {
+				wait()
+			}
+			return git(ctx, d, args...)
+		}
+		return g
+	}
+	if _, err := SyncSelection(t.Context(), r.env, want); err == nil || !strings.Contains(err.Error(), "bad: ") {
+		t.Fatalf("%v", err)
+	}
+	st := loadState()
+	if s := st.get("good", "main"); s.Tip != tip || !s.CheckedAt.After(first.get("good", "main").CheckedAt) {
+		t.Errorf("good reached the hub and the state does not know: %+v", s)
+	}
+	if s := st.get("bad", "main"); s.Error == "" {
+		t.Errorf("the failure is not in the state: %+v", s)
+	}
+	if s := st.get("cut", "main"); s.Error != "" {
+		t.Errorf("an interrupted repo did not fail: %+v", s)
+	}
+	if sessions.Load() == 0 {
+		t.Error("the hub was not told about the cycle with a failure")
 	}
 }

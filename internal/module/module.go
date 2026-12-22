@@ -22,7 +22,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
-	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -213,11 +212,10 @@ func (e *Env) CallHub(ctx context.Context, op string, args, result any, onEvent 
 	if err != nil {
 		return err
 	}
-	id, _ := proto.OpOf(ctx)
 	if decl.Quick && e.Relay != nil {
 		c = e.Relay(c)
 	}
-	err = hubop.Call(ctx, c, lay.Binary, op, id, args, result, onEvent, func(line string) { e.Debugf("hub: %s", line) })
+	err = hubop.Call(ctx, c, lay.Binary, op, args, result, onEvent, func(line string) { e.Debugf("hub: %s", line) })
 	if r, ok := c.(interface{ Relayed() bool }); ok && r.Relayed() {
 		e.Debugf("hub: %s went through the session of watch (no new ssh)", op)
 	}

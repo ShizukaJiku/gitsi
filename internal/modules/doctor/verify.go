@@ -2,9 +2,8 @@ package doctor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -26,23 +26,21 @@ import (
 
 // verify is the end-to-end verification run on the real EDGE: it gathers everything that cannot be tested from another machine
 // (network, firewall, the SSH session's PATH, binaries) in a report that can be pasted as is. By default it changes nothing;
-// with -active it also tests sending and remote running, only when the policy already allows them.
-func verify(ctx context.Context, env *module.Env, args []string) error {
-	fs := module.NewFlagSet("check", env.Stderr)
-	active := fs.Bool("active", false, "also send a test text to the mailbox and run 'hostname' (only when the send/exec policy is enabled)")
-	out := fs.String("out", "", "report file (default ~/.gitsi/verify-report.txt)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+// with active it also tests sending and remote running, only when the policy already allows them.
+func verify(ctx context.Context, env *module.Env, active bool, path string) error {
 	var buf bytes.Buffer
-	fresh := func(ctx context.Context) (layout.Layout, error) {
-		l, _, err := env.RefreshHubLayout(ctx)
+	hubVersion := ""
+	fresh := func(ctx context.Context) (l layout.Layout, err error) {
+		l, hubVersion, err = env.RefreshHubLayout(ctx)
 		return l, err
 	} // a diagnosis does not use the cache
+	published := func(ctx context.Context) (string, string, error) {
+		sum, err := publishedSum(ctx, env)
+		return sum, hubVersion, err
+	}
 	err := runVerify(ctx, &buf, env.Config, env.Transport, systemDeps(),
-		VerifyOptions{Active: *active, Tunnel: true, Mode: Mode{Quiet: env.Quiet, JSON: env.JSON}, Layout: fresh, SSHConfig: env.Verbose})
+		VerifyOptions{Active: active, Tunnel: true, Mode: Mode{Quiet: env.Quiet, JSON: env.JSON}, Layout: fresh, Published: published, SSHConfig: env.Verbose})
 
-	path := *out
 	if path == "" {
 		if home, herr := os.UserHomeDir(); herr == nil {
 			path = filepath.Join(home, ".gitsi", "verify-report.txt")
@@ -72,8 +70,22 @@ type VerifyOptions struct {
 	Tunnel bool       // test a -L tunnel
 	Mode   Mode       // output: normal, -q or --json
 	Layout LayoutFunc // discovers the hub's layout (the hub announces it)
+	// Published says which gitsi the hub publishes for this machine; nil: it is not compared.
+	Published PublishedFunc
 	// SSHConfig adds the options OpenSSH really applies (gitsi -v check).
 	SSHConfig bool
+}
+
+// PublishedFunc returns the SHA256 of the gitsi the hub publishes for this machine and the hub's version ("" when not known).
+type PublishedFunc func(ctx context.Context) (sum, hubVersion string, err error)
+
+// publishedSum asks the hub, as `gitsi update` does, for the gitsi of this machine's system: the hub's own may be another build.
+func publishedSum(ctx context.Context, env *module.Env) (string, error) {
+	var bin struct {
+		SHA256 string `json:"sha256"`
+	}
+	err := env.CallHub(ctx, "update.binary", map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH}, &bin, nil)
+	return bin.SHA256, err
 }
 
 // runVerify writes the report to w and returns an error when any check failed.
@@ -85,8 +97,8 @@ func runVerify(ctx context.Context, w io.Writer, cfg *config.Config, tr transpor
 	}
 
 	rs := EdgeChecks(ctx, cfg, tr, d, Options{Tunnel: vo.Tunnel, Serve: true, Layout: vo.Layout, SSHConfig: vo.SSHConfig})
-	if cfg.Hub.Host != "" && tr != nil {
-		rs = append(rs, updateCheck(ctx, cfg, tr, vo))
+	if cfg.Hub.Host != "" && tr != nil && vo.Published != nil {
+		rs = append(rs, updateCheck(ctx, vo.Published))
 	}
 	if vo.Active {
 		rs = append(rs, activeChecks(ctx, cfg, tr)...)
@@ -94,37 +106,25 @@ func runVerify(ctx context.Context, w io.Writer, cfg *config.Config, tr transpor
 	return report(w, rs, vo.Mode)
 }
 
-// updateCheck compares the binary published on the hub with the one running.
-func updateCheck(ctx context.Context, cfg *config.Config, tr transport.Transport, vo VerifyOptions) Result {
-	lay, err := resolveLayout(ctx, cfg, Options{Layout: vo.Layout})
+// updateCheck compares the gitsi the hub publishes for this machine with the one running.
+func updateCheck(ctx context.Context, published PublishedFunc) Result {
+	want, hubVer, err := published(ctx)
 	if err != nil {
-		return Result{Warn, "gitsi published on the hub", "could not learn where the hub publishes it: " + fault.Line(err)}
-	}
-	remote := lay.Binary
-	res, err := tr.Run(ctx, "(Get-FileHash -Algorithm SHA256 -LiteralPath '"+remote+"').Hash")
-	want := strings.ToLower(strings.TrimSpace(res.Stdout))
-	if err != nil || res.ExitCode != 0 || len(want) != 64 {
-		return Result{Warn, "gitsi published on the hub", "no binary at " + remote + ": on the hub, 'gitsi update -publish'"}
+		return Result{Warn, "gitsi published on the hub", "could not learn which one it publishes: " + fault.Line(err)}
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return Result{Info, "gitsi published on the hub", "could not read the local executable"}
 	}
-	b, err := os.ReadFile(self)
+	sum, err := install.FileSHA256(self)
 	if err != nil {
 		return Result{Info, "gitsi published on the hub", err.Error()}
 	}
-	sum := sha256.Sum256(b)
-	if hex.EncodeToString(sum[:]) == want {
+	if strings.EqualFold(sum, want) {
 		return Result{Pass, "gitsi published on the hub", "same as the local one (" + version.String() + ")"}
 	}
 	// different: say which is which (version and build) to know which side is outdated
-	hubVer := "unknown version"
-	if vr, verr := tr.Run(ctx, "& '"+remote+"' version"); verr == nil && vr.ExitCode == 0 {
-		if v := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(vr.Stdout), "gitsi")); v != "" {
-			hubVer = v
-		}
-	}
+	hubVer = cmp.Or(hubVer, "unknown version")
 	return Result{Warn, "gitsi published on the hub", "different from the local one: hub " + hubVer + ", this machine " + version.String() + ". To match them: 'gitsi update' (or 'gitsi update -publish' on the hub)"}
 }
 

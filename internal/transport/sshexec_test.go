@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -399,5 +400,51 @@ func TestADirectFailureTakesTheTunnelNextTime(t *testing.T) {
 	plain := &SSHExec{Host: "192.0.2.1", User: "u", Detour: s.Detour}
 	if plain.classify(plain.way(), "ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
 		t.Fatal("without a tunnel there is nowhere else to go")
+	}
+}
+
+// git hands the line to sh: each argument must arrive whole, whatever the paths hold.
+func TestGitSSHCommandSurvivesTheShell(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("requires sh")
+	}
+	s := &SSHExec{Host: "192.0.2.1", User: "ana", Port: 2222, KeyFile: filepath.Join("k", "O'Brien", "my keys", "id"),
+		KnownHosts: filepath.Join("k", "O'Brien", "my hosts"), Proxy: &Proxy{Host: "hub.example", Command: `access --name 'my hub' %h`}}
+	for _, s.tunneled = range []bool{false, true} {
+		line := s.GitSSHCommand()
+		out, err := exec.Command(sh, "-c", `ssh() { printf '%s\n' "$@"; }; `+line).Output()
+		if err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		want := s.options(s.way())
+		if i := slices.Index(want, "-i"); i < 0 {
+			t.Fatalf("no key: %q", want)
+		} else {
+			want[i+1] = "k/O'Brien/my keys/id"
+		}
+		if got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n"); !slices.Equal(got, want) {
+			t.Errorf("tunneled %v: sh reads\n%q, want\n%q", s.tunneled, got, want)
+		}
+	}
+}
+
+// ssh -G must see the options of a real run, and nothing after the target's --.
+func TestConfigArgsAreTheOptionsOfARun(t *testing.T) {
+	s := &SSHExec{Host: "192.0.2.1", User: "ana", KeyFile: "k", Proxy: &Proxy{Host: "hub.example", Command: "access %h"}}
+	for host, tunneled := range map[string]bool{"192.0.2.1": false, "hub.example": true} {
+		s.tunneled = tunneled
+		want := append(s.options(s.way()), "-G", "--", "ana@"+host)
+		if got := s.ConfigArgs(); !slices.Equal(got, want) {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// scp ends the host at the first colon unless it is in brackets.
+func TestFetchBracketsAnIPv6Hub(t *testing.T) {
+	s := &SSHExec{Host: "2001:db8::1", User: "ana"}
+	if args := s.fetchArgs(s.way(), "C:/x", "dst", false); indexOf(args, "ana@[2001:db8::1]:C:/x") < 0 {
+		t.Fatalf("%q", args)
 	}
 }

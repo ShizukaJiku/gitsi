@@ -84,3 +84,26 @@ func TestReadWorktreeFileValidatesSymlinkTargets(t *testing.T) {
 		t.Fatal("existing destination symlink was replaced")
 	}
 }
+
+// Each link looks fine as text, but on disk "sub/up/.." is the parent of the working copy.
+func TestALinkThroughAnotherLinkCannotLeaveTheCopy(t *testing.T) {
+	rootDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(rootDir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"sub/up": "..", "sub/fine": "../target.txt", "out": "sub/up/.."} {
+		if err := os.Symlink(target, filepath.Join(rootDir, filepath.FromSlash(name))); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for name, ok := range map[string]bool{"sub/up": true, "sub/fine": true, "out": false} {
+		if err := readWorktreeFile(root, "", name, &bytes.Buffer{}); (err == nil) != ok {
+			t.Errorf("%s: %v, accepted should be %v", name, err, ok)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ShizukaJiku/gitsi/internal/ident"
 )
@@ -118,11 +119,11 @@ func (e Event) Valid() bool {
 	case EvJobDone:
 		return itemIDRe.MatchString(e.ID) && exitRe.MatchString(e.Exit)
 	case EvDevstack, EvDevstackFailed, EvProxyLost:
-		return len(e.Name) <= 120 && len(e.Detail) <= 300
+		return len(e.Name) <= maxName && len(e.Detail) <= maxDetail
 	case EvClipStored:
 		return itemIDRe.MatchString(e.ID)
 	case EvClipRefused:
-		return itemIDRe.MatchString(e.ID) && len(e.Detail) <= 300
+		return itemIDRe.MatchString(e.ID) && len(e.Detail) <= maxDetail
 	}
 	return false // unknown type: ignored
 }
@@ -143,6 +144,21 @@ func Printable(s string, max int) string {
 		out = string([]rune(out)[:max]) + "..."
 	}
 	return out
+}
+
+// The longest name and detail an event may carry, in bytes.
+const maxName, maxDetail = 120, 300
+
+// fit is Printable within n bytes, as Valid counts them: an event over its limits is ignored by the edge.
+func fit(s string, n int) string {
+	if s = Printable(s, n); len(s) <= n {
+		return s
+	}
+	cut := n - len("...")
+	for !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 // ValidIdentity validates the machine or user name the edge sends (it ends up in a file name on the hub).

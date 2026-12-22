@@ -4,8 +4,13 @@ package remote
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -58,5 +63,42 @@ func TestNativeJobs(t *testing.T) {
 	}
 	if jobs, err := nativeList(root); err != nil || len(jobs) != 2 || jobs[1].State != "exited" {
 		t.Fatal(jobs, err)
+	}
+	if c, err := nativeLogs(filepath.Join(root, a.ID), 0); err != nil || c.Exit != "137" { // as on a Windows hub
+		t.Fatalf("a stopped job: %+v %v", c, err)
+	}
+}
+
+// Stopping a job ends what its command started, not only the shell.
+func TestStoppingAJobEndsItsWholeGroup(t *testing.T) {
+	root := t.TempDir()
+	a := startArgs{ID: "abcd1234", Cwd: root, Command: "sleep 60 & echo $! > child; wait"}
+	if _, err := nativeStart(root, a); err != nil {
+		t.Fatal(err)
+	}
+	child := 0
+	for deadline := time.Now().Add(5 * time.Second); child == 0; time.Sleep(10 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(root, "child")); strings.HasSuffix(string(b), "\n") {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		} else if time.Now().After(deadline) {
+			t.Fatal("the command did not start its child")
+		}
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if r, err := nativeStop(context.Background(), filepath.Join(root, a.ID)); err != nil || r.Outcome != "stopped" {
+		t.Fatal(r, err)
+	}
+	// a zombie has ended: the tests' container has no init to reap it
+	running := func() bool {
+		if syscall.Kill(child, 0) != nil {
+			return false
+		}
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", child))
+		return err != nil || !strings.Contains(string(stat), ") Z ")
+	}
+	for deadline := time.Now().Add(5 * time.Second); running(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the job's child outlived it")
+		}
 	}
 }

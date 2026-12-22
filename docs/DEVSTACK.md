@@ -210,9 +210,10 @@ use there.
   registry whose login lives in the credential store, pull the image on the hub first. A `DOCKER_CONFIG` set by the account
   is used as it is.
 
-The edge synchronizes four repositories at a time. The hub builds two images at a time; set `GITSI_DEVSTACK_PARALLEL` (1 to
-16) on the hub to change it, 1 builds one after another. Images of the same repository are always built in turn. The output
-shows how long each repository, build and stage took.
+The edge synchronizes eight repositories at a time. The hub compiles as many images at a time as half its processors, between
+2 and 4; set `GITSI_DEVSTACK_PARALLEL` (1 to 16) on the hub to change it, 1 builds one after another. A Maven build gives its
+turn back once it has compiled, so up to half as many images more can be in progress. Images of the same repository are always
+built in turn. The output shows how long each repository, build and stage took.
 
 `devstack up` reports stages, builds and service health checks as they run. Long activities show elapsed time, including
 when the build is running on the hub over SSH. `plan`, `stop`, `debug`, `undo` and `follow` also report progress.
@@ -462,7 +463,7 @@ gitsi devstack undo --project my-shop
 gitsi devstack follow --project my-shop
 ~~~
 
-A working copy holds files and symbolic links that point inside it. Another Git repository left inside it (an untracked clone) is
+A working copy holds files and symbolic links that point inside it (a `..` only at the start of the target). Another Git repository left inside it (an untracked clone) is
 left out, with a warning. Checked out submodules are not supported: `git submodule deinit <path>` leaves one out, as a build from
 the mirror does.
 

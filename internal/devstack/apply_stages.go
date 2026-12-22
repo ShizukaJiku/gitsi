@@ -188,17 +188,28 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 	return e.commitSelection(ctx, s, p, s.change.Effective)
 }
 
+// serializeProgress makes Progress safe to call from the tasks of a parallel stage, without the messages skip accepts (nil: all
+// of them pass). Call it on the stage's own copy of the engine.
+func (e *Engine) serializeProgress(skip func(message string) bool) {
+	progress := e.Progress
+	if progress == nil {
+		return
+	}
+	var out sync.Mutex
+	e.Progress = func(message string) {
+		if skip != nil && skip(message) {
+			return
+		}
+		out.Lock()
+		defer out.Unlock()
+		progress(message)
+	}
+}
+
 // startInfra starts items in their order; those that do not require each other start together, as many as the manifest's parallel
 // allows. A job runs alone: it can use anything that comes before it.
 func (e Engine) startInfra(ctx context.Context, items []Planned, s *State, preserve func(Planned) bool, effective string) error {
-	if progress := e.Progress; progress != nil {
-		var out sync.Mutex
-		e.Progress = func(message string) {
-			out.Lock()
-			defer out.Unlock()
-			progress(message)
-		}
-	}
+	e.serializeProgress(nil)
 	for len(items) > 0 {
 		n := 1
 		for items[0].Kind != "job" && n < len(items) && items[n].Kind != "job" &&

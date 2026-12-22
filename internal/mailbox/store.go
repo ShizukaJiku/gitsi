@@ -199,17 +199,74 @@ func (s *Store) lock() (func(), error) {
 	return fsx.Lock(filepath.Join(s.Root, ".seq.lock"), seqWait)
 }
 
+// MakeRoom keeps the numbers of moved, items of another hub about to be put here with theirs, for them: it never gives those
+// numbers, and an item of this hub that has one gets a new number.
+func (s *Store) MakeRoom(moved []Item) error {
+	var own []Item
+	for _, b := range []Box{Inbox, Outbox} {
+		items, err := s.List(b)
+		if err != nil {
+			return err
+		}
+		own = append(own, items...)
+	}
+	release, err := s.lock()
+	if err != nil {
+		return fmt.Errorf("number the items: %w", err)
+	}
+	defer release()
+	highest, err := s.last()
+	if err != nil {
+		return err
+	}
+	taken := map[int]bool{}
+	for _, it := range moved {
+		highest, taken[it.N] = max(highest, it.N), true
+	}
+	if err := s.setLast(highest); err != nil {
+		return err
+	}
+	for _, it := range own {
+		if !taken[it.N] || slices.ContainsFunc(moved, func(m Item) bool { return m.Box == it.Box && m.ID == it.ID }) {
+			continue // the second: the moved one replaces it
+		}
+		dir := s.dir(it.Box, it.ID)
+		now, err := readMeta(dir)
+		if err != nil {
+			continue // it went meanwhile
+		}
+		if now.N, err = s.bump(); err != nil {
+			return err
+		}
+		mb, _ := json.Marshal(now)
+		if err := fsx.WriteFileAtomic(filepath.Join(dir, "meta.json"), mb, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // bump advances the counter; the caller holds the lock.
 func (s *Store) bump() (int, error) {
-	path := filepath.Join(s.Root, ".seq")
-	n := 0
-	if data, err := os.ReadFile(path); err == nil {
-		n, _ = strconv.Atoi(strings.TrimSpace(string(data)))
-	} else if !errors.Is(err, os.ErrNotExist) {
+	n, err := s.last()
+	if err != nil {
 		return 0, err
 	}
-	n++
-	return n, fsx.WriteFileAtomic(path, []byte(strconv.Itoa(n)+"\n"), 0o600)
+	return n + 1, s.setLast(n + 1)
+}
+
+// last is the last number given; 0 when none was.
+func (s *Store) last() (int, error) {
+	data, err := os.ReadFile(filepath.Join(s.Root, ".seq"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+	return n, nil
+}
+
+func (s *Store) setLast(n int) error {
+	return fsx.WriteFileAtomic(filepath.Join(s.Root, ".seq"), []byte(strconv.Itoa(n)+"\n"), 0o600)
 }
 
 // readdress gives an item sent again its new addressing: it is for every recipient again, and its retention, which counts from

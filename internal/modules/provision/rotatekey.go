@@ -114,6 +114,9 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	if newKey == "" {
 		newKey = filepath.Join(o.SSHDir, "gitsi_ed25519")
 	}
+	if err := config.ValidKeyPath(newKey); err != nil {
+		return "", err
+	}
 	oldKey := o.OldKey
 
 	if samePath(current, newKey) {
@@ -201,6 +204,9 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	_, newBlob, err := pubBlob(newKey + ".pub")
 	if err != nil {
 		return newKey, err
+	}
+	if oldBlob == newBlob { // a copy of the file, or another way to write its path: removing it would lock this edge out
+		return newKey, errors.New("the key to retire is the one in use")
 	}
 	nt := d.Dial(newKey)
 	res, err := nt.Run(ctx, removeKeyScript(oldBlob, newBlob))

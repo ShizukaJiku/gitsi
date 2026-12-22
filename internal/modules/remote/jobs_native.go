@@ -245,6 +245,9 @@ func JobWorker() int {
 			if err != nil {
 				code = cmd.ProcessState.ExitCode()
 			}
+			if code < 0 { // a signal ended it, as job stop does here: the same code as on Windows
+				code = 137
+			}
 			if os.WriteFile("exit", []byte(strconv.Itoa(code)), 0600) != nil {
 				return 1
 			}

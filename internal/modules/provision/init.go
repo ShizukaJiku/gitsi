@@ -1,7 +1,6 @@
 package provision
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -42,13 +42,16 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if *host == "" || *user == "" {
 		return errors.New("usage: gitsi setup edge -host <hub-ip> -user <user-on-the-hub> [-hostkey SHA256:...]")
 	}
-	for _, c := range []error{safe.Name("host", *host), safe.Name("user", *user), safe.Name("alias", *alias)} {
+	for _, c := range []error{safe.Host(*host), safe.Name("user", *user), safe.Name("alias", *alias)} {
 		if c != nil {
 			return c
 		}
 	}
 	if *port < 0 || *port > 65535 {
 		return fmt.Errorf("invalid port: %d (0-65535; 0 = 22)", *port)
+	}
+	if _, err := keyPath(*key); err != nil { // now, before the hub's key is pinned
+		return err
 	}
 	if (*tunnelHost == "") != (*tunnelCommand == "") {
 		return errors.New("-tunnel and -tunnel-command go together: the tunnel's host and the command that reaches it")
@@ -186,14 +189,23 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	return nil
 }
 
-// ensureKey returns the key to log in with: the given one or ~/.ssh/gitsi_ed25519, created when missing.
-func ensureKey(ctx context.Context, env *module.Env, keyFile string) (string, error) {
+// keyPath is the key to log in with: the given one or ~/.ssh/gitsi_ed25519. It refuses a path the configuration would refuse.
+func keyPath(keyFile string) (string, error) {
 	if keyFile == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", err
 		}
 		keyFile = filepath.Join(home, ".ssh", "gitsi_ed25519")
+	}
+	return keyFile, config.ValidKeyPath(keyFile)
+}
+
+// ensureKey returns the key of keyPath, created when missing.
+func ensureKey(ctx context.Context, env *module.Env, keyFile string) (string, error) {
+	keyFile, err := keyPath(keyFile)
+	if err != nil {
+		return "", err
 	}
 	if exists(keyFile) {
 		fmt.Fprintf(env.Stdout, "Key: %s\n", keyFile)
@@ -297,21 +309,10 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 
 // confirmNoLongerHub asks before turning a hub into an edge: its edges would stop finding it.
 func confirmNoLongerHub(env *module.Env) error {
-	if !ask(env, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nTo take what it holds to the new hub: gitsi setup move.\nContinue?") {
+	if !prompt.Confirm(env.Stdin, env.Stdout, "This machine is a HUB, and 'setup edge' is for the machine that uses one: it would stop being a hub and its edges would lose it.\nTo take what it holds to the new hub: gitsi setup move.\nContinue?") {
 		return errors.New("cancelled: nothing was changed (with -yes it does not ask)")
 	}
 	return nil
-}
-
-// ask asks a yes/no question; anything but yes is no.
-func ask(env *module.Env, question string) bool {
-	fmt.Fprint(env.Stdout, question+" (y/N): ")
-	line := ""
-	if env.Stdin != nil {
-		line, _ = bufio.NewReader(env.Stdin).ReadString('\n')
-	}
-	a := strings.ToLower(strings.TrimSpace(line))
-	return a == "y" || a == "yes"
 }
 
 func exists(p string) bool {

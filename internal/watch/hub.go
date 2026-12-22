@@ -133,7 +133,7 @@ type session struct {
 	since      time.Time
 	lastClip   string // the last slot item this session dealt with (delivered, skipped or stored from this edge)
 	announced  string
-	noticeMark int64
+	seenNotice map[string]bool
 	seenOutbox map[string]bool
 	seenJobs   map[string]bool
 	seenHeads  map[string]string
@@ -142,11 +142,12 @@ type session struct {
 func (h *Handler) newSession(req Request, w io.Writer) *session {
 	s := &session{h: h, req: req, w: w, edgeID: req.User + "@" + req.Edge,
 		since:    h.now().Add(-time.Duration(max(req.ClipAgeMS, 0)) * time.Millisecond),
-		lastClip: req.ClipSeen, announced: req.Announced,
+		lastClip: req.ClipSeen, announced: req.Announced, seenNotice: map[string]bool{},
 		seenOutbox: set(req.Outbox), seenJobs: set(req.Jobs), seenHeads: map[string]string{}}
 	for k, c := range req.Heads {
 		s.seenHeads[k] = c
 	}
+	s.notices() // the ones from before this session are not news
 	return s
 }
 
@@ -170,7 +171,7 @@ func (s *session) checkClip() error {
 	}
 	if s.req.ClipMax > 0 && cur.Size > s.req.ClipMax {
 		s.lastClip = cur.ID
-		return s.send(Event{Type: EvClipRefused, ID: cur.ID, Detail: fmt.Sprintf("the hub's copy (%s) is larger than this edge accepts (clip.max_size_mb)", cur.Describe())})
+		return s.send(Event{Type: EvClipRefused, ID: cur.ID, Detail: fit(fmt.Sprintf("the hub's copy (%s) is larger than this edge accepts (clip.max_size_mb)", cur.Describe()), maxDetail)})
 	}
 	data, err := s.h.Clip.Data(cur)
 	if err != nil {
@@ -183,14 +184,14 @@ func (s *session) checkClip() error {
 // store puts what the edge sent in the hub's clipboard slot and tells the edge how it went.
 func (s *session) store(m inbound) error {
 	if m.err != nil {
-		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable(m.err.Error(), 280)})
+		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: fit(m.err.Error(), maxDetail)})
 	}
 	if !s.h.clipAllowed() {
 		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: errClipOff})
 	}
 	m.it.Origin, m.it.Time = s.edgeID, s.h.now() // the hub decides both: an edge cannot pose as another or make an item outlive TTL
 	if err := s.h.Clip.Put(m.it, m.data); err != nil {
-		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: Printable("the hub could not store it: "+err.Error(), 280)})
+		return s.send(Event{Type: EvClipRefused, ID: m.it.ID, Detail: fit("the hub could not store it: "+err.Error(), maxDetail)})
 	}
 	s.lastClip = m.it.ID
 	return s.send(Event{Type: EvClipStored, ID: m.it.ID})
@@ -220,15 +221,19 @@ func (s *session) baseline() error {
 	return s.send(b)
 }
 
+// notices are the ones posted for this edge since the last call.
+func (s *session) notices() []Event {
+	if s.h.StateDir == "" {
+		return nil
+	}
+	return noticesFor(filepath.Join(s.h.StateDir, "notices"), s.edgeID, s.seenNotice)
+}
+
 // check tells the edge what changed since the last time.
 func (s *session) check() error {
-	if s.h.StateDir != "" {
-		var news []Event
-		news, s.noticeMark = noticesFor(filepath.Join(s.h.StateDir, "notices"), s.edgeID, s.noticeMark)
-		for _, e := range news {
-			if err := s.send(e); err != nil {
-				return err
-			}
+	for _, e := range s.notices() {
+		if err := s.send(e); err != nil {
+			return err
 		}
 	}
 	if sha, ver, err := s.h.Source.Binary(); err == nil && sha != "" && sha != s.req.SHA256 && sha != s.announced {
@@ -293,11 +298,11 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 	if err := req.validate(); err != nil {
 		return err
 	}
+	s := h.newSession(req, w) // before the edge shows as connected: a notice posted from then on is for this session
 	st := EdgeState{Edge: req.Edge, User: req.User, Version: req.Version, Reactions: req.Reactions, Since: h.now(), LastPing: h.now(), Connected: true}
 	h.saveState(st)
 	defer func() { st.Connected = false; h.saveState(st) }()
 
-	s := h.newSession(req, w)
 	if err := s.send(Event{Type: EvHello, Version: h.HubVersion}); err != nil {
 		return err
 	}
@@ -314,7 +319,6 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 			return err
 		}
 	}
-	s.noticeMark = h.now().UnixNano()
 	poll, ping, clipPoll := h.intervals()
 	if err := s.check(); err != nil {
 		return err

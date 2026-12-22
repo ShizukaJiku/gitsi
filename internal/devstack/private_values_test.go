@@ -34,3 +34,19 @@ func TestApplyPassesPrivateValuesToCompose(t *testing.T) {
 		t.Fatalf("every service must start from the saved files: %q", started)
 	}
 }
+
+// The private value wins, an empty one is as if it were not there, and what doctor calls configured is what up reads.
+func TestHubValueIsTheOneDoctorReports(t *testing.T) {
+	const key = "GITSI_TEST_HUB_VALUE"
+	for _, c := range []struct{ private, env, want string }{{"a", "b", "a"}, {"", "b", "b"}, {"", "", ""}, {" ", "b", " "}} {
+		t.Setenv(key, c.env)
+		e := Engine{Private: map[string]string{key: c.private}}
+		if got := e.HubValue(key); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+		p := Plan{Components: []Planned{{Name: "api", Values: []string{"required:" + key}}}}
+		if got := e.HubKeys(p)[key]; got != (strings.TrimSpace(c.want) != "") {
+			t.Errorf("%+v: configured = %v", c, got)
+		}
+	}
+}

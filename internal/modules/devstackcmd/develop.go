@@ -21,7 +21,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
-	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 func developmentCommands() []module.Command {
@@ -366,7 +365,7 @@ func chooseService(env *module.Env, matches []serviceMatch) (serviceMatch, error
 
 // chooseOne asks the user to pick one of the labels (a terminal is needed); without one it lists them and asks for the options.
 func chooseOne(env *module.Env, labels []string) (int, error) {
-	return chooseOneWithTerminalCheck(env, labels, func(in *os.File) bool { return progress.IsTerminal(in) })
+	return chooseOneWithTerminalCheck(env, labels, isTerminal)
 }
 
 func chooseOneWithTerminalCheck(env *module.Env, labels []string, isTerminal func(*os.File) bool) (int, error) {

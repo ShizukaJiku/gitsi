@@ -2,7 +2,6 @@
 package app
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
@@ -40,6 +38,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/watchcmd"
 	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
@@ -79,8 +78,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	cfg, err := config.Load()
 	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
+		return exitCode("gitsi", err, stderr)
 	}
 	mods := Modules()
 	reg, err := newRegistry(mods)
@@ -293,11 +291,7 @@ func offerToEnable(cmd module.Command, env *module.Env, err error, jsonMode bool
 	if !ok || fe.Kind != fault.FeatureOff || cmd.Feature == "" || jsonMode || !interactive(env.Stdin) {
 		return false
 	}
-	fmt.Fprintf(env.Stderr, "The %q feature is disabled: it %s\nEnable it now? (y/N): ", cmd.Feature, policy.Effects[cmd.Feature])
-	line, _ := bufio.NewReader(env.Stdin).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-	default:
+	if !prompt.Confirm(env.Stdin, env.Stderr, fmt.Sprintf("The %q feature is disabled: it %s\nEnable it now?", cmd.Feature, policy.Effects[cmd.Feature])) {
 		return false
 	}
 	if err := policy.Set(env.Config, cmd.Feature, true); err != nil {

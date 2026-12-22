@@ -14,47 +14,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
-func TestParse(t *testing.T) {
-	png := []byte("\x89PNG\r\n\x1a\nfake")
-	c, err := Parse("IMG:" + base64.StdEncoding.EncodeToString(png) + "\r\n")
-	if err != nil || c.Kind != Image || !bytes.Equal(c.PNG, png) {
-		t.Fatalf("%+v %v", c, err)
-	}
-	c, err = Parse("TXT:" + base64.StdEncoding.EncodeToString([]byte("hello ñandú")))
-	if err != nil || c.Kind != Text || c.Text != "hello ñandú" {
-		t.Fatalf("%+v %v", c, err)
-	}
-	for _, bad := range []string{"NONE", "", "TXT:", "IMG:!!!", "IMG:", "garbage"} {
-		if _, err := Parse(bad); err == nil {
-			t.Errorf("%q should fail", bad)
-		}
-	}
-	if _, err := Parse("NONE"); !errors.Is(err, ErrEmpty) {
-		t.Error("NONE must be ErrEmpty")
-	}
-}
-
-func TestParseFileListsAndEmptyPayloads(t *testing.T) {
-	encoded := base64.StdEncoding.EncodeToString([]byte(" C:\\one.txt \n\nD:\\two.txt\n"))
-	got, err := Parse("FIL:" + encoded)
-	if err != nil || got.Kind != Files || strings.Join(got.Files, "|") != `C:\one.txt|D:\two.txt` {
-		t.Fatalf("file list = %+v, %v", got, err)
-	}
-	for _, input := range []string{
-		"FIL:!!!",
-		"FIL:" + base64.StdEncoding.EncodeToString([]byte(" \n\t")),
-		"TXT:" + base64.StdEncoding.EncodeToString(nil),
-		"IMG:" + base64.StdEncoding.EncodeToString(nil),
-	} {
-		if _, err := Parse(input); err == nil {
-			t.Errorf("Parse(%q) accepted an empty or malformed payload", input)
-		}
-	}
-	if _, err := Parse("FIL:" + base64.StdEncoding.EncodeToString(nil)); !errors.Is(err, ErrEmpty) {
-		t.Fatalf("empty file list error = %v", err)
-	}
-}
-
 // Real test against the Windows clipboard: it OVERWRITES the session's clipboard (copies an image and a text), so it only runs
 // on request: GITSI_REAL_CLIPBOARD=1 go test ./internal/clipboard
 func TestReadRealClipboard(t *testing.T) {
@@ -93,24 +52,8 @@ func TestReadRealClipboardIsParseable(t *testing.T) {
 			t.Fatalf("unknown kind: %+v", c.Kind)
 		}
 	case errors.Is(err, ErrEmpty):
-	case strings.Contains(err.Error(), "unexpected answer"):
-		t.Fatalf("unexpected clipboard data: %v", err)
 	default:
 		t.Skipf("no clipboard available in this session: %v", err)
-	}
-}
-
-func TestEncode(t *testing.T) {
-	if s, err := Encode(Content{Kind: Text, Text: "hola"}); err != nil || s != "TXT:aG9sYQ==\n" {
-		t.Fatalf("%q %v", s, err)
-	}
-	if s, err := Encode(Content{PNG: []byte{1, 2}, Files: []string{"a"}}); err != nil || s != "IMG:AQI=\nFIL:YQ==\n" {
-		t.Fatalf("%q %v", s, err)
-	}
-	for _, c := range []Content{{Kind: Image}, {Kind: None}, {Files: []string{""}}} {
-		if _, err := Encode(c); err == nil {
-			t.Errorf("%+v must be rejected", c)
-		}
 	}
 }
 

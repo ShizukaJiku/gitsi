@@ -37,6 +37,7 @@ type innerCaller struct {
 	calls atomic.Int32
 	os    string
 	last  atomic.Value // the last command line it was asked to run
+	size  atomic.Int64 // the bytes of its last request
 }
 
 func (c *innerCaller) RemoteOS() string { return c.os }
@@ -44,7 +45,8 @@ func (c *innerCaller) RemoteOS() string { return c.os }
 func (c *innerCaller) Call(_ context.Context, command string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
 	c.calls.Add(1)
 	c.last.Store(command)
-	_, _ = io.Copy(io.Discard, stdin)
+	n, _ := io.Copy(io.Discard, stdin)
+	c.size.Store(n)
 	b, _ := hubop.Marshal(hubop.Response{V: hubop.Version, OK: true, Result: json.RawMessage(`"by ssh"`)})
 	_, err := stdout.Write(append(b, '\n'))
 	return 0, err
@@ -122,7 +124,7 @@ func waitFor(t *testing.T, ok func() bool) {
 }
 
 func (r *rig) call(ctx context.Context, op string, args any, result any, onEvent func(hubop.Event)) error {
-	return hubop.Call(ctx, r.via, "/opt/gitsi", op, "id1", args, result, onEvent, nil)
+	return hubop.Call(ctx, r.via, "/opt/gitsi", op, args, result, onEvent, nil)
 }
 
 func TestRelayCarriesAnOperationWithItsEvents(t *testing.T) {
@@ -152,7 +154,7 @@ func TestWithoutARelayItGoesThroughSSH(t *testing.T) {
 	var s string
 	r := &rig{inner: &innerCaller{}}
 	r.via = &Via{Inner: r.inner, Dir: t.TempDir(), Hub: "u@h:22"}
-	if err := hubop.Call(context.Background(), r.via, "/opt/gitsi", "echo", "", nil, &s, nil, nil); err != nil || s != "by ssh" || r.via.Relayed() {
+	if err := hubop.Call(context.Background(), r.via, "/opt/gitsi", "echo", nil, &s, nil, nil); err != nil || s != "by ssh" || r.via.Relayed() {
 		t.Fatalf("err=%v s=%q relayed=%v", err, s, r.via.Relayed())
 	}
 }
@@ -260,7 +262,7 @@ func TestAStaleEndpointNeverReceivesTheRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	go func() { time.Sleep(300 * time.Millisecond); ln.Close() }()
-	if err := hubop.Call(ctx, via, "/opt/gitsi", "echo", "secret-argument", "x", &s, nil, nil); err != nil && s != "by ssh" {
+	if err := hubop.Call(ctx, via, "/opt/gitsi", "echo", "secret-argument", &s, nil, nil); err != nil && s != "by ssh" {
 		t.Logf("fallback result: %v", err)
 	}
 	for {
@@ -288,7 +290,7 @@ func TestAnAnswerTooLargeForTheRelayGoesThroughSSH(t *testing.T) {
 func TestTheFallbackCommandIsForTheHubsSystem(t *testing.T) {
 	r := &rig{inner: &innerCaller{os: "linux"}}
 	r.via = &Via{Inner: r.inner, Dir: t.TempDir(), Hub: "u@h:22"}
-	if err := hubop.Call(context.Background(), r.via, "/home/u/.gitsi/gitsi", "echo", "", nil, nil, nil, nil); err != nil {
+	if err := hubop.Call(context.Background(), r.via, "/home/u/.gitsi/gitsi", "echo", nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if cmd, _ := r.inner.last.Load().(string); strings.HasPrefix(cmd, "&") || !strings.Contains(cmd, "/home/u/.gitsi/gitsi") {
@@ -319,5 +321,17 @@ func TestASilentSessionEndsAsUnanswered(t *testing.T) {
 	case <-opCtx.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the hub's operation was not cancelled")
+	}
+}
+
+// The relay refuses a request over the limit without a word: it goes whole through ssh, and the hub says why it is too large.
+func TestARequestOverTheLimitGoesThroughSSH(t *testing.T) {
+	r := newRig(t, true)
+	size := int64(hubop.MaxRequest + 1)
+	if _, err := r.via.Call(r.ctx, "gitsi __hub", strings.NewReader(strings.Repeat("x", int(size))), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if r.via.Relayed() || r.inner.calls.Load() != 1 || r.inner.size.Load() != size {
+		t.Fatalf("relayed=%v, ssh calls=%d with %d bytes, want one with %d", r.via.Relayed(), r.inner.calls.Load(), r.inner.size.Load(), size)
 	}
 }

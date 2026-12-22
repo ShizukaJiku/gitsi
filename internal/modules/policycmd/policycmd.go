@@ -2,16 +2,15 @@
 package policycmd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 )
 
 type mod struct{}
@@ -72,7 +71,7 @@ func run(_ context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	if len(args) != 3 || args[0] != "set" {
-		return errors.New("usage: gitsi policy set <send|take|services|exec|clip|gateway|agentexec|egress> <on|off> [-yes]")
+		return errors.New("usage: gitsi policy set <" + policy.Names("|") + "> <on|off> [-yes]")
 	}
 	v, err := policy.Field(p, policy.Feature(args[1]))
 	if err != nil {
@@ -92,9 +91,7 @@ func run(_ context.Context, env *module.Env, args []string) error {
 		if in, ok := env.Stdin.(*os.File); ok && !progress.IsTerminal(in) {
 			return fmt.Errorf("enabling %q asks for confirmation, and there is no terminal here to answer in. It %s\nTo enable it without the question, add -yes at the end", args[1], policy.Effects[policy.Feature(args[1])])
 		}
-		fmt.Fprintf(env.Stdout, "Enable %q: it %s\nContinue? (y/N): ", args[1], policy.Effects[policy.Feature(args[1])])
-		line, _ := bufio.NewReader(env.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		if !prompt.Confirm(env.Stdin, env.Stdout, fmt.Sprintf("Enable %q: it %s\nContinue?", args[1], policy.Effects[policy.Feature(args[1])])) {
 			return errors.New("cancelled")
 		}
 	}

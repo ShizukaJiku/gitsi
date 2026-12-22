@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -90,4 +92,87 @@ func TestInstallSocketsStartsAndStopsListenerWorker(t *testing.T) {
 	}
 	newSock.Close()
 	r.workers.Wait()
+}
+
+// The key is the only credential of the control port, which may be open beyond this machine.
+func TestControlRefusesAnAdminWithoutTheKey(t *testing.T) {
+	stopped := false
+	r := &runtime{ctx: t.Context(), stop: func() { stopped = true }, key: "the-right-key", state: state{}.publish(empty())}
+	ask := func(key, verb string) message {
+		t.Helper()
+		near, far := net.Pipe()
+		defer near.Close()
+		done := make(chan struct{})
+		go func() { defer close(done); r.acceptControl(far) }()
+		near.SetDeadline(time.Now().Add(5 * time.Second))
+		if err := write(near, message{Type: "admin", Key: key, Command: &Command{Verb: verb}}); err != nil {
+			t.Fatal(err)
+		}
+		answer, err := read(near)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		return answer
+	}
+	for _, key := range []string{"wrong", ""} {
+		for _, verb := range []string{"status", "down"} {
+			if got := ask(key, verb); got.Failure != "gateway control authentication failed" || got.Data != nil || stopped {
+				t.Errorf("key %q, %s: %+v, stopped: %v", key, verb, got, stopped)
+			}
+		}
+	}
+	if got := ask("the-right-key", "down"); got.Failure != "" || !stopped {
+		t.Fatalf("the right key must work: %+v", got)
+	}
+	r.key = "" // a runtime without a key must not match an empty one
+	if got := ask("", "status"); got.Failure == "" {
+		t.Error("an empty key was accepted")
+	}
+}
+
+// The source subnet ties a connection to its consumer: a client from elsewhere never reaches the target.
+func TestListenerServesOnlyItsNetworksClients(t *testing.T) {
+	target, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	go func() {
+		for {
+			conn, err := target.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(conn, "reached")
+			conn.Close()
+		}
+	}()
+	for source, want := range map[string]string{"192.0.2.0/24": "", "127.0.0.0/8": "reached"} {
+		socket, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := socket.Addr().String()
+		cfg := empty()
+		cfg.Listeners["db"] = listener{Port: socket.Addr().(*net.TCPAddr).Port, Network: "shared", Consumer: "web", Active: "local",
+			Local: endpoint{Address: target.Addr().String()}}
+		r := &runtime{ctx: t.Context(), state: state{}.publish(cfg), history: newHistory(t.TempDir()), slots: make(chan struct{}, 1),
+			networks: map[string]network{"shared": {Bind: netip.MustParseAddr("127.0.0.1"), Source: netip.MustParsePrefix(source)}},
+			sockets:  map[string]net.Listener{address: socket}}
+		r.start(func() { r.serveListener(address, socket) })
+		client, err := net.Dial("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.SetDeadline(time.Now().Add(5 * time.Second))
+		got, err := io.ReadAll(client)
+		var timeout net.Error
+		if string(got) != want || errors.As(err, &timeout) && timeout.Timeout() {
+			t.Errorf("source %s: read %q, %v, want %q", source, got, err, want)
+		}
+		client.Close()
+		socket.Close()
+		r.workers.Wait()
+	}
 }

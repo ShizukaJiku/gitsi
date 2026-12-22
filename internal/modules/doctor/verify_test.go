@@ -6,12 +6,18 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -120,22 +126,57 @@ func TestCheckDeclaredWithoutPreconditions(t *testing.T) {
 }
 
 // When the hub's binary differs, the report says which version is on each side.
-type verTr struct{ hubTr }
-
-func (v verTr) Run(_ context.Context, c string) (transport.Result, error) {
-	switch {
-	case strings.Contains(c, "Get-FileHash"):
-		return transport.Result{Stdout: strings.Repeat("a", 64)}, nil
-	case strings.HasSuffix(c, "' version"):
-		return transport.Result{Stdout: "gitsi 9.9.9 (commit zzz9999)\r\n"}, nil
+func TestUpdateCheckNamesBothVersionsWhenDifferent(t *testing.T) {
+	r := updateCheck(context.Background(), func(context.Context) (string, string, error) {
+		return strings.Repeat("a", 64), "9.9.9 (commit zzz9999)", nil
+	})
+	if r.Level != Warn || !strings.Contains(r.Detail, "hub 9.9.9 (commit zzz9999)") || !strings.Contains(r.Detail, "this machine") {
+		t.Fatalf("%+v", r)
 	}
-	return v.hubTr.Run(context.Background(), c)
 }
 
-func TestUpdateCheckNamesBothVersionsWhenDifferent(t *testing.T) {
-	tr := verTr{newHubTr(t)}
-	r := updateCheck(context.Background(), cfg(), tr, VerifyOptions{Layout: annLayout})
-	if r.Level != Warn || !strings.Contains(r.Detail, "hub 9.9.9 (commit zzz9999)") || !strings.Contains(r.Detail, "this machine") {
+// opsTr is a hub that answers update.binary as the real one: with the gitsi for the system the edge says it has.
+type opsTr struct {
+	transport.Transport // any other use of the connection fails the test
+	t                   *testing.T
+	sum                 string
+}
+
+func (opsTr) RemoteOS() string { return "" }
+
+func (o opsTr) Call(_ context.Context, _ string, stdin io.Reader, stdout, _ io.Writer) (int, error) {
+	var req struct {
+		Op   string            `json:"op"`
+		Args map[string]string `json:"args"`
+	}
+	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
+		o.t.Error(err)
+	}
+	if req.Op != "update.binary" || req.Args["os"] != runtime.GOOS || req.Args["arch"] != runtime.GOARCH {
+		o.t.Errorf("asked for %+v", req)
+	}
+	return 0, json.NewEncoder(stdout).Encode(hubop.Response{V: hubop.Version, OK: true, Result: json.RawMessage(`{"path":"/hub/bin/gitsi","sha256":"` + o.sum + `","size":1}`)})
+}
+
+// The comparison is with the gitsi the hub publishes for this machine, as `gitsi update` does, not with the hub's own build.
+func TestUpdateCheckAsksForThisMachinesBuild(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := install.FileSHA256(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg()
+	c.Role = config.RoleEdge
+	env := &module.Env{Config: c, Transport: opsTr{t: t, sum: sum}, LayoutFn: annLayout,
+		HubOps: map[string]module.HubOp{"update.binary": {Name: "update.binary"}}, Stderr: io.Discard}
+	r := updateCheck(t.Context(), func(ctx context.Context) (string, string, error) {
+		sum, err := publishedSum(ctx, env)
+		return sum, "", err
+	})
+	if r.Level != Pass {
 		t.Fatalf("%+v", r)
 	}
 }

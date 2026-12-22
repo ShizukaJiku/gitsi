@@ -37,12 +37,12 @@ func (b Build) projectInputs() []string {
 
 func (e Engine) runBuild(ctx context.Context, build *Build, env map[string]string) (err error) {
 	if build.Maven == nil { // a Maven build takes its turn itself, only while Maven runs
-		release, err := e.buildSlot(ctx)
-		if err != nil {
-			return err
+		release, slotErr := e.buildSlot(ctx)
+		if slotErr != nil {
+			return slotErr
 		}
 		defer func() {
-			if err == nil {
+			if err == nil { // what runBuild returns
 				release()
 			}
 		}()

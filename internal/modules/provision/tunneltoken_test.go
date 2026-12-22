@@ -3,6 +3,9 @@ package provision
 import (
 	"context"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -44,5 +47,35 @@ func TestSetupTunnelTokenSavesAndRemoves(t *testing.T) {
 	}
 	if err := tunnelTokenCmd(context.Background(), env, []string{"secret-as-argument"}); err == nil {
 		t.Fatal("a token on the command line must be refused (it would stay in the shell's history)")
+	}
+}
+
+// It is a credential: no other account may read it, whatever the folder lets in.
+func TestTheTunnelTokenIsOnlyForItsOwner(t *testing.T) {
+	env, _, _ := edgeEnv(t)
+	p, err := wstunnel.TokenPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("icacls", filepath.Dir(p), "/grant", "*S-1-1-0:(OI)(CI)F").CombinedOutput(); err != nil { // Everyone
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	env.Stdin = strings.NewReader("abc.access\n0123-secret-abcdef\n")
+	if err := tunnelTokenCmd(context.Background(), env, nil); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%v %v", fi, err)
+		}
+		return
+	}
+	if out, err := exec.Command("icacls", p).CombinedOutput(); err != nil || strings.Contains(string(out), "(I)") {
+		t.Fatalf("%v: it inherits permissions:\n%s", err, out)
 	}
 }

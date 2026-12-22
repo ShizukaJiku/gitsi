@@ -3,6 +3,7 @@ package drop
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -29,20 +30,24 @@ func number(items []mailbox.Item, i int) int {
 }
 
 // pick resolves each argument as an item number ("2", the one -list shows) or as an id (or a unique id prefix). A number never
-// reaches another item when the list changed since it was shown: a taken or discarded item's number is not given again.
+// reaches another item when the list changed since it was shown: a taken or discarded item's number is not given again. Digits
+// that are no item's number are tried as an id only from 4 characters on, so an old short number does not pick an id by chance.
 func pick(items []mailbox.Item, ids []string) ([]mailbox.Item, error) {
 	var out []mailbox.Item
 	for _, id := range ids {
-		if n, ok := module.Index(id); ok {
+		// -list never shows a sign or a leading zero: with one, it is not a number.
+		if n, err := strconv.Atoi(id); err == nil && id[0] >= '1' && id[0] <= '9' {
 			i := 0
 			for i < len(items) && number(items, i) != n {
 				i++
 			}
-			if i == len(items) {
+			if i < len(items) {
+				out = append(out, items[i])
+				continue
+			}
+			if len(id) < 4 {
 				return nil, fmt.Errorf("there is no item number %d in the mailbox: it was taken or discarded, or never existed (see gitsi take -list)", n)
 			}
-			out = append(out, items[i])
-			continue
 		}
 		var hit []mailbox.Item
 		for _, it := range items {
@@ -52,7 +57,7 @@ func pick(items []mailbox.Item, ids []string) ([]mailbox.Item, error) {
 		}
 		switch len(hit) {
 		case 0:
-			return nil, fmt.Errorf("there is no item with id %q in the mailbox", id)
+			return nil, fmt.Errorf("there is no item with number or id %q in the mailbox (see gitsi take -list)", id)
 		case 1:
 			out = append(out, hit[0])
 		default:

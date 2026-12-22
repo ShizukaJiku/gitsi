@@ -123,23 +123,15 @@ func (e Engine) upGroup(ctx context.Context, group *startGroup, s *State, preser
 	args = append(args, services...)
 	e.report(fmt.Sprintf("Starting %d services and checking health: %s", len(services), label))
 	begin := time.Now()
-	var err error
 	startCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	watched := e.watchServices(startCtx, group, begin)
-	if group.effective != "" {
-		_, err = e.composeEffective(startCtx, Component{Group: group.compose}, group.effective, args...)
-	} else {
-		_, err = e.compose(startCtx, Component{Group: group.compose}, args...)
-	}
+	_, err := e.composeIn(startCtx, Component{Group: group.compose}, group.effective, args...)
 	watched(err == nil)
 	cancel()
 	e.report(fmt.Sprintf("Started %d services in %s", len(services), time.Since(begin).Round(time.Millisecond)))
 	if err != nil {
 		compose := func(args ...string) ([]byte, error) {
-			if group.effective != "" {
-				return e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
-			}
-			return e.compose(ctx, Component{Group: group.compose}, args...)
+			return e.composeIn(ctx, Component{Group: group.compose}, group.effective, args...)
 		}
 		failure := fmt.Errorf("services %s failed to start or become healthy: %w", label, err)
 		for _, item := range group.items {
@@ -171,18 +163,9 @@ func (e Engine) upGroup(ctx context.Context, group *startGroup, s *State, preser
 func (e Engine) upParallel(ctx context.Context, limit int, singles []*startGroup, s *State, preserve bool) error {
 	e.report(fmt.Sprintf("Starting %d services, %d at a time", len(singles), limit))
 	live := newLiveSet(len(singles), "ready")
-	if progress := e.Progress; progress != nil {
-		var out sync.Mutex
-		e.Progress = func(message string) {
-			// each service's own start lines would overwrite the shared count on the row
-			if strings.HasPrefix(message, "Starting ") || strings.HasPrefix(message, "Started ") {
-				return
-			}
-			out.Lock()
-			defer out.Unlock()
-			progress(message)
-		}
-	}
+	e.serializeProgress(func(message string) bool { // each service's own start lines would overwrite the shared count on the row
+		return strings.HasPrefix(message, "Starting ") || strings.HasPrefix(message, "Started ")
+	})
 	defer live.watch(e.report)()
 	var mu sync.Mutex
 	var failures []error
@@ -211,12 +194,7 @@ func (e Engine) recreate(ctx context.Context, group *startGroup) error {
 	for _, item := range failed {
 		args = append(args, e.Manifest.Components[item.Name].Service)
 	}
-	var err error
-	if group.effective != "" {
-		_, err = e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
-	} else {
-		_, err = e.compose(ctx, Component{Group: group.compose}, args...)
-	}
+	_, err := e.composeIn(ctx, Component{Group: group.compose}, group.effective, args...)
 	return err
 }
 
@@ -297,13 +275,7 @@ func (e Engine) serviceStates(ctx context.Context, group *startGroup) (map[strin
 		wanted[service] = true
 	}
 	args := append([]string{"ps", "--all", "--format", "json"}, services...)
-	var out []byte
-	var err error
-	if group.effective != "" {
-		out, err = e.composeEffective(ctx, Component{Group: group.compose}, group.effective, args...)
-	} else {
-		out, err = e.compose(ctx, Component{Group: group.compose}, args...)
-	}
+	out, err := e.composeIn(ctx, Component{Group: group.compose}, group.effective, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -350,14 +322,9 @@ func (e Engine) checkDebugPort(ctx context.Context, item Planned, s *State, effe
 		return nil
 	}
 	c := e.Manifest.Components[item.Name]
-	var out []byte
-	var err error
-	if effective != "" {
-		out, err = e.composeEffective(ctx, c, effective, "port", c.Service, strconv.Itoa(jdwpPort))
-	} else {
-		out, err = e.compose(ctx, c, "port", c.Service, strconv.Itoa(jdwpPort))
-	}
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	// Ask Compose for this service's own mapping: the address is announced only if its container publishes it.
+	out, err := e.composeIn(ctx, c, effective, "port", c.Service, strconv.Itoa(jdwpPort))
 	if published := strings.Fields(string(out)); err != nil || !slices.Contains(published, address) {
 		seen := "nothing"
 		if len(published) > 0 {

@@ -45,7 +45,6 @@ const (
 type Request struct {
 	V    int             `json:"v"`
 	Op   string          `json:"op"`
-	ID   string          `json:"id,omitempty"`
 	Args json.RawMessage `json:"args,omitempty"`
 }
 
@@ -184,11 +183,11 @@ func Marshal(v any) ([]byte, error) {
 
 // Call asks the hub to run op through `<binary> __hub` and decodes its result into result (nil: discarded). onEvent receives
 // the operation's events and diag the hub's other stderr lines; either may be nil.
-func Call(ctx context.Context, c transport.Caller, binary, op, id string, args, result any, onEvent func(Event), diag func(string)) error {
+func Call(ctx context.Context, c transport.Caller, binary, op string, args, result any, onEvent func(Event), diag func(string)) error {
 	if err := safe.Path("hub binary", binary); err != nil {
 		return err
 	}
-	req := Request{V: Version, Op: op, ID: id}
+	req := Request{V: Version, Op: op}
 	if args != nil {
 		a, err := Marshal(args)
 		if err != nil {

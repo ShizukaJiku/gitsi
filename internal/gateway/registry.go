@@ -29,8 +29,9 @@ type ProxyInfo struct {
 
 func proxyFile(directory, edge string) string { return filepath.Join(directory, "proxy", edge+".json") }
 
-// registerProxy publishes info (0600: the URL carries the proxy's password) and returns the function that withdraws it.
-func registerProxy(directory string, info ProxyInfo) (func(), error) {
+// registerProxy publishes info (0600: the URL carries the proxy's password) and returns the function that withdraws it,
+// which reports whether that edge is left without a proxy (false: a newer session of it has one).
+func registerProxy(directory string, info ProxyInfo) (withdraw func() bool, err error) {
 	data, err := json.Marshal(info)
 	if err != nil {
 		return nil, err
@@ -42,11 +43,17 @@ func registerProxy(directory string, info ProxyInfo) (func(), error) {
 	if err := fsx.WriteFileAtomic(path, data, 0o600); err != nil {
 		return nil, err
 	}
-	return func() {
-		// a newer session of the same edge may have replaced it: leave that one
-		if cur, err := os.ReadFile(path); err == nil && string(cur) == string(data) {
-			_ = os.Remove(path)
+	return func() bool {
+		cur, err := fsx.ReadFileRetry(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return true
 		}
+		// a newer session of the same edge may have replaced it, or be doing it now: leave that one
+		if err != nil || string(cur) != string(data) {
+			return false
+		}
+		_ = os.Remove(path)
+		return true
 	}, nil
 }
 

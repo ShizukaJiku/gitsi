@@ -11,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -55,7 +56,7 @@ func isBridgeURL(url, alias string) bool {
 // nobody loses work unseen: the edge replaces on the bridge what it had already seen (it asks when the hub has new commits), and
 // the hub adopts a branch the edge replaced.
 func syncCmd(ctx context.Context, env *module.Env, args []string) error {
-	fs := newFlags("sync", env.Stderr)
+	fs := module.NewFlagSet("sync", env.Stderr)
 	remote := fs.String("remote", "", "remote to use (default: the bridge's; on the hub, origin when there is no other)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -163,7 +164,7 @@ func replaceBridge(ctx context.Context, env *module.Env, g *gitx.Git, rn, br, ti
 			fmt.Fprintln(env.Stdout, "  "+printable(l))
 		}
 	}
-	if ask && !confirm(env.Stdin, env.Stdout, "The hub has new work. Replace the hub's branch with this one?") {
+	if ask && !prompt.Confirm(env.Stdin, env.Stdout, "The hub has new work. Replace the hub's branch with this one?") {
 		return divergence(ctx, g, rn, br, tip)
 	}
 	ref := "refs/heads/" + br

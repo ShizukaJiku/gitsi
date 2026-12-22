@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,9 @@ func (c TargetCheck) validate() error {
 	}
 	if _, err := unescape(c.Send); err != nil {
 		return fmt.Errorf("check send: %w", err)
+	}
+	if slices.Contains(c.Expect, "") {
+		return errors.New("check expect: an empty reply matches anything; omit expect to only open the connection")
 	}
 	if c.Kind == "mail" && c.TransportVar == "" || c.Kind != "mail" && c.TransportVar != "" {
 		return errors.New("only a mail check requires a transport variable")

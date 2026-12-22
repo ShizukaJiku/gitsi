@@ -125,8 +125,7 @@ func ParseListeners(netstat string) []Listener {
 func VPNAdapters(names []string) []string {
 	var v []string
 	for _, n := range names {
-		l := strings.ToLower(n)
-		if strings.Contains(l, "anyconnect") || strings.Contains(l, "cisco") || strings.Contains(l, "vpn") {
+		if (Adapter{Name: n}).IsVPN() {
 			v = append(v, n)
 		}
 	}

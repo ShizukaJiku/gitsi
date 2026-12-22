@@ -446,3 +446,27 @@ func TestShareRefusesABridgeRepoOfAnotherProject(t *testing.T) {
 		t.Fatalf("a clone of the same project shares into the same repo: %v\n%s", err, r.out)
 	}
 }
+
+// share and get set the same remote, whether the hub announces its folder with a final slash or not.
+func TestShareAndGetAgreeOnTheRemote(t *testing.T) {
+	for _, slash := range []string{"", "/"} {
+		r := newHubRig(t)
+		r.env.LayoutFn = func(context.Context) (layout.Layout, error) {
+			return layout.Layout{Repos: r.repos + slash, Binary: "C:/hub/.gitsi/gitsi.exe"}, nil
+		}
+		src, dst := project(t, "main"), filepath.Join(t.TempDir(), "copy")
+		t.Chdir(src)
+		if err := share(context.Background(), r.env, []string{"-yes"}); err != nil {
+			t.Fatalf("%v\n%s", err, r.out)
+		}
+		if err := get(context.Background(), r.env, []string{"demo", "-dest", dst}); err != nil {
+			t.Fatalf("%v\n%s", err, r.out)
+		}
+		want := "gitsi-hub:" + r.repos + "/demo.git"
+		for _, dir := range []string{src, dst} {
+			if got := gitCmd(t, dir, "config", "--get", "remote.hub.url"); got != want {
+				t.Errorf("slash %q, %s: %q, want %q", slash, dir, got, want)
+			}
+		}
+	}
+}

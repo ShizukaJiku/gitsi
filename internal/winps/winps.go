@@ -45,6 +45,11 @@ func Env(environ []string) []string {
 	return out
 }
 
+var quotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
+
+// Quote writes s as a PowerShell string in single quotes. PowerShell also ends such a string at a typographic single quote.
+func Quote(s string) string { return "'" + quotes.Replace(s) + "'" }
+
 // Command builds powershell.exe with args and the process environment cleaned (Env).
 func Command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "powershell.exe", args...)

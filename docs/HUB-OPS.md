@@ -23,14 +23,13 @@ One JSON object, then end of input. At most 1 MiB. Only ASCII: other characters 
 may re-encode text.
 
 ```json
-{"v": 1, "op": "repo.list", "id": "9bc2a1ca", "args": {}}
+{"v": 1, "op": "repo.list", "args": {}}
 ```
 
 | Field | Meaning |
 |---|---|
 | `v` | Contract version: 1. |
 | `op` | Operation, `<area>.<verb>`. |
-| `id` | The edge's operation ID (the `op` of `gitsi -v`). It ties both sides' diagnostics together, and operations that create something use it so a repeated request does not create it twice. |
 | `args` | The operation's arguments; each operation documents and validates its own. Absent is `{}`. |
 
 ### Response: stdout
@@ -82,7 +81,8 @@ gitsi-event 1 {"type": "progress", "message": "Starting app"}
 A `Quick` operation (a short read: a list or a status) may travel inside an operations session instead of a new ssh (decision
 D35). The hub announces `ops/1` in its greeting; the edge's `watch` opens `gitsi serve --stdio` for it and sends `KindOp`
 frames `{s, body}` (the same request JSON `__hub` reads from stdin); the hub answers `KindOpOut` frames `{s, err}` (the event
-lines of stderr) and a last one `{s, out, done}` (the response line of stdout), and `KindOpCancel {s}` stops one. The envelope,
+lines of stderr) and a last one `{s, out, done}` (the response line of stdout), and `KindOpCancel {s}` stops one. `{s, done, busy}`
+means nothing ran; with `retire` the hub changed, and the edge ends the session once its operations are answered. The envelope,
 versions, errors and events are exactly the ones above; only the carrier changes. An older hub simply does not announce
 `ops/1`, and the edge goes through ssh. Whole `serve --stdio` sessions (the mailbox, the greeting) travel through `watch` too,
 in a session of their own with the capability `session/1` (D35).

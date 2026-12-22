@@ -10,14 +10,9 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
-// aheadBehind returns (ahead, behind) of the local branch against remote/branch; ok=false when the remote lacks the branch.
-func aheadBehind(ctx context.Context, g *gitx.Git, branch, remote string) (ahead, behind int, ok bool) {
-	return g.AheadBehind(ctx, branch, remote)
-}
-
 // repoStatus shows, without touching the network by default, what is left to send or receive on the bridge and on origin.
 func repoStatus(ctx context.Context, env *module.Env, args []string) error {
-	fs := newFlags("repo status", env.Stderr)
+	fs := module.NewFlagSet("repo status", env.Stderr)
 	fetch := fs.Bool("fetch", false, "update the remotes before comparing (uses the network)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -56,7 +51,7 @@ func repoStatus(ctx context.Context, env *module.Env, args []string) error {
 			fmt.Fprintf(env.Stdout, "%-18s no branch to compare\n", r.label)
 			continue
 		}
-		ahead, behind, ok := aheadBehind(ctx, g, br, r.name)
+		ahead, behind, ok := g.AheadBehind(ctx, br, r.name)
 		if n, published := sincePublish(ctx, g, br, r.name); published {
 			ahead, behind = n, 0
 		}

@@ -125,6 +125,38 @@ func TestWriteSystemClipboardUsesNativeCallSeams(t *testing.T) {
 	}
 }
 
+// An image Windows cannot decode (a damaged one) must not keep the rest of the content out of the clipboard.
+func TestUndecodableImageDoesNotStopTheOtherFormats(t *testing.T) {
+	restoreWindowsClipboardCalls(t)
+	createClipboardWindow = func(*uint16) (uintptr, error) { return 3, nil }
+	destroyClipboardWindow = func(uintptr) {}
+	openClipboard = func(uintptr) (uintptr, error) { return 1, nil }
+	closeClipboard = func() {}
+	emptyClipboard = func() (uintptr, error) { return 1, nil }
+	allocateGlobal = func(_, size uintptr) (uintptr, error) { return 4, nil }
+	lockGlobal = func(uintptr) (uintptr, error) { return 5, nil }
+	moveMemory = func(uintptr, []byte) {}
+	unlockGlobal = func(uintptr) {}
+	var formats []uintptr
+	writeClip = func(format, _ uintptr) (uintptr, error) { formats = append(formats, format); return 1, nil }
+
+	for _, tc := range []struct {
+		content Content
+		want    uintptr
+	}{
+		{Content{Files: []string{`C:\in\damaged.jpg`}, PNG: []byte("not an image")}, cfHDrop},
+		{Content{Text: "note", PNG: []byte("not an image")}, cfUnicodeText},
+	} {
+		formats = nil
+		if err := writeSystemClipboard(t.Context(), tc.content); err != nil {
+			t.Fatalf("%+v: %v", tc.content, err)
+		}
+		if len(formats) != 1 || formats[0] != tc.want {
+			t.Fatalf("formats written = %v, want only %d", formats, tc.want)
+		}
+	}
+}
+
 func restoreWindowsClipboardCalls(t *testing.T) {
 	t.Helper()
 	old := []any{createClipboardWindow, destroyClipboardWindow, openClipboard, closeClipboard, emptyClipboard, getClipboardHandle, queryDroppedFile, allocateGlobal, lockGlobal, unlockGlobal, freeGlobal, moveMemory, writeClip, getDisplayContext, releaseDisplayContext, readDIBits}

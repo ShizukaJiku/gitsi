@@ -43,7 +43,7 @@ func Here(ctx context.Context, env *module.Env) (string, any, error) {
 	if _, err := g.Out(ctx, "fetch", "--quiet", rn); err != nil {
 		stale = " (not fetched: the hub did not answer)"
 	}
-	ahead, behind, ok := aheadBehind(ctx, g, br, rn)
+	ahead, behind, ok := g.AheadBehind(ctx, br, rn)
 	data.OnHub, data.Ahead, data.Behind, data.Stale = ok, ahead, behind, stale != ""
 	switch {
 	case !ok:

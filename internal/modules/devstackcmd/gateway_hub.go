@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 type gatewayResult struct {
@@ -82,7 +83,7 @@ func startHub(ctx context.Context) error {
 		return err
 	}
 	if runtime.GOOS == "windows" {
-		script := "Start-Process -WindowStyle Hidden -FilePath '" + strings.ReplaceAll(binary, "'", "''") + "' -ArgumentList 'gateway','up'"
+		script := "Start-Process -WindowStyle Hidden -FilePath " + winps.Quote(binary) + " -ArgumentList 'gateway','up'"
 		_, err := devstack.Exec(ctx, filepath.Dir(binary), nil, nil, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
 		return err
 	}

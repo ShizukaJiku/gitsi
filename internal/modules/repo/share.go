@@ -17,13 +17,14 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
 func share(ctx context.Context, env *module.Env, args []string) error {
 	cfg := env.Config
 	nameArg, rest := splitName(args)
-	fs := newFlags("share", env.Stderr)
+	fs := module.NewFlagSet("share", env.Stderr)
 	name := fs.String("name", nameArg, "repo name on the hub (default: the folder's)")
 	branch := fs.String("branch", "", "main branch (default: the current one)")
 	remote := fs.String("remote", cfg.RemoteName, "name of the local remote")
@@ -64,7 +65,7 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	bare := strings.TrimRight(lay.Repos, "/") + "/" + *name + ".git"
 
 	fmt.Fprintf(env.Stdout, "\nThis WHOLE repo (all its history) will be copied to the hub: %s\n  Local repo: %s\n  Branch:     %s\n", bare, root, *branch)
-	if !*yes && !confirm(env.Stdin, env.Stdout, "Continue?") {
+	if !*yes && !prompt.Confirm(env.Stdin, env.Stdout, "Continue?") {
 		fmt.Fprintln(env.Stdout, "Cancelled.")
 		return nil
 	}
@@ -97,7 +98,7 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 		return fmt.Errorf("%w (on the hub, %s; here, %s; running the same share again goes on)", err, onHub, here)
 	}
 
-	url := cfg.Hub.HostAlias() + ":" + bare
+	url := bridge.URL(cfg, lay.Repos, *name)
 	if err := g.SetRemote(ctx, *remote, url); err != nil {
 		return left(err, "nothing changed")
 	}

@@ -412,7 +412,7 @@ gitsi clean               # delete it now
 ## Where everything lives on the hub
 Nobody has to choose paths: the hub uses defaults under its home folder and **announces them** in the protocol greeting.
 ```
-<hub profile>\gitsi\               <- Home (changed on the hub: gitsi config set home <path>)
+<hub profile>\.gitsi\              <- Home (changed on the hub: gitsi config set home <path>)
     gitsi.exe                       the binary edges download (gitsi update)
     repos\                          the repo bridge (<name>.git); created by the first share
     mailbox\                        the mailbox (inbox / outbox)

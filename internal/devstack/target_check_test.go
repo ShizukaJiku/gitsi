@@ -226,3 +226,15 @@ func TestProbeCheckResolvesStaticKindsOnly(t *testing.T) {
 		}
 	}
 }
+
+// An empty reply matches anything: the check would pass whatever the server answers.
+func TestACheckRefusesAnEmptyExpect(t *testing.T) {
+	for _, expect := range []stringList{{""}, {"+PONG", ""}} {
+		if err := (TargetCheck{Kind: "tcp", Expect: expect}).validate(); err == nil || !strings.Contains(err.Error(), "check expect") {
+			t.Errorf("%q: %v", expect, err)
+		}
+	}
+	if err := (TargetCheck{Kind: "tcp"}).validate(); err != nil {
+		t.Errorf("without expect the connection is the check: %v", err)
+	}
+}

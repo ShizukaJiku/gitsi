@@ -2,7 +2,6 @@ package drop
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,26 +22,9 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 	if env.Config.Role == config.RoleHub {
 		return m.hubTake(ctx, env, args)
 	}
-	fs := module.NewFlagSet("take", env.Stderr)
-	dir := fs.String("dir", "", `target folder (default Downloads\gitsi)`)
-	keep := fs.Bool("keep", false, "do not remove the item from the outbox after receiving it")
-	list := fs.Bool("list", false, "only list what is in the outbox")
-	last := fs.Bool("last", false, "only the outbox's most recent item (without typing its id)")
-	toClip := fs.Bool("clip", false, "copy to the clipboard instead of saving (text as text; a file or folder to paste); a single item")
-	show := fs.Bool("show", false, "show a text without taking it out of the mailbox: take -show <n|id>")
-	rm := fs.Bool("rm", false, "discard without receiving: take -rm <n|id>...")
-	ids, err := module.ParseInterleaved(fs, args)
+	o, err := parseTake(env, args, "outbox")
 	if err != nil {
 		return err
-	}
-	if len(args) == 0 {
-		*last, *toClip = true, true // plain 'gitsi take' brings the latest to the clipboard
-	}
-	if *dir == "" { // resolved here and not as the flag's default, which -h would print as a second, escaped "(default ...)"
-		*dir = cleanup.ReceiveDir()
-	}
-	if *last && len(ids) > 0 {
-		return errors.New("-last does not combine with ids: choose one of the two")
 	}
 	sess, err := m.open(ctx, env)
 	if err != nil {
@@ -50,53 +32,31 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 	}
 	defer sess.Close()
 	c := mailview.Client(sess.RW)
+	c.Skipped = func(err error) { fmt.Fprintf(env.Stderr, "Warning: %v; it is left out\n", err) }
 
 	items, err := c.List()
 	if err != nil {
 		return err
 	}
-	switch {
-	case *show:
-		it, err := pickOne(items, ids)
-		if err != nil {
-			return err
-		}
-		return showItem(env, it, func(dir string) (string, error) { return fetchVerified(ctx, c, env, it, dir) })
-	case *rm:
-		return discard(env, items, ids, func(it mailbox.Item) error { return c.Delete(it.ID) })
-	}
-	if *list {
-		printItems(env, items)
-		return nil
-	}
-	if len(ids) > 0 {
-		if items, err = pick(items, ids); err != nil {
-			return err
-		}
-	}
-	if len(items) == 0 {
-		fmt.Fprintln(env.Stdout, "There is nothing in the hub's outbox.")
-		return nil
-	}
-	if *last {
-		items = []mailbox.Item{newest(items)}
-	}
-	if *toClip {
-		if len(items) != 1 {
-			return fmt.Errorf("-clip copies a single item and there are %d in the outbox: use -last or give its id", len(items))
-		}
-		it := items[0]
-		return m.takeToClipboard(ctx, env, it, *keep,
-			func(dir string) (string, error) { return fetchVerified(ctx, c, env, it, dir) },
-			func() error { return c.Delete(it.ID) })
-	}
-	if err := os.MkdirAll(*dir, 0o755); err != nil {
+	items, err = m.takeFrom(ctx, env, o, takeBox{name: "outbox", empty: "There is nothing in the hub's outbox.",
+		fetch: func(it mailbox.Item) fetchFunc {
+			return func(dir string) (string, error) { return fetchVerified(ctx, c, env, it, dir) }
+		},
+		del: func(it mailbox.Item) error { return c.Delete(it.ID) },
+		shown: func(it mailbox.Item) {
+			_ = policy.Audit(env.Config.Policy, "take", fmt.Sprintf("kind=%s name=%s size=%d id=%s show=1", it.Kind, it.Name, it.Size, it.ID))
+		},
+	}, items)
+	if err != nil || len(items) == 0 {
 		return err
 	}
-	cleanup.Parts(*dir, time.Now(), false) // partial downloads abandoned more than 7 days ago (recent ones are resumed)
+	if err := os.MkdirAll(o.dir, 0o755); err != nil {
+		return err
+	}
+	cleanup.Parts(o.dir, time.Now(), false) // partial downloads abandoned more than 7 days ago (recent ones are resumed)
 	failed := 0
 	for _, it := range items {
-		dest, err := fetchOne(ctx, c, env, it, *dir)
+		dest, err := fetchOne(ctx, c, env, it, o.dir)
 		if err != nil {
 			failed++
 			fmt.Fprintf(env.Stderr, "%s (%s): %v\n", it.Name, progress.ShortID(it.ID), err)
@@ -106,7 +66,7 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 		if it.Kind != mailbox.Text {
 			fmt.Fprintf(env.Stdout, "Received: %s -> %s\n", it.Name, dest)
 		}
-		if !*keep {
+		if !o.keep {
 			if err := c.Delete(it.ID); err != nil {
 				fmt.Fprintf(env.Stderr, "could not remove %s from the outbox: %v\n", it.Name, err)
 			}
@@ -190,8 +150,6 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 	switch {
 	case it.Kind == mailbox.Text:
 		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (%s). Paste with Ctrl+V.\n", it.Name, human(it.Size))
-	case len(content.PNG) > 0:
-		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (image and file, %s). Paste with Ctrl+V.\n  Saved in %s\n", it.Name, human(it.Size), where)
 	default:
 		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (%s, %s). Paste with Ctrl+V in Explorer, an email or a chat.\n  Saved in %s\n", it.Name, it.Kind, human(it.Size), where)
 	}
@@ -203,9 +161,10 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 	return nil
 }
 
+// isImage reports whether the clipboard can hold the file as an image too: the formats with a decoder in the standard library.
 func isImage(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".png", ".jpg", ".jpeg", ".bmp", ".gif":
+	case ".png", ".jpg", ".jpeg", ".gif":
 		return true
 	}
 	return false

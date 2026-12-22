@@ -102,8 +102,11 @@ func settings() []setting {
 			}, true, false},
 		{"hub.key_file", "private key this machine uses", func(c *config.Config) string { return c.Hub.KeyFile },
 			func(c *config.Config, v string) error {
-				if v == "" || strings.ContainsAny(v, "'\"`;\r\n") {
-					return fmt.Errorf("invalid key path: %q", v)
+				if v == "" {
+					return errors.New("invalid key path: it is empty")
+				}
+				if err := config.ValidKeyPath(v); err != nil {
+					return err
 				}
 				c.Hub.KeyFile = v
 				return nil

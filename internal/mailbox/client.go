@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -31,6 +32,8 @@ type Client struct {
 	Who   string
 	Share bool
 	To    []string
+	// Skipped, optional, is told of each item List leaves out because it is not valid.
+	Skipped func(error)
 
 	broken atomic.Bool // an upload failed with answers still pending: the channel is not reliable
 }
@@ -215,13 +218,19 @@ func (c *Client) sendChunks(ctx context.Context, it Item, start int64, src io.Re
 	}
 }
 
-// List returns the outbox items.
+// List returns the outbox items. An invalid one is left out (Item.Check): it must not keep the others from being taken.
 func (c *Client) List() ([]Item, error) {
 	var r ListResp
 	if err := c.call(proto.KindList, ListReq{Box: Outbox, Who: c.Who}, &r); err != nil {
 		return nil, err
 	}
-	return r.Items, nil
+	return slices.DeleteFunc(r.Items, func(it Item) bool {
+		err := it.Check()
+		if err != nil && c.Skipped != nil {
+			c.Skipped(fmt.Errorf("the hub listed an invalid item %q: %w", it.ID, err))
+		}
+		return err != nil
+	}), nil
 }
 
 // Get downloads an outbox item starting at offset, writing to w. It returns the item's metadata. The caller verifies the SHA256
@@ -250,6 +259,12 @@ func (c *Client) Get(ctx context.Context, id string, offset int64, w io.Writer, 
 			c.broken.Store(true)
 		}
 	}()
+	if it.ID != id {
+		return it, fmt.Errorf("the hub sent item %q when %q was asked for", it.ID, id)
+	}
+	if err := it.Check(); err != nil {
+		return it, fmt.Errorf("the hub sent an invalid item %q: %w", it.ID, err)
+	}
 	next := offset
 	for {
 		if err := ctx.Err(); err != nil {

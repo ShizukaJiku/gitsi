@@ -1,7 +1,6 @@
 package provision
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +16,9 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 // uninstaller holds everything uninstall touches, so tests can point it at temporary places.
@@ -213,21 +214,32 @@ Set-Service -Name sshd -StartupType Manual`)
 			_, err := u.sys.PowerShell(ctx, `Remove-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -ErrorAction SilentlyContinue`)
 			return err
 		}})
-	for _, p := range []string{filepath.Join(u.programData, "ssh", "administrators_authorized_keys"), filepath.Join(u.home, ".ssh", "authorized_keys")} {
+	self := os.Getenv("USERNAME")
+	files := []struct{ path, user string }{ // user "": the Administrators group's
+		{filepath.Join(u.programData, "ssh", "administrators_authorized_keys"), ""}, {filepath.Join(u.home, ".ssh", "authorized_keys"), self}}
+	if user, err := admittedUser(u.sys, u.programData); err == nil && !strings.EqualFold(user, self) { // setup hub -user named another
+		files = append(files, struct{ path, user string }{AuthorizedKeysPath(false, u.programData, user), user})
+	}
+	for _, f := range files {
+		p := f.path
 		// a file that cannot be read without administrator rights is still listed: the step reads it again
 		b, err := u.sys.ReadFile(p)
 		if _, found := withoutGitsiKeys(string(b)); errors.Is(err, fs.ErrNotExist) || (err == nil && !found) {
 			continue
 		}
-		list = append(list, step{"remove the keys gitsi generated from " + p, func(context.Context) error {
+		list = append(list, step{"remove the keys gitsi generated from " + p, func(ctx context.Context) error {
 			b, err := u.sys.ReadFile(p)
 			if err != nil {
 				return err
 			}
-			if kept, found := withoutGitsiKeys(string(b)); found {
-				return u.sys.WriteFile(p, []byte(kept))
+			kept, found := withoutGitsiKeys(string(b))
+			if !found {
+				return nil
 			}
-			return nil
+			if err := u.sys.WriteFile(p, []byte(kept)); err != nil {
+				return err
+			}
+			return restrictKeys(ctx, u.sys, p, f.user, f.user == "")
 		}})
 	}
 	return list, true
@@ -291,9 +303,7 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 		return errors.New("uninstalling a hub needs administrator rights: open PowerShell as Administrator (nothing was changed)")
 	}
 	if !yes {
-		fmt.Fprint(env.Stderr, "This cannot be undone. Continue? (y/N): ")
-		line, _ := bufio.NewReader(env.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		if !prompt.Confirm(env.Stdin, env.Stderr, "This cannot be undone. Continue?") {
 			return errors.New("cancelled: nothing was changed")
 		}
 	}
@@ -306,7 +316,7 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 	if u.self != "" && u.userOnly {
 		fmt.Fprintf(env.Stdout, "The executable remains at %s. Remove it with the tool you used to install it.\n", u.self)
 	} else if u.self != "" {
-		fmt.Fprintf(env.Stdout, "A running program cannot delete itself. To finish:\n  Remove-Item -LiteralPath '%s'\n", strings.ReplaceAll(u.self, "'", "''"))
+		fmt.Fprintf(env.Stdout, "A running program cannot delete itself. To finish:\n  Remove-Item -LiteralPath %s\n", winps.Quote(u.self))
 	}
 	if u.userOnly && u.cfg.Role == config.RoleHub {
 		fmt.Fprintln(env.Stdout, "SSH server settings and authorized keys were left unchanged.")

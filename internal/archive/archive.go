@@ -58,7 +58,7 @@ func (o Options) excluded(name, rel string) bool {
 }
 
 // PackWith writes to w a tar with the content of src (paths relative to src, with "/"). Only files and folders: symbolic links
-// are left out and counted in Stats.Skipped.
+// inside src are left out and counted in Stats.Skipped; src itself may be one.
 func PackWith(src string, w io.Writer, opt Options) (st Stats, err error) {
 	if err := ValidatePatterns(opt.Exclude); err != nil {
 		return st, err
@@ -157,7 +157,7 @@ var compressedExt = map[string]bool{".jar": true, ".war": true, ".zip": true, ".
 func MostlyCompressed(root string) bool {
 	var packed, total int64
 	n := 0
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(walkRoot(root), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -183,7 +183,7 @@ var ErrTooLarge = errors.New("the content exceeds the size limit")
 func TreeSize(paths []string, limit int64) (int64, error) {
 	var total int64
 	for _, p := range paths {
-		err := filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
+		err := filepath.WalkDir(walkRoot(p), func(_ string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -206,8 +206,18 @@ func TreeSize(paths []string, limit int64) (int64, error) {
 	return total, nil
 }
 
+// walkRoot returns p in the form filepath.WalkDir enters even when p is a link to a folder (a symbolic link or a junction): with a
+// separator at the end the system resolves it. Without it the walk sees only the link, and the folder looks empty.
+func walkRoot(p string) string {
+	if fi, err := os.Stat(p); err == nil && fi.IsDir() && !os.IsPathSeparator(p[len(p)-1]) {
+		return p + string(filepath.Separator)
+	}
+	return p
+}
+
 // addTree adds the content of root (not root itself) with names prefixed by prefix ("" or "name/").
 func addTree(tw *tar.Writer, root, prefix string, opt Options, st *Stats) error {
+	root = walkRoot(root)
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return werr

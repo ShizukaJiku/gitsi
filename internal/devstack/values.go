@@ -141,6 +141,14 @@ func (e *Engine) LoadEdgeValues() error {
 	return err
 }
 
+// HubValue is the hub's value of a variable: the private one, else the process environment's.
+func (e Engine) HubValue(key string) string {
+	if value := e.Private[key]; value != "" {
+		return value
+	}
+	return os.Getenv(key)
+}
+
 func (e Engine) EdgeValue(key string) string {
 	if value, set := e.EdgeValues[key]; set {
 		return value

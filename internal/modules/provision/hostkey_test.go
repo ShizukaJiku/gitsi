@@ -71,6 +71,8 @@ func TestFingerprintMatchesSSHKeygen(t *testing.T) {
 		"rsa":                {rsaPub, rsaFP},
 		"ssh-keyscan format": {"192.0.2.3 " + strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1], edFP},
 		"[host]:port format": {"[10.0.0.1]:2222 " + strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1], edFP},
+		"host called ssh-*":  {"ssh-hub " + strings.Join(strings.Fields(edPub)[:2], " "), edFP},
+		"host called sk-*":   {"sk-box,192.0.2.3 " + strings.Join(strings.Fields(edPub)[:2], " "), edFP},
 		"no comment":         {strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1], edFP},
 	} {
 		got, err := Fingerprint(c.line)
@@ -78,7 +80,7 @@ func TestFingerprintMatchesSSHKeygen(t *testing.T) {
 			t.Errorf("%s: %q %v (want %s)", name, got, err, c.want)
 		}
 	}
-	for _, bad := range []string{"", "hola", "ssh-ed25519", "ssh-ed25519 !!!no-base64!!!", "ssh-ed25519 "} {
+	for _, bad := range []string{"", "hola", "ssh-ed25519", "ssh-ed25519 !!!no-base64!!!", "ssh-ed25519 ", "ssh-hub ssh-ed25519 !!!no-base64!!!"} {
 		if _, err := Fingerprint(bad); err == nil {
 			t.Errorf("%q should fail", bad)
 		}
@@ -183,6 +185,28 @@ func TestPickIPPrefersTheEdgeNetwork(t *testing.T) {
 	if got := pickIP(nil, "1.2.3.4"); got != "<hub-ip>" {
 		t.Fatal(got)
 	}
+}
+
+// The rule admits only the edge's address: over the other family the edge would come from one it does not admit.
+func TestTheHubAddressIsOfTheEdgesFamily(t *testing.T) {
+	sys := addressSystem{&fakeSystem{}}
+	for edge, want := range map[string]string{
+		"192.0.2.7": "192.0.2.3", "192.0.2.0/24": "192.0.2.3", "fd00:0:0:1::5": "fd00:0:0:1::3", "fd00:0:0:1::/64": "fd00:0:0:1::3",
+		"2001:db8::1": "fd00:0:0:2::3",
+	} {
+		if got := pickIP(hubAddresses(t.Context(), sys, edge), edge); got != want {
+			t.Errorf("edge %s: the hub is %s, want %s", edge, got, want)
+		}
+	}
+}
+
+type addressSystem struct{ *fakeSystem }
+
+func (addressSystem) PowerShell(_ context.Context, s string) (string, error) {
+	if strings.Contains(s, "-AddressFamily IPv6") {
+		return "fd00:0:0:2::3\r\nfd00:0:0:1::3\r\n", nil
+	}
+	return "10.0.0.5\r\n192.0.2.3\r\n", nil
 }
 
 func TestHubHostFingerprintReadsTheHostKeyFile(t *testing.T) {

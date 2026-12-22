@@ -178,7 +178,8 @@ func TestPeerInputRefusals(t *testing.T) {
 	if err := opener.mux.send(message{Type: "bogus"}); err != nil {
 		t.Fatal(err)
 	}
-	refusedWith(t, "session message", within(t, "link", ended), "invalid message in the session")
+	// both sides end, in any order: only the one that got the message says why
+	refusedWith(t, "session message", errors.Join(within(t, "link", ended), within(t, "link", ended)), "invalid message in the session")
 
 	near, far := net.Pipe()
 	t.Cleanup(func() { near.Close(); far.Close() })

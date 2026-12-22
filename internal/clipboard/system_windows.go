@@ -298,13 +298,15 @@ func writeSystemClipboard(ctx context.Context, c Content) error {
 	}
 	if len(c.PNG) > 0 {
 		dib, data, err := encodeBitmap(c.PNG)
-		if err != nil {
+		switch {
+		case err == nil:
+			if format := pngFormat(); format != 0 {
+				items = append(items, formatData{format, data})
+			}
+			items = append(items, formatData{cfDIBV5, dib})
+		case c.Text == "" && len(c.Files) == 0: // otherwise a damaged image does not keep the text or the files from being pasted
 			return err
 		}
-		if format := pngFormat(); format != 0 {
-			items = append(items, formatData{format, data})
-		}
-		items = append(items, formatData{cfDIBV5, dib})
 	}
 	if len(c.Files) > 0 {
 		data, err := encodeClipboardFiles(c.Files)

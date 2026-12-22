@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/mirror"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -107,4 +108,28 @@ func cacheDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return d
+}
+
+// The local copies of the mirrors this edge follows are its data: only the ones no longer followed go.
+func TestCleanOnEdgeKeepsTheFollowedMirrors(t *testing.T) {
+	e, out, home := env(t, config.RoleEdge)
+	e.Config.Mirror.Repos = []config.MirrorRepo{{Name: "my-shop"}}
+	followed, orphan := filepath.Join(mirror.LocalDir(home), "my-shop.git"), filepath.Join(mirror.LocalDir(home), "old-app.git")
+	for _, dir := range []string{followed, orphan} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		old(t, dir, 10)
+	}
+	for _, args := range [][]string{{"-dry-run"}, nil} {
+		if err := run(context.Background(), e, args); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(followed); err != nil {
+			t.Fatalf("%q removed a followed mirror: %v\n%s", args, err, out)
+		}
+		if _, err := os.Stat(orphan); (err == nil) != (args != nil) {
+			t.Fatalf("%q, the one no longer followed: %v\n%s", args, err, out)
+		}
+	}
 }

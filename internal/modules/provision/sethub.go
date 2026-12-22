@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -21,6 +23,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 var (
@@ -40,11 +43,17 @@ type HubOptions struct {
 	SSHDBinary  string // path of sshd.exe
 }
 
-// addresses splits EdgeIP.
+// addresses splits EdgeIP, each address in its short form, the one Windows lists.
 func (o HubOptions) addresses() []string {
 	var list []string
 	for _, a := range strings.Split(o.EdgeIP, ",") {
-		list = append(list, strings.TrimSpace(a))
+		a = strings.TrimSpace(a)
+		if ip, err := netip.ParseAddr(a); err == nil {
+			a = ip.String()
+		} else if p, err := netip.ParsePrefix(a); err == nil {
+			a = p.String()
+		}
+		list = append(list, a)
 	}
 	return list
 }
@@ -72,15 +81,14 @@ func (o HubOptions) Validate() error {
 	return nil
 }
 
-// validEdgeAddr accepts a real IPv4 or IPv4 CIDR range (not just IP-shaped): a 999.1.1.1 would reach the firewall step after
-// sshd_config was already changed and sshd stopped.
+// validEdgeAddr accepts a real IP or CIDR range (not just IP-shaped): a 999.1.1.1 would reach the firewall step after
+// sshd_config was already changed and sshd stopped. An IPv4 written as an IPv6 would admit nobody.
 func validEdgeAddr(s string) bool {
-	if strings.Contains(s, "/") {
-		ip, _, err := net.ParseCIDR(s)
-		return err == nil && ip.To4() != nil && !strings.Contains(s, ":")
-	}
 	ip := net.ParseIP(s)
-	return ip != nil && ip.To4() != nil && !strings.Contains(s, ":")
+	if strings.Contains(s, "/") {
+		ip, _, _ = net.ParseCIDR(s)
+	}
+	return ip != nil && (ip.To4() == nil || !strings.Contains(s, ":"))
 }
 
 // SetupHub provisions this machine as the hub, step by step. It is idempotent.
@@ -171,18 +179,18 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 			return restore(err)
 		}
 	}
-	grant := []string{akPath, "/inheritance:r", "/grant", "SYSTEM:F"}
-	if isAdmin {
-		grant = append(grant, "/grant", "*S-1-5-32-544:F")
-	} else {
-		grant = append(grant, "/grant", o.User+":F")
-	}
-	if _, err := sys.Run(ctx, "icacls", grant...); err != nil {
-		return restore(fmt.Errorf("permissions of %s: %w", akPath, err))
+	if err := restrictKeys(ctx, sys, akPath, o.User, isAdmin); err != nil {
+		return restore(err)
 	}
 	sys.Logf("  administrator user: %v  file: %s  new key: %v", isAdmin, akPath, added)
 
 	// 5. Firewall: only the edges can reach the SSH port; the ones already admitted stay
+	prevPort := 0 // the port of the rule there was, for when sshd does not start on the new one
+	if running && changed {
+		if out, err := sys.PowerShell(ctx, winps.SSHRulePort); err == nil {
+			prevPort, _ = strconv.Atoi(strings.TrimSpace(out))
+		}
+	}
 	admitted = union(admitted, o.addresses()...)
 	sys.Logf("Firewall: port %d only from %s...", o.Port, strings.Join(admitted, ", "))
 	if _, err := sys.PowerShell(ctx, admitScript(o.Port, admitted)); err != nil {
@@ -192,6 +200,15 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	// 6. Validate and (re)start, only what needs it: a new key and the firewall take effect without a restart.
 	if running && !changed {
 		sys.Logf("sshd keeps running: its configuration did not change.")
+		return nil
+	}
+	restorePort := func() error {
+		if prevPort == 0 {
+			return nil
+		}
+		if _, err := sys.PowerShell(ctx, admitScript(prevPort, admitted)); err != nil {
+			return fmt.Errorf("the firewall does not admit the edges on port %d again: %w", prevPort, err)
+		}
 		return nil
 	}
 	sys.Logf("Validating and starting sshd...")
@@ -205,16 +222,25 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 				return errors.Join(fmt.Errorf("invalid sshd_config: %w", err), fmt.Errorf("restore previous sshd_config: %w", rerr))
 			}
 		}
-		return fmt.Errorf("invalid sshd_config, the previous configuration was restored (%s): %w", what, err)
+		return errors.Join(fmt.Errorf("invalid sshd_config, the previous configuration was restored (%s): %w", what, err), restorePort())
 	}
 	start := `Start-Service sshd`
 	if running {
 		start = `Restart-Service sshd`
 	}
-	if _, err := sys.PowerShell(ctx, start); err != nil {
+	_, err = sys.PowerShell(ctx, start)
+	if err == nil || !running { // a fresh hub stays stopped: its previous configuration takes passwords
 		return err
 	}
-	return nil
+	// It worked before this run: sshd -t does not see, for instance, that another program has the new port.
+	if rerr := sys.WriteFile(cfgPath, orig); rerr != nil {
+		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("restore previous sshd_config: %w", rerr))
+	}
+	back := restorePort()
+	if _, serr := sys.PowerShell(ctx, `Start-Service sshd`); serr != nil || back != nil {
+		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("its previous configuration was restored, but no edge may be able to log in: %w", errors.Join(serr, back)))
+	}
+	return fmt.Errorf("sshd did not start with the new configuration; the previous one was restored and it is running again: %w", err)
 }
 
 // ---- System implementations ----
@@ -405,13 +431,13 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		}
 	}
 
-	ips, _ := sys.PowerShell(ctx, `Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | ForEach-Object { $_.IPAddress }`)
+	ips := hubAddresses(ctx, sys, opts.addresses()[0])
 	admitted, aerr := admittedAddresses(ctx, sys)
 	if aerr != nil || len(admitted) == 0 {
 		admitted = opts.addresses()
 	}
 	fmt.Fprintf(env.Stdout, "\nDone. This machine is now a hub.\n  Allowed user: %s\n  Port: %d (only from %s)\n  This machine's IP(s): %s\n",
-		opts.User, opts.Port, strings.Join(admitted, ", "), strings.Join(strings.Fields(ips), ", "))
+		opts.User, opts.Port, strings.Join(admitted, ", "), strings.Join(ips, ", "))
 	fmt.Fprintln(env.Stdout, "Layout (decided by this hub and announced to the edges):")
 	printLayout(env.Stdout, lay)
 	if published != "" {
@@ -426,7 +452,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	warnOpenRules(ctx, env, sys)
 	hubIP := *host
 	if hubIP == "" {
-		hubIP = pickIP(strings.Fields(ips), opts.addresses()[0])
+		hubIP = pickIP(ips, opts.addresses()[0])
 	}
 	fp, _ := hubHostFingerprint(sys, opts.ProgramData) // when it cannot be read, the command is printed without a fingerprint
 	fmt.Fprint(env.Stdout, pairingGuidance(fp, hubIP, opts.User))

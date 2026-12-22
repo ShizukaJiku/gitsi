@@ -191,3 +191,9 @@ func TestFieldAndSetCoverEveryFeature(t *testing.T) {
 		t.Fatalf("Set leaves a record: %q", b)
 	}
 }
+
+func TestCheckNamesAnUnknownFeature(t *testing.T) {
+	if err := Check(config.Policy{}, "made-up"); err == nil || !strings.Contains(err.Error(), "unknown feature") || !strings.Contains(err.Error(), "send, take, services") {
+		t.Fatalf("%v", err)
+	}
+}

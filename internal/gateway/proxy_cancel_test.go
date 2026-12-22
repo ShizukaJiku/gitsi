@@ -52,7 +52,7 @@ func TestBuildProxyCleansUpAfterCancelledConcurrentDownloads(t *testing.T) {
 			served <- err
 			return
 		}
-		served <- ServeBuildProxy(context.Background(), first, hubSide, hubSide, hubDir)
+		served <- ServeBuildProxy(context.Background(), first, hubSide, hubSide, hubDir, nil)
 	}()
 	address, stop, err := OfferBuildHosts(context.Background(), edge, func() { edge.Close(); hubSide.Close() }, edgeDir, "", []string{host}, func() bool { return true })
 	if err != nil {

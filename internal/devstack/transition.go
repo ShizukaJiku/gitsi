@@ -101,10 +101,7 @@ func (e Engine) saveEffective(ctx context.Context, p *Plan, prior string, old En
 		values := map[string]string{}
 		for _, route := range e.Manifest.Routing.Routes {
 			if key := route.TLSNameVar; key != "" {
-				values[key] = e.Private[key]
-				if values[key] == "" {
-					values[key] = os.Getenv(key)
-				}
+				values[key] = e.HubValue(key)
 			}
 		}
 		data, err := json.Marshal(values)
@@ -367,6 +364,14 @@ func (e Engine) restoreService(ctx context.Context, item Planned, effective stri
 
 func (e Engine) composeEffective(ctx context.Context, c Component, effective string, args ...string) ([]byte, error) {
 	return e.Run(ctx, e.Source, nil, nil, append(e.effectiveArgs(c.Group, filepath.Join(e.Work, effective, c.Group+".json")), args...)...)
+}
+
+// composeIn runs Compose on an already rendered model, or on the project's own files when effective is empty.
+func (e Engine) composeIn(ctx context.Context, c Component, effective string, args ...string) ([]byte, error) {
+	if effective != "" {
+		return e.composeEffective(ctx, c, effective, args...)
+	}
+	return e.compose(ctx, c, args...)
 }
 
 // effectiveArgs is the Compose command for a group on an already rendered model.

@@ -408,3 +408,21 @@ func TestEdgeChecksTryTheTunnelAtHome(t *testing.T) {
 		}
 	}
 }
+
+// Without ipconfig the name is all there is: the same products are recognized.
+func TestVPNAdaptersKnowsEveryProduct(t *testing.T) {
+	if v := VPNAdapters([]string{"Ethernet", "WireGuard Tunnel", "ZeroTier One"}); len(v) != 2 {
+		t.Fatalf("%v", v)
+	}
+}
+
+// The hub's diagnosis writes no report and sends nothing: an option it would ignore is refused.
+func TestCheckOnTheHubRefusesTheEdgesOptions(t *testing.T) {
+	e, _ := statusEnv(nil)
+	e.Config.Role = "hub"
+	for _, args := range [][]string{{"-out", "report.txt"}, {"-active"}} {
+		if err := check(context.Background(), e, args); err == nil || !strings.Contains(err.Error(), "on an edge") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}

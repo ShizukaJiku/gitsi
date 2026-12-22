@@ -88,8 +88,8 @@ func (h Hub) Validate() error {
 		return fmt.Errorf("hub.port: invalid port: %d (0-65535)", h.Port)
 	}
 	for key, v := range map[string]string{"hub.key_file": h.KeyFile, "hub.prev_key_file": h.PrevKeyFile} {
-		if strings.ContainsAny(v, "'\"`;\r\n") {
-			return fmt.Errorf("%s: invalid key path: %q", key, v)
+		if err := ValidKeyPath(v); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
 		}
 	}
 	if h.TunnelHost != "" {
@@ -389,4 +389,12 @@ func Exists() bool {
 	}
 	_, err = os.Stat(p)
 	return err == nil
+}
+
+// ValidKeyPath refuses a private key's path that ~/.ssh/config or a remote command could not carry.
+func ValidKeyPath(p string) error {
+	if strings.ContainsAny(p, "'\"`;\r\n") {
+		return fmt.Errorf("invalid key path: %q (without quotes, backticks, semicolons or line breaks)", p)
+	}
+	return nil
 }

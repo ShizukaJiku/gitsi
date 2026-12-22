@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
@@ -114,6 +115,19 @@ func authorizedKeysFile(ctx context.Context, sys System, o HubOptions) (file str
 	return AuthorizedKeysPath(isAdmin, o.ProgramData, o.User), isAdmin, nil
 }
 
+// restrictKeys leaves file, an authorized_keys, to SYSTEM and to the user it is for (or the Administrators group). It goes after
+// every write: the file is replaced whole, and the new one has its folder's permissions.
+func restrictKeys(ctx context.Context, sys System, file, user string, isAdmin bool) error {
+	owner := user
+	if isAdmin {
+		owner = "*S-1-5-32-544"
+	}
+	if _, err := sys.Run(ctx, "icacls", file, "/inheritance:r", "/grant", "SYSTEM:F", "/grant", owner+":F"); err != nil {
+		return fmt.Errorf("permissions of %s: %w", file, err)
+	}
+	return nil
+}
+
 // checkEdge refuses an edge whose name already belongs to another key: the old key would stay authorized without a name.
 func checkEdge(c *config.Config, name, fingerprint string) error {
 	for _, e := range c.Edges {
@@ -205,7 +219,7 @@ func withoutKey(text, fingerprint string) string {
 	return strings.Join(kept, "")
 }
 
-// hubUserOptions are the options that locate the keys of the user running this.
+// hubUserOptions are the options that locate the keys of user.
 func hubUserOptions(user string) HubOptions {
 	o := HubOptions{User: user, ProgramData: os.Getenv("ProgramData")}
 	if o.ProgramData == "" {
@@ -218,6 +232,24 @@ func hubUserOptions(user string) HubOptions {
 		}
 	}
 	return o
+}
+
+// admittedUser is the only user sshd admits on this hub, the one the last `setup hub` wrote in sshd_config: an administrator may
+// run gitsi for another user. Without a value setup hub would write, it is the user running this.
+func admittedUser(sys System, programData string) (string, error) {
+	b, err := sys.ReadFile(filepath.Join(programData, "ssh", "sshd_config"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	for line := range strings.Lines(string(b)) {
+		if matchLine.MatchString(line) {
+			break // what follows is not global
+		}
+		if f := strings.Fields(line); len(f) == 2 && strings.EqualFold(f[0], "AllowUsers") && safe.Name("user", f[1]) == nil {
+			return f[1], nil
+		}
+	}
+	return os.Getenv("USERNAME"), nil
 }
 
 // hubEdgesCmd is `setup hub ls` and `setup hub rm <name>`.
@@ -238,8 +270,11 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if args[0] == "rm" && !isAdmin() {
 		return errors.New("setup hub rm needs administrator rights: open PowerShell as Administrator")
 	}
-	o := hubUserOptions(os.Getenv("USERNAME"))
-	file, _, err := authorizedKeysFile(ctx, sys, o)
+	user, err := admittedUser(sys, hubUserOptions("").ProgramData)
+	if err != nil {
+		return fmt.Errorf("could not read which user sshd admits: %w", err)
+	}
+	file, userIsAdmin, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
 	if err != nil {
 		return err
 	}
@@ -254,7 +289,8 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if rerr != nil {
 		return fmt.Errorf("could not read the authorized keys %s: %w", file, rerr)
 	}
-	return removeHubEdge(ctx, env, sys, rows, args[1], file, string(b))
+	restrict := func() error { return restrictKeys(ctx, sys, file, user, userIsAdmin) }
+	return removeHubEdge(ctx, env, sys, rows, args[1], file, string(b), restrict)
 }
 
 func listHubEdges(env *module.Env, rows []edgeRow, unreadable error) error {
@@ -302,7 +338,7 @@ func listHubEdges(env *module.Env, rows []edgeRow, unreadable error) error {
 
 // removeHubEdge takes away an edge's key first (it is what lets it in), then its addresses, unless another edge uses them or may
 // use them: nobody knows the addresses of one registered without a name, and an address without a key lets nobody in.
-func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edgeRow, arg, file, authorized string) error {
+func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edgeRow, arg, file, authorized string, restrict func() error) error {
 	row, err := findEdge(rows, arg)
 	if err != nil {
 		return err
@@ -311,10 +347,12 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	if err != nil {
 		return err
 	}
+	var open error // reported at the end: the edge is removed whole anyway
 	if !row.Missing {
 		if err := sys.WriteFile(file, []byte(withoutKey(authorized, row.Key))); err != nil {
 			return err
 		}
+		open = restrict()
 	}
 	unnamed := slices.ContainsFunc(rows, func(o edgeRow) bool { return o.Key != row.Key && len(o.Addresses) == 0 })
 	keep := slices.DeleteFunc(slices.Clone(admitted), func(a string) bool {
@@ -354,7 +392,7 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	} else if len(keep) == 0 {
 		fmt.Fprintln(env.Stdout, "The firewall admits no machine now.")
 	}
-	return nil
+	return open
 }
 
 // warnOpenRules tells about the rules of others that open the same port: they let in machines gitsi's rule does not. They are not
@@ -367,8 +405,8 @@ func warnOpenRules(ctx context.Context, env *module.Env, sys System) {
 	}
 	for _, name := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
 		if name = strings.TrimSpace(name); name != "" {
-			fmt.Fprintf(env.Stdout, "Warning: another firewall rule, '%s', also opens this port and may admit any machine. To close it:\n  Disable-NetFirewallRule -Name '%s'\n",
-				name, strings.ReplaceAll(name, "'", "''"))
+			fmt.Fprintf(env.Stdout, "Warning: another firewall rule, '%s', also opens this port and may admit any machine. To close it:\n  Disable-NetFirewallRule -Name %s\n",
+				name, winps.Quote(name))
 		}
 	}
 }

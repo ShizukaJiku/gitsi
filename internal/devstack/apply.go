@@ -6,11 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -207,10 +204,7 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
 	compose := func(args ...string) ([]byte, error) {
-		if effective != "" {
-			return e.composeEffective(ctx, c, effective, args...)
-		}
-		return e.compose(ctx, c, args...)
+		return e.composeIn(ctx, c, effective, args...)
 	}
 	if item.Kind == "job" {
 		model, err := e.readServiceModel(c, effective)
@@ -240,22 +234,7 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 	if _, err := compose(append(args, c.Service)...); err != nil {
 		return componentFailure(item.Name, fmt.Errorf("service failed to start or become healthy: %w%s", err, e.serviceLogs(compose, item.Name, c.Service)))
 	}
-	if s.Pending != nil {
-		if port := s.Pending.Services[item.Name].DebugPort; port != 0 {
-			address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-			// Ask Compose for this service's own mapping: the address is announced only if its container publishes it.
-			out, err := compose("port", c.Service, strconv.Itoa(jdwpPort))
-			if published := strings.Fields(string(out)); err != nil || !slices.Contains(published, address) {
-				seen := "nothing"
-				if len(published) > 0 {
-					seen = fmt.Sprintf("%q", strings.Join(published, " "))
-				}
-				return componentFailure(item.Name, fmt.Errorf("the JVM debugger was not announced on %s: Compose service %s publishes its port %d on %s; check that service's ports in its Compose files",
-					address, c.Service, jdwpPort, seen))
-			}
-		}
-	}
-	return nil
+	return e.checkDebugPort(ctx, item, s, effective)
 }
 
 func (e Engine) stopServices(ctx context.Context, prior Plan, next Engine, keep *Plan, s *State, touched map[string]bool, effective string) error {
@@ -290,14 +269,8 @@ func (e Engine) stopServices(ctx context.Context, prior Plan, next Engine, keep 
 				return err
 			}
 		}
-		var err error
 		e.report("Stopping " + item.Name)
-		if effective != "" {
-			_, err = e.composeEffective(ctx, c, effective, "stop", c.Service)
-		} else {
-			_, err = e.compose(ctx, c, "stop", c.Service)
-		}
-		if err != nil {
+		if _, err := e.composeIn(ctx, c, effective, "stop", c.Service); err != nil {
 			return componentFailure(item.Name, fmt.Errorf("stop: %w", err))
 		}
 		if s != nil {

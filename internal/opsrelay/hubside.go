@@ -15,7 +15,13 @@ import (
 
 // Router is the hub's side: a hub.Router and hub.SessionHandler that serves operations for the rest of the session. Lookup is the
 // one `gitsi __hub` uses (role check included), so an operation has one gate whatever way it arrives.
-type Router struct{ Lookup hubop.Lookup }
+type Router struct {
+	Lookup hubop.Lookup
+	// Stale, optional, says the hub changed since this serve loop started, as Carrier.Stale: the session answers new operations
+	// with "busy" (they go through ssh, to the new gitsi) and the edge ends it once the running ones do, to open another. The hub
+	// never ends it: an operation on its way would get no answer. An edge of 4.0.0 does not end it either, and goes on through ssh.
+	Stale func() bool
+}
 
 // Handles implements hub.Router.
 func (Router) Handles(k proto.Kind) bool { return k == proto.KindOp || k == proto.KindOpCancel }
@@ -38,6 +44,7 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 		running = map[uint32]context.CancelFunc{}
 		wg      sync.WaitGroup
 		slots   = make(chan struct{}, maxConcurrent)
+		stale   bool
 	)
 	defer func() { stop(); wg.Wait() }()
 	send := func(o outFrame) {
@@ -51,6 +58,11 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 			var op opFrame
 			if err := json.Unmarshal(f.Payload, &op); err != nil || len(op.Body) > hubop.MaxRequest {
 				return errors.New("invalid operation frame")
+			}
+			stale = stale || r.Stale != nil && r.Stale()
+			if stale {
+				send(outFrame{S: op.S, Done: true, Busy: true, Retire: true})
+				return nil
 			}
 			mu.Lock()
 			if _, dup := running[op.S]; dup {

@@ -3,6 +3,55 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.1] - 2026-12-21
+
+Fixes from an audit of the whole repository. Hubs and edges of 4.0.0 keep working with this version.
+
+### Security
+- The edge checks every mailbox item the hub sends (name, id, kind, encoding) before it uses them in local paths; it leaves an
+  invalid one out of the list with a warning and refuses to download it. A damaged or compromised hub could make `take` write outside
+  the receiving folder, and `take -clip` of an item with a crafted id could empty a folder outside the clipboard folder.
+- `setup hub rm` and `uninstall` keep the hub's authorized keys file restricted; rewriting it left it with its folder's permissions.
+- `uninstall` on a hub set up with `setup hub -user` for another user removes the edges' keys of that user too; it left them authorized.
+
+### Fixed
+- `take` and `discard` accept item numbers above 999, and digits that are no item's number can be the start of an id.
+- `take -clip` of a `.bmp`, a damaged image or one too large for the clipboard copies the file instead of failing.
+- `send` of a folder named through a symbolic link or a junction sends its content; it sent an empty folder without a warning.
+- `setup key -retire-old` refuses a copy of the key in use, which removed the edge's only access to the hub.
+- `setup edge` works with a hub whose name starts with `ssh-`, `sk-` or `ecdsa-`; its host key was reported as invalid.
+- `setup hub ls` and `setup hub rm` look at the keys of the user the hub admits, not of the one running them: `rm` left the key authorized when `setup hub -user` had named another user.
+- `setup hub` puts the previous configuration and firewall port back, and starts sshd again, when it cannot restart with the new one (its port is taken, for instance).
+- `setup hub` puts the firewall back on the previous port when sshd refuses the new configuration: edges could not log in again.
+- `setup move -finish`: the new hub no longer gives new mailbox items the numbers of the ones that were moved, and its own items that had one get another.
+- A plain HTTP answer without a length no longer stalls a build that goes through the edge's proxy.
+- With the clipboard shared, copying on both machines at once no longer blocks `watch` for up to 2 minutes and reports a failed send.
+- While `watch` runs, quick commands (`repo list`, `job list`...) stop getting answers from the hub's old gitsi and configuration after either changes.
+- `devstack` commands that synchronize mirrors save and report the repos that reached the hub when another one fails; `mirror ls` showed them out of date.
+- A build that fails no longer lets another one start before the rest are cancelled.
+- A devstack working copy refuses a symbolic link that leaves it through another link.
+- A devstack check with an empty `expect`, which passed whatever the server answered, is refused.
+- gitsi no longer buffers without limit when the other side sends a line that never ends.
+- After a network cut, `watch` no longer says the build proxy was lost while a newer session of it works.
+- The gateway keeps the last 50 configuration revisions, and the older ones a target is still offered with, instead of all of them.
+- `docker` setup, `uninstall` and starting the gateway work from a folder with a typographic apostrophe in its name.
+- `watch` shows notices with a long name or non-ASCII text, such as why a devstack debug failed or a large copy did not arrive; it ignored them.
+- `watch` no longer misses a notice posted while it connects, looks for news or another one is posted.
+- `take -show` is recorded in the audit log, as `take` is.
+- `send` on the hub leaves no packed folders in the temporary folder when an item fails.
+- `setup edge`, `setup move` and `setup key` refuse a key path the configuration would refuse, before changing anything; they left the machine without a hub.
+- Against a hub older than 2.0, `watch` waits 10 minutes before asking again for an operations session, not 1 second.
+- A job stopped with `job stop` on a Linux or macOS hub shows exit code 137, as on Windows, not -1.
+- `setup move` says where the new hub has a JDK 8 when `JDK_8` is not set there.
+- `setup edge` and `setup move` accept an IPv6 address for the hub, as `config set hub.host` does, and copying files from such a hub works.
+- `devstack debug` and similar commands ask for `--project` and `--service` when their input is the null device, instead of ending with `EOF`.
+- `check` on the hub refuses `-active` and `-out`, which it ignored.
+- `check` recognizes the same VPN products when `ipconfig` cannot be read.
+- Requests to the hub no longer carry an `id`, which the hub never read.
+- `setup hub -edge-ip` accepts IPv6 addresses and ranges, so an edge can pair with a hub it reaches over IPv6; the command it prints for the edge has the hub's IPv6 address.
+- An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
+- `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
+
 ## [4.0.0] - 2026-12-20
 
 The hub on the network: an edge away from home reaches its hub through a tunnel the user hosts, and short commands share the

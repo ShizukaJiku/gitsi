@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -358,5 +360,127 @@ func TestSetupEdgeProtectsAHub(t *testing.T) {
 	}
 	if exists(filepath.Join(home, ".ssh")) || env.Config.Role != config.RoleHub {
 		t.Fatal("something changed")
+	}
+}
+
+// The administrator who runs setup hub need not be the user it admits: ls and rm look at the keys of the admitted one.
+func TestSetupHubEdgesOfAnotherUser(t *testing.T) {
+	h := newTestHub(t)
+	if err := h.setup("-user", "user2", "-host", "192.0.2.1", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	keys := AuthorizedKeysPath(false, "", "user2")
+	if h.sys.files[keys] != keyA+"\n" {
+		t.Fatalf("files = %v", h.sys.files)
+	}
+	if err := h.edges("ls"); err != nil || strings.Contains(h.out.String(), "no longer authorized") || !strings.Contains(h.out.String(), "ana@pc") {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	if err := h.edges("rm", "ana@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sys.files[keys]; strings.Contains(got, "AAAAC3NzAAAA") {
+		t.Fatalf("the removed edge still logs in: %q\n%s", got, h.out)
+	}
+}
+
+// What sshd_config says goes into a script: a value setup hub would not write is not used.
+func TestAdmittedUserIgnoresWhatSetupHubDoesNotWrite(t *testing.T) {
+	t.Setenv("USERNAME", "builder")
+	for config, want := range map[string]string{
+		"AllowUsers user2\r\n":           "user2",
+		"":                               "builder",
+		"#AllowUsers user2":              "builder",
+		"AllowUsers user2 user3":         "builder",
+		"AllowUsers a';calc;'":           "builder",
+		"Match User x\nAllowUsers user2": "builder",
+	} {
+		sys := &fakeSystem{files: map[string]string{filepath.Join("pd", "ssh", "sshd_config"): config}}
+		if got, err := admittedUser(sys, "pd"); err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", config, got, err, want)
+		}
+	}
+}
+
+// Rewriting the keys file leaves it with its folder's permissions: rm restricts it again, exactly as setup hub.
+func TestRemovingAnEdgeKeepsTheKeysFileRestricted(t *testing.T) {
+	icacls := func(runs []string) (list []string) {
+		for _, r := range runs {
+			if strings.HasPrefix(r, "icacls ") {
+				list = append(list, r)
+			}
+		}
+		return list
+	}
+	for _, admin := range []string{"False", "True"} {
+		h := newTestHub(t)
+		h.sys.adminResp = admin
+		h.admit(t, "ana@pc", "192.0.2.8", keyA)
+		want := icacls(h.sys.runs)
+		h.sys.runs = nil
+		if err := h.edges("rm", "ana@pc"); err != nil {
+			t.Fatal(err)
+		}
+		if got := icacls(h.sys.runs); len(want) != 1 || !slices.Equal(got, want) {
+			t.Errorf("administrator %s: rm ran %q, setup hub %q", admin, got, want)
+		}
+	}
+}
+
+type icaclsFails struct{ *firewallSystem }
+
+func (icaclsFails) Run(context.Context, string, ...string) (string, error) {
+	return "", errors.New("access denied")
+}
+
+// The edge is removed whole even when the file cannot be restricted, and the user learns it.
+func TestRemovingAnEdgeReportsAnUnrestrictedKeysFile(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.out.Reset()
+	err := hubEdgesWith(t.Context(), h.env, []string{"rm", "ana@pc"}, "windows", func() bool { return true }, icaclsFails{h.sys})
+	if err == nil || !strings.Contains(err.Error(), "permissions of") {
+		t.Fatalf("%v", err)
+	}
+	if len(h.env.Config.Edges) != 0 || len(h.sys.admitted) != 0 || strings.Contains(h.sys.files[h.keys], "AAAAC3NzAAAA") {
+		t.Fatalf("the edge was left half removed: %+v %v", h.env.Config.Edges, h.sys.admitted)
+	}
+}
+
+// With the real writer and permissions, over a temporary folder that other users may read.
+func TestKeysFileDoesNotInheritItsFoldersPermissions(t *testing.T) {
+	onlyWindows(t)
+	dir := t.TempDir()
+	if out, err := exec.Command("icacls", dir, "/grant", "*S-1-5-11:(OI)(CI)RX").CombinedOutput(); err != nil {
+		t.Skipf("%v %s", err, out)
+	}
+	sys, file := realSystem{out: io.Discard}, filepath.Join(dir, "authorized_keys")
+	for range 2 { // the second write replaces the restricted file
+		if err := sys.WriteFile(file, []byte(keyA+"\n")); err != nil {
+			t.Fatal(err)
+		}
+		if err := restrictKeys(t.Context(), sys, file, os.Getenv("USERNAME"), false); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("icacls", file).CombinedOutput(); err != nil || strings.Contains(string(out), "(I)") {
+			t.Fatalf("%v: inherited permissions\n%s", err, out)
+		}
+	}
+}
+
+// An edge that reaches the hub over IPv6 is admitted by that address, however it is written: Windows lists the short form.
+func TestSetupHubAdmitsAnIPv6Edge(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "2001:DB8:0::9,2001:db8:1::/64", keyA)
+	if got := strings.Join(h.sys.admitted, " "); got != "2001:db8::9 2001:db8:1::/64" {
+		t.Fatalf("admitted: %s", got)
+	}
+	if err := h.edges("rm", "ana@pc"); err != nil || len(h.sys.admitted) != 0 {
+		t.Fatalf("%v, still admitted: %v", err, h.sys.admitted)
+	}
+	for _, bad := range []string{"fe80::1%eth0", "fe80::1%'; calc; '", "2001:db8::/129", "::ffff:192.0.2.8"} {
+		if validEdgeAddr(bad) {
+			t.Errorf("%s was accepted", bad)
+		}
 	}
 }

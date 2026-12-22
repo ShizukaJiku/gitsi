@@ -296,10 +296,14 @@ func installedJDK(version string) string {
 	if err != nil {
 		return ""
 	}
+	named := []string{`JAVA_VERSION="` + version + `.`, `JAVA_VERSION="` + version + `"`}
+	if version == "8" {
+		named = append(named, `JAVA_VERSION="1.8.`) // how Java named its versions until 9
+	}
 	releases, _ := filepath.Glob(filepath.Join(home, ".jdks", "*", "release"))
 	for _, file := range slices.Backward(releases) { // the last name is usually the newest
 		raw, err := os.ReadFile(file)
-		if err == nil && (strings.Contains(string(raw), `JAVA_VERSION="`+version+`.`) || strings.Contains(string(raw), `JAVA_VERSION="`+version+`"`)) {
+		if err == nil && slices.ContainsFunc(named, func(s string) bool { return strings.Contains(string(raw), s) }) {
 			return filepath.Dir(file)
 		}
 	}

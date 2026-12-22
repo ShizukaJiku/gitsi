@@ -61,7 +61,7 @@ func TestCallRoundTrip(t *testing.T) {
 	var names []string
 	var events []Event
 	var diags []string
-	err := Call(context.Background(), h, bin, "repo.list", "9bc2a1ca", map[string]string{"prefix": "ñ-"}, &names,
+	err := Call(context.Background(), h, bin, "repo.list", map[string]string{"prefix": "ñ-"}, &names,
 		func(e Event) { events = append(events, e) }, func(l string) { diags = append(diags, l) })
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestCallRoundTrip(t *testing.T) {
 		}
 	}
 	var req Request
-	if json.Unmarshal(h.sent, &req) != nil || req.V != Version || req.ID != "9bc2a1ca" {
+	if json.Unmarshal(h.sent, &req) != nil || req.V != Version || req.Op != "repo.list" || strings.Contains(string(h.sent), `"id"`) { // the hub reads no id
 		t.Fatalf("%s", h.sent)
 	}
 }
@@ -94,27 +94,27 @@ func TestCallRebuildsTheHubsFaultAndCodes(t *testing.T) {
 		},
 		"plain": func(context.Context, json.RawMessage, func(Event)) (any, error) { return nil, errors.New("disk full") },
 	}}
-	err := Call(context.Background(), h, bin, "off", "", nil, nil, nil, nil)
+	err := Call(context.Background(), h, bin, "off", nil, nil, nil, nil)
 	fe, ok := fault.As(err)
 	if !ok || fe.Kind != fault.FeatureOff || fe.Hint != "gitsi policy set jobs on" || !strings.Contains(err.Error(), "jobs are disabled") {
 		t.Fatalf("%#v", err)
 	}
 	// a hub without the operation (an older 2.0) needs the same gitsi: exit 14 and the action, as when it lacks __hub
-	if fe, ok := fault.As(Call(context.Background(), h, bin, "missing", "", nil, nil, nil, nil)); !ok || fe.Kind != fault.HubBinary ||
+	if fe, ok := fault.As(Call(context.Background(), h, bin, "missing", nil, nil, nil, nil)); !ok || fe.Kind != fault.HubBinary ||
 		!strings.Contains(fe.Hint, "update -publish") || strings.Count(fault.Format(fe), "no operation") != 1 {
 		t.Fatalf("%#v", fe)
 	}
-	if Unanswered(Call(context.Background(), h, bin, "plain", "", nil, nil, nil, nil)) {
+	if Unanswered(Call(context.Background(), h, bin, "plain", nil, nil, nil, nil)) {
 		t.Fatal("an answered failure is not unanswered")
 	}
 	for op, code := range map[string]string{"plain": CodeFailed, "missing": CodeUnknownOp} {
 		var he *Error
-		if err := Call(context.Background(), h, bin, op, "", nil, nil, nil, nil); !errors.As(err, &he) || he.Code != code ||
+		if err := Call(context.Background(), h, bin, op, nil, nil, nil, nil); !errors.As(err, &he) || he.Code != code ||
 			!strings.HasPrefix(he.Message, "the hub answered: ") {
 			t.Fatalf("%s: %#v", op, err)
 		}
 	}
-	if err := Call(context.Background(), h, "C:/x'; rm", "plain", "", nil, nil, nil, nil); err == nil || h.command == "& 'C:/x'; rm' __hub" {
+	if err := Call(context.Background(), h, "C:/x'; rm", "plain", nil, nil, nil, nil); err == nil || h.command == "& 'C:/x'; rm' __hub" {
 		t.Fatalf("an unsafe binary path must be refused before ssh: %v", err)
 	}
 }
@@ -125,7 +125,7 @@ func TestCallExplainsAHubWithoutTheContract(t *testing.T) {
 		code   int
 		stdout string
 	}{2, ""}}
-	err := Call(context.Background(), h, bin, "repo.list", "", nil, nil, nil, nil)
+	err := Call(context.Background(), h, bin, "repo.list", nil, nil, nil, nil)
 	fe, ok := fault.As(err)
 	if !ok || fe.Kind != fault.HubBinary || !strings.Contains(fe.Hint, "update -publish") || !strings.Contains(fe.Err.Error(), "unknown command: __hub") {
 		t.Fatalf("%#v", err)
@@ -138,7 +138,7 @@ func TestCallRefusesAnotherEnvelopeVersion(t *testing.T) {
 		stdout string
 	}{0, `{"v":2,"ok":true,"result":["app"]}` + "\n"}}
 	var names []string
-	fe, ok := fault.As(Call(context.Background(), h, bin, "repo.list", "", nil, &names, nil, nil))
+	fe, ok := fault.As(Call(context.Background(), h, bin, "repo.list", nil, &names, nil, nil))
 	if !ok || fe.Kind != fault.HubBinary || !strings.Contains(fe.Hint, "update -publish") || names != nil {
 		t.Fatalf("%#v %v", fe, names)
 	}
@@ -150,14 +150,14 @@ func TestCallWithoutAnswerTellsTheConnectionFromAnOldHub(t *testing.T) {
 		code   int
 		stdout string
 	}{255, ""}}
-	err := Call(context.Background(), h, bin, "devstack.up", "", nil, nil, nil, nil)
+	err := Call(context.Background(), h, bin, "devstack.up", nil, nil, nil, nil)
 	if fe, ok := fault.As(err); !ok || fe.Kind == fault.HubBinary || !strings.Contains(err.Error(), "connection") || !Unanswered(err) {
 		t.Fatalf("%#v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	h.raw.code = 1
-	if err := Call(ctx, h, bin, "devstack.up", "", nil, nil, nil, nil); !errors.Is(err, context.Canceled) {
+	if err := Call(ctx, h, bin, "devstack.up", nil, nil, nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -188,10 +188,10 @@ func (linuxHub) RemoteOS() string { return "linux" }
 // The command that runs __hub is the hub shell's: PowerShell's call operator on Windows, plain sh elsewhere.
 func TestCallInvokesTheHubsShell(t *testing.T) {
 	h := &inProcess{ops: map[string]Handler{"x.y": func(context.Context, json.RawMessage, func(Event)) (any, error) { return nil, nil }}}
-	if err := Call(context.Background(), h, bin, "x.y", "", nil, nil, nil, nil); err != nil || h.command != "& '"+bin+"' __hub" {
+	if err := Call(context.Background(), h, bin, "x.y", nil, nil, nil, nil); err != nil || h.command != "& '"+bin+"' __hub" {
 		t.Fatalf("%v %q", err, h.command)
 	}
-	if err := Call(context.Background(), linuxHub{h}, "/home/u/.gitsi/gitsi", "x.y", "", nil, nil, nil, nil); err != nil || h.command != "'/home/u/.gitsi/gitsi' __hub" {
+	if err := Call(context.Background(), linuxHub{h}, "/home/u/.gitsi/gitsi", "x.y", nil, nil, nil, nil); err != nil || h.command != "'/home/u/.gitsi/gitsi' __hub" {
 		t.Fatalf("%v %q", err, h.command)
 	}
 }

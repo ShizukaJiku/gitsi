@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
@@ -154,7 +155,7 @@ func (m *handover) finish(ctx context.Context, dry, yes bool) error {
 		fmt.Fprintln(out, "\nNothing was changed (-dry-run).")
 		return nil
 	}
-	if !yes && !ask(m.env, "'gitsi setup move -undo' brings it back. Continue?") {
+	if !yes && !prompt.Confirm(m.env.Stdin, m.env.Stdout, "'gitsi setup move -undo' brings it back. Continue?") {
 		return errors.New("cancelled: this machine is still the hub")
 	}
 
@@ -291,7 +292,7 @@ func (m *handover) undo(ctx context.Context, unreachable error, dry, yes bool) e
 		fmt.Fprintln(out, "\nNothing was changed (-dry-run).")
 		return nil
 	}
-	if !yes && !ask(m.env, "\nContinue?") {
+	if !yes && !prompt.Confirm(m.env.Stdin, m.env.Stdout, "\nContinue?") {
 		return errors.New("cancelled: nothing was changed")
 	}
 	return m.restore(ctx)

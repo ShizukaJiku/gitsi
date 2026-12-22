@@ -367,16 +367,16 @@ func TestChangedDebouncesAndHonorsAuto(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		s.busy.Lock()
+		s.sending.Lock()
 		n := len(*out)
-		s.busy.Unlock()
+		s.sending.Unlock()
 		if n > 0 || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	s.busy.Lock()
-	defer s.busy.Unlock()
+	s.sending.Lock()
+	defer s.sending.Unlock()
 	if len(*out) != 1 || string((*out)[0].data) != "abc" {
 		t.Fatalf("only the last state must be sent once: %d", len(*out))
 	}
@@ -447,5 +447,30 @@ func TestAReceivedTextIsSentAgainAfterSomethingElseWasSent(t *testing.T) {
 	}
 	if len(*out) != 2 || string((*out)[1].data) != "X" {
 		t.Fatalf("%d items sent", len(*out))
+	}
+}
+
+// The session that delivers the hub's items is the one that reads its answer to a send: receiving must not wait for that send.
+func TestReceiveDoesNotWaitForASend(t *testing.T) {
+	fc := &fakeClip{}
+	s, _, _ := newSharer(t, fc)
+	fc.copy(clipboard.Content{Kind: clipboard.Text, Text: "mine"})
+	theirs := item(KindText, []byte("theirs"))
+	s.Send = func(ctx context.Context, _ Item, _ []byte) error {
+		received := make(chan error, 1)
+		go func() { received <- s.Receive(ctx, theirs, []byte("theirs")) }()
+		select {
+		case err := <-received:
+			return err
+		case <-time.After(5 * time.Second):
+			return errors.New("the received item waits for the send")
+		}
+	}
+	if err := s.Share(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	// what arrived meanwhile is still the last received: it is not sent back
+	if s.last().SHA256 != theirs.SHA256 {
+		t.Fatal("the send forgot what was received during it")
 	}
 }

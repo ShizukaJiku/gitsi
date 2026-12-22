@@ -39,7 +39,8 @@ type Sharer struct {
 	Debounce  time.Duration // auto mode: wait this long after the last change before reading (300 ms)
 	Now       func() time.Time
 
-	busy sync.Mutex // one copy is read and sent at a time (the hotkey and auto mode may fire together)
+	sending sync.Mutex // one copy is sent at a time (the hotkey and auto mode may fire together); taken before busy
+	busy    sync.Mutex // one use of the clipboard at a time; never held while waiting for the other machine
 
 	mu      sync.Mutex
 	auto    bool
@@ -109,44 +110,15 @@ func (s *Sharer) Changed(ctx context.Context) {
 // what it just received and what is marked as private are not sent. The hotkey (auto false) is an explicit act and sends what is
 // there.
 func (s *Sharer) Share(ctx context.Context, auto bool) error {
+	s.sending.Lock()
+	defer s.sending.Unlock()
+	// Send waits for the hub's answer, read by the same session that calls Receive: with busy held, both would wait for each other.
 	s.busy.Lock()
-	defer s.busy.Unlock()
-	if s.off() {
-		return nil
-	}
-	if auto && s.ownWrite() {
-		return nil
-	}
-	private := s.Private != nil && s.Private()
-	if auto && private {
-		s.logf("not sent: the copy is marked as private (a password manager)")
-		return nil
-	}
-	c, err := s.Read(ctx)
-	if errors.Is(err, clipboard.ErrEmpty) {
-		if !auto {
-			s.logf("nothing to send: the clipboard holds no text, image or files")
-		}
-		return nil
-	}
-	if err != nil {
-		s.fail("could not read the clipboard", err)
+	it, data, err := s.outgoing(ctx, auto)
+	received := s.last()
+	s.busy.Unlock()
+	if err != nil || it.ID == "" {
 		return err
-	}
-	if auto && s.isEcho(c) {
-		return nil
-	}
-	it, data, err := s.encode(c)
-	if err != nil {
-		s.fail("not sent", err)
-		return err
-	}
-	it.Private = private // the mark travels: the other machine keeps it private too
-	if auto && it.Kind == KindText && it.SHA256 == s.last().SHA256 {
-		return nil // the text just received, copied again (e.g. from the clipboard history)
-	}
-	if auto && s.justSent(it) {
-		return nil // the same copy written again by the program that made it
 	}
 	if err := s.Send(ctx, it, data); err != nil {
 		s.fail("could not send "+it.Describe(), err)
@@ -154,11 +126,55 @@ func (s *Sharer) Share(ctx context.Context, auto bool) error {
 	}
 	s.mu.Lock()
 	s.lastOut = it
-	s.lastIn.SHA256 = "" // the other side no longer holds what it sent: copying that text again is a new copy
+	if s.lastIn.ID == received.ID { // unless another item arrived meanwhile
+		s.lastIn.SHA256 = "" // the other side no longer holds what it sent: copying that text again is a new copy
+	}
 	s.mu.Unlock()
 	s.logf("sent %s", it.Describe())
 	s.audit("clip.send", it)
 	return nil
+}
+
+// outgoing reads the clipboard, under busy, and returns the item to send; one without an ID when there is nothing to send.
+func (s *Sharer) outgoing(ctx context.Context, auto bool) (none Item, _ []byte, _ error) {
+	if s.off() {
+		return none, nil, nil
+	}
+	if auto && s.ownWrite() {
+		return none, nil, nil
+	}
+	private := s.Private != nil && s.Private()
+	if auto && private {
+		s.logf("not sent: the copy is marked as private (a password manager)")
+		return none, nil, nil
+	}
+	c, err := s.Read(ctx)
+	if errors.Is(err, clipboard.ErrEmpty) {
+		if !auto {
+			s.logf("nothing to send: the clipboard holds no text, image or files")
+		}
+		return none, nil, nil
+	}
+	if err != nil {
+		s.fail("could not read the clipboard", err)
+		return none, nil, err
+	}
+	if auto && s.isEcho(c) {
+		return none, nil, nil
+	}
+	it, data, err := s.encode(c)
+	if err != nil {
+		s.fail("not sent", err)
+		return none, nil, err
+	}
+	it.Private = private // the mark travels: the other machine keeps it private too
+	if auto && it.Kind == KindText && it.SHA256 == s.last().SHA256 {
+		return none, nil, nil // the text just received, copied again (e.g. from the clipboard history)
+	}
+	if auto && s.justSent(it) {
+		return none, nil, nil // the same copy written again by the program that made it
+	}
+	return it, data, nil
 }
 
 // Receive writes a received item to the clipboard.

@@ -1,7 +1,6 @@
 package devstack
 
 import (
-	"os"
 	"strings"
 )
 
@@ -75,7 +74,7 @@ func (e Engine) HubKeys(p Plan) map[string]bool {
 	for _, item := range p.Components {
 		for _, source := range item.Values {
 			if key, ok := strings.CutPrefix(source, "required:"); ok && scope[key] != ScopeEdge {
-				keys[key] = strings.TrimSpace(e.Private[key]) != "" || strings.TrimSpace(os.Getenv(key)) != ""
+				keys[key] = strings.TrimSpace(e.HubValue(key)) != ""
 			}
 		}
 	}

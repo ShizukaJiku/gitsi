@@ -114,7 +114,8 @@ A disconnected edge or failed dial closes new TCP connections to the selected re
 
 Edits are staged until `gitsi gateway config apply`. Use `gitsi gateway config discard` to abandon them. Use
 `gitsi gateway revision list`, `gitsi gateway revision show <revision>` and `gitsi gateway revision rollback <revision>` to
-inspect history or stage a previous configuration. Applying a rollback creates a new configuration revision. Changing a target
+inspect history or stage a previous configuration; the last 50 revisions are kept, and the older ones a target is still offered
+with. Applying a rollback creates a new configuration revision. Changing a target
 address for the same consumer publishes a new target revision while keeping eligible historical revisions available for pinned
 routes. Removing a target or changing its consumer withdraws that authorization for new connections. `gitsi gateway edge revoke <id>`
 removes trust and disconnects the edge control session. Established data streams drain independently.

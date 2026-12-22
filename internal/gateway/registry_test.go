@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -66,5 +67,24 @@ func TestWithdrawKeepsANewerSession(t *testing.T) {
 	old()
 	if live, _ := ListProxies(dir); len(live) != 1 {
 		t.Fatalf("the older session removed the newer record: %v", live)
+	}
+}
+
+// A record that cannot be read may be the one a newer session is writing: it stays, and nobody is told the proxy was lost.
+func TestWithdrawKeepsARecordItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	withdraw, err := registerProxy(dir, ProxyInfo{Edge: "u@a", URL: "http://gitsi:AAAA@127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := proxyFile(dir, "u@a")
+	if err := errors.Join(os.Remove(path), os.Mkdir(path, 0o700)); err != nil { // a folder: reading it fails
+		t.Fatal(err)
+	}
+	if withdraw() {
+		t.Error("the edge is told that its proxy was lost")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the record was removed: %v", err)
 	}
 }

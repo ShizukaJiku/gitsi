@@ -84,5 +84,5 @@ func toUTF8(p []byte) []byte {
 	if utf8.Valid(p) {
 		return p
 	}
-	return bytes.ToValidUTF8(fromOEM(p), []byte("�"))
+	return bytes.ToValidUTF8(fromOEM(p), []byte("\uFFFD"))
 }

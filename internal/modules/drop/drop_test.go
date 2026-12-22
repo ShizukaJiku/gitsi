@@ -753,6 +753,13 @@ func TestReceiveClipPutsFilesAndFoldersAsPaths(t *testing.T) {
 	if g := rec.got[1]; len(g.Files) != 1 || string(g.PNG) != "\u0089PNGdata" {
 		t.Fatalf("an image goes as an image and as a file: %+v", g)
 	}
+	bmp := r.putOutbox(mailbox.File, "scan.bmp", "BMdata") // the clipboard has no decoder for it
+	if err := r.m.take(context.Background(), r.edge, []string{"-clip", bmp.ID[:8]}); err != nil {
+		t.Fatal(err)
+	}
+	if g := rec.got[2]; len(g.Files) != 1 || len(g.PNG) != 0 {
+		t.Fatalf("a bitmap goes only as a file: %+v", g)
+	}
 
 	// a folder: the hub leaves it with 'send' and it pastes whole
 	src := filepath.Join(r.home, "results")
@@ -764,7 +771,7 @@ func TestReceiveClipPutsFilesAndFoldersAsPaths(t *testing.T) {
 	if err := r.m.take(context.Background(), r.edge, []string{"-clip", "-last"}); err != nil {
 		t.Fatal(err)
 	}
-	g := rec.got[2]
+	g := rec.got[3]
 	if len(g.Files) != 1 || filepath.Base(g.Files[0]) != "results" || readFile(t, filepath.Join(g.Files[0], "sub", "a.txt")) != "A" {
 		t.Fatalf("the folder pastes whole: %+v", g)
 	}
@@ -1078,5 +1085,48 @@ func TestTakeKeepsATextThatCouldNotBeShown(t *testing.T) {
 	}
 	if left, err := store(r.hubEnv.Config).List(mailbox.Outbox); err != nil || len(left) != 1 {
 		t.Fatalf("the text must stay in the outbox: %+v, %v", left, err)
+	}
+}
+
+// Reading a text brings it to this machine as much as taking it does.
+func TestTakeShowIsAudited(t *testing.T) {
+	r := newRig(t)
+	r.edge.Config.Policy.AllowTake = true
+	note := r.putOutbox(mailbox.Text, "note.txt", "message from the hub")
+	file := r.putOutbox(mailbox.File, "data.zip", "zip")
+	for _, it := range []mailbox.Item{note, file} {
+		if err := r.m.take(context.Background(), r.edge, []string{"-show", it.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, _ := os.ReadFile(filepath.Join(r.home, ".gitsi", "audit.log"))
+	if !strings.Contains(string(log), "id="+note.ID+" show=1") {
+		t.Errorf("the text read is not in the audit log: %q", log)
+	}
+	if strings.Contains(string(log), file.ID) {
+		t.Errorf("of a file only its details are shown, nothing was brought: %q", log)
+	}
+}
+
+// When one item fails, the folders after it leave no packed copy in the temporary folder.
+func TestAFailedHubSendLeavesNoTemporaryFiles(t *testing.T) {
+	r := newRig(t)
+	tmp := t.TempDir()
+	for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(name, tmp)
+	}
+	root := mailboxRoot(r.hubEnv)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "outbox"), nil, 0o600); err != nil { // nothing can be stored
+		t.Fatal(err)
+	}
+	r.file("folder/a.txt", "a")
+	if err := r.m.send(context.Background(), r.hubEnv, []string{r.file("a.txt", "a"), filepath.Join(r.home, "src", "folder")}); err == nil {
+		t.Fatal("the send must fail")
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "gitsi-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
