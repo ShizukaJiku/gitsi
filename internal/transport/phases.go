@@ -20,13 +20,14 @@ type sshPhases struct {
 	line                           []byte // the start of a line that may still be ssh's own
 	passing                        bool   // the current line is not ssh's: the rest of it goes straight on
 	running                        bool   // ssh sent the remote command (a duration can be 0 on a coarse clock)
+	open                           func() // called when ssh's forwards are listening; may be nil (tunnels only)
 	connected, authed, sent, first time.Duration
 }
 
 func newPhases(next io.Writer) *sshPhases { return &sshPhases{start: time.Now(), next: next} }
 
 // verboseOnly are the prefixes of ssh's -v lines before the remote command starts: nothing else writes then.
-var verboseOnly = []string{"debug1: ", "OpenSSH_", "Authenticated to "}
+var verboseOnly = []string{"debug1: ", "OpenSSH_", "Authenticated to ", "Transferred: ", "Bytes per second: "}
 
 // afterCommand are the shapes of the -v lines ssh still writes once the remote command runs and shares the pipe with it: only
 // these go, so a remote program's own "debug1: ..." line is kept.
@@ -109,6 +110,8 @@ func (p *sshPhases) take(line string) {
 	case strings.HasPrefix(t, "debug1: Sending command"), strings.HasPrefix(t, "debug1: Sending subsystem"):
 		mark(&p.sent)
 		p.running = true
+	case strings.HasPrefix(t, "debug1: Entering interactive session") && p.open != nil:
+		p.open() // ssh ends before this line when it cannot listen on a port (ExitOnForwardFailure)
 	}
 	if !drop {
 		_, _ = io.WriteString(p.next, line)

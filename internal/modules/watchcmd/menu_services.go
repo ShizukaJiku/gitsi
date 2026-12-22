@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // svcRow is a service as `gitsi --json svc ls` lists it.
@@ -26,16 +28,16 @@ type svcRow struct {
 }
 
 // startTunnel runs `gitsi svc up <name>` until stop is called, together with the ssh.exe it starts (procx.StartTree), and sends
-// on done why it ended (a variable in tests). Tunnels opened from the menu stay visible in it and close with it: Quit closes them
+// on done why it ended; say gets each line it writes meanwhile (a variable in tests). Tunnels opened from the menu stay visible in it and close with it: Quit closes them
 // all (docs/PHILOSOPHY.md: nothing hidden or unattended).
-var startTunnel = func(name string) (stop func(), done <-chan string, err error) {
+var startTunnel = func(name string, say func(line string)) (stop func(), done <-chan string, err error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, err
 	}
-	var errb bytes.Buffer
+	last := "" // read after Wait, which waits for the writer
 	cmd := exec.Command(exe, "svc", "up", name)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(""), &bytes.Buffer{}, &errb
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(""), io.Discard, &lineWriter{line: func(l string) { last = l; say(l) }}
 	stop, err = procx.StartTree(procx.Background(cmd))
 	if err != nil {
 		return nil, nil, err
@@ -47,15 +49,34 @@ var startTunnel = func(name string) (stop func(), done <-chan string, err error)
 			ch <- "it ended"
 			return
 		}
-		ch <- lastLine(errb.String(), err)
+		ch <- lastLine(last, err)
 	}()
 	return stop, ch, nil
+}
+
+// lineWriter calls line with each whole line written to it.
+type lineWriter struct {
+	line func(string)
+	rest []byte
+}
+
+func (w *lineWriter) Write(b []byte) (int, error) {
+	w.rest = append(w.rest, b...)
+	for {
+		l, rest, ok := bytes.Cut(w.rest, []byte{'\n'})
+		if !ok {
+			return len(b), nil
+		}
+		w.rest = rest
+		w.line(strings.TrimSpace(string(l)))
+	}
 }
 
 // tunnel is a tunnel the menu opened.
 type tunnel struct {
 	stop    func()
 	closing bool // closed from the menu: its end is not news
+	lost    bool // it dropped and svc up is reconnecting
 }
 
 // tunnels are the tunnels the menu opened, by service name.
@@ -68,6 +89,24 @@ func (t *tunnels) open(name string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.m[name] != nil
+}
+
+// setLost records whether name's tunnel is down; changed is false when it already was so, or it is not open.
+func (t *tunnels) setLost(name string, lost bool) (changed bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tn := t.m[name]
+	if tn == nil || tn.closing || tn.lost == lost {
+		return false
+	}
+	tn.lost = lost
+	return true
+}
+
+func (t *tunnels) isLost(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.m[name] != nil && t.m[name].lost
 }
 
 func (t *tunnels) names() []string {
@@ -146,6 +185,9 @@ func (s *session) servicesMenu(ctx context.Context) desktop.MenuItem {
 func (s *session) serviceEntry(ctx context.Context, r svcRow) desktop.MenuItem {
 	where := fmt.Sprintf("localhost:%d", r.LocalPort)
 	if s.tunnels.open(r.Name) {
+		if s.tunnels.isLost(r.Name) {
+			where = "reconnecting"
+		}
 		return desktop.MenuItem{Label: menuText(r.Name, 40) + "\t" + where, Checked: true, Action: func() { s.closeTunnel(r.Name) }}
 	}
 	if r.Tunnel == "open" {
@@ -164,7 +206,7 @@ func (s *session) openTunnel(ctx context.Context, r svcRow) {
 	if closing || s.tunnels.open(r.Name) {
 		return
 	}
-	stop, done, err := startTunnel(r.Name)
+	stop, done, err := startTunnel(r.Name, func(line string) { s.tunnelSays(r.Name, line) })
 	if err != nil {
 		s.notify("gitsi: could not open the tunnel to "+r.Name, err.Error(), true)
 		return
@@ -193,6 +235,21 @@ func (s *session) openTunnel(ctx context.Context, r svcRow) {
 		}
 		s.refresh()
 	})
+}
+
+// tunnelSays reads what svc up reports: a tunnel that drops, or comes back, shows in the menu and is notified once.
+func (s *session) tunnelSays(name, line string) {
+	lost := strings.HasPrefix(line, transport.TunnelLost)
+	if !lost && !strings.HasPrefix(line, transport.TunnelBack) || !s.tunnels.setLost(name, lost) {
+		return
+	}
+	s.printf("tray: %s: %s", name, line)
+	if lost {
+		s.notify("gitsi: the tunnel to "+name+" dropped", line, true)
+	} else {
+		s.notify("gitsi", "The tunnel to "+name+" is open again.", false)
+	}
+	s.refresh()
 }
 
 func (s *session) closeTunnel(name string) {

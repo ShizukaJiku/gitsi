@@ -159,7 +159,9 @@ func fakeDesktop(t *testing.T, hotkeyErr error) (*fakeUI, *fakeBoard) {
 	oldFolder, oldFile, oldTerm := openFolder, openFile, openTerminal
 	runSelf = func(context.Context, string, ...string) (string, string, error) { return "[]", "", nil }                  // never the test binary itself
 	listMailbox = func(context.Context, *config.Config, transport.Transport) ([]mailbox.Item, error) { return nil, nil } // nor a real hub
-	startTunnel = func(string) (func(), <-chan string, error) { return nil, nil, errors.New("no tunnels in this test") }
+	startTunnel = func(string, func(string)) (func(), <-chan string, error) {
+		return nil, nil, errors.New("no tunnels in this test")
+	}
 	listWorkdirs = func() ([]workdirs.Dir, error) { return nil, nil }
 	openFolder = func(string) error { return nil }
 	openFile = func(string) error { return nil }

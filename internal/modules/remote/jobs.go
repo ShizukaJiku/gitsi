@@ -116,9 +116,10 @@ func logsCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	var offset int64
 	var all []byte
+	answered := false
 	for {
 		c, err := hubLogs(ctx, env, id, offset)
-		if fe, ok := fault.As(err); ok && fe.Kind == fault.Unreachable && *follow && offset > 0 && ctx.Err() == nil {
+		if fe, ok := fault.As(err); ok && (fe.Kind == fault.Unreachable || fe.Passing) && *follow && answered && ctx.Err() == nil {
 			// the job goes on without this machine: what it wrote meanwhile comes when the network is back
 			fmt.Fprintf(env.Stderr, "[%v; trying again]\n", err)
 			if !transport.Sleep(ctx, logsRetry) {
@@ -132,7 +133,7 @@ func logsCmd(ctx context.Context, env *module.Env, args []string) error {
 		if c.NoJob {
 			return fmt.Errorf("there is no job %s (see 'gitsi job ls')", id)
 		}
-		offset = c.Offset
+		offset, answered = c.Offset, true
 		if *follow {
 			env.Stdout.Write(c.Data)
 		} else {

@@ -160,12 +160,29 @@ func EdgeTransport(hub config.Hub) *transport.SSHExec {
 	s := hubssh.New(hub)
 	follow(s, func(current string) config.Hub {
 		h := at(hub, current)
-		if cfg, err := config.Load(); err == nil && cfg.Hub.SameHub(h) && cfg.Hub.Validate() == nil {
-			h = at(cfg.Hub, current)
+		cfg, err := config.Load()
+		if err != nil || cfg.Hub.Validate() != nil {
+			return h
+		}
+		set := cfg.Hub
+		switch {
+		case set.SameHub(h):
+			h = at(set, current)
+		case set.User != h.User || set.Port != h.Port || set.KeyFile != h.KeyFile || !keyKnown(h):
+			return h
+		}
+		if set.Host != current { // an address set meanwhile: tried like the others, only with this hub's key
+			h.Addresses = union(h.Addresses, set.Host)
 		}
 		return h
 	})
 	return s
+}
+
+// keyKnown says whether known_hosts has the key of hub's address, to recognize the hub on another one.
+func keyKnown(hub config.Hub) bool {
+	home, err := os.UserHomeDir()
+	return err == nil && knownFingerprint(filepath.Join(home, ".ssh", "known_hosts"), hub.Host, hub.Port) != ""
 }
 
 // at is hub reached at current, which may be another of its addresses (D46).
@@ -207,7 +224,7 @@ func ProbeHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 
 // probeHub asks hub's addresses and records the way, given what the edge remembered (r).
 func probeHub(ctx context.Context, sshDir string, hub config.Hub, r route) (host string, direct bool) {
-	host, direct = locateAnswering(ctx, sshDir, hub)
+	host, direct = locateAnswering(ctx, sshDir, hub, r.tunneled(hub))
 	rememberRoute(sshDir, hub, !direct, r.tunneled(hub))
 	return host, direct
 }

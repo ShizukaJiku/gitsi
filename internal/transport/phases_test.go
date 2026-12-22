@@ -88,3 +88,19 @@ func TestRunArgsAddVerboseOnlyWhenTracing(t *testing.T) {
 		t.Fatalf("%v", a)
 	}
 }
+
+// A tunnel is open when ssh says so, not when it starts, and its -v lines do not pile up in what is classified.
+func TestPhasesTellWhenATunnelOpens(t *testing.T) {
+	var rest strings.Builder
+	p := newPhases(&rest)
+	opened := 0
+	p.open = func() { opened++ }
+	_, _ = p.Write([]byte("OpenSSH_9.5p1\ndebug1: Connecting\nAuthenticated to hub\ndebug1: Local forwarding listening on 127.0.0.1 port 5432.\n"))
+	if opened != 0 {
+		t.Fatal("authenticated is not open yet")
+	}
+	_, _ = p.Write([]byte("debug1: Entering interactive session.\r\ndebug1: Connection to port 5432 forwarding\nclient_loop: send disconnect: Connection reset\nTransferred: sent 1\n"))
+	if opened != 1 || rest.String() != "client_loop: send disconnect: Connection reset\n" {
+		t.Fatalf("opened %d, rest %q", opened, rest.String())
+	}
+}

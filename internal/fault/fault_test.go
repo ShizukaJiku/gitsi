@@ -154,3 +154,10 @@ func TestPermanent(t *testing.T) {
 		}
 	}
 }
+
+func TestATakenLocalPortIsPermanent(t *testing.T) {
+	fe := Classify("bind [127.0.0.1]:5432: Permission denied\r\nchannel_setup_fwd_listener_tcpip: cannot listen to port: 5432\r\nCould not request local forwarding.", Where{})
+	if fe == nil || !Permanent(fe) || !strings.Contains(fe.Msg, "local port") {
+		t.Fatalf("%+v", fe)
+	}
+}

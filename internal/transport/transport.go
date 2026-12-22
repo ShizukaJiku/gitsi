@@ -64,6 +64,12 @@ type Caller interface {
 	Call(ctx context.Context, command string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 }
 
+// Sheller is optional: a Transport that opens the hub's own shell on the user's terminal (gitsi connect).
+type Sheller interface {
+	// Shell returns the exit code the shell ended with; err only when ssh could not run. in and out must be the terminal itself.
+	Shell(ctx context.Context, in io.Reader, out, errw io.Writer) (int, error)
+}
+
 // OSOf is the hub's system as the transport knows it (config hub.os, which setup edge learns from the hub's greeting): "" when it
 // is not known, as in every configuration made before 2.0, whose hubs all run Windows.
 func OSOf(t any) string {
@@ -122,6 +128,12 @@ func Invoke(hubOS, program, args string) string {
 type StreamDiagnostics interface {
 	Stderr() string
 	Fault() *fault.Error
+}
+
+// TunnelOpener is optional: a Tunnel that knows when its ports work.
+type TunnelOpener interface {
+	// Opened is closed once the hub accepted this machine and the local ports are listening.
+	Opened() <-chan struct{}
 }
 
 // TunnelDiagnostics is optional: a Tunnel that can explain why it ended.

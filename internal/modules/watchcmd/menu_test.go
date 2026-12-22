@@ -399,11 +399,12 @@ func TestTrayServicesOpenAndCloseTunnels(t *testing.T) {
 	var mu sync.Mutex
 	stops := map[string]int{}
 	ends := map[string]chan string{}
-	startTunnel = func(name string) (func(), <-chan string, error) {
+	says := map[string]func(string){}
+	startTunnel = func(name string, say func(string)) (func(), <-chan string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		ch := make(chan string, 1)
-		ends[name] = ch
+		ends[name], says[name] = ch, say
 		var once sync.Once
 		return func() {
 			once.Do(func() {
@@ -435,6 +436,20 @@ func TestTrayServicesOpenAndCloseTunnels(t *testing.T) {
 
 	pg.Action()
 	waitForEntry(t, u, "Services\t1 open")
+	mu.Lock()
+	say := says["postgres"]
+	mu.Unlock()
+	say("The tunnel was lost (no network); reconnecting in 1s")
+	say("The tunnel was lost (no network); reconnecting in 2s")
+	waitForEntry(t, u, "postgres\treconnecting")
+	if n := strings.Count(u.noted(), "the tunnel to postgres dropped"); n != 1 {
+		t.Fatalf("a drop is notified once, not %d times: %s", n, u.noted())
+	}
+	say("The tunnel is open again")
+	waitForEntry(t, u, "postgres\tlocalhost:5432")
+	if !strings.Contains(u.noted(), "The tunnel to postgres is open again") {
+		t.Fatalf("its return is notified: %s", u.noted())
+	}
 	mu.Lock()
 	ends["postgres"] <- "ssh: connection lost"
 	mu.Unlock()
@@ -607,5 +622,16 @@ func TestTrayClipboardPolicyShowsFailureAndRequiresAWatchRestart(t *testing.T) {
 	}
 	if got := u.noted(); !strings.Contains(got, "shared clipboard starts with watch") {
 		t.Fatalf("restart notice missing: %q", got)
+	}
+}
+
+func TestLineWriterGivesWholeLines(t *testing.T) {
+	var got []string
+	w := &lineWriter{line: func(l string) { got = append(got, l) }}
+	for _, s := range []string{"The tunnel", " was lost\r\nsec", "ond\nrest"} {
+		_, _ = w.Write([]byte(s))
+	}
+	if strings.Join(got, "|") != "The tunnel was lost|second" {
+		t.Fatalf("%q", got)
 	}
 }

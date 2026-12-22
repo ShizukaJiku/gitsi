@@ -3,14 +3,22 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.2.0] - 2026-12-22
+
+### Added
+- `gitsi connect` opens the hub's shell in the edge's terminal, through the hub's address or its tunnel. It needs the `exec` feature.
+- `gitsi edges` also works on an edge: it shows whether the hub answers and which edges are connected to it. It needs a hub of this
+  version.
 
 ### Fixed
 - What stays connected to the hub (`watch`, `agent open`, `devstack connect`, `gateway up`) uses a tunnel or an address set after it
   started. It kept the way it had started with, so away from the hub's network it never reconnected until someone restarted it.
 - `watch` and `agent open` go on when another machine has the hub's address on the new network and the hub has a tunnel, and while
   the hub's name does not resolve; they ended.
-- `svc up`, the tunnels opened from the tray and `devstack proxy` reconnect when the network drops; they ended.
+- `svc up`, the tunnels opened from the tray and `devstack proxy` reconnect when the network drops; they ended. Turning their feature
+  off with `gitsi policy` stops them from reconnecting. The tray says when a tunnel drops and when it is back.
+- `svc up` says so when another program uses a tunnel's local port.
+- On a network where another machine has the hub's address, `watch` stays in the tunnel; it left it and ended.
 - `job logs -f` goes on from where it was when the network comes back.
 
 ## [4.1.0] - 2026-12-22

@@ -1,11 +1,12 @@
 // Package watchcmd exposes the hub's notices (docs/WATCH.md) and the shared clipboard (docs/CLIP.md): `gitsi watch` on the edge
 // (listens to the hub and shares the clipboard, in a terminal or in the tray), `gitsi watch` on the hub (shares its clipboard) and
-// `gitsi edges` on the hub (who listens). The logic lives in internal/watch, internal/clip and internal/desktop; this only wires
+// `gitsi edges` on both (who listens). The logic lives in internal/watch, internal/clip and internal/desktop; this only wires
 // them to ssh, the config and the CLI.
 package watchcmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,11 +23,13 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
@@ -42,8 +45,15 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "watch", Summary: "Hub notices and the shared clipboard, in a terminal or the tray", Roles: module.Both, NeedsHub: true,
 			Run: watchCmd, Flags: []string{"-autostart", "-tray"}},
-		{Name: "edges", JSON: true, Summary: "(hub) Edges listening with 'gitsi watch'", Roles: module.Hub, Run: edgesCmd},
+		{Name: "edges", JSON: true, Summary: "The hub's edges and whether they are connected (gitsi watch)", Roles: module.Both, NeedsHub: true, Run: edgesCmd},
 	}
+}
+
+// HubOps is what an edge asks to list the others.
+func (mod) HubOps() []module.HubOp {
+	return []module.HubOp{{Name: "watch.edges", Quick: true, Run: func(_ context.Context, env *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
+		return edgeRows(env.Config)
+	}}}
 }
 
 // staleAfter: an edge without a heartbeat for longer than this shows as disconnected (the hub beats every 30 s).
@@ -313,28 +323,53 @@ type edgeRow struct {
 	Reactions []string `json:"reactions"`
 }
 
-func edgesCmd(_ context.Context, env *module.Env, args []string) error {
+// edgeRows reads, on the hub, the edges that have listened to it.
+func edgeRows(cfg *config.Config) ([]edgeRow, error) {
+	es, err := watch.Edges(stateDir(cfg), time.Now(), staleAfter)
+	if err != nil {
+		return nil, err
+	}
+	rows := []edgeRow{}
+	for _, e := range es {
+		rows = append(rows, edgeRow{e.Edge, e.User, e.Version, e.Connected, e.Since.Format(time.RFC3339), e.LastPing.Format(time.RFC3339), e.Reactions})
+	}
+	return rows, nil
+}
+
+func edgesCmd(ctx context.Context, env *module.Env, args []string) error {
 	if len(args) > 0 {
 		return errors.New("usage: gitsi edges")
 	}
-	now := time.Now()
-	es, err := watch.Edges(stateDir(env.Config), now, staleAfter)
+	var rows []edgeRow
+	var err error
+	onEdge := env.Config.Role == config.RoleEdge
+	if onEdge {
+		err = env.CallHub(ctx, "watch.edges", nil, &rows, nil)
+	} else {
+		rows, err = edgeRows(env.Config)
+	}
 	if err != nil {
 		return err
 	}
 	if env.JSON {
-		rows := []edgeRow{}
-		for _, e := range es {
-			rows = append(rows, edgeRow{e.Edge, e.User, e.Version, e.Connected, e.Since.Format(time.RFC3339), e.LastPing.Format(time.RFC3339), e.Reactions})
-		}
 		return env.PrintJSON(rows)
 	}
-	if len(es) == 0 {
+	here := ""
+	if onEdge {
+		via := ""
+		if transport.Tunneling(env.Transport) {
+			via = " through the tunnel (" + env.Config.Hub.TunnelHost + ")"
+		}
+		fmt.Fprintf(env.Stdout, "Hub: %s@%s answers%s\n\n", env.Config.Hub.User, env.Config.Hub.Host, via)
+		me := identity("")
+		here = me.User + "@" + me.Edge
+	}
+	if len(rows) == 0 {
 		fmt.Fprintln(env.Stdout, "No edge has listened yet. On the edge: gitsi watch")
 		return nil
 	}
 	fmt.Fprintf(env.Stdout, "%-32s %-9s %-14s %-16s %s\n", "EDGE", "VERSION", "STATE", "LAST HEARTBEAT", "REACTIONS")
-	for _, e := range es {
+	for _, e := range rows {
 		state := "disconnected"
 		if e.Connected {
 			state = "listening"
@@ -343,7 +378,13 @@ func edgesCmd(_ context.Context, env *module.Env, args []string) error {
 		if reac == "" {
 			reac = "-"
 		}
-		fmt.Fprintf(env.Stdout, "%-32s %-9s %-14s %-16s %s\n", e.User+"@"+e.Edge, e.Version, state, progress.Ago(now, e.LastPing), reac)
+		name := e.User + "@" + e.Edge
+		if name == here {
+			reac += "  (this machine)"
+		}
+		ping, _ := time.Parse(time.RFC3339, e.LastPing)
+		// what other machines say about themselves reaches this terminal without control characters
+		fmt.Fprintln(env.Stdout, watch.Printable(fmt.Sprintf("%-32s %-9s %-14s %-16s %s", name, e.Version, state, progress.Ago(time.Now(), ping), reac), 300))
 	}
 	return nil
 }

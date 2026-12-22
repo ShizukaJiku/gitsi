@@ -289,7 +289,7 @@ func upCmd(ctx context.Context, env *module.Env, args []string) error {
 	_ = policy.Audit(env.Config.Policy, "services.up", strings.Join(names, ","))
 	fmt.Fprintln(env.Stdout, "Tunnels open (on 127.0.0.1 only). Ctrl+C to close.")
 
-	err = transport.Hold(ctx, env.Transport, Forwards(svcs), func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) }, transport.Sleep)
+	err = transport.Hold(ctx, env.Transport, Forwards(svcs), func() error { return policy.Live(policy.Services) }, func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) }, transport.Sleep)
 	_ = policy.Audit(env.Config.Policy, "services.down", strings.Join(names, ","))
 	if err != nil {
 		return fmt.Errorf("could not keep the tunnels open (did the hub refuse forwarding?): %w", err)

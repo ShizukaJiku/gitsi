@@ -350,7 +350,7 @@ func (s *SSHExec) forwardArgs(w way, forwards []Forward) ([]string, error) {
 	if len(forwards) == 0 {
 		return nil, errors.New("no tunnels to open")
 	}
-	a := append(s.options(w), "-N", "-o", "ExitOnForwardFailure=yes",
+	a := append(s.options(w), "-N", "-v", "-o", "ExitOnForwardFailure=yes", // -v tells when the ports are open (sshPhases)
 		// ssh 9.5 and later delays small packets to hide typing rhythm, about 60 ms per database query; a tunnel carries no typing.
 		// An older ssh does not know the option and would refuse to start without IgnoreUnknown.
 		"-o", "IgnoreUnknown=ObscureKeystrokeTiming", "-o", "ObscureKeystrokeTiming=no")
@@ -469,14 +469,25 @@ func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 type sshTunnel struct {
 	cmd    *exec.Cmd
 	stderr *lockedBuffer
+	phases *sshPhases
+	opened chan struct{}
 	s      *SSHExec
 	w      way
 }
 
+// Opened implements TunnelOpener.
+func (t *sshTunnel) Opened() <-chan struct{} { return t.opened }
+
 // Fault classifies why the tunnel ended (nil when unrecognized).
 func (t *sshTunnel) Fault() *fault.Error { return t.s.classify(t.w, t.stderr.String()) }
 
-func (t *sshTunnel) Wait() error { return t.cmd.Wait() }
+func (t *sshTunnel) Wait() error {
+	err := t.cmd.Wait()
+	if t.phases != nil {
+		t.phases.flush()
+	}
+	return err
+}
 func (t *sshTunnel) Close() error {
 	if t.cmd.Process != nil {
 		return t.cmd.Process.Kill()
@@ -498,12 +509,14 @@ func (s *SSHExec) Forward(ctx context.Context, forwards []Forward) (Tunnel, erro
 		return nil, err
 	}
 	cmd := openSSHCommand(ctx, s.binary(), args...)
-	errb := &lockedBuffer{}
-	cmd.Stderr = errb
+	t := &sshTunnel{cmd: cmd, stderr: &lockedBuffer{}, opened: make(chan struct{}), s: s, w: w}
+	t.phases = newPhases(t.stderr)
+	t.phases.open = sync.OnceFunc(func() { close(t.opened) })
+	cmd.Stderr = t.phases
 	if err := procx.Background(cmd).Start(); err != nil {
 		return nil, err
 	}
-	return &sshTunnel{cmd: cmd, stderr: errb, s: s, w: w}, nil
+	return t, nil
 }
 
 // Fetcher brings a file from the hub to the edge (scp). Download only: the reverse operation does not exist.
@@ -572,7 +585,32 @@ func (s *SSHExec) Fetch(ctx context.Context, remotePath, localPath string) error
 var (
 	_ Executor = (*SSHExec)(nil)
 	_ Caller   = (*SSHExec)(nil)
+	_ Sheller  = (*SSHExec)(nil)
 )
+
+// Shell implements Sheller: ssh asks for a terminal and runs no command, so the hub starts its user's shell. ssh gets this
+// console, not a background one: it reads the keys, and it alone answers Ctrl+C.
+func (s *SSHExec) Shell(ctx context.Context, in io.Reader, out, errw io.Writer) (int, error) {
+	s.Settle(ctx)
+	w := s.way()
+	start := time.Now()
+	cmd := openSSHCommand(context.WithoutCancel(ctx), s.binary(), append(s.options(w), "-t", endOfOptions, s.target(w))...)
+	errb := &lockedBuffer{}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, io.MultiWriter(errw, errb)
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if err != nil && !errors.As(err, &ee) {
+		return 0, err
+	}
+	code := cmd.ProcessState.ExitCode()
+	s.trace(w, "ssh (shell)", "", start, fmt.Sprintf("exit %d", code))
+	if code == 255 { // ssh itself failed, or the connection dropped
+		if fe := s.classify(w, errb.String()); fe != nil {
+			return code, fe
+		}
+	}
+	return code, nil
+}
 
 // Exec implements Executor.
 func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Writer) (int, error) {

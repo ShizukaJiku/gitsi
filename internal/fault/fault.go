@@ -151,6 +151,9 @@ var rules = []rule{
 		return New(Auth, "the hub rejected this machine's key",
 			"the key ("+orUnknown(w.KeyFile, "the configured one")+") is not registered on the hub. Run gitsi setup edge again: it prints the exact 'gitsi setup hub' command to run there")
 	}},
+	{rx(`cannot listen to port|could not request local forwarding`), func(Where, string) *Error {
+		return New(NotConfigured, "another program on this machine uses the tunnel's local port", "close that program, or use another local port")
+	}},
 	{rx(`could not resolve hostname|name or service not known|no such host is known|nodename nor servname|temporary failure in name resolution`), func(w Where, _ string) *Error {
 		e := New(NotConfigured, "the hub's name or alias does not resolve",
 			"check the saved host with 'gitsi config show' (use the hub's IP) or run again: gitsi setup edge -host <hub-ip> -user <user>")

@@ -172,6 +172,9 @@ func proxy(ctx context.Context, env *module.Env, args []string) error {
 			if !transport.Sleep(ctx, wait) {
 				return nil
 			}
+			if err := policy.Live(policy.Gateway); err != nil {
+				return err // turned off meanwhile: that is why the session ended
+			}
 			again, end, err := offerProxy(ctx, env)
 			if err == nil {
 				lost, stop = again, end

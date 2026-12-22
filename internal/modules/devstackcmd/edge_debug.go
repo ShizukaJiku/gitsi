@@ -131,7 +131,7 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 	fmt.Fprintf(env.Stdout, "JVM debugger at 127.0.0.1:%d (tunnel to the hub, on this machine only). Ctrl+C closes the tunnel; the service stays deployed.\n", local)
 	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt)
 	defer stopSignals()
-	if err := transport.Hold(ctx, env.Transport, []transport.Forward{{LocalPort: local, RemotePort: done.Port}},
+	if err := transport.Hold(ctx, env.Transport, []transport.Forward{{LocalPort: local, RemotePort: done.Port}}, func() error { return policy.Live(policy.Exec) },
 		func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) }, transport.Sleep); err != nil {
 		return fmt.Errorf("could not open the tunnel to the debugger (did the hub refuse forwarding?): %w", err)
 	}

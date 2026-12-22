@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -39,7 +40,7 @@ func TestProxyReportsHubWithoutBuildProxyCapability(t *testing.T) {
 	}
 }
 
-// The build proxy offers itself again when its session with the hub ends, until the user closes it.
+// The build proxy offers itself again when its session with the hub ends, until the policy is turned off.
 func TestProxyReconnects(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -70,14 +71,18 @@ func TestProxyReconnects(t *testing.T) {
 	out.wait(t, "Build proxy open as")
 	(<-tr.streams).Close() // the network drops
 	out.wait(t, "Build proxy open again")
-	cancel()
+	if err := cfg.Update(func(c *config.Config) error { c.Policy.AllowGateway = false; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	env.Config.Policy.AllowGateway = true // what the command started with
+	(<-tr.streams).Close()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+		if fe, ok := fault.As(err); !ok || fe.Kind != fault.FeatureOff {
+			t.Fatalf("turning the gateway off ends the proxy: %v", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("it did not end with the user")
+		t.Fatal("it did not end with the policy off")
 	}
 }
 

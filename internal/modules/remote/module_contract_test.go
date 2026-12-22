@@ -13,7 +13,7 @@ func TestModuleHubOperationsContract(t *testing.T) {
 	if m.Name() != "remote" {
 		t.Fatalf("module name = %q", m.Name())
 	}
-	if len(m.Commands()) != 6 {
+	if len(m.Commands()) != 7 {
 		t.Fatalf("remote commands = %+v", m.Commands())
 	}
 	ops := m.HubOps()

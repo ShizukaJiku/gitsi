@@ -52,6 +52,15 @@ func Check(p config.Policy, f Feature) error {
 	return nil
 }
 
+// Live is Check against the configuration on disk now: what runs for long stops using a feature the user turned off meanwhile.
+func Live(f Feature) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	return Check(cfg.Policy, f)
+}
+
 // Audit appends a line to ~/.gitsi/audit.log when auditing is on.
 func Audit(p config.Policy, action, detail string) error {
 	if !p.Audit {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -283,31 +284,39 @@ func TestStopCmdOutcomes(t *testing.T) {
 	}
 }
 
-// flakyTr loses the network on its second query.
+// flakyTr loses the network on its second query: ssh fails, the hub answers nothing.
 type flakyTr struct {
-	*scriptTr
-	n int
+	hubOver
+	n   int
+	why *fault.Error
 }
 
-func (f *flakyTr) Run(ctx context.Context, c string) (transport.Result, error) {
+func (f *flakyTr) Call(ctx context.Context, c string, in io.Reader, out, errw io.Writer) (int, error) {
 	if f.n++; f.n == 2 {
-		return transport.Result{}, fault.New(fault.Unreachable, "no network", "")
+		return 255, f.why
 	}
-	return f.scriptTr.Run(ctx, c)
+	return f.hubOver.Call(ctx, c, in, out, errw)
 }
 
 func TestLogsFollowSurvivesALostNetwork(t *testing.T) {
 	oldPoll, oldRetry := pollInterval, logsRetry
 	pollInterval, logsRetry = time.Millisecond, time.Millisecond
 	defer func() { pollInterval, logsRetry = oldPoll, oldRetry }()
-	tr := &flakyTr{scriptTr: &scriptTr{outs: []string{logResp("running", "", 1, "a"), logResp("exited", "0", 2, "b")}}}
-	e := envWith(t, tr)
-	var out, errb bytes.Buffer
-	e.Stdout, e.Stderr = &out, &errb
-	if err := logsCmd(context.Background(), e, []string{"aaaaaaaa", "-f"}); err != nil {
-		t.Fatal(err)
-	}
-	if out.String() != "ab" || !strings.Contains(errb.String(), "trying again") {
-		t.Fatalf("out=%q err=%q", out.String(), errb.String())
+	moved := fault.New(fault.HostKey, "another machine has the hub's address", "")
+	moved.Passing = true
+	for _, c := range []struct {
+		first string // what the job wrote before the drop: nothing yet, in a silent build
+		why   *fault.Error
+	}{{"a", fault.New(fault.Unreachable, "no network", "")}, {"", fault.New(fault.Unreachable, "no network", "")}, {"a", moved}} {
+		e := envWith(t, &scriptTr{outs: []string{logResp("running", "", len(c.first), c.first), logResp("exited", "0", len(c.first)+1, "b")}})
+		e.Transport = &flakyTr{why: c.why, hubOver: e.Transport.(hubOver)}
+		var out, errb bytes.Buffer
+		e.Stdout, e.Stderr = &out, &errb
+		if err := logsCmd(context.Background(), e, []string{"aaaaaaaa", "-f"}); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != c.first+"b" || !strings.Contains(errb.String(), "trying again") {
+			t.Fatalf("out=%q err=%q", out.String(), errb.String())
+		}
 	}
 }

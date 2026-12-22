@@ -108,7 +108,8 @@ base, `develop`, `release/*`...) get a plain push. Nothing uses `-u` toward the 
 which TCP ports its containers publish (`docker ps`, read-only) and opens one tunnel per port on the same local port, without
 saving them in the catalog; a port already taken on the edge is reported and skipped.
 
-**D13 - Remote execution.** `run` runs on the hub with live output and returns the command's exit code. `run -repo`, from a shared
+**D13 - Remote execution.** `connect` opens the hub user's own shell in the edge's terminal, by the way gitsi reaches the hub now
+(address or tunnel) and with the same feature as `run` (exec); it needs a terminal. `run` runs on the hub with live output and returns the command's exit code. `run -repo`, from a shared
 repo, takes the folder as it is (uncommitted changes and new files, honoring `.gitignore`) to a working clone of the repo on the hub
 (`<home>/work/<repo>`) and runs there: the snapshot is built with a temporary index (it touches neither the user's index nor their
 branch) and travels in a hidden bridge ref (`refs/gitsi/run`), without touching its branches; the working clone is made equal to the
@@ -135,8 +136,8 @@ hub, tunnel, protocol, version) and leaves a report to paste; `check --active` a
 **D15 - Hub notices (`watch`).** The edge opens `gitsi watch` (in a terminal, or in the tray with `-tray`) and the hub sends it
 typed notices (new version,
 outbox item, finished job, bridge branch that changes). The edge says what it knows when it connects and the hub only notifies the
-differences (the first time, a baseline); heartbeat every 30 s and reconnection with growing waits. `gitsi edges` shows on the hub
-who is listening. Opt-in reactions (`watch.auto_update`, `watch.auto_take`, `watch.report`, `watch.auto_fetch`, `watch.mirror`; `auto_fetch` only in
+differences (the first time, a baseline); heartbeat every 30 s and reconnection with growing waits. `gitsi edges` shows who is
+listening, on the hub and on its edges. Opt-in reactions (`watch.auto_update`, `watch.auto_take`, `watch.report`, `watch.auto_fetch`, `watch.mirror`; `auto_fetch` only in
 the repo where watch runs) run gitsi itself without interactive input; a new version is attempted only once and, once installed,
 watch restarts with it. Full design in `WATCH.md`.
 
