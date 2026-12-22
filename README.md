@@ -85,8 +85,8 @@ gitsi version
 ```
 
 Both machines must run the same gitsi version: from 2.0 the edge asks the hub's own gitsi for its operations, so an edge on 2.0
-refuses a hub on 1.x (it says so and what to do). To upgrade a pair, install the new version on the hub, run `gitsi update -publish`
-there and then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
+refuses a hub on 1.x (it says so and what to do). To upgrade a pair, run `gitsi update` on the hub (it installs
+the latest release and publishes it) and then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
 
 Once paired, the edge gets the exact same binary from the hub with `gitsi update`. To build from source, see [Development](#development).
 
@@ -382,6 +382,7 @@ gitsi status                # at a glance: the hub and its version, the mailbox,
                             # (on the hub: also what waits in the outbox for the edge, and since when)
 gitsi check                 # everything that changes nothing: tools, network, login, hub, -L tunnel, protocol and version
 gitsi check --active        # also tests sending and running, only when those features are enabled
+gitsi update                # HUB: installs the latest GitHub release, verifies its SHA256 and publishes it for the edges
 gitsi update -publish       # HUB: publishes its binary (add other systems' gitsi as files: update -publish <file>...)
 gitsi update                # EDGE: downloads the one for its system and verifies its SHA256 (gitsi update -check only compares)
 gitsi policy                # which optional features are enabled; gitsi policy set <feature> on|off

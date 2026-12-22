@@ -157,8 +157,8 @@ func TestRunRoleRules(t *testing.T) {
 	env, _, _, _ := setup(t, "stale", "fresh")
 
 	env.Config.Role = config.RoleHub
-	if err := run(ctx, env, nil); err == nil || !strings.Contains(err.Error(), "-publish") {
-		t.Fatalf("on the hub, without -publish it must say how to publish: %v", err)
+	if err := run(ctx, env, []string{"gitsi.exe"}); err == nil || !strings.Contains(err.Error(), "-publish") {
+		t.Fatalf("on the hub, files without -publish must say how to publish: %v", err)
 	}
 	env.Config.Role = config.RoleEdge
 	if err := run(ctx, env, []string{"-publish"}); err == nil || !strings.Contains(err.Error(), "only applies on the hub") {

@@ -231,5 +231,5 @@ inspect content: it only keeps a record.
 - Decisions in `DECISIONS.md`; planned work in `ROADMAP.md`.
 - Tests: `Transport` and `gitx` behind interfaces; fake runners, real temporary bare repos, PowerShell scripts really run over
   temporary folders and, opt-in, a disposable real sshd (`scripts/e2e-ssh.ps1`).
-- The hub builds; the edge receives the binary with `gitsi update` (scp) with a verified hash.
+- The hub builds or downloads the release (`gitsi update`); the edge receives the binary with `gitsi update` (scp) with a verified hash.
 - Semantic versioning (see D22).

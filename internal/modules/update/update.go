@@ -1,6 +1,7 @@
-// Package update updates the edge's binary by bringing it from the hub over SSH (no internet needed).
+// Package update updates gitsi: the hub from the latest GitHub release (release.go), the edge from the hub over SSH (no internet
+// needed).
 //
-// Flow: on the hub `gitsi update -publish` leaves a copy at <hub home>/gitsi.exe; on the edge `gitsi update` asks for the SHA256
+// Flow: on the hub `gitsi update` (or `gitsi update -publish`, for the binary it already has) leaves a copy at <hub home>/gitsi.exe; on the edge `gitsi update` asks for the SHA256
 // over SSH, downloads with scp, verifies and replaces the executable.
 package update
 
@@ -18,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/install"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -36,9 +38,9 @@ func (mod) Commands() []module.Command {
 	return []module.Command{{
 		Name:     "update",
 		JSON:     true,
-		Summary:  "Update gitsi from the hub; on the hub, -publish publishes it",
+		Summary:  "Update gitsi: the hub from the latest release, an edge from the hub",
 		Roles:    module.Both,
-		NeedsHub: true, // does not apply on the hub (-publish): the dispatcher only requires it on the edge
+		NeedsHub: true, // does not apply on the hub: the dispatcher only requires it on the edge
 		Run:      run,
 		Flags:    []string{"-check", "-publish"},
 	}}
@@ -47,7 +49,7 @@ func (mod) Commands() []module.Command {
 func run(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("update", env.Stderr)
 	publish := fs.Bool("publish", false, "(hub) publish this binary, and the other systems' gitsi given as files, for the edges")
-	check := fs.Bool("check", false, "(edge) only check whether a different version exists")
+	check := fs.Bool("check", false, "only check whether a different version exists")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -59,10 +61,13 @@ func run(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	if env.Config.Role == config.RoleHub {
-		if !*publish {
-			return errors.New("on the hub use 'gitsi update -publish'")
+		if *publish {
+			return publishSelf(ctx, env, self, fs.Args())
 		}
-		return publishSelf(ctx, env, self, fs.Args())
+		if fs.NArg() > 0 {
+			return errors.New("usage: gitsi update [-check | -publish [file...]]")
+		}
+		return updateHub(ctx, env, self, *check)
 	}
 	if *publish {
 		return errors.New("-publish only applies on the hub")
@@ -82,14 +87,7 @@ func publishSelf(ctx context.Context, env *module.Env, self string, extra []stri
 	if err != nil {
 		return err
 	}
-	dst := filepath.FromSlash(lay.Binary)
-	sum, err := install.PublishSelf(self, dst)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(env.Stdout, "Published: "+dst)
-	fmt.Fprintln(env.Stdout, "SHA256:    "+sum)
-	// dst is where 1.x edges look (frozen); 2.0 edges ask for their system's copy (update.binary)
+	// 2.0 edges ask for their system's copy (update.binary); these go first, because watch announces the change of lay.Binary
 	lines, err := publishPlatforms(lay.Home, self, extra)
 	for _, l := range lines {
 		fmt.Fprintln(env.Stdout, l)
@@ -97,11 +95,21 @@ func publishSelf(ctx context.Context, env *module.Env, self string, extra []stri
 	if err != nil {
 		return err
 	}
-	// and the official docker client, when this hub has it, for 'gitsi docker' on the edges
-	if _, err := dockercli.Publish(lay.Home, env.Stdout); err != nil {
+	return publishHome(env, lay, self)
+}
+
+// publishHome publishes self where 1.x edges look (frozen) and the hub's sessions run from, and the docker client.
+func publishHome(env *module.Env, lay layout.Layout, self string) error {
+	dst := filepath.FromSlash(lay.Binary)
+	sum, err := install.PublishSelf(self, dst)
+	if err != nil {
 		return err
 	}
-	return nil
+	fmt.Fprintln(env.Stdout, "Published: "+dst)
+	fmt.Fprintln(env.Stdout, "SHA256:    "+sum)
+	// the official docker client, when this hub has it, for 'gitsi docker' on the edges
+	_, err = dockercli.Publish(lay.Home, env.Stdout)
+	return err
 }
 
 func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self string, checkOnly bool) error {

@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.0] - 2026-12-22
+
+### Added
+- `gitsi update` on the hub installs the latest GitHub release, after checking its SHA256, and publishes it for the edges, with the
+  gitsi of every other system the hub already publishes. `gitsi update -check` there says whether there is a newer release. The edges
+  still update from the hub and need no internet.
+
 ## [4.0.1] - 2026-12-21
 
 Fixes from an audit of the whole repository. Hubs and edges of 4.0.0 keep working with this version.
