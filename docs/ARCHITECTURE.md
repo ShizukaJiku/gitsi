@@ -48,6 +48,7 @@ internal/
   cleanup            retention rules: hub mailbox and jobs, partial downloads and -clip copies on the receiving machine
   safe               validation of names, branches and paths that end up in PowerShell commands (leaf)
   policy             per-feature permissions and the audit log
+  prompt             the y/N question of the commands that ask first (leaf)
   progress           console progress (phases, transfers) (leaf)
   version            version, commit and build date (leaf)
   winps              launches powershell.exe without the PSModulePath inherited from PowerShell 7 (leaf)
