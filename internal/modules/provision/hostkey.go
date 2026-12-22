@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -216,17 +217,31 @@ func hubHostFingerprint(sys System, programData string) (string, error) {
 	return Fingerprint(string(b))
 }
 
-// pickIP picks the hub IP on the same network as the edge (same first 3 octets); otherwise, the first one.
+// hubAddresses are this hub's addresses of the family of edge, an address or range: the firewall admits only that one. The
+// temporary IPv6 addresses (a random suffix) change every day, so they are left out.
+func hubAddresses(ctx context.Context, sys System, edge string) []string {
+	family := "IPv4"
+	if strings.Contains(edge, ":") {
+		family = "IPv6"
+	}
+	out, _ := sys.PowerShell(ctx, `Get-NetIPAddress -AddressFamily `+family+` | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.|::1$|fe80:)' -and $_.SuffixOrigin -ne 'Random' } | ForEach-Object { $_.IPAddress }`)
+	return strings.Fields(out)
+}
+
+// pickIP picks the hub IP on the same network as the edge (a /24, or a /64 in IPv6); otherwise, the first one.
 func pickIP(ips []string, edgeIP string) string {
 	if len(ips) == 0 {
 		return "<hub-ip>"
 	}
-	prefix := edgeIP
-	if i := strings.LastIndex(edgeIP, "."); i > 0 {
-		prefix = edgeIP[:i+1]
+	edgeIP, _, _ = strings.Cut(edgeIP, "/")
+	edge, _ := netip.ParseAddr(edgeIP)
+	bits := 24
+	if edge.Is6() {
+		bits = 64
 	}
+	network, _ := edge.Prefix(bits)
 	for _, ip := range ips {
-		if strings.HasPrefix(ip, prefix) {
+		if a, err := netip.ParseAddr(ip); err == nil && network.Contains(a) {
 			return ip
 		}
 	}

@@ -187,6 +187,28 @@ func TestPickIPPrefersTheEdgeNetwork(t *testing.T) {
 	}
 }
 
+// The rule admits only the edge's address: over the other family the edge would come from one it does not admit.
+func TestTheHubAddressIsOfTheEdgesFamily(t *testing.T) {
+	sys := addressSystem{&fakeSystem{}}
+	for edge, want := range map[string]string{
+		"192.0.2.7": "192.0.2.3", "192.0.2.0/24": "192.0.2.3", "fd00:0:0:1::5": "fd00:0:0:1::3", "fd00:0:0:1::/64": "fd00:0:0:1::3",
+		"2001:db8::1": "fd00:0:0:2::3",
+	} {
+		if got := pickIP(hubAddresses(t.Context(), sys, edge), edge); got != want {
+			t.Errorf("edge %s: the hub is %s, want %s", edge, got, want)
+		}
+	}
+}
+
+type addressSystem struct{ *fakeSystem }
+
+func (addressSystem) PowerShell(_ context.Context, s string) (string, error) {
+	if strings.Contains(s, "-AddressFamily IPv6") {
+		return "fd00:0:0:2::3\r\nfd00:0:0:1::3\r\n", nil
+	}
+	return "10.0.0.5\r\n192.0.2.3\r\n", nil
+}
+
 func TestHubHostFingerprintReadsTheHostKeyFile(t *testing.T) {
 	onlyWindows(t)
 	f := &fakeSystem{files: map[string]string{`C:\ProgramData\ssh\ssh_host_ed25519_key.pub`: edPub + "\r\n"}}

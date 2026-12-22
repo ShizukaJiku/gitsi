@@ -431,13 +431,13 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		}
 	}
 
-	ips, _ := sys.PowerShell(ctx, `Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | ForEach-Object { $_.IPAddress }`)
+	ips := hubAddresses(ctx, sys, opts.addresses()[0])
 	admitted, aerr := admittedAddresses(ctx, sys)
 	if aerr != nil || len(admitted) == 0 {
 		admitted = opts.addresses()
 	}
 	fmt.Fprintf(env.Stdout, "\nDone. This machine is now a hub.\n  Allowed user: %s\n  Port: %d (only from %s)\n  This machine's IP(s): %s\n",
-		opts.User, opts.Port, strings.Join(admitted, ", "), strings.Join(strings.Fields(ips), ", "))
+		opts.User, opts.Port, strings.Join(admitted, ", "), strings.Join(ips, ", "))
 	fmt.Fprintln(env.Stdout, "Layout (decided by this hub and announced to the edges):")
 	printLayout(env.Stdout, lay)
 	if published != "" {
@@ -452,7 +452,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	warnOpenRules(ctx, env, sys)
 	hubIP := *host
 	if hubIP == "" {
-		hubIP = pickIP(strings.Fields(ips), opts.addresses()[0])
+		hubIP = pickIP(ips, opts.addresses()[0])
 	}
 	fp, _ := hubHostFingerprint(sys, opts.ProgramData) // when it cannot be read, the command is printed without a fingerprint
 	fmt.Fprint(env.Stdout, pairingGuidance(fp, hubIP, opts.User))
