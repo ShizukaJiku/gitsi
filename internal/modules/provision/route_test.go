@@ -183,7 +183,7 @@ func TestProbeHubRenewsTheTunnelOrComesBack(t *testing.T) {
 	}
 	plain := hub
 	plain.TunnelHost, plain.TunnelCommand = "", ""
-	if HubTransport(plain).Probe != nil {
+	if HubTransport(plain).Recheck(context.Background()) {
 		t.Error("without a tunnel there is nothing to come back from")
 	}
 }
@@ -233,5 +233,42 @@ func TestADirectFailureRemembersTheTunnel(t *testing.T) {
 	}
 	if !strings.Contains(sshConfigOf(t, sshDir), "ProxyCommand") {
 		t.Fatal("git follows the tunnel")
+	}
+}
+
+// A session that outlives the configuration it started with (watch, agent open, devstack connect) takes a tunnel set meanwhile,
+// and leaves one that was removed. Another login is not its hub any more.
+func TestEdgeTransportFollowsTheConfiguration(t *testing.T) {
+	hub, _, _ := tunneledHub(t)
+	ctx := context.Background()
+	set := func(edit func(*config.Hub)) {
+		t.Helper()
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Update(func(c *config.Config) error { edit(&c.Hub); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := func(h *config.Hub) { h.TunnelHost, h.TunnelCommand = "", "" }
+	set(none)
+	plain := hub
+	none(&plain)
+	s := EdgeTransport(plain)
+	if s.Settle(ctx); s.Tunneling() {
+		t.Fatal("no tunnel yet")
+	}
+	set(func(h *config.Hub) { h.TunnelHost, h.TunnelCommand = hub.TunnelHost, hub.TunnelCommand })
+	if s.Settle(ctx); !s.Tunneling() || !strings.Contains(strings.Join(s.ConfigArgs(), " "), "ProxyCommand="+hub.TunnelCommand) {
+		t.Fatalf("the tunnel set meanwhile is not used: %v", s.ConfigArgs())
+	}
+	set(none)
+	if s.Settle(ctx); s.Tunneling() {
+		t.Fatal("the tunnel was removed")
+	}
+	set(func(h *config.Hub) { h.User, h.TunnelHost, h.TunnelCommand = "bob", hub.TunnelHost, hub.TunnelCommand })
+	if s.Settle(ctx); s.Tunneling() {
+		t.Fatal("another login's tunnel must not be used")
 	}
 }

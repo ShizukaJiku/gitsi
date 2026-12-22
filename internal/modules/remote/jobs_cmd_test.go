@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -279,5 +280,34 @@ func TestStopCmdOutcomes(t *testing.T) {
 		if err := stop(args...); err == nil {
 			t.Errorf("%v must be rejected", args)
 		}
+	}
+}
+
+// flakyTr loses the network on its second query.
+type flakyTr struct {
+	*scriptTr
+	n int
+}
+
+func (f *flakyTr) Run(ctx context.Context, c string) (transport.Result, error) {
+	if f.n++; f.n == 2 {
+		return transport.Result{}, fault.New(fault.Unreachable, "no network", "")
+	}
+	return f.scriptTr.Run(ctx, c)
+}
+
+func TestLogsFollowSurvivesALostNetwork(t *testing.T) {
+	oldPoll, oldRetry := pollInterval, logsRetry
+	pollInterval, logsRetry = time.Millisecond, time.Millisecond
+	defer func() { pollInterval, logsRetry = oldPoll, oldRetry }()
+	tr := &flakyTr{scriptTr: &scriptTr{outs: []string{logResp("running", "", 1, "a"), logResp("exited", "0", 2, "b")}}}
+	e := envWith(t, tr)
+	var out, errb bytes.Buffer
+	e.Stdout, e.Stderr = &out, &errb
+	if err := logsCmd(context.Background(), e, []string{"aaaaaaaa", "-f"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "ab" || !strings.Contains(errb.String(), "trying again") {
+		t.Fatalf("out=%q err=%q", out.String(), errb.String())
 	}
 }

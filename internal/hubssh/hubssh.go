@@ -18,10 +18,16 @@ func New(h config.Hub) *transport.SSHExec {
 	if home, err := os.UserHomeDir(); err == nil {
 		s.KnownHosts = filepath.Join(home, ".ssh", "known_hosts") // where gitsi recognizes the hub (provision.LocateHub)
 	}
-	if h.Tunneled() {
-		s.Proxy = &transport.Proxy{Host: h.TunnelHost, Command: h.TunnelCommand}
-	}
+	s.Proxy = Proxy(h)
 	return s
+}
+
+// Proxy is h's tunnel as ssh takes it, nil without one.
+func Proxy(h config.Hub) *transport.Proxy {
+	if !h.Tunneled() {
+		return nil
+	}
+	return &transport.Proxy{Host: h.TunnelHost, Command: h.TunnelCommand}
 }
 
 // Tunnel is the transport to h that always goes through its tunnel, whatever answers: the way the edge takes away from the hub's

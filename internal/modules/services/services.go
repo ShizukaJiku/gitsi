@@ -276,10 +276,6 @@ func upCmd(ctx context.Context, env *module.Env, args []string) error {
 			}
 		}
 	}
-	t, err := env.Transport.Forward(ctx, Forwards(svcs))
-	if err != nil {
-		return fmt.Errorf("could not open the tunnels: %w", err)
-	}
 	var held []int
 	for _, s := range svcs {
 		held = append(held, s.LocalPort)
@@ -293,27 +289,13 @@ func upCmd(ctx context.Context, env *module.Env, args []string) error {
 	_ = policy.Audit(env.Config.Policy, "services.up", strings.Join(names, ","))
 	fmt.Fprintln(env.Stdout, "Tunnels open (on 127.0.0.1 only). Ctrl+C to close.")
 
-	done := make(chan error, 1)
-	go func() { done <- t.Wait() }()
-	select {
-	case <-ctx.Done():
-		_ = t.Close()
-		<-done
-		_ = policy.Audit(env.Config.Policy, "services.down", strings.Join(names, ","))
-		fmt.Fprintln(env.Stdout, "Tunnels closed.")
-		return nil
-	case err := <-done:
-		_ = policy.Audit(env.Config.Policy, "services.down", strings.Join(names, ","))
-		if err != nil {
-			if td, ok := t.(transport.TunnelDiagnostics); ok {
-				if fe := td.Fault(); fe != nil {
-					return fe
-				}
-			}
-			return fmt.Errorf("the tunnel ended: %w (did the hub refuse forwarding, or did the network drop?)", err)
-		}
-		return nil
+	err = transport.Hold(ctx, env.Transport, Forwards(svcs), func(format string, a ...any) { fmt.Fprintf(env.Stderr, format+"\n", a...) }, transport.Sleep)
+	_ = policy.Audit(env.Config.Policy, "services.down", strings.Join(names, ","))
+	if err != nil {
+		return fmt.Errorf("could not keep the tunnels open (did the hub refuse forwarding?): %w", err)
 	}
+	fmt.Fprintln(env.Stdout, "Tunnels closed.")
+	return nil
 }
 
 // addKnown adds to the catalog the services asked of 'svc up' that are missing but have a known port (postgres, redis...): that

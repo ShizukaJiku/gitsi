@@ -8,12 +8,15 @@ import (
 	"os/signal"
 	"regexp"
 	"sync"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
@@ -147,23 +150,56 @@ func proxy(ctx context.Context, env *module.Env, args []string) error {
 	if len(hosts) == 0 {
 		return errors.New("this edge offers no build destinations: apply a gateway configuration with build targets first")
 	}
-	lost := make(chan struct{})
-	url, stop, err := buildProxy(ctx, env, true, sync.OnceFunc(func() { close(lost) }))
+	lost, stop, err := offerProxy(ctx, env)
 	if err != nil {
 		return err
 	}
-	defer stop()
-	if url == "" {
-		return errors.New("the build proxy was not opened: the gateway policy is off")
-	}
+	defer func() { stop() }()
 	fmt.Fprintf(env.Stdout, "Build proxy open as %s for %d destinations. Ctrl+C closes it.\n", localEdge(), len(hosts))
 	for _, h := range hosts {
 		fmt.Fprintln(env.Stdout, "  "+h)
 	}
-	select {
-	case <-ctx.Done():
-	case <-lost:
-		return errors.New("the hub session ended: run gitsi devstack proxy again")
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-lost:
+		}
+		stop()
+		stop = func() {}
+		fmt.Fprintln(env.Stderr, "The connection with the hub dropped; builds in progress lost it. Reconnecting...")
+		for wait := proxyRetry; ; wait = min(2*wait, time.Minute) {
+			if !transport.Sleep(ctx, wait) {
+				return nil
+			}
+			again, end, err := offerProxy(ctx, env)
+			if err == nil {
+				lost, stop = again, end
+				break
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			if errors.Is(err, errProxyOff) || fault.Permanent(err) {
+				return err
+			}
+			fmt.Fprintln(env.Stderr, "Not yet:", err)
+		}
+		fmt.Fprintln(env.Stdout, "Build proxy open again.")
 	}
-	return nil
+}
+
+// proxyRetry is the first wait before offering the proxy again; it doubles up to a minute. A variable for tests.
+var proxyRetry = 5 * time.Second
+
+var errProxyOff = errors.New("the build proxy was not opened: the gateway policy is off")
+
+// offerProxy opens the shared build proxy; lost is closed when its session with the hub ends.
+func offerProxy(ctx context.Context, env *module.Env) (lost <-chan struct{}, stop func(), err error) {
+	ended := make(chan struct{})
+	url, stop, err := buildProxy(ctx, env, true, sync.OnceFunc(func() { close(ended) }))
+	if err == nil && url == "" {
+		err = errProxyOff
+	}
+	return ended, stop, err
 }

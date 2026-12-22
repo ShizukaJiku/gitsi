@@ -32,7 +32,8 @@ type SSHExec struct {
 	// OS is the hub's system (config hub.os; "" = not known, tried as Windows first).
 	OS string
 	// Locate, when not nil, says before each connection where the hub answers now, given the address used last, and whether it
-	// answered there: when it did not and Proxy is set, the connection goes through the tunnel.
+	// answered there: when it did not and Proxy is set, the connection goes through the tunnel. It may change Proxy: it runs
+	// with the lock held.
 	Locate func(ctx context.Context, current string) (host string, direct bool)
 	// Proxy, optional, is another way to the same hub: a tunnel (config hub.tunnel_host and hub.tunnel_command).
 	Proxy *Proxy
@@ -48,7 +49,7 @@ type SSHExec struct {
 	// Windows' OpenSSH takes its default from the user's profile and ignores the environment, so the two could differ.
 	KnownHosts string
 
-	mu       sync.Mutex // guards Host and tunneled once Locate may change them
+	mu       sync.Mutex // guards Host, Proxy and tunneled once Locate may change them
 	tunneled bool
 }
 
@@ -104,15 +105,16 @@ type way struct {
 	host     string // where ssh connects: the hub's address, or the tunnel's host
 	addr     string // the hub's address
 	alias    string // the hub's name in known_hosts
+	proxy    *Proxy // the tunnel configured then, used only when tunneled
 	tunneled bool
 }
 
 func (s *SSHExec) way() way {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	w := way{host: s.Host, addr: s.Host, alias: HostKeyName(s.Host, s.Port), tunneled: s.tunneled}
+	w := way{host: s.Host, addr: s.Host, alias: HostKeyName(s.Host, s.Port), proxy: s.Proxy, tunneled: s.tunneled}
 	if s.tunneled {
-		w.host = s.Proxy.Host
+		w.host = w.proxy.Host
 	}
 	return w
 }
@@ -186,7 +188,7 @@ func (s *SSHExec) commonOptions(w way, portFlag string, extra ...string) []strin
 		a = append(a, "-o", "UserKnownHostsFile="+QuoteOption(filepath.ToSlash(s.KnownHosts)))
 	}
 	if w.tunneled {
-		a = append(a, "-o", "ProxyCommand="+s.Proxy.Command, "-o", "HostKeyAlias="+w.alias)
+		a = append(a, "-o", "ProxyCommand="+w.proxy.Command, "-o", "HostKeyAlias="+w.alias)
 	}
 	a = append(a, extra...)
 	if s.KeyFile != "" {
@@ -248,13 +250,14 @@ func (s *SSHExec) classify(w way, stderr string) *fault.Error {
 		return nil
 	}
 	if !w.tunneled {
-		if s.Proxy != nil && s.Detour != nil && (e.Kind == fault.HostKey || e.Kind == fault.Unreachable) {
+		if w.proxy != nil && s.Detour != nil && (e.Kind == fault.HostKey || e.Kind == fault.Unreachable) {
 			s.Detour(w.addr)
+			e.Passing = true // the next connection takes the tunnel, which requires the hub's own key
 		}
 		return e
 	}
 	// through the tunnel, the way there is what failed: the hub's address does not answer from this network anyway
-	tunnel := s.Proxy
+	tunnel := w.proxy
 	var t *fault.Error
 	switch {
 	case e.Kind == fault.HostKey && strings.Contains(stderr, "host key is known for"): // OpenSSH: "No ED25519 host key is known for ..."

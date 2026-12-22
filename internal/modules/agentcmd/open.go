@@ -157,11 +157,8 @@ func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen) (*
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if fe, ok := fault.As(err); ok {
-			switch fe.Kind {
-			case fault.NotConfigured, fault.Auth, fault.HostKey, fault.HubBinary:
-				return nil, err
-			}
+		if fault.Permanent(err) {
+			return nil, err
 		}
 		scr.printf("Not yet: %v", err)
 	}

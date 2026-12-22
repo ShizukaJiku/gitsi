@@ -294,16 +294,7 @@ func (s *session) runEdge(ctx context.Context) error {
 
 // fatal: errors that retrying does not fix (configuration, key, host key, hub's gitsi without watch). The network and a powered-off hub do get fixed.
 func fatal(err error) bool {
-	if errors.Is(err, errNoWatch) {
-		return true
-	}
-	if fe, ok := fault.As(err); ok {
-		switch fe.Kind {
-		case fault.NotConfigured, fault.Auth, fault.HostKey, fault.HubBinary:
-			return true
-		}
-	}
-	return false
+	return errors.Is(err, errNoWatch) || fault.Permanent(err)
 }
 
 // identity is how this edge presents itself to the hub (shown by 'gitsi edges'). A name with odd characters is replaced.
