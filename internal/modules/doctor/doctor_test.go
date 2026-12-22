@@ -408,3 +408,10 @@ func TestEdgeChecksTryTheTunnelAtHome(t *testing.T) {
 		}
 	}
 }
+
+// Without ipconfig the name is all there is: the same products are recognized.
+func TestVPNAdaptersKnowsEveryProduct(t *testing.T) {
+	if v := VPNAdapters([]string{"Ethernet", "WireGuard Tunnel", "ZeroTier One"}); len(v) != 2 {
+		t.Fatalf("%v", v)
+	}
+}

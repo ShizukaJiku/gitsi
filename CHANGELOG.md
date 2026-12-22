@@ -42,6 +42,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `setup move` says where the new hub has a JDK 8 when `JDK_8` is not set there.
 - `setup edge` and `setup move` accept an IPv6 address for the hub, as `config set hub.host` does, and copying files from such a hub works.
 - `devstack debug` and similar commands ask for `--project` and `--service` when their input is the null device, instead of ending with `EOF`.
+- `check` recognizes the same VPN products when `ipconfig` cannot be read.
 - Requests to the hub no longer carry an `id`, which the hub never read.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
