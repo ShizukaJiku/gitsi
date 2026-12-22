@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,11 +43,17 @@ type HubOptions struct {
 	SSHDBinary  string // path of sshd.exe
 }
 
-// addresses splits EdgeIP.
+// addresses splits EdgeIP, each address in its short form, the one Windows lists.
 func (o HubOptions) addresses() []string {
 	var list []string
 	for _, a := range strings.Split(o.EdgeIP, ",") {
-		list = append(list, strings.TrimSpace(a))
+		a = strings.TrimSpace(a)
+		if ip, err := netip.ParseAddr(a); err == nil {
+			a = ip.String()
+		} else if p, err := netip.ParsePrefix(a); err == nil {
+			a = p.String()
+		}
+		list = append(list, a)
 	}
 	return list
 }
@@ -74,15 +81,14 @@ func (o HubOptions) Validate() error {
 	return nil
 }
 
-// validEdgeAddr accepts a real IPv4 or IPv4 CIDR range (not just IP-shaped): a 999.1.1.1 would reach the firewall step after
-// sshd_config was already changed and sshd stopped.
+// validEdgeAddr accepts a real IP or CIDR range (not just IP-shaped): a 999.1.1.1 would reach the firewall step after
+// sshd_config was already changed and sshd stopped. An IPv4 written as an IPv6 would admit nobody.
 func validEdgeAddr(s string) bool {
-	if strings.Contains(s, "/") {
-		ip, _, err := net.ParseCIDR(s)
-		return err == nil && ip.To4() != nil && !strings.Contains(s, ":")
-	}
 	ip := net.ParseIP(s)
-	return ip != nil && ip.To4() != nil && !strings.Contains(s, ":")
+	if strings.Contains(s, "/") {
+		ip, _, _ = net.ParseCIDR(s)
+	}
+	return ip != nil && (ip.To4() == nil || !strings.Contains(s, ":"))
 }
 
 // SetupHub provisions this machine as the hub, step by step. It is idempotent.

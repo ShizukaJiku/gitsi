@@ -45,6 +45,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `check` on the hub refuses `-active` and `-out`, which it ignored.
 - `check` recognizes the same VPN products when `ipconfig` cannot be read.
 - Requests to the hub no longer carry an `id`, which the hub never read.
+- `setup hub -edge-ip` accepts IPv6 addresses and ranges, so an edge can pair with a hub it reaches over IPv6.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.
 

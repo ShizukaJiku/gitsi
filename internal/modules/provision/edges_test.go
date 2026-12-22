@@ -467,3 +467,20 @@ func TestKeysFileDoesNotInheritItsFoldersPermissions(t *testing.T) {
 		}
 	}
 }
+
+// An edge that reaches the hub over IPv6 is admitted by that address, however it is written: Windows lists the short form.
+func TestSetupHubAdmitsAnIPv6Edge(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "2001:DB8:0::9,2001:db8:1::/64", keyA)
+	if got := strings.Join(h.sys.admitted, " "); got != "2001:db8::9 2001:db8:1::/64" {
+		t.Fatalf("admitted: %s", got)
+	}
+	if err := h.edges("rm", "ana@pc"); err != nil || len(h.sys.admitted) != 0 {
+		t.Fatalf("%v, still admitted: %v", err, h.sys.admitted)
+	}
+	for _, bad := range []string{"fe80::1%eth0", "fe80::1%'; calc; '", "2001:db8::/129", "::ffff:192.0.2.8"} {
+		if validEdgeAddr(bad) {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
