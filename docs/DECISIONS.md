@@ -185,7 +185,10 @@ gets in. `-host` makes the command harmless on the wrong machine. Rules of other
 hub to admit it; on a hub it asks first. `setup key` (Windows hubs only for now: it edits the hub's key file with PowerShell) changes the edge's key without cutting access at any
 moment.
 
-**D18 - Updates from the hub.** The hub publishes its binary (`gitsi update -publish`, which also publishes the docker client); the
+**D18 - Updates from the hub.** On the hub, `gitsi update` installs the latest GitHub release, checked against the release's
+`SHA256SUMS.txt`, and publishes it; only when the user runs it, and never over a local build that is newer or of the same version. The edge never goes to GitHub:
+it may have no way out to it, and one source keeps both machines on the same version.
+The hub publishes its binary (`gitsi update -publish`, which also publishes the docker client); the
 edge downloads it with `gitsi update`, verifies the SHA256 and puts it in place, moving the current one aside (it may be in use).
 Publishing does not fail with the hub's binary in use either. The build keeps the symbol table and uses `-trimpath`: a stripped
 binary is harder to inspect, and some endpoint protection products quarantine stripped Go executables.

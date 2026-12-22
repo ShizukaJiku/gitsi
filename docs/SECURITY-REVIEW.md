@@ -146,6 +146,9 @@ analysis of the file will see, can:
 - edit `sshd_config` (hardening it: no passwords) and `authorized_keys` / `administrators_authorized_keys`;
 - create/replace the `gitsi-ssh` firewall rule (the edge's IP only) and adjust permissions with `icacls`.
 
+Also only on the hub, and without an administrator, `gitsi update` downloads the latest release from `github.com` over HTTPS, checks
+its SHA256 and replaces the hub's executable. On the edge the same command only asks the hub.
+
 Windows API calls, all to the system's own DLLs through Go's standard library (no own or third-party DLLs):
 - `shell32!IsUserAnAdmin`, to know whether the process is an administrator;
 - for the shared clipboard and the tray (only with the `clip` policy on, or `watch -tray`): `RegisterHotKey` (the user's send

@@ -3,12 +3,12 @@
 ## Supported versions
 
 Security fixes are released for the latest minor version of gitsi, and only current releases stay published: update both
-machines with `gitsi update` (on the hub, `gitsi update -publish`) before reporting, since the hub and its edges must run the same
+machines with `gitsi update` (first on the hub) before reporting, since the hub and its edges must run the same
 version.
 
 | Version | Supported |
 |---|---|
-| 3.10.x | yes |
+| 4.1.x | yes |
 | older | no: update |
 
 ## Reporting a vulnerability
