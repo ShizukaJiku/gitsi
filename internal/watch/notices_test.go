@@ -30,14 +30,15 @@ func TestNoticesGoToTheirEdgeOnceAndAreValidated(t *testing.T) {
 	if err := PostNotice(dir, Notice{Edge: "me@pc", Type: EvUpdate}); err == nil {
 		t.Fatal("only the devstack notice types can be posted")
 	}
-	got, mark := noticesFor(dir, "me@pc", 0)
+	seen := map[string]bool{}
+	got := noticesFor(dir, "me@pc", seen)
 	if len(got) != 1 || got[0].Type != EvDevstack || !got[0].Valid() {
 		t.Fatalf("notices for me@pc: %+v", got)
 	}
-	if again, _ := noticesFor(dir, "me@pc", mark); len(again) != 0 {
+	if again := noticesFor(dir, "me@pc", seen); len(again) != 0 {
 		t.Fatalf("a notice is delivered once per session: %+v", again)
 	}
-	other, _ := noticesFor(dir, "other@pc", 0)
+	other := noticesFor(dir, "other@pc", map[string]bool{})
 	if len(other) != 1 || strings.ContainsRune(other[0].Detail, 0x1b) {
 		t.Fatalf("control characters must not travel: %+v", other)
 	}
@@ -94,7 +95,7 @@ func TestShortenedNoticesAreValid(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, _ := noticesFor(dir, "me@pc", 0)
+	got := noticesFor(dir, "me@pc", map[string]bool{})
 	if len(got) != 2 {
 		t.Fatalf("%+v", got)
 	}
@@ -123,9 +124,17 @@ func TestANoticeBeingWrittenIsNotSkipped(t *testing.T) {
 	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, mark := noticesFor(dir, "u@EDGE-1", 0)
-	if len(got) != 0 || mark != 0 {
-		t.Fatalf("half a notice: %+v, mark %d", got, mark)
+	seen := map[string]bool{}
+	if got := noticesFor(dir, "u@EDGE-1", seen); len(got) != 0 {
+		t.Fatalf("half a notice: %+v", got)
+	}
+	// another one, started later, is complete before
+	later := filepath.Join(dir, "00000000000000000006-cd.json")
+	if err := os.WriteFile(later, []byte(`{"edge":"u@EDGE-1","type":"devstack.done","name":"shop/web"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := noticesFor(dir, "u@EDGE-1", seen); len(got) != 1 || got[0].Name != "shop/web" {
+		t.Fatalf("the later notice: %+v", got)
 	}
 	if err := os.WriteFile(tmp, []byte(`{"edge":"u@EDGE-1","type":"devstack.done","name":"shop/api"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -133,7 +142,7 @@ func TestANoticeBeingWrittenIsNotSkipped(t *testing.T) {
 	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = noticesFor(dir, "u@EDGE-1", mark); len(got) != 1 || got[0].Name != "shop/api" {
+	if got := noticesFor(dir, "u@EDGE-1", seen); len(got) != 1 || got[0].Name != "shop/api" {
 		t.Fatalf("the complete notice was lost: %+v", got)
 	}
 }

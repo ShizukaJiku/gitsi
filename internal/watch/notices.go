@@ -9,9 +9,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -72,32 +72,31 @@ func PostNotice(dir string, n Notice) error {
 	return nil
 }
 
-// noticesFor returns the notices for edge posted after the given mark (nanoseconds) and the new mark.
-func noticesFor(dir, edge string, mark int64) ([]Event, int64) {
+// noticesFor returns the notices for edge that are not in seen, and leaves in seen the ones there are now. It goes by name, not
+// by time: of two posted at once, the one that started first can be the last to appear.
+func noticesFor(dir, edge string, seen map[string]bool) []Event {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, mark
+		return nil
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".json") { // not the temporary file of one being written: it has the same time
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
+	there := map[string]bool{}
 	var out []Event
-	for _, name := range names {
-		ns, _, _ := strings.Cut(name, "-")
-		at, err := strconv.ParseInt(ns, 10, 64)
-		if err != nil || at <= mark {
+	for _, e := range entries { // in name order, which is by time
+		name := e.Name()
+		if !strings.HasSuffix(name, ".json") { // the temporary file of one being written
 			continue
 		}
-		mark = max(mark, at)
+		there[name] = true
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
 		var n Notice
 		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || json.Unmarshal(data, &n) != nil || n.Edge != edge {
 			continue
 		}
 		out = append(out, Event{Type: n.Type, Name: n.Name, Detail: n.Detail})
 	}
-	return out, mark
+	maps.DeleteFunc(seen, func(name string, _ bool) bool { return !there[name] })
+	return out
 }

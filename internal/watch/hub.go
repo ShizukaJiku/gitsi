@@ -133,7 +133,7 @@ type session struct {
 	since      time.Time
 	lastClip   string // the last slot item this session dealt with (delivered, skipped or stored from this edge)
 	announced  string
-	noticeMark int64
+	seenNotice map[string]bool
 	seenOutbox map[string]bool
 	seenJobs   map[string]bool
 	seenHeads  map[string]string
@@ -142,11 +142,12 @@ type session struct {
 func (h *Handler) newSession(req Request, w io.Writer) *session {
 	s := &session{h: h, req: req, w: w, edgeID: req.User + "@" + req.Edge,
 		since:    h.now().Add(-time.Duration(max(req.ClipAgeMS, 0)) * time.Millisecond),
-		lastClip: req.ClipSeen, announced: req.Announced, noticeMark: h.now().UnixNano(),
+		lastClip: req.ClipSeen, announced: req.Announced, seenNotice: map[string]bool{},
 		seenOutbox: set(req.Outbox), seenJobs: set(req.Jobs), seenHeads: map[string]string{}}
 	for k, c := range req.Heads {
 		s.seenHeads[k] = c
 	}
+	s.notices() // the ones from before this session are not news
 	return s
 }
 
@@ -220,15 +221,19 @@ func (s *session) baseline() error {
 	return s.send(b)
 }
 
+// notices are the ones posted for this edge since the last call.
+func (s *session) notices() []Event {
+	if s.h.StateDir == "" {
+		return nil
+	}
+	return noticesFor(filepath.Join(s.h.StateDir, "notices"), s.edgeID, s.seenNotice)
+}
+
 // check tells the edge what changed since the last time.
 func (s *session) check() error {
-	if s.h.StateDir != "" {
-		var news []Event
-		news, s.noticeMark = noticesFor(filepath.Join(s.h.StateDir, "notices"), s.edgeID, s.noticeMark)
-		for _, e := range news {
-			if err := s.send(e); err != nil {
-				return err
-			}
+	for _, e := range s.notices() {
+		if err := s.send(e); err != nil {
+			return err
 		}
 	}
 	if sha, ver, err := s.h.Source.Binary(); err == nil && sha != "" && sha != s.req.SHA256 && sha != s.announced {
