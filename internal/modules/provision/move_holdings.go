@@ -37,7 +37,7 @@ func (h *newHub) call(ctx context.Context, env *module.Env, op string, args, res
 	if !ok {
 		return errors.New("this connection to the new hub cannot run hub operations")
 	}
-	return hubop.Call(ctx, c, h.lay.Binary, op, "", args, result, nil, func(line string) { env.Debugf("new hub: %s", line) })
+	return hubop.Call(ctx, c, h.lay.Binary, op, args, result, nil, func(line string) { env.Debugf("new hub: %s", line) })
 }
 
 // movedFile is a file to copy: one on disk, or content made for the new hub.

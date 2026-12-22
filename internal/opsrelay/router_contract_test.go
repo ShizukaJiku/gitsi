@@ -67,7 +67,7 @@ func TestAStaleRouterRefusesOperationsAndEndsItsSession(t *testing.T) {
 			return "done", nil
 		}, nil
 	}}
-	body, err := hubop.Marshal(hubop.Request{V: hubop.Version, Op: "block", ID: "id1"})
+	body, err := hubop.Marshal(hubop.Request{V: hubop.Version, Op: "block"})
 	if err != nil {
 		t.Fatal(err)
 	}

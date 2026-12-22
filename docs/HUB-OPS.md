@@ -23,14 +23,13 @@ One JSON object, then end of input. At most 1 MiB. Only ASCII: other characters 
 may re-encode text.
 
 ```json
-{"v": 1, "op": "repo.list", "id": "9bc2a1ca", "args": {}}
+{"v": 1, "op": "repo.list", "args": {}}
 ```
 
 | Field | Meaning |
 |---|---|
 | `v` | Contract version: 1. |
 | `op` | Operation, `<area>.<verb>`. |
-| `id` | The edge's operation ID (the `op` of `gitsi -v`). It ties both sides' diagnostics together, and operations that create something use it so a repeated request does not create it twice. |
 | `args` | The operation's arguments; each operation documents and validates its own. Absent is `{}`. |
 
 ### Response: stdout

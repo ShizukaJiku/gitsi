@@ -124,7 +124,7 @@ func waitFor(t *testing.T, ok func() bool) {
 }
 
 func (r *rig) call(ctx context.Context, op string, args any, result any, onEvent func(hubop.Event)) error {
-	return hubop.Call(ctx, r.via, "/opt/gitsi", op, "id1", args, result, onEvent, nil)
+	return hubop.Call(ctx, r.via, "/opt/gitsi", op, args, result, onEvent, nil)
 }
 
 func TestRelayCarriesAnOperationWithItsEvents(t *testing.T) {
@@ -154,7 +154,7 @@ func TestWithoutARelayItGoesThroughSSH(t *testing.T) {
 	var s string
 	r := &rig{inner: &innerCaller{}}
 	r.via = &Via{Inner: r.inner, Dir: t.TempDir(), Hub: "u@h:22"}
-	if err := hubop.Call(context.Background(), r.via, "/opt/gitsi", "echo", "", nil, &s, nil, nil); err != nil || s != "by ssh" || r.via.Relayed() {
+	if err := hubop.Call(context.Background(), r.via, "/opt/gitsi", "echo", nil, &s, nil, nil); err != nil || s != "by ssh" || r.via.Relayed() {
 		t.Fatalf("err=%v s=%q relayed=%v", err, s, r.via.Relayed())
 	}
 }
@@ -262,7 +262,7 @@ func TestAStaleEndpointNeverReceivesTheRequest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	go func() { time.Sleep(300 * time.Millisecond); ln.Close() }()
-	if err := hubop.Call(ctx, via, "/opt/gitsi", "echo", "secret-argument", "x", &s, nil, nil); err != nil && s != "by ssh" {
+	if err := hubop.Call(ctx, via, "/opt/gitsi", "echo", "secret-argument", &s, nil, nil); err != nil && s != "by ssh" {
 		t.Logf("fallback result: %v", err)
 	}
 	for {
@@ -290,7 +290,7 @@ func TestAnAnswerTooLargeForTheRelayGoesThroughSSH(t *testing.T) {
 func TestTheFallbackCommandIsForTheHubsSystem(t *testing.T) {
 	r := &rig{inner: &innerCaller{os: "linux"}}
 	r.via = &Via{Inner: r.inner, Dir: t.TempDir(), Hub: "u@h:22"}
-	if err := hubop.Call(context.Background(), r.via, "/home/u/.gitsi/gitsi", "echo", "", nil, nil, nil, nil); err != nil {
+	if err := hubop.Call(context.Background(), r.via, "/home/u/.gitsi/gitsi", "echo", nil, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if cmd, _ := r.inner.last.Load().(string); strings.HasPrefix(cmd, "&") || !strings.Contains(cmd, "/home/u/.gitsi/gitsi") {
