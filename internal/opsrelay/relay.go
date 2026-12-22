@@ -196,24 +196,15 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 	for {
 		select {
 		case o := <-call.out:
-			var m message
-			switch {
-			case o.Busy:
-				m = message{T: "busy"}
-			case o.Done:
-				m = message{T: "done", D: o.Out}
-			default:
-				m = message{T: "err", D: o.Err}
-			}
-			if enc.Encode(m) != nil || o.Done {
+			if enc.Encode(answer(o)) != nil || o.Done {
 				return
 			}
 		case <-s.dead:
 			for { // what arrived before the session ended still counts
 				select {
 				case o := <-call.out:
-					if o.Done {
-						_ = enc.Encode(message{T: "done", D: o.Out})
+					if m := answer(o); o.Done {
+						_ = enc.Encode(m)
 						return
 					}
 				default:
@@ -232,6 +223,17 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 			return
 		}
 	}
+}
+
+// answer is what the client is told of a frame of the hub.
+func answer(o outFrame) message {
+	switch {
+	case o.Busy:
+		return message{T: "busy"}
+	case o.Done:
+		return message{T: "done", D: o.Out}
+	}
+	return message{T: "err", D: o.Err}
 }
 
 var errBusy = errors.New("too many operations at once")
