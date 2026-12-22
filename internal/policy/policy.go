@@ -30,10 +30,22 @@ const (
 // All lists the optional features, in the order they are shown.
 var All = []Feature{Send, Take, Services, Exec, Clip, Gateway, AgentExec, Egress}
 
+// Names is the names of All, separated by sep.
+func Names(sep string) string {
+	names := make([]string, len(All))
+	for i, f := range All {
+		names[i] = string(f)
+	}
+	return strings.Join(names, sep)
+}
+
 // Check returns an error when the feature is not enabled in the configuration.
 func Check(p config.Policy, f Feature) error {
-	ok := map[Feature]bool{Send: p.AllowSend, Take: p.AllowTake, Services: p.AllowServices, Exec: p.AllowExec, Clip: p.AllowClip, Gateway: p.AllowGateway, AgentExec: p.AllowAgentExec, Egress: p.AllowEgress}[f]
-	if !ok {
+	on, err := Field(&p, f)
+	if err != nil {
+		return err
+	}
+	if !*on {
 		return fault.New(fault.FeatureOff, fmt.Sprintf("the %q feature is disabled: it is optional and must be enabled explicitly", f),
 			"gitsi policy set "+string(f)+" on")
 	}
@@ -106,7 +118,7 @@ func Field(p *config.Policy, f Feature) (*bool, error) {
 	case Egress:
 		return &p.AllowEgress, nil
 	}
-	return nil, fmt.Errorf("unknown feature %q (send, take, services, exec, clip, gateway, agentexec, egress)", f)
+	return nil, fmt.Errorf("unknown feature %q (%s)", f, Names(", "))
 }
 
 // Effects describes, in one line, what each optional feature enables: confirming is a conscious act, not a formality.
