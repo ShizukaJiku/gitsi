@@ -199,18 +199,51 @@ func (s *Store) lock() (func(), error) {
 	return fsx.Lock(filepath.Join(s.Root, ".seq.lock"), seqWait)
 }
 
-// Reserve makes every number given from now on greater than n: items numbered by another hub came with theirs.
-func (s *Store) Reserve(n int) error {
+// MakeRoom keeps the numbers of moved, items of another hub about to be put here with theirs, for them: it never gives those
+// numbers, and an item of this hub that has one gets a new number.
+func (s *Store) MakeRoom(moved []Item) error {
+	var own []Item
+	for _, b := range []Box{Inbox, Outbox} {
+		items, err := s.List(b)
+		if err != nil {
+			return err
+		}
+		own = append(own, items...)
+	}
 	release, err := s.lock()
 	if err != nil {
 		return fmt.Errorf("number the items: %w", err)
 	}
 	defer release()
-	last, err := s.last()
-	if err != nil || last >= n {
+	highest, err := s.last()
+	if err != nil {
 		return err
 	}
-	return s.setLast(n)
+	taken := map[int]bool{}
+	for _, it := range moved {
+		highest, taken[it.N] = max(highest, it.N), true
+	}
+	if err := s.setLast(highest); err != nil {
+		return err
+	}
+	for _, it := range own {
+		if !taken[it.N] || slices.ContainsFunc(moved, func(m Item) bool { return m.Box == it.Box && m.ID == it.ID }) {
+			continue // the second: the moved one replaces it
+		}
+		dir := s.dir(it.Box, it.ID)
+		now, err := readMeta(dir)
+		if err != nil {
+			continue // it went meanwhile
+		}
+		if now.N, err = s.bump(); err != nil {
+			return err
+		}
+		mb, _ := json.Marshal(now)
+		if err := fsx.WriteFileAtomic(filepath.Join(dir, "meta.json"), mb, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // bump advances the counter; the caller holds the lock.

@@ -311,3 +311,46 @@ func TestFinishKeepsMailboxNumbersUnique(t *testing.T) {
 		t.Fatalf("the new item has number %d (%v), and the moved one 41", it.N, err)
 	}
 }
+
+// A machine that was a hub before has items of its own: they give way to the ones that come, which keep their numbers.
+func TestFinishRenumbersTheNewHubsOwnItems(t *testing.T) {
+	f := newFinishTest(t)
+	old := &mailbox.Store{Root: filepath.FromSlash(f.lay.Mailbox)}
+	there := &mailbox.Store{Root: filepath.FromSlash(f.dest.lay.Mailbox)}
+	for _, name := range []string{"a", "b"} {
+		if _, err := old.Add(mailbox.Inbox, mailbox.Text, "moved-"+name, strings.NewReader(name)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := there.Add(mailbox.Outbox, mailbox.Text, "own-"+name, strings.NewReader(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := old.List(mailbox.Inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.finish(context.Background(), false, true); err != nil {
+		t.Fatalf("%v\n%s", err, f.out)
+	}
+	names := map[int]string{}
+	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
+		items, err := there.List(box)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range items {
+			if names[it.N] != "" {
+				t.Errorf("%s and %s are both number %d", names[it.N], it.Name, it.N)
+			}
+			names[it.N] = it.Name
+		}
+	}
+	for _, it := range before {
+		if names[it.N] != it.Name {
+			t.Errorf("number %d was %s and is now %s", it.N, it.Name, names[it.N])
+		}
+	}
+	if len(names) < 4 {
+		t.Errorf("items missing: %v", names)
+	}
+}

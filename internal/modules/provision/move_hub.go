@@ -240,19 +240,18 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 	return res, err
 }
 
-// reserveNumbers keeps store from giving again the numbers of the mailbox items under files, which they keep.
+// reserveNumbers keeps for the mailbox items under files, in store, the numbers they come with.
 func reserveNumbers(store *mailbox.Store, files string) error {
-	moved, highest := &mailbox.Store{Root: filepath.Join(files, "mailbox")}, 0
+	from := &mailbox.Store{Root: filepath.Join(files, "mailbox")}
+	var moved []mailbox.Item
 	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
-		items, err := moved.List(box)
+		items, err := from.List(box)
 		if err != nil {
 			return err
 		}
-		for _, it := range items {
-			highest = max(highest, it.N)
-		}
+		moved = append(moved, items...)
 	}
-	return store.Reserve(highest)
+	return store.MakeRoom(moved)
 }
 
 // rename moves a file within a volume. A variable for tests.
