@@ -5,9 +5,7 @@
 package repo
 
 import (
-	"bufio"
 	"flag"
-	"fmt"
 	"io"
 	"strings"
 
@@ -43,18 +41,4 @@ func splitName(args []string) (string, []string) {
 func newFlags(name string, w io.Writer) *flag.FlagSet {
 	fs := module.NewFlagSet(name, w)
 	return fs
-}
-
-// confirm asks y/N on stdin.
-func confirm(in io.Reader, out io.Writer, question string) bool {
-	if in == nil {
-		return false
-	}
-	fmt.Fprintf(out, "%s (y/N) ", question)
-	line, _ := bufio.NewReader(in).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return true
-	}
-	return false
 }

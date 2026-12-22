@@ -38,20 +38,6 @@ func TestReadListRejectsConflictingOrigins(t *testing.T) {
 	}
 }
 
-func TestConfirmAcceptsOnlyExplicitYes(t *testing.T) {
-	for _, tc := range []struct {
-		input string
-		want  bool
-	}{{"y\n", true}, {"YES\n", true}, {"n\n", false}, {"", false}} {
-		if got := confirm(strings.NewReader(tc.input), &strings.Builder{}, "Continue?"); got != tc.want {
-			t.Errorf("confirm(%q) = %t, want %t", tc.input, got, tc.want)
-		}
-	}
-	if confirm(nil, &strings.Builder{}, "Continue?") {
-		t.Fatal("confirm with no input accepted")
-	}
-}
-
 func TestMergeDeduplicatesCaseInsensitiveBranchesWithoutMutatingInput(t *testing.T) {
 	current := config.Mirror{Repos: []config.MirrorRepo{{Name: "app", URL: "https://origin.test/app.git", Branches: []string{"main"}}}}
 	requested := []config.MirrorRepo{{Name: "app", URL: "https://origin.test/app.git", Branches: []string{"MAIN", "release"}}}

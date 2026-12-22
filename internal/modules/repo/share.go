@@ -17,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -64,7 +65,7 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	bare := strings.TrimRight(lay.Repos, "/") + "/" + *name + ".git"
 
 	fmt.Fprintf(env.Stdout, "\nThis WHOLE repo (all its history) will be copied to the hub: %s\n  Local repo: %s\n  Branch:     %s\n", bare, root, *branch)
-	if !*yes && !confirm(env.Stdin, env.Stdout, "Continue?") {
+	if !*yes && !prompt.Confirm(env.Stdin, env.Stdout, "Continue?") {
 		fmt.Fprintln(env.Stdout, "Cancelled.")
 		return nil
 	}

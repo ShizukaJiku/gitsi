@@ -11,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -163,7 +164,7 @@ func replaceBridge(ctx context.Context, env *module.Env, g *gitx.Git, rn, br, ti
 			fmt.Fprintln(env.Stdout, "  "+printable(l))
 		}
 	}
-	if ask && !confirm(env.Stdin, env.Stdout, "The hub has new work. Replace the hub's branch with this one?") {
+	if ask && !prompt.Confirm(env.Stdin, env.Stdout, "The hub has new work. Replace the hub's branch with this one?") {
 		return divergence(ctx, g, rn, br, tip)
 	}
 	ref := "refs/heads/" + br

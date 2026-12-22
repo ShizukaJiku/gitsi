@@ -1,11 +1,9 @@
 package mirrorcmd
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -13,6 +11,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -48,7 +47,7 @@ func add(ctx context.Context, env *module.Env, args []string) error {
 		for _, r := range want {
 			fmt.Fprintf(env.Stdout, "  %-20s %-50s %s\n", r.Name, r.URL, strings.Join(r.Branches, " "))
 		}
-		if !*yes && !confirm(env.Stdin, env.Stdout, "Continue?") {
+		if !*yes && !prompt.Confirm(env.Stdin, env.Stdout, "Continue?") {
 			fmt.Fprintln(env.Stdout, "Cancelled.")
 			return nil
 		}
@@ -203,18 +202,4 @@ func readList(path string) ([]config.MirrorRepo, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return out, nil
-}
-
-// confirm asks y/N on stdin; no answer (no terminal) is a no.
-func confirm(in io.Reader, out io.Writer, question string) bool {
-	if in == nil {
-		return false
-	}
-	fmt.Fprintf(out, "%s (y/N) ", question)
-	line, _ := bufio.NewReader(in).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return true
-	}
-	return false
 }

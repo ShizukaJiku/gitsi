@@ -10,6 +10,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
@@ -101,7 +102,7 @@ func publish(ctx context.Context, env *module.Env, args []string) error {
 	} else {
 		if p.replaces {
 			q := fmt.Sprintf("%s/%s has commits that this clone did not publish; replace them with the above?", t.remote, br)
-			if !confirm(env.Stdin, env.Stdout, q) {
+			if !prompt.Confirm(env.Stdin, env.Stdout, q) {
 				return errors.New("cancelled: nothing was pushed")
 			}
 		}
