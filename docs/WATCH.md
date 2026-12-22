@@ -101,14 +101,15 @@ changed, restarts the same way. So a manual `gitsi update` on an edge, or `gitsi
 ## 6. What the hub sees
 
 Each edge's session keeps `<hub home>/watch/<user@machine>.json`: connected since, last heartbeat, the edge's gitsi version and
-which reactions it has enabled (names only). `gitsi edges`, on the hub, lists them:
+which reactions it has enabled (names only). `gitsi edges` lists them, on the hub or on any of its edges:
 
 ```
 EDGE                             VERSION   STATE          LAST HEARTBEAT   REACTIONS
 user@workstation                 1.0.1     listening      12 s ago         update, report
 ```
 
-When the last heartbeat is older than 90 s, the edge shows as disconnected (the session died without closing the file).
+When the last heartbeat is older than 90 s, the edge shows as disconnected (the session died without closing the file). An edge that
+does not run `watch` is not listed as listening, although its commands work.
 
 ## 7. Protocol
 

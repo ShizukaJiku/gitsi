@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,6 +91,63 @@ func TestThroughRealOpenSSH(t *testing.T) {
 			t.Fatalf("code=%d\n%s%s", code, out, errb)
 		}
 		t.Log("\n" + out)
+	})
+
+	t.Run("connect opens the hub user's shell and edges lists the hub's edges", func(t *testing.T) {
+		// connect needs a terminal, which a test has not: the shell it opens is driven through its input instead
+		s := &transport.SSHExec{Host: "127.0.0.1", User: user, Port: port, KeyFile: key}
+		var out, errb bytes.Buffer
+		code, err := s.Shell(context.Background(), strings.NewReader("Write-Output ('shell' + '-of-' + 'the-hub')\r\nexit 7\r\n"), &out, &errb)
+		if err != nil || code != 7 || !strings.Contains(out.String(), "shell-of-the-hub") {
+			t.Fatalf("code=%d err=%v\n%s%s", code, err, out.String(), errb.String())
+		}
+		if code, out, errb := run("", "edges"); code != 0 || !strings.Contains(out, "Hub: "+user+"@127.0.0.1 answers") {
+			t.Fatalf("edges: code=%d\n%s%s", code, out, errb)
+		}
+	})
+
+	t.Run("a tunnel says when it opens, and why it cannot", func(t *testing.T) {
+		s := &transport.SSHExec{Host: "127.0.0.1", User: user, Port: port, KeyFile: key}
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		local := l.Addr().(*net.TCPAddr).Port
+		fw := []transport.Forward{{LocalPort: local, RemotePort: port}}
+		taken, err := s.Forward(context.Background(), fw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = taken.Wait()
+		if fe := taken.(transport.TunnelDiagnostics).Fault(); fe == nil || !strings.Contains(fe.Msg, "local port") {
+			t.Fatalf("a taken port: %v", fe)
+		}
+		select {
+		case <-taken.(transport.TunnelOpener).Opened():
+			t.Fatal("it never opened")
+		default:
+		}
+		l.Close()
+		tn, err := s.Forward(context.Background(), fw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tn.Close(); _ = tn.Wait() }()
+		select {
+		case <-tn.(transport.TunnelOpener).Opened():
+		case <-time.After(15 * time.Second):
+			t.Fatal("it did not say that it opened")
+		}
+		c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(local))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		b := make([]byte, 4)
+		if _, err := io.ReadFull(c, b); err != nil || string(b) != "SSH-" {
+			t.Fatalf("through the tunnel: %q %v", b, err)
+		}
 	})
 
 	t.Run("send text, binary file and folder", func(t *testing.T) {

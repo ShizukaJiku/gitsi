@@ -8,7 +8,7 @@ version.
 
 | Version | Supported |
 |---|---|
-| 4.1.x | yes |
+| 4.2.x | yes |
 | older | no: update |
 
 ## Reporting a vulnerability

@@ -32,7 +32,8 @@ type SSHExec struct {
 	// OS is the hub's system (config hub.os; "" = not known, tried as Windows first).
 	OS string
 	// Locate, when not nil, says before each connection where the hub answers now, given the address used last, and whether it
-	// answered there: when it did not and Proxy is set, the connection goes through the tunnel.
+	// answered there: when it did not and Proxy is set, the connection goes through the tunnel. It may change Proxy: it runs
+	// with the lock held.
 	Locate func(ctx context.Context, current string) (host string, direct bool)
 	// Proxy, optional, is another way to the same hub: a tunnel (config hub.tunnel_host and hub.tunnel_command).
 	Proxy *Proxy
@@ -48,7 +49,7 @@ type SSHExec struct {
 	// Windows' OpenSSH takes its default from the user's profile and ignores the environment, so the two could differ.
 	KnownHosts string
 
-	mu       sync.Mutex // guards Host and tunneled once Locate may change them
+	mu       sync.Mutex // guards Host, Proxy and tunneled once Locate may change them
 	tunneled bool
 }
 
@@ -104,15 +105,16 @@ type way struct {
 	host     string // where ssh connects: the hub's address, or the tunnel's host
 	addr     string // the hub's address
 	alias    string // the hub's name in known_hosts
+	proxy    *Proxy // the tunnel configured then, used only when tunneled
 	tunneled bool
 }
 
 func (s *SSHExec) way() way {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	w := way{host: s.Host, addr: s.Host, alias: HostKeyName(s.Host, s.Port), tunneled: s.tunneled}
+	w := way{host: s.Host, addr: s.Host, alias: HostKeyName(s.Host, s.Port), proxy: s.Proxy, tunneled: s.tunneled}
 	if s.tunneled {
-		w.host = s.Proxy.Host
+		w.host = w.proxy.Host
 	}
 	return w
 }
@@ -186,7 +188,7 @@ func (s *SSHExec) commonOptions(w way, portFlag string, extra ...string) []strin
 		a = append(a, "-o", "UserKnownHostsFile="+QuoteOption(filepath.ToSlash(s.KnownHosts)))
 	}
 	if w.tunneled {
-		a = append(a, "-o", "ProxyCommand="+s.Proxy.Command, "-o", "HostKeyAlias="+w.alias)
+		a = append(a, "-o", "ProxyCommand="+w.proxy.Command, "-o", "HostKeyAlias="+w.alias)
 	}
 	a = append(a, extra...)
 	if s.KeyFile != "" {
@@ -248,13 +250,14 @@ func (s *SSHExec) classify(w way, stderr string) *fault.Error {
 		return nil
 	}
 	if !w.tunneled {
-		if s.Proxy != nil && s.Detour != nil && (e.Kind == fault.HostKey || e.Kind == fault.Unreachable) {
+		if w.proxy != nil && s.Detour != nil && (e.Kind == fault.HostKey || e.Kind == fault.Unreachable) {
 			s.Detour(w.addr)
+			e.Passing = true // the next connection takes the tunnel, which requires the hub's own key
 		}
 		return e
 	}
 	// through the tunnel, the way there is what failed: the hub's address does not answer from this network anyway
-	tunnel := s.Proxy
+	tunnel := w.proxy
 	var t *fault.Error
 	switch {
 	case e.Kind == fault.HostKey && strings.Contains(stderr, "host key is known for"): // OpenSSH: "No ED25519 host key is known for ..."
@@ -347,7 +350,7 @@ func (s *SSHExec) forwardArgs(w way, forwards []Forward) ([]string, error) {
 	if len(forwards) == 0 {
 		return nil, errors.New("no tunnels to open")
 	}
-	a := append(s.options(w), "-N", "-o", "ExitOnForwardFailure=yes",
+	a := append(s.options(w), "-N", "-v", "-o", "ExitOnForwardFailure=yes", // -v tells when the ports are open (sshPhases)
 		// ssh 9.5 and later delays small packets to hide typing rhythm, about 60 ms per database query; a tunnel carries no typing.
 		// An older ssh does not know the option and would refuse to start without IgnoreUnknown.
 		"-o", "IgnoreUnknown=ObscureKeystrokeTiming", "-o", "ObscureKeystrokeTiming=no")
@@ -466,14 +469,25 @@ func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 type sshTunnel struct {
 	cmd    *exec.Cmd
 	stderr *lockedBuffer
+	phases *sshPhases
+	opened chan struct{}
 	s      *SSHExec
 	w      way
 }
 
+// Opened implements TunnelOpener.
+func (t *sshTunnel) Opened() <-chan struct{} { return t.opened }
+
 // Fault classifies why the tunnel ended (nil when unrecognized).
 func (t *sshTunnel) Fault() *fault.Error { return t.s.classify(t.w, t.stderr.String()) }
 
-func (t *sshTunnel) Wait() error { return t.cmd.Wait() }
+func (t *sshTunnel) Wait() error {
+	err := t.cmd.Wait()
+	if t.phases != nil {
+		t.phases.flush()
+	}
+	return err
+}
 func (t *sshTunnel) Close() error {
 	if t.cmd.Process != nil {
 		return t.cmd.Process.Kill()
@@ -495,12 +509,14 @@ func (s *SSHExec) Forward(ctx context.Context, forwards []Forward) (Tunnel, erro
 		return nil, err
 	}
 	cmd := openSSHCommand(ctx, s.binary(), args...)
-	errb := &lockedBuffer{}
-	cmd.Stderr = errb
+	t := &sshTunnel{cmd: cmd, stderr: &lockedBuffer{}, opened: make(chan struct{}), s: s, w: w}
+	t.phases = newPhases(t.stderr)
+	t.phases.open = sync.OnceFunc(func() { close(t.opened) })
+	cmd.Stderr = t.phases
 	if err := procx.Background(cmd).Start(); err != nil {
 		return nil, err
 	}
-	return &sshTunnel{cmd: cmd, stderr: errb, s: s, w: w}, nil
+	return t, nil
 }
 
 // Fetcher brings a file from the hub to the edge (scp). Download only: the reverse operation does not exist.
@@ -569,7 +585,32 @@ func (s *SSHExec) Fetch(ctx context.Context, remotePath, localPath string) error
 var (
 	_ Executor = (*SSHExec)(nil)
 	_ Caller   = (*SSHExec)(nil)
+	_ Sheller  = (*SSHExec)(nil)
 )
+
+// Shell implements Sheller: ssh asks for a terminal and runs no command, so the hub starts its user's shell. ssh gets this
+// console, not a background one: it reads the keys, and it alone answers Ctrl+C.
+func (s *SSHExec) Shell(ctx context.Context, in io.Reader, out, errw io.Writer) (int, error) {
+	s.Settle(ctx)
+	w := s.way()
+	start := time.Now()
+	cmd := openSSHCommand(context.WithoutCancel(ctx), s.binary(), append(s.options(w), "-t", endOfOptions, s.target(w))...)
+	errb := &lockedBuffer{}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, io.MultiWriter(errw, errb)
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if err != nil && !errors.As(err, &ee) {
+		return 0, err
+	}
+	code := cmd.ProcessState.ExitCode()
+	s.trace(w, "ssh (shell)", "", start, fmt.Sprintf("exit %d", code))
+	if code == 255 { // ssh itself failed, or the connection dropped
+		if fe := s.classify(w, errb.String()); fe != nil {
+			return code, fe
+		}
+	}
+	return code, nil
+}
 
 // Exec implements Executor.
 func (s *SSHExec) Exec(ctx context.Context, command string, stdout, stderr io.Writer) (int, error) {

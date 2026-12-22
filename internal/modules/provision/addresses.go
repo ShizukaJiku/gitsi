@@ -18,8 +18,8 @@ import (
 // otherwise it tries the rest and changes to the first that presents the host key known_hosts already has for this hub: an
 // address only says where to look, the key says who it is.
 //
-// shortcut: another machine that answers on the current address is not skipped, ssh stops at its key; check the key there too if
-// two networks with the same addresses turn up.
+// The current address is not asked for its key: ssh does, on connecting. It is only when the tunnel is the way now, so another
+// machine that has the hub's address on this network does not take the edge out of it.
 
 // How long an address may take to answer: the current one, and the others once it did not.
 const (
@@ -36,7 +36,7 @@ func LocateHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 	}
 	sshDir := filepath.Join(home, ".ssh")
 	if !hub.Tunneled() { // the current address unless another one answers with its key
-		host, _ = locateAnswering(ctx, sshDir, hub)
+		host, _ = locateAnswering(ctx, sshDir, hub, false)
 		return host, true
 	}
 	r := readRoute()
@@ -46,9 +46,11 @@ func LocateHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 	return probeHub(ctx, sshDir, hub, r)
 }
 
-// locateAnswering asks the current address, then the others; found says one answered (with the hub's key, for the others).
-func locateAnswering(ctx context.Context, sshDir string, hub config.Hub) (host string, found bool) {
-	if answers(ctx, hub.Host, hub.Port, currentAddressTimeout) {
+// locateAnswering asks the current address, then the others; found says one answered (with the hub's key, for the others and,
+// with checkCurrent, for the current one too).
+func locateAnswering(ctx context.Context, sshDir string, hub config.Hub, checkCurrent bool) (host string, found bool) {
+	current := answers(ctx, hub.Host, hub.Port, currentAddressTimeout)
+	if current && !checkCurrent {
 		return hub.Host, true
 	}
 	knownHosts := filepath.Join(sshDir, "known_hosts")
@@ -59,7 +61,12 @@ func locateAnswering(ctx context.Context, sshDir string, hub config.Hub) (host s
 		}
 	}
 	if want == "" {
-		return hub.Host, false
+		return hub.Host, current // no known key to compare: ssh decides
+	}
+	if current {
+		if _, err := VerifyHostKey(ctx, hostScanner, hub.Host, hub.Port, want, knownHosts); err == nil {
+			return hub.Host, true
+		}
 	}
 	others := slices.DeleteFunc(slices.Clone(hub.Addresses), func(a string) bool { return a == hub.Host })
 	up := make(chan string, len(others))

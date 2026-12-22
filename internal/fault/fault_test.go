@@ -139,3 +139,25 @@ func TestMissingKeyBeatsPermissionDenied(t *testing.T) {
 		t.Errorf("ssh noise must not show up as the cause: %s", Format(got))
 	}
 }
+
+// A name that does not resolve is what a network going down looks like: a session that reconnects must not give up on it.
+func TestPermanent(t *testing.T) {
+	for _, k := range []Kind{NotConfigured, Auth, HostKey, HubBinary} {
+		if !Permanent(New(k, "x", "")) {
+			t.Errorf("%v is permanent", k)
+		}
+	}
+	for _, err := range []error{nil, errors.New("x"), New(Unreachable, "x", ""), New(Timeout, "x", ""),
+		Classify("ssh: Could not resolve hostname hub.example: No such host is known.", Where{})} {
+		if Permanent(err) {
+			t.Errorf("%v is not permanent", err)
+		}
+	}
+}
+
+func TestATakenLocalPortIsPermanent(t *testing.T) {
+	fe := Classify("bind [127.0.0.1]:5432: Permission denied\r\nchannel_setup_fwd_listener_tcpip: cannot listen to port: 5432\r\nCould not request local forwarding.", Where{})
+	if fe == nil || !Permanent(fe) || !strings.Contains(fe.Msg, "local port") {
+		t.Fatalf("%+v", fe)
+	}
+}

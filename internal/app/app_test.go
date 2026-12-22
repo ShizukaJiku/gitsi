@@ -139,7 +139,7 @@ func TestHelpIsGroupedAndFilteredByRole(t *testing.T) {
 			t.Errorf("the edge's help must not show %q:\n%s", hidden, out)
 		}
 	}
-	if lines := strings.Count(out, "\n"); lines > 28 {
+	if lines := strings.Count(out, "\n"); lines > 30 {
 		t.Errorf("the main help must be short, it has %d lines:\n%s", lines, out)
 	}
 
@@ -192,7 +192,7 @@ func TestVersionAndUnknown(t *testing.T) {
 		t.Fatalf("unknown subcommand: %d %q", code, errb)
 	}
 	// a command of another role is explained, not hidden behind a generic error
-	if code, _, errb := run(t, "edges"); code != 2 || !strings.Contains(errb, "gitsi run 'gitsi edges'") {
+	if code, _, errb := run(t, "agent", "ls"); code != 2 || !strings.Contains(errb, "gitsi run 'gitsi agent ls'") {
 		t.Fatalf("wrong role: %d %q", code, errb)
 	}
 }
@@ -309,8 +309,8 @@ func TestTyposGetASuggestion(t *testing.T) {
 		}
 	}
 	// a hub-only command is not proposed on an edge
-	if _, _, errb := run(t, "edgs"); strings.Contains(errb, "gitsi edges") {
-		t.Errorf("edges is the hub's: %s", errb)
+	if _, _, errb := run(t, "devstack", "projcts"); strings.Contains(errb, "devstack projects") {
+		t.Errorf("projects is the hub's: %s", errb)
 	}
 	code, _, errb := run(t, "xyzzy")
 	if code != 2 || strings.Contains(errb, "did you mean") || !strings.Contains(errb, "Groups:") {

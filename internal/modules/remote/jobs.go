@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // resolveJob interprets arg as a `job ls` number ("2") or as a job id, and returns the id.
@@ -88,6 +90,9 @@ func jobsCmd(ctx context.Context, env *module.Env, _ []string) error {
 // pollInterval is the wait between `logs -f` queries.
 var pollInterval = time.Second
 
+// logsRetry is the wait of `logs -f` after losing the hub. A variable for tests.
+var logsRetry = 5 * time.Second
+
 func logsCmd(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("job logs", env.Stderr)
 	follow := fs.Bool("f", false, "follow the output until the job ends")
@@ -111,15 +116,24 @@ func logsCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	var offset int64
 	var all []byte
+	answered := false
 	for {
 		c, err := hubLogs(ctx, env, id, offset)
+		if fe, ok := fault.As(err); ok && (fe.Kind == fault.Unreachable || fe.Passing) && *follow && answered && ctx.Err() == nil {
+			// the job goes on without this machine: what it wrote meanwhile comes when the network is back
+			fmt.Fprintf(env.Stderr, "[%v; trying again]\n", err)
+			if !transport.Sleep(ctx, logsRetry) {
+				return nil
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
 		if c.NoJob {
 			return fmt.Errorf("there is no job %s (see 'gitsi job ls')", id)
 		}
-		offset = c.Offset
+		offset, answered = c.Offset, true
 		if *follow {
 			env.Stdout.Write(c.Data)
 		} else {

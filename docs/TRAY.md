@@ -68,7 +68,7 @@ Settings and features are read from the configuration on disk each time the menu
   dialog and runs `repo get <name> -dest <parent>\<name>`, which records the new folder. "Open a terminal here" opens Windows
   Terminal, or PowerShell in a console of its own; the folder goes as the working directory, never inside a command line.
 - Services: `svc up <name>` runs while the entry is checked, in a job object (`procx.StartTree`): closing it ends its ssh.exe
-  too. A tunnel that ends on its own is notified; one opened in a terminal shows as "open elsewhere" and is left alone.
+  too. A tunnel that drops shows as "reconnecting" and is notified, and again when it is back or when it ends on its own; one opened in a terminal shows as "open elsewhere" and is left alone.
 - Jobs: `job logs <id> -tail 40` in a dialog; `job stop <id>` after a yes.
 - Settings: `config set watch.auto_update`, `config set watch.mirror`, `watch -autostart on|off` (hub), `policy set <feature> on|off`. A change of
   `watch.auto_update` applies to the next new version at once. Turning `clip` off stops a running watch from sending and receiving
@@ -85,5 +85,5 @@ Each action's result appears as a notification (gitsi's last line); a failure, a
 - `internal/workdirs`: record, forget missing folders, keep the newest, replace a damaged file; `internal/modules/repo` checks
   that share, get and the hub's clone record their folder, and `repo list --json`.
 - `internal/modules/watchcmd`: every submenu with fake gitsi children and a fake desktop: lists, invalid ids left out, actions
-  and the folder they run in, every yes/no question, tunnels opened, closed, ended on their own and closed by Quit, features,
+  and the folder they run in, every yes/no question, tunnels opened, closed, dropped and back, ended on their own and closed by Quit, features,
   settings and the hub's entries.

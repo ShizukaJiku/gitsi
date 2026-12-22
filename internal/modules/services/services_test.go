@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -209,5 +210,34 @@ func TestAddRmCommandsPersist(t *testing.T) {
 	c, _ = config.Load()
 	if len(c.Services) != 0 {
 		t.Fatal("it was not removed")
+	}
+}
+
+// droppedTunnel worked and then lost the network.
+type droppedTunnel struct{}
+
+func (droppedTunnel) Wait() error             { return errors.New("exit status 255") }
+func (droppedTunnel) Close() error            { return nil }
+func (droppedTunnel) Opened() <-chan struct{} { c := make(chan struct{}); close(c); return c }
+
+type droppingTr struct {
+	fakeTr
+	opened int
+}
+
+func (d *droppingTr) Forward(context.Context, []transport.Forward) (transport.Tunnel, error) {
+	d.opened++
+	return droppedTunnel{}, nil
+}
+
+// svc up does not reopen a tunnel once the feature is off on disk, whatever it was when the command started.
+func TestUpStopsReconnectingWithTheFeatureOff(t *testing.T) {
+	tr := &droppingTr{}
+	e, _ := env(t, tr)
+	e.Config.Policy.AllowServices = true // only in memory: the disk has the default, off
+	e.Config.Services = []config.Service{{Name: "db", LocalPort: freeLocalPort(), RemotePort: 5432}}
+	err := upCmd(t.Context(), e, nil)
+	if fe, ok := fault.As(err); !ok || fe.Kind != fault.FeatureOff || tr.opened != 1 {
+		t.Fatalf("%v, %d tunnels", err, tr.opened)
 	}
 }

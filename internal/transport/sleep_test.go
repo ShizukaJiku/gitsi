@@ -1,4 +1,4 @@
-package devstackcmd
+package transport
 
 import (
 	"context"
@@ -6,13 +6,13 @@ import (
 	"time"
 )
 
-func TestSleepCtxReportsTimerOrCancellation(t *testing.T) {
-	if !sleepCtx(context.Background(), 0) {
+func TestSleepReportsTimerOrCancellation(t *testing.T) {
+	if !Sleep(context.Background(), 0) {
 		t.Fatal("elapsed timer was not reported")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if sleepCtx(ctx, time.Hour) {
+	if Sleep(ctx, time.Hour) {
 		t.Fatal("canceled context reported a completed wait")
 	}
 }

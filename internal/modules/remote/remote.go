@@ -12,6 +12,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -30,6 +31,8 @@ func (m mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "run", Summary: "Run a command on the hub with live output",
 			Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: m.run, Flags: []string{"-cwd", "-get", "-repo"}},
+		{Name: "connect", Summary: "Open the hub's shell in this terminal",
+			Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: connectCmd},
 		{Group: "job", Name: "start", Summary: "Start a command in the background on the hub", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: startCmd, Flags: []string{"-cwd", "-repo"}},
 		{Group: "job", Name: "ls", JSON: true, Summary: "List the hub's jobs", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: jobsCmd},
 		{Group: "job", Name: "logs", Summary: "A job's output: <n|id> [-f] [-tail N]", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: logsCmd, Flags: []string{"-f", "-tail"}},
@@ -144,6 +147,42 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 				return err
 			}
 		}
+	}
+	if code != 0 {
+		return &module.ExitError{Code: code}
+	}
+	return nil
+}
+
+// atTerminal reports whether someone is in front of the command. A variable for tests.
+var atTerminal = func(env *module.Env) bool {
+	in, ok := env.Stdin.(*os.File)
+	return ok && progress.IsTerminal(in) && progress.IsTerminal(env.Stdout)
+}
+
+// connectCmd opens the hub's shell here, by the way gitsi reaches the hub now: its address or its tunnel.
+func connectCmd(ctx context.Context, env *module.Env, args []string) error {
+	fs := module.NewFlagSet("connect", env.Stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return errors.New("usage: gitsi connect   (one command and back: gitsi run <command...>)")
+	}
+	if !atTerminal(env) {
+		return errors.New("connect needs a terminal: from a script, use gitsi run <command...>")
+	}
+	sh, ok := env.Transport.(transport.Sheller)
+	if !ok {
+		return errors.New("this connection to the hub cannot open a shell")
+	}
+	_ = policy.Audit(env.Config.Policy, "connect", env.Config.Hub.User+"@"+env.Config.Hub.Host)
+	if !env.Quiet {
+		fmt.Fprintln(env.Stderr, "Connecting to the hub. 'exit' comes back to this machine.")
+	}
+	code, err := sh.Shell(ctx, env.Stdin, env.Stdout, env.Stderr)
+	if err != nil {
+		return err
 	}
 	if code != 0 {
 		return &module.ExitError{Code: code}

@@ -73,6 +73,8 @@ type Error struct {
 	Msg  string
 	Hint string // what to do; may be empty
 	Err  error  // original cause (stderr, system error...)
+	// Passing says that trying again may work although the category says it does not: the network changed under the connection.
+	Passing bool
 }
 
 func (e *Error) Error() string {
@@ -94,6 +96,20 @@ func As(err error) (*Error, bool) {
 		return fe, true
 	}
 	return nil, false
+}
+
+// Permanent says whether err is a failure that a session which reconnects on its own cannot fix by trying again: the
+// configuration, the key, the host key, the hub's gitsi. The network and a powered-off hub do get fixed.
+func Permanent(err error) bool {
+	fe, ok := As(err)
+	if !ok || fe.Passing {
+		return false
+	}
+	switch fe.Kind {
+	case NotConfigured, Auth, HostKey, HubBinary:
+		return true
+	}
+	return false
 }
 
 // Where describes what was being connected to, so hints can be specific.
@@ -135,9 +151,14 @@ var rules = []rule{
 		return New(Auth, "the hub rejected this machine's key",
 			"the key ("+orUnknown(w.KeyFile, "the configured one")+") is not registered on the hub. Run gitsi setup edge again: it prints the exact 'gitsi setup hub' command to run there")
 	}},
+	{rx(`cannot listen to port|could not request local forwarding`), func(Where, string) *Error {
+		return New(NotConfigured, "another program on this machine uses the tunnel's local port", "close that program, or use another local port")
+	}},
 	{rx(`could not resolve hostname|name or service not known|no such host is known|nodename nor servname|temporary failure in name resolution`), func(w Where, _ string) *Error {
-		return New(NotConfigured, "the hub's name or alias does not resolve",
+		e := New(NotConfigured, "the hub's name or alias does not resolve",
 			"check the saved host with 'gitsi config show' (use the hub's IP) or run again: gitsi setup edge -host <hub-ip> -user <user>")
+		e.Passing = true // no name resolves while the network is down
+		return e
 	}},
 	{rx(`connection timed out|operation timed out|connection refused|no route to host|network is unreachable|connection reset|connection closed by|kex_exchange_identification|banner exchange|ssh: connect to host`), func(w Where, _ string) *Error {
 		return New(Unreachable, "could not connect to the hub ("+orUnknown(w.Host, "?")+")",

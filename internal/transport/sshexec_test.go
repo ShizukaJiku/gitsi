@@ -394,6 +394,10 @@ func TestADirectFailureTakesTheTunnelNextTime(t *testing.T) {
 	if s.classify(s.way(), "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @"); detoured != 1 {
 		t.Fatalf("another key at the address: %d", detoured)
 	}
+	if fault.Permanent(s.classify(s.way(), "Host key verification failed.")) || detoured != 2 {
+		t.Fatal("a session that reconnects goes on: its next connection takes the tunnel")
+	}
+	detoured = 1
 	if s.classify(s.way(), "ssh: connect to host 192.0.2.1 port 22: Connection timed out"); detoured != 2 {
 		t.Fatalf("no ssh at the address: %d", detoured)
 	}
@@ -446,5 +450,17 @@ func TestFetchBracketsAnIPv6Hub(t *testing.T) {
 	s := &SSHExec{Host: "2001:db8::1", User: "ana"}
 	if args := s.fetchArgs(s.way(), "C:/x", "dst", false); indexOf(args, "ana@[2001:db8::1]:C:/x") < 0 {
 		t.Fatalf("%q", args)
+	}
+}
+
+// Without a tunnel to take, or through it, another key is not the hub: nothing goes on by itself.
+func TestAnotherKeyStopsWhenThereIsNoOtherWay(t *testing.T) {
+	const changed = "Host key verification failed."
+	plain := &SSHExec{Host: "192.0.2.1", User: "u", Detour: func(string) {}}
+	through := &SSHExec{Host: "192.0.2.1", User: "u", Detour: func(string) {}, Proxy: &Proxy{Host: "ssh.example.com", Command: "p"}, tunneled: true}
+	for _, s := range []*SSHExec{plain, through} {
+		if !fault.Permanent(s.classify(s.way(), changed)) {
+			t.Errorf("tunneled %v: it must stop", s.tunneled)
+		}
 	}
 }

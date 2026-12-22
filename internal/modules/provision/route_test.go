@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // tunneledHub is an edge configured with a tunnel whose hub answers, or not, on 127.0.0.1:port. It returns the hub, the ssh
@@ -183,7 +184,7 @@ func TestProbeHubRenewsTheTunnelOrComesBack(t *testing.T) {
 	}
 	plain := hub
 	plain.TunnelHost, plain.TunnelCommand = "", ""
-	if HubTransport(plain).Probe != nil {
+	if HubTransport(plain).Recheck(context.Background()) {
 		t.Error("without a tunnel there is nothing to come back from")
 	}
 }
@@ -233,5 +234,96 @@ func TestADirectFailureRemembersTheTunnel(t *testing.T) {
 	}
 	if !strings.Contains(sshConfigOf(t, sshDir), "ProxyCommand") {
 		t.Fatal("git follows the tunnel")
+	}
+}
+
+// A session that outlives the configuration it started with (watch, agent open, devstack connect) takes a tunnel set meanwhile,
+// and leaves one that was removed. Another login is not its hub any more.
+func TestEdgeTransportFollowsTheConfiguration(t *testing.T) {
+	hub, _, _ := tunneledHub(t)
+	ctx := context.Background()
+	set := func(edit func(*config.Hub)) {
+		t.Helper()
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Update(func(c *config.Config) error { edit(&c.Hub); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := func(h *config.Hub) { h.TunnelHost, h.TunnelCommand = "", "" }
+	set(none)
+	plain := hub
+	none(&plain)
+	s := EdgeTransport(plain)
+	if s.Settle(ctx); s.Tunneling() {
+		t.Fatal("no tunnel yet")
+	}
+	set(func(h *config.Hub) { h.TunnelHost, h.TunnelCommand = hub.TunnelHost, hub.TunnelCommand })
+	if s.Settle(ctx); !s.Tunneling() || !strings.Contains(strings.Join(s.ConfigArgs(), " "), "ProxyCommand="+hub.TunnelCommand) {
+		t.Fatalf("the tunnel set meanwhile is not used: %v", s.ConfigArgs())
+	}
+	set(none)
+	if s.Settle(ctx); s.Tunneling() {
+		t.Fatal("the tunnel was removed")
+	}
+	set(func(h *config.Hub) { h.User, h.TunnelHost, h.TunnelCommand = "bob", hub.TunnelHost, hub.TunnelCommand })
+	if s.Settle(ctx); s.Tunneling() {
+		t.Fatal("another login's tunnel must not be used")
+	}
+}
+
+const hubKeyBlob, otherKeyBlob = "AAAAC3NzaC1lZDI1NTE5AAAAIJ7yOY3adbu0KAPWo9Cnl/WVvQUl3/JeGOG/8AT/vIuQ", "AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+// On a network where another machine has the hub's address, what goes through the tunnel stays in it: that machine answers, but
+// not with the hub's key.
+func TestAnotherMachineAtTheHubsAddressDoesNotEndTheTunnel(t *testing.T) {
+	hub, sshDir, open := tunneledHub(t)
+	name := transport.HostKeyName(hub.Host, hub.Port)
+	if err := os.WriteFile(filepath.Join(sshDir, "known_hosts"), []byte(name+" ssh-ed25519 "+hubKeyBlob+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, direct := ProbeHub(context.Background(), hub); direct {
+		t.Fatal("nothing answers")
+	}
+	open()
+	blob := otherKeyBlob
+	withScanner(t, func(context.Context, string, int) (string, error) { return name + " ssh-ed25519 " + blob, nil })
+	if _, direct := ProbeHub(context.Background(), hub); direct || !throughTunnel(hub) {
+		t.Fatal("another machine's key: through the tunnel still")
+	}
+	blob = hubKeyBlob
+	if _, direct := ProbeHub(context.Background(), hub); !direct || throughTunnel(hub) {
+		t.Fatal("the hub's key: directly again")
+	}
+}
+
+// 'config set hub.host' while a session is open: the next connection finds the hub on its new address, and only there if it is
+// the same hub.
+func TestEdgeTransportTriesAnAddressSetMeanwhile(t *testing.T) {
+	hub, sshDir, open := tunneledHub(t)
+	open() // on 127.0.0.1, the address set below
+	before := hub
+	before.Host, before.TunnelHost, before.TunnelCommand = "127.0.0.9", "", "" // the hub was here: nothing answers now
+	name := func(host string) string { return transport.HostKeyName(host, hub.Port) }
+	blob := otherKeyBlob
+	withScanner(t, func(_ context.Context, host string, _ int) (string, error) {
+		return name(host) + " ssh-ed25519 " + blob, nil
+	})
+	s := EdgeTransport(before)
+	at := func() string { s.Settle(context.Background()); return strings.Join(s.ConfigArgs(), " ") + " " + s.Host }
+	if got := at(); !strings.HasSuffix(got, "127.0.0.9") {
+		t.Fatalf("without the hub's key it cannot be recognized elsewhere: %s", got)
+	}
+	if err := os.WriteFile(filepath.Join(sshDir, "known_hosts"), []byte(name("127.0.0.9")+" ssh-ed25519 "+hubKeyBlob+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := at(); !strings.HasSuffix(got, "127.0.0.9") {
+		t.Fatalf("another hub's address must not be taken: %s", got)
+	}
+	blob = hubKeyBlob
+	if got := at(); !strings.HasSuffix(got, "127.0.0.1") {
+		t.Fatalf("the hub on its new address: %s", got)
 	}
 }

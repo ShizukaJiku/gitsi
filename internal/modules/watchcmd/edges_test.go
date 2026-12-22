@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
@@ -84,5 +87,41 @@ func TestFatalOnlyForErrorsThatRetryingDoesNotFix(t *testing.T) {
 		if fatal(err) {
 			t.Errorf("%v should be retried", err)
 		}
+	}
+}
+
+// answersEdges is a hub that answers watch.edges.
+type answersEdges struct {
+	transport.Transport
+	reply string
+}
+
+func (a answersEdges) Call(_ context.Context, _ string, _ io.Reader, stdout, _ io.Writer) (int, error) {
+	_, err := io.WriteString(stdout, a.reply)
+	return 0, err
+}
+
+// From an edge the list is the hub's: it shows the hub, marks this machine and lets no control character through.
+func TestEdgesFromAnEdgeAsksTheHub(t *testing.T) {
+	me := identity("")
+	rows, _ := json.Marshal([]edgeRow{
+		{Edge: me.Edge, User: me.User, Version: "1.0.1", Connected: true, LastPing: time.Now().Format(time.RFC3339)},
+		{Edge: "OTHER", User: "bea", Version: "1\x1b[2J", LastPing: time.Now().Add(-72 * time.Hour).Format(time.RFC3339)}})
+	cfg := config.Default()
+	cfg.Role, cfg.Hub = config.RoleEdge, config.Hub{Host: "192.0.2.1", User: "ana"}
+	var out bytes.Buffer
+	env := &module.Env{Stdout: &out, Stderr: &out, Config: cfg, HubOps: module.IndexHubOps(mod{}.HubOps()),
+		Transport: answersEdges{reply: `{"v":1,"ok":true,"result":` + string(rows) + "}\n"},
+		LayoutFn:  func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "C:/hub/gitsi.exe"}, nil }}
+	if err := edgesCmd(context.Background(), env, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Hub: ana@192.0.2.1 answers", me.User + "@" + me.Edge, "listening", "(this machine)", "bea@OTHER", "disconnected"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Count(out.String(), "(this machine)") != 1 || strings.Contains(out.String(), "\x1b") {
+		t.Fatalf("%q", out.String())
 	}
 }

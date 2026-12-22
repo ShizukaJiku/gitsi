@@ -146,30 +146,69 @@ func tunnelBlock(block []string, hub config.Hub) []string {
 // HubTransport is the ssh transport to hub that, before each connection, finds where the hub answers now: another of its
 // addresses (D46) or its tunnel (D48). Without either it is hubssh.New's, which always asks hub.Host.
 func HubTransport(hub config.Hub) *transport.SSHExec {
-	// the callbacks get the address the transport uses now, which may be another of the hub's (D46)
-	atAddress := func(current string) config.Hub {
-		h := hub
-		h.Host = current
-		return h
-	}
-	at := func(find func(context.Context, config.Hub) (string, bool)) func(context.Context, string) (string, bool) {
-		return func(ctx context.Context, current string) (string, bool) { return find(ctx, atAddress(current)) }
-	}
 	s := hubssh.New(hub)
-	if hub.Tunneled() {
-		s.Probe = at(ProbeHub)
-		s.Expire = func(current string) { expireRoute(atAddress(current)) }
-		s.Detour = func(current string) {
-			if home, err := os.UserHomeDir(); err == nil {
-				h := atAddress(current)
-				rememberRoute(filepath.Join(home, ".ssh"), h, true, throughTunnel(h))
-			}
-		}
-	}
 	if len(hub.Addresses) > 0 || hub.Tunneled() {
-		s.Locate = at(LocateHub)
+		follow(s, func(current string) config.Hub { return at(hub, current) })
 	}
 	return s
+}
+
+// EdgeTransport is HubTransport for the hub this edge has configured: it reads the addresses and the tunnel again before each
+// connection. What stays open for days (watch, agent open, devstack connect) then uses a tunnel set after it started. Another
+// hub, or another login, is not followed: that session was opened with this one.
+func EdgeTransport(hub config.Hub) *transport.SSHExec {
+	s := hubssh.New(hub)
+	follow(s, func(current string) config.Hub {
+		h := at(hub, current)
+		cfg, err := config.Load()
+		if err != nil || cfg.Hub.Validate() != nil {
+			return h
+		}
+		set := cfg.Hub
+		switch {
+		case set.SameHub(h):
+			h = at(set, current)
+		case set.User != h.User || set.Port != h.Port || set.KeyFile != h.KeyFile || !keyKnown(h):
+			return h
+		}
+		if set.Host != current { // an address set meanwhile: tried like the others, only with this hub's key
+			h.Addresses = union(h.Addresses, set.Host)
+		}
+		return h
+	})
+	return s
+}
+
+// keyKnown says whether known_hosts has the key of hub's address, to recognize the hub on another one.
+func keyKnown(hub config.Hub) bool {
+	home, err := os.UserHomeDir()
+	return err == nil && knownFingerprint(filepath.Join(home, ".ssh", "known_hosts"), hub.Host, hub.Port) != ""
+}
+
+// at is hub reached at current, which may be another of its addresses (D46).
+func at(hub config.Hub, current string) config.Hub {
+	hub.Host = current
+	return hub
+}
+
+// follow makes s find its way before each connection, to the hub as hubAt describes it then.
+func follow(s *transport.SSHExec, hubAt func(current string) config.Hub) {
+	s.Locate = func(ctx context.Context, current string) (string, bool) {
+		h := hubAt(current)
+		s.Proxy = hubssh.Proxy(h)
+		if len(h.Addresses) == 0 && !h.Tunneled() {
+			return current, true // nowhere else to look
+		}
+		return LocateHub(ctx, h)
+	}
+	s.Probe = func(ctx context.Context, current string) (string, bool) { return ProbeHub(ctx, hubAt(current)) }
+	s.Expire = func(current string) { expireRoute(hubAt(current)) }
+	s.Detour = func(current string) {
+		if home, err := os.UserHomeDir(); err == nil {
+			h := hubAt(current)
+			rememberRoute(filepath.Join(home, ".ssh"), h, true, throughTunnel(h))
+		}
+	}
 }
 
 // ProbeHub asks hub's addresses whatever the memory says, and records the answer: through the tunnel still, the memory starts
@@ -185,7 +224,7 @@ func ProbeHub(ctx context.Context, hub config.Hub) (host string, direct bool) {
 
 // probeHub asks hub's addresses and records the way, given what the edge remembered (r).
 func probeHub(ctx context.Context, sshDir string, hub config.Hub, r route) (host string, direct bool) {
-	host, direct = locateAnswering(ctx, sshDir, hub)
+	host, direct = locateAnswering(ctx, sshDir, hub, r.tunneled(hub))
 	rememberRoute(sshDir, hub, !direct, r.tunneled(hub))
 	return host, direct
 }

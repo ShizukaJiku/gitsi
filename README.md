@@ -166,7 +166,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
 | `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `connect` (edge) `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
-| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `run`, `update`, `policy`, `watch` (+ `edges` on the hub), `clean`, `docker`, `uninstall`, `version` |
+| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `connect`, `run`, `update`, `policy`, `watch`, `edges`, `clean`, `docker`, `uninstall`, `version` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and
 `gitsi <command> -h` shows its options. `gitsi --json <command>` prints JSON, or fails with code 2 when the command has no JSON form.
@@ -261,6 +261,7 @@ gitsi svc rm api                           # removes a service from the catalog
 ## Guide: remote execution (opt-in)
 ```powershell
 gitsi policy set exec on
+gitsi connect                                              # the hub's shell in this terminal; 'exit' comes back
 gitsi run -cwd <path-on-the-hub> docker compose up -d      # live output; returns the remote command's exit code
 Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'   # what is piped in is the remote command's input
 gitsi run -repo npm test                                   # from a shared repo: the folder as it is (uncommitted changes too)
@@ -344,7 +345,7 @@ The edge keeps a terminal listening and the hub tells it what happens. The edge 
 commands ([`docs/WATCH.md`](docs/WATCH.md)).
 ```powershell
 gitsi watch      # EDGE: new version, outbox item, finished job, bridge branch that changes; Ctrl+C quits
-gitsi edges      # HUB: which edges listen, with which version and their last heartbeat
+gitsi edges      # EDGE or HUB: which edges are connected, with which version and their last heartbeat
 ```
 Automatic reactions, opt-in (all off by default):
 ```powershell

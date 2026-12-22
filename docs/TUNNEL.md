@@ -83,6 +83,10 @@ gitsi setup edge -host 10.0.0.9 -user ana -tunnel ssh.example.com -tunnel-comman
   next ones take the tunnel. A command that fails through the tunnel makes the next one ask the hub's addresses again.
 - Each new ssh through the tunnel costs about 2 to 3 s more than on the LAN. With `gitsi watch` running, short commands go
   through its session (about 1 s), it keeps the route fresh, and it moves back to the LAN once the hub's network answers.
+- What stays open reconnects by itself on the new network: `watch`, `agent open`, `devstack connect`, `devstack proxy`, `gateway up`,
+  `svc up`, the tunnel of `devstack debug` and `job logs -f`. ssh takes up to 90 s to notice a network that went away without
+  closing the connection. They read the tunnel's configuration again each time, so setting it needs no restart. What was in
+  progress is not resumed: a command of `run` or `agent run`, or a database connection inside a tunnel.
 - git, docker and `ssh <alias>` follow the same route through the `~/.ssh/config` block, each call paying the tunnel's cost.
 
 ## 4. When it fails

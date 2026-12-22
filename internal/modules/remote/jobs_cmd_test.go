@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -278,6 +280,43 @@ func TestStopCmdOutcomes(t *testing.T) {
 	for _, args := range [][]string{nil, {"a", "b"}, {"malo"}} {
 		if err := stop(args...); err == nil {
 			t.Errorf("%v must be rejected", args)
+		}
+	}
+}
+
+// flakyTr loses the network on its second query: ssh fails, the hub answers nothing.
+type flakyTr struct {
+	hubOver
+	n   int
+	why *fault.Error
+}
+
+func (f *flakyTr) Call(ctx context.Context, c string, in io.Reader, out, errw io.Writer) (int, error) {
+	if f.n++; f.n == 2 {
+		return 255, f.why
+	}
+	return f.hubOver.Call(ctx, c, in, out, errw)
+}
+
+func TestLogsFollowSurvivesALostNetwork(t *testing.T) {
+	oldPoll, oldRetry := pollInterval, logsRetry
+	pollInterval, logsRetry = time.Millisecond, time.Millisecond
+	defer func() { pollInterval, logsRetry = oldPoll, oldRetry }()
+	moved := fault.New(fault.HostKey, "another machine has the hub's address", "")
+	moved.Passing = true
+	for _, c := range []struct {
+		first string // what the job wrote before the drop: nothing yet, in a silent build
+		why   *fault.Error
+	}{{"a", fault.New(fault.Unreachable, "no network", "")}, {"", fault.New(fault.Unreachable, "no network", "")}, {"a", moved}} {
+		e := envWith(t, &scriptTr{outs: []string{logResp("running", "", len(c.first), c.first), logResp("exited", "0", len(c.first)+1, "b")}})
+		e.Transport = &flakyTr{why: c.why, hubOver: e.Transport.(hubOver)}
+		var out, errb bytes.Buffer
+		e.Stdout, e.Stderr = &out, &errb
+		if err := logsCmd(context.Background(), e, []string{"aaaaaaaa", "-f"}); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != c.first+"b" || !strings.Contains(errb.String(), "trying again") {
+			t.Fatalf("out=%q err=%q", out.String(), errb.String())
 		}
 	}
 }
