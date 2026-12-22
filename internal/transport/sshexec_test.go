@@ -440,3 +440,11 @@ func TestConfigArgsAreTheOptionsOfARun(t *testing.T) {
 		}
 	}
 }
+
+// scp ends the host at the first colon unless it is in brackets.
+func TestFetchBracketsAnIPv6Hub(t *testing.T) {
+	s := &SSHExec{Host: "2001:db8::1", User: "ana"}
+	if args := s.fetchArgs(s.way(), "C:/x", "dst", false); indexOf(args, "ana@[2001:db8::1]:C:/x") < 0 {
+		t.Fatalf("%q", args)
+	}
+}

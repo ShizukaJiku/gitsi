@@ -56,7 +56,7 @@ func setupMoveCmd(ctx context.Context, env *module.Env, args []string) error {
 	if fs.NArg() != 0 || *host == "" || *user == "" {
 		return errors.New(moveUsage)
 	}
-	if err := errors.Join(safe.Name("host", *host), safe.Name("user", *user)); err != nil {
+	if err := errors.Join(safe.Host(*host), safe.Name("user", *user)); err != nil {
 		return err
 	}
 	if *port < 0 || *port > 65535 {
@@ -132,7 +132,7 @@ func dialNewHub(ctx context.Context, env *module.Env, host, user string, port in
 	t.OS = a.OS
 	g := &gitx.Git{Run: gitx.EnvRunner("GIT_SSH_COMMAND="+t.GitSSHCommand(), "GIT_TERMINAL_PROMPT=0")}
 	return &newHub{Transport: t, lay: lay, git: g, keyFile: keyFile, os: a.OS, repoURL: func(name string) string {
-		return user + "@" + host + ":" + strings.TrimRight(lay.Repos, "/") + "/" + name + ".git"
+		return user + "@" + transport.PathHost(host) + ":" + strings.TrimRight(lay.Repos, "/") + "/" + name + ".git"
 	}}, nil
 }
 

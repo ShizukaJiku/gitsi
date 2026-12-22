@@ -200,6 +200,14 @@ func (s *SSHExec) commonOptions(w way, portFlag string, extra ...string) []strin
 
 func (s *SSHExec) target(w way) string { return s.User + "@" + w.host }
 
+// PathHost is host as scp and git write it before ":path": an IPv6 address goes in brackets, or it would end at its first colon.
+func PathHost(host string) string {
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
 // GitSSHCommand is the GIT_SSH_COMMAND that makes git log in to this hub as gitsi does, without an alias in ~/.ssh/config.
 // git runs it with sh: single quotes keep each argument whole.
 func (s *SSHExec) GitSSHCommand() string {
@@ -511,7 +519,7 @@ func (s *SSHExec) fetchArgs(w way, remotePath, localPath string, legacy bool) []
 		remotePath = `"` + remotePath + `"`
 	}
 	a := s.commonOptions(w, "-P", "-q")
-	return append(a, endOfOptions, s.target(w)+":"+remotePath, localPath)
+	return append(a, endOfOptions, s.User+"@"+PathHost(w.host)+":"+remotePath, localPath)
 }
 
 // legacySCP reports whether the OpenSSH that prints this version (`ssh -V`) still uses scp's old protocol by default: before 9.0.

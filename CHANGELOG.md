@@ -40,6 +40,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - Against a hub older than 2.0, `watch` waits 10 minutes before asking again for an operations session, not 1 second.
 - A job stopped with `job stop` on a Linux or macOS hub shows exit code 137, as on Windows, not -1.
 - `setup move` says where the new hub has a JDK 8 when `JDK_8` is not set there.
+- `setup edge` and `setup move` accept an IPv6 address for the hub, as `config set hub.host` does, and copying files from such a hub works.
 - `devstack debug` and similar commands ask for `--project` and `--service` when their input is the null device, instead of ending with `EOF`.
 - An error loading the configuration says what to do and exits with code 10, like the other configuration errors.
 - `check` compares this machine's gitsi with the one the hub publishes for its system, as `update` does, not with the hub's own build.

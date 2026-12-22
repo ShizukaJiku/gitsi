@@ -42,7 +42,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if *host == "" || *user == "" {
 		return errors.New("usage: gitsi setup edge -host <hub-ip> -user <user-on-the-hub> [-hostkey SHA256:...]")
 	}
-	for _, c := range []error{safe.Name("host", *host), safe.Name("user", *user), safe.Name("alias", *alias)} {
+	for _, c := range []error{safe.Host(*host), safe.Name("user", *user), safe.Name("alias", *alias)} {
 		if c != nil {
 			return c
 		}
