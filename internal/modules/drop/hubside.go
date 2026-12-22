@@ -3,7 +3,6 @@ package drop
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
-	"github.com/ShizukaJiku/gitsi/internal/clipboard"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
@@ -26,26 +24,9 @@ import (
 // (nothing else) it brings the most recent one to the clipboard.
 func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error {
 	hubCleanup(env)
-	fs := module.NewFlagSet("take", env.Stderr)
-	dir := fs.String("dir", "", `target folder (default Downloads\gitsi)`)
-	keep := fs.Bool("keep", false, "do not take the item out of the inbox after receiving it")
-	list := fs.Bool("list", false, "only list what is in the inbox")
-	last := fs.Bool("last", false, "only the inbox's most recent item (without typing its id)")
-	toClip := fs.Bool("clip", false, "copy to the clipboard instead of saving (text as text; a file or folder to paste); a single item")
-	show := fs.Bool("show", false, "show a text without taking it out of the inbox: take -show <n|id>")
-	rm := fs.Bool("rm", false, "discard without receiving: take -rm <n|id>...")
-	ids, err := module.ParseInterleaved(fs, args)
+	o, err := parseTake(env, args, "inbox")
 	if err != nil {
 		return err
-	}
-	if len(args) == 0 {
-		*last, *toClip = true, true
-	}
-	if *dir == "" { // as on the edge: not the flag's default, so -h does not print it twice
-		*dir = cleanup.ReceiveDir()
-	}
-	if *last && len(ids) > 0 {
-		return errors.New("-last does not combine with ids: choose one of the two")
 	}
 	st := store(env.Config)
 	items, err := mailview.HubItems(env.Config)
@@ -53,51 +34,23 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 		return err
 	}
 	took := func(it mailbox.Item) error { return mailview.Taken(env.Config, it) }
-	switch {
-	case *show:
-		it, err := pickOne(items, ids)
-		if err != nil {
-			return err
-		}
-		return showItem(env, it, localFetch(st, it))
-	case *rm:
-		return discard(env, items, ids, took)
+	items, err = m.takeFrom(ctx, env, o, takeBox{name: "inbox", empty: "There is nothing in the inbox (what the edge sends with 'gitsi send').",
+		fetch: func(it mailbox.Item) fetchFunc { return localFetch(st, it) }, del: took}, items)
+	if err != nil || len(items) == 0 {
+		return err
 	}
-	if *list {
-		printItems(env, items)
-		return nil
-	}
-	if len(ids) > 0 {
-		if items, err = pick(items, ids); err != nil {
-			return err
-		}
-	}
-	if len(items) == 0 {
-		fmt.Fprintln(env.Stdout, "There is nothing in the inbox (what the edge sends with 'gitsi send').")
-		return nil
-	}
-	if *last {
-		items = []mailbox.Item{newest(items)}
-	}
-	if *toClip {
-		if len(items) != 1 {
-			return fmt.Errorf("-clip copies a single item and there are %d in the inbox: use -last or give its id", len(items))
-		}
-		it := items[0]
-		return m.takeToClipboard(ctx, env, it, *keep, localFetch(st, it), func() error { return took(it) })
-	}
-	if err := os.MkdirAll(*dir, 0o755); err != nil {
+	if err := os.MkdirAll(o.dir, 0o755); err != nil {
 		return err
 	}
 	for _, it := range items {
-		dest, err := fetchAndPlace(env, it, *dir, localFetch(st, it))
+		dest, err := fetchAndPlace(env, it, o.dir, localFetch(st, it))
 		if err != nil {
 			return fmt.Errorf("%s: %w", it.Name, err)
 		}
 		if it.Kind != mailbox.Text {
 			fmt.Fprintf(env.Stdout, "Received: %s -> %s\n", it.Name, dest)
 		}
-		if !*keep {
+		if !o.keep {
 			if err := took(it); err != nil {
 				return err
 			}
@@ -142,60 +95,26 @@ func localFetch(st *mailbox.Store, it mailbox.Item) fetchFunc {
 // the clipboard (files or folders copied in Explorer, an image or a text), as on the edge.
 func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error {
 	hubCleanup(env)
-	fs := module.NewFlagSet("send", env.Stderr)
-	text := fs.String("text", "", "text to leave; '-' reads stdin")
-	name := fs.String("name", "", "name of the text item (default text.txt)")
-	clip := fs.Bool("clip", false, "leave the clipboard: files or folders copied in Explorer, an image or a text. It is what plain 'gitsi send' does")
-	var exclude excludeFlag
-	fs.Var(&exclude, "exclude", "when leaving a folder, leave out what matches this pattern (e.g. node_modules, *.log); repeatable")
-	var to toFlag
-	fs.Var(&to, "to", "only for these edges (user@machine), repeatable (with mailbox.shared; default: every edge)")
-	paths, err := module.ParseInterleaved(fs, args)
+	o, err := parseSend(env, args, true)
 	if err != nil {
 		return err
 	}
-	if err := checkRecipients(env.Config, to); err != nil {
+	if err := checkRecipients(env.Config, o.to); err != nil {
 		return err
 	}
-	if len(args) == 0 {
-		*clip = true
-	}
-	var textPtr *string
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "text" {
-			textPtr = text
-		}
-	})
-	if *clip && (len(paths) > 0 || textPtr != nil) {
-		return errors.New("-clip does not combine with paths or -text")
-	}
-	if len(exclude) > 0 && textPtr != nil {
-		return errors.New("-exclude only applies when leaving folders, not with -text")
+	content, err := m.readClip(ctx, env, &o)
+	if err != nil {
+		return err
 	}
 	var srcs []*source
-	if *clip {
-		cc, err := m.clip(ctx)
+	if content != nil {
+		s, err := fromClipboard(*content, time.Now())
 		if err != nil {
 			return err
 		}
-		if cc.Kind == clipboard.Files {
-			paths = cc.Files
-			fmt.Fprintf(env.Stdout, "From the clipboard: %d file(s) or folder(s) copied in Explorer\n", len(paths))
-		} else {
-			if len(exclude) > 0 {
-				return errors.New("-exclude only applies when leaving folders, and the clipboard holds an image or a text")
-			}
-			s, err := fromClipboard(cc, time.Now())
-			if err != nil {
-				return err
-			}
-			srcs = []*source{s}
-		}
-	}
-	if srcs == nil {
-		if srcs, err = sources(paths, textPtr, *name, env.Stdin, archive.Options{Exclude: exclude, Gzip: true}); err != nil {
-			return err
-		}
+		srcs = []*source{s}
+	} else if srcs, err = sources(o.paths, o.text, o.name, env.Stdin, archive.Options{Exclude: o.exclude, Gzip: true}); err != nil {
+		return err
 	}
 	defer func() {
 		for _, s := range srcs {
@@ -212,11 +131,11 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 	}
 	st := store(env.Config)
 	for _, s := range srcs {
-		it, err := st.AddFor(mailbox.Outbox, s.Kind, s.Enc, s.Name, newSectionReader(s), mailbox.Hub, to)
+		it, err := st.AddFor(mailbox.Outbox, s.Kind, s.Enc, s.Name, newSectionReader(s), mailbox.Hub, o.to)
 		if err != nil {
 			return fmt.Errorf("%s: %w", s.Name, err)
 		}
-		fmt.Fprintf(env.Stdout, "Left for the edges: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(to))
+		fmt.Fprintf(env.Stdout, "Left for the edges: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(o.to))
 	}
 	return nil
 }
