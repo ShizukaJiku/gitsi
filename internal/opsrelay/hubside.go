@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"sync"
-	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -19,13 +18,10 @@ import (
 type Router struct {
 	Lookup hubop.Lookup
 	// Stale, optional, says the hub changed since this serve loop started, as Carrier.Stale: the session answers new operations
-	// with "busy" (they go through ssh, to the new gitsi) and the edge ends it once the running ones do, to open another.
+	// with "busy" (they go through ssh, to the new gitsi) and the edge ends it once the running ones do, to open another. The hub
+	// never ends it: an operation on its way would get no answer. An edge of 4.0.0 does not end it either, and goes on through ssh.
 	Stale func() bool
 }
-
-// retireGrace is how long a stale session with nothing running waits for the edge to end it: an edge of 4.0.0 does not know how to,
-// and what it sent meanwhile gets its answer. A variable so a test can shorten it.
-var retireGrace = 5 * time.Second
 
 // Handles implements hub.Router.
 func (Router) Handles(k proto.Kind) bool { return k == proto.KindOp || k == proto.KindOpCancel }
@@ -49,8 +45,6 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 		wg      sync.WaitGroup
 		slots   = make(chan struct{}, maxConcurrent)
 		stale   bool
-		drained chan struct{} // set once stale; closed when no operation is left
-		end     <-chan time.Time
 	)
 	defer func() { stop(); wg.Wait() }()
 	send := func(o outFrame) {
@@ -65,10 +59,7 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 			if err := json.Unmarshal(f.Payload, &op); err != nil || len(op.Body) > hubop.MaxRequest {
 				return errors.New("invalid operation frame")
 			}
-			if !stale && r.Stale != nil && r.Stale() {
-				stale, drained = true, make(chan struct{})
-				go func() { wg.Wait(); close(drained) }() // no operation starts from here on
-			}
+			stale = stale || r.Stale != nil && r.Stale()
 			if stale {
 				send(outFrame{S: op.S, Done: true, Busy: true, Retire: true})
 				return nil
@@ -115,41 +106,16 @@ func (r Router) HandleSession(ctx context.Context, first proto.Frame, in io.Read
 	if err := handle(first); err != nil {
 		return err
 	}
-	type received struct {
-		f   proto.Frame
-		err error
-	}
-	frames, gone := make(chan received), make(chan struct{})
-	defer close(gone)
-	go func() { // apart, so that a stale session can end while the edge says nothing
-		for {
-			f, err := proto.ReadFrame(in)
-			select {
-			case frames <- received{f, err}:
-			case <-gone:
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
 	for {
-		select {
-		case <-drained:
-			drained, end = nil, time.After(retireGrace)
-		case <-end:
+		f, err := proto.ReadFrame(in)
+		if errors.Is(err, io.EOF) {
 			return nil
-		case got := <-frames:
-			if errors.Is(got.err, io.EOF) {
-				return nil
-			}
-			if got.err != nil {
-				return got.err
-			}
-			if err := handle(got.f); err != nil {
-				return err
-			}
+		}
+		if err != nil {
+			return err
+		}
+		if err := handle(f); err != nil {
+			return err
 		}
 	}
 }

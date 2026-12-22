@@ -55,12 +55,9 @@ func TestRouterSessionRejectsInvalidAndUnexpectedFrames(t *testing.T) {
 	}
 }
 
-// Once the hub's gitsi or configuration changed, a session answers no new operation with the old ones: what runs ends, and then
-// the session does, so that watch opens another on the new gitsi. The operations already on their way meanwhile are answered too.
-func TestAStaleRouterRefusesOperationsAndEndsItsSession(t *testing.T) {
-	old := retireGrace
-	retireGrace = 300 * time.Millisecond
-	defer func() { retireGrace = old }()
+// Once the hub's gitsi or configuration changed, a session answers no new operation with the old ones: what runs ends, and the
+// edge, told to, closes the session. The hub does not: an operation on its way would get no answer.
+func TestAStaleRouterRefusesOperationsUntilTheEdgeEndsTheSession(t *testing.T) {
 	var stale atomic.Bool
 	started, release := make(chan struct{}, 4), make(chan struct{})
 	r := Router{Stale: stale.Load, Lookup: func(string) (hubop.Handler, error) {
@@ -110,13 +107,18 @@ func TestAStaleRouterRefusesOperationsAndEndsItsSession(t *testing.T) {
 	if o := answer(); o.S != 1 || !o.Done || o.Busy {
 		t.Fatalf("the running operation lost its answer: %+v", o)
 	}
-	time.Sleep(50 * time.Millisecond) // nothing runs now, and the edge sent this one before it knew
+	select { // nothing runs now, and an edge of 4.0.0 does not close the session
+	case err := <-ended:
+		t.Fatalf("the hub ended the session: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
 	if err := proto.WriteFrame(inW, op(4)); err != nil {
 		t.Fatal(err)
 	}
 	if o := answer(); o.S != 4 || !o.Busy {
-		t.Fatalf("an operation sent as the session ends got %+v", o)
+		t.Fatalf("an operation sent to the idle stale session got %+v", o)
 	}
+	inW.Close()
 	select {
 	case err := <-ended:
 		if err != nil {
