@@ -94,7 +94,8 @@ internal/
   bridge             how the edge reaches the hub's bare repos: their git URL and the hub operation that creates one
   -- features (one package per CLI group) --
   modules/
-    provision        setup edge | hub | key, config      (OpenSSH, firewall, keys, ~/.ssh/config; HubTransport: the route to
+    provision        setup edge | hub | key | move | tunnel-token, config, uninstall
+                                                         (OpenSSH, firewall, keys, ~/.ssh/config; HubTransport: the route to
                                                           the hub, another address or the tunnel, remembered in route.json)
     repo             share get sync publish list status (get on the hub: working clone of the local bridge)
     mirrorcmd        mirror add ls rm sync (edge)       (origin branches into the bridge's hidden refs/gitsi/mirror/*)
@@ -129,7 +130,8 @@ and registering it in `app`; the core is not touched.
 
 ### 3.1 CLI map
 ```
-setup   edge | hub | key | completion    prepare the machine, set its role, change the key, Tab in PowerShell
+setup   edge | hub [ls | rm] | key       set the machine's role, the hub's edges, change the key
+        move | tunnel-token | completion copy the hub to another machine, the token of its tunnel, Tab in PowerShell
 repo    share get list sync status publish
 mirror  add ls rm sync
 svc     add rm ls up
