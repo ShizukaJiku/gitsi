@@ -10,6 +10,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   invalid one out of the list with a warning and refuses to download it. A damaged or compromised hub could make `take` write outside
   the receiving folder, and `take -clip` of an item with a crafted id could empty a folder outside the clipboard folder.
 - `setup hub rm` and `uninstall` keep the hub's authorized keys file restricted; rewriting it left it with its folder's permissions.
+- `uninstall` on a hub set up with `setup hub -user` for another user removes the edges' keys of that user too; it left them authorized.
 
 ### Fixed
 - `take` and `discard` accept item numbers above 999, and digits that are no item's number can be the start of an id.

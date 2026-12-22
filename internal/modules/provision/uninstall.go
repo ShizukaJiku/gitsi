@@ -214,7 +214,14 @@ Set-Service -Name sshd -StartupType Manual`)
 			_, err := u.sys.PowerShell(ctx, `Remove-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -ErrorAction SilentlyContinue`)
 			return err
 		}})
-	for i, p := range []string{filepath.Join(u.programData, "ssh", "administrators_authorized_keys"), filepath.Join(u.home, ".ssh", "authorized_keys")} {
+	self := os.Getenv("USERNAME")
+	files := []struct{ path, user string }{ // user "": the Administrators group's
+		{filepath.Join(u.programData, "ssh", "administrators_authorized_keys"), ""}, {filepath.Join(u.home, ".ssh", "authorized_keys"), self}}
+	if user, err := admittedUser(u.sys, u.programData); err == nil && !strings.EqualFold(user, self) { // setup hub -user named another
+		files = append(files, struct{ path, user string }{AuthorizedKeysPath(false, u.programData, user), user})
+	}
+	for _, f := range files {
+		p := f.path
 		// a file that cannot be read without administrator rights is still listed: the step reads it again
 		b, err := u.sys.ReadFile(p)
 		if _, found := withoutGitsiKeys(string(b)); errors.Is(err, fs.ErrNotExist) || (err == nil && !found) {
@@ -232,7 +239,7 @@ Set-Service -Name sshd -StartupType Manual`)
 			if err := u.sys.WriteFile(p, []byte(kept)); err != nil {
 				return err
 			}
-			return restrictKeys(ctx, u.sys, p, os.Getenv("USERNAME"), i == 0)
+			return restrictKeys(ctx, u.sys, p, f.user, f.user == "")
 		}})
 	}
 	return list, true
