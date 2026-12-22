@@ -137,3 +137,23 @@ func TestANoticeBeingWrittenIsNotSkipped(t *testing.T) {
 		t.Fatalf("the complete notice was lost: %+v", got)
 	}
 }
+
+// The hub's copy that is too large for the edge may have a file name of 255 bytes: the reason must still reach the edge.
+func TestTheRefusalOfALargeCopyWithALongNameIsValid(t *testing.T) {
+	store := &clip.Slot{Dir: t.TempDir()}
+	data := []byte("content")
+	if err := store.Put(clip.Item{ID: clip.NewID(), Kind: clip.KindFiles, Name: strings.Repeat("\u3042", 80), Count: 1, Size: int64(len(data)),
+		SHA256: clip.Sum(data), Time: time.Now()}, data); err != nil {
+		t.Fatal(err)
+	}
+	var wire bytes.Buffer
+	s := &session{h: &Handler{Clip: store}, w: &wire, edgeID: "me@pc", req: Request{ClipMax: 1}}
+	if err := s.checkClip(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := proto.ReadFrame(&wire)
+	var e Event
+	if err != nil || json.Unmarshal(f.Payload, &e) != nil || e.Type != EvClipRefused || !e.Valid() {
+		t.Errorf("the edge ignores it: %+v %v", e, err)
+	}
+}

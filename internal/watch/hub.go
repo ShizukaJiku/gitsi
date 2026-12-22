@@ -170,7 +170,7 @@ func (s *session) checkClip() error {
 	}
 	if s.req.ClipMax > 0 && cur.Size > s.req.ClipMax {
 		s.lastClip = cur.ID
-		return s.send(Event{Type: EvClipRefused, ID: cur.ID, Detail: fmt.Sprintf("the hub's copy (%s) is larger than this edge accepts (clip.max_size_mb)", cur.Describe())})
+		return s.send(Event{Type: EvClipRefused, ID: cur.ID, Detail: fit(fmt.Sprintf("the hub's copy (%s) is larger than this edge accepts (clip.max_size_mb)", cur.Describe()), maxDetail)})
 	}
 	data, err := s.h.Clip.Data(cur)
 	if err != nil {
