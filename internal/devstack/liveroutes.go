@@ -3,7 +3,6 @@ package devstack
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -105,11 +104,7 @@ func (e Engine) gatewayNames(destination string) []string {
 	add(r.Proxy)
 	route := r.Routes[destination]
 	if route.TLSNameVar != "" {
-		name := e.Private[route.TLSNameVar]
-		if name == "" {
-			name = os.Getenv(route.TLSNameVar)
-		}
-		add(name)
+		add(e.HubValue(route.TLSNameVar))
 	}
 	return names
 }

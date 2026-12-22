@@ -45,10 +45,7 @@ func (e Engine) routeConfig(p Plan) ([]byte, error) {
 			if !active {
 				continue
 			}
-			host := e.Private[route.TLSNameVar]
-			if host == "" {
-				host = os.Getenv(route.TLSNameVar)
-			}
+			host := e.HubValue(route.TLSNameVar)
 			if !hostPattern.MatchString(host) {
 				return nil, keyError(route.TLSNameVar, "%s: %s must contain a TLS hostname", name, route.TLSNameVar)
 			}
