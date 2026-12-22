@@ -12,12 +12,15 @@ import (
 
 // hostileHub answers List and GetBegin with the item it holds, exactly as given: a damaged, old or compromised hub. The
 // item is empty, so a download is the header and the end frame.
-type hostileHub struct{ item mailbox.Item }
+type hostileHub struct {
+	item mailbox.Item
+	more []mailbox.Item // listed after it
+}
 
 func (h *hostileHub) Handle(_ context.Context, f proto.Frame, w io.Writer) error {
 	switch f.Kind {
 	case proto.KindList:
-		return proto.WriteJSON(w, proto.KindOK, mailbox.ListResp{Items: []mailbox.Item{h.item}})
+		return proto.WriteJSON(w, proto.KindOK, mailbox.ListResp{Items: append([]mailbox.Item{h.item}, h.more...)})
 	case proto.KindGetBegin:
 		if err := proto.WriteJSON(w, proto.KindOK, h.item); err != nil {
 			return err
@@ -44,9 +47,13 @@ func TestTheEdgeRefusesAnItemWhoseNameOrIDWouldLeaveItsFolder(t *testing.T) {
 	badEnc.Enc = "zip"
 	for name, it := range map[string]mailbox.Item{"name": badName, "id": badID, "encoding": badEnc} {
 		t.Run(name, func(t *testing.T) {
-			rw, _ := serveWith(t, &hostileHub{item: it})
-			if items, err := mailbox.NewClient(rw).List(); err == nil {
-				t.Fatalf("List must refuse an item the hub would never accept, got %+v", items)
+			rw, _ := serveWith(t, &hostileHub{item: it, more: []mailbox.Item{goodItem()}})
+			c := mailbox.NewClient(rw)
+			var left []error
+			c.Skipped = func(err error) { left = append(left, err) }
+			items, err := c.List()
+			if err != nil || len(items) != 1 || items[0].ID != goodItem().ID || len(left) != 1 {
+				t.Fatalf("List must leave out only the item the hub would never accept, and say so: %+v, %v, %v", items, left, err)
 			}
 			rw, _ = serveWith(t, &hostileHub{item: it})
 			if _, err := mailbox.NewClient(rw).Get(context.Background(), goodItem().ID, 0, io.Discard, nil); err == nil {

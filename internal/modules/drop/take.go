@@ -32,6 +32,7 @@ func (m mod) take(ctx context.Context, env *module.Env, args []string) error {
 	}
 	defer sess.Close()
 	c := mailview.Client(sess.RW)
+	c.Skipped = func(err error) { fmt.Fprintf(env.Stderr, "Warning: %v; it is left out\n", err) }
 
 	items, err := c.List()
 	if err != nil {
