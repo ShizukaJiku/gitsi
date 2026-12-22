@@ -116,7 +116,8 @@ internal/
     gatewaycmd       gateway up down status edge target profile ... (both roles)
     providercmd      provider add ls rm (edge)           (commands the edge offers to a devstack target)
     hubcmd           __hub (hidden)                      (runs the operations each module declares)
-    servecmd         serve --stdio (hidden; gets from app the mailbox, watch and mirror handlers, which share the session through hub.Mux)
+    servecmd         serve --stdio (hidden; gets from app one handler per module that serves the session: mailbox, watch, mirror,
+                                                         gateway, hub operations and agent; they share it through hub.Mux)
   e2e                tests with the real binary as a process and against a disposable real sshd (opt-in)
 ```
 
@@ -176,8 +177,9 @@ One way to do each thing: no aliases.
 ### 3.4 Patterns
 
 Dependencies (checked with `go list`): no cycles. **No module depends on another module**; `app` is the only composition root
-(e.g. the mailbox and watch handlers reach `serve` as functions: `servecmd.New(drop.HubHandler, watchcmd.HubHandler)`, and the
-hub operations each module declares with `HubOps()` reach `gitsi __hub` through `hubcmd.New`; docs/HUB-OPS.md). The leaves
+(e.g. each module that serves the session gives `serve` its handler as a function: `servecmd.New(drop.HubHandler,
+watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler)`, and the hub
+operations each module declares with `HubOps()` reach `gitsi __hub` through `hubcmd.New`; docs/HUB-OPS.md). The leaves
 (`fault`, `fsx`, `safe`, `proto`, `progress`, `version`, `winps`) depend on nothing internal. Every local `powershell.exe` is
 launched with `winps` (or with its environment, `winps.Env`).
 
