@@ -44,8 +44,12 @@ func registerProxy(directory string, info ProxyInfo) (withdraw func() bool, err 
 		return nil, err
 	}
 	return func() bool {
-		// a newer session of the same edge may have replaced it: leave that one
-		if cur, err := os.ReadFile(path); err == nil && string(cur) != string(data) {
+		cur, err := fsx.ReadFileRetry(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		// a newer session of the same edge may have replaced it, or be doing it now: leave that one
+		if err != nil || string(cur) != string(data) {
 			return false
 		}
 		_ = os.Remove(path)
