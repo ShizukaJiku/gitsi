@@ -472,6 +472,7 @@ func moveRequest(ctx context.Context, env *module.Env, home string) (moveStart, 
 	if err != nil {
 		return moveStart{}, err
 	}
+	hubNow := hubIPs(ctx, config.Hub{Host: cfg.Hub.Host}) // it had other addresses, which nobody needs to admit now
 	var admitted []string
 	for _, e := range list {
 		fp, err := Fingerprint(e.PublicKey)
@@ -479,8 +480,18 @@ func moveRequest(ctx context.Context, env *module.Env, home string) (moveStart, 
 			return moveStart{}, err
 		}
 		admitted = append(admitted, fp)
-		if !slices.ContainsFunc(cfg.Edges, func(o config.Edge) bool { return o.Key == fp }) {
+		i := slices.IndexFunc(cfg.Edges, func(o config.Edge) bool { return o.Key == fp })
+		if i < 0 {
 			return moveStart{}, fmt.Errorf("%s would not get in here: run again, as Administrator, gitsi setup hub -reserve", watch.Printable(e.Name, 100))
+		}
+		from := e.Addresses
+		if e.PublicKey == a.Hub.PublicKey {
+			from = hubNow
+		}
+		for _, address := range from { // the firewall here admits only the ones on record
+			if !slices.Contains(cfg.Edges[i].Addresses, address) {
+				return moveStart{}, fmt.Errorf("%s would not get in here from %s: run again, as Administrator, gitsi setup hub -reserve", watch.Printable(e.Name, 100), address)
+			}
 		}
 	}
 	for _, e := range cfg.Edges {

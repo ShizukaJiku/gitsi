@@ -606,6 +606,18 @@ func TestMoveHereRefusesWithoutChangingAnything(t *testing.T) {
 		{"an edge that would not get in", "ana@ANA would not get in here", func(h *hereTest) {
 			h.pc.as(func() { _ = h.pc.env.Config.Update(func(c *config.Config) error { c.Edges = nil; return nil }) })
 		}},
+		{"an edge that would not get in from its new address", "carl@PC3 would not get in here from 203.0.113.9", func(h *hereTest) {
+			fp, _ := Fingerprint(keyA)
+			for m, addresses := range map[*herePC][]string{h.laptop: {"203.0.113.8", "203.0.113.9"}, h.pc: {"203.0.113.8"}} {
+				m.sys.files[filepath.Join(m.home, ".ssh", "authorized_keys")] += keyA + "\n"
+				m.as(func() {
+					_ = m.env.Config.Update(func(c *config.Config) error {
+						c.Edges = append(c.Edges, config.Edge{Name: "carl@PC3", Key: fp, Addresses: addresses})
+						return nil
+					})
+				})
+			}
+		}},
 		{"an edge the hub removed", "no longer admits carl@GONE", func(h *hereTest) {
 			h.pc.as(func() {
 				_ = h.pc.env.Config.Update(func(c *config.Config) error {
