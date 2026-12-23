@@ -167,9 +167,7 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 	if self, serr := os.Executable(); serr == nil {
 		watching.Go(func() { runWatchBinary(ctx, self, binaryCheckEvery, func() { s.restart("gitsi was updated on disk") }) })
 	}
-	if env.Config.Role == config.RoleEdge {
-		watching.Go(func() { s.watchHub(ctx, hubCheckEvery) })
-	}
+	watching.Go(func() { s.watchHub(ctx, hubCheckEvery) })
 	if env.Config.Role == config.RoleHub {
 		err = s.runHub(ctx)
 	} else {
@@ -337,7 +335,7 @@ func (s *session) follow(ctx context.Context, err error) {
 	}
 }
 
-// hubCheckEvery is how often watch looks at whether another gitsi command changed this machine's hub.
+// hubCheckEvery is how often watch looks at whether another gitsi command changed this machine's hub, or its role.
 const hubCheckEvery = 5 * time.Second
 
 func (s *session) watchHub(ctx context.Context, every time.Duration) {
@@ -349,7 +347,7 @@ func (s *session) watchHub(ctx context.Context, every time.Duration) {
 			return
 		case <-tick.C:
 		}
-		if cfg, err := loadConfig(); err == nil && (cfg.Role != config.RoleEdge || !cfg.Hub.SameHub(s.env.Config.Hub)) {
+		if cfg, err := loadConfig(); err == nil && (cfg.Role != s.env.Config.Role || !cfg.Hub.SameHub(s.env.Config.Hub)) {
 			s.restart("this machine's hub changed")
 			return
 		}

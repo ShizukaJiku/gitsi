@@ -15,6 +15,8 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	hubserver "github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -125,15 +127,18 @@ func dialNewHub(ctx context.Context, env *module.Env, host, user string, port in
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
-	r := &hubview.Resolver{Transport: t, Config: &config.Config{Hub: config.Hub{Host: host, User: user, Port: port}}, CachePath: filepath.Join(tmp, "layout.json")}
+	r := &hubview.Resolver{Transport: t, Config: &config.Config{Hub: config.Hub{Host: host, User: user, Port: port}}, CachePath: filepath.Join(tmp, "layout.json"),
+		Dial: func(ctx context.Context, t transport.Transport, caps ...string) (*hubclient.Conn, error) {
+			return hubclient.Dial(ctx, t, append(caps, hubserver.ReserveCap)...)
+		}}
 	lay, a, err := r.Announce(ctx)
 	if err != nil {
 		return nil, err
 	}
 	t.OS = a.OS
 	g := &gitx.Git{Run: gitx.EnvRunner("GIT_SSH_COMMAND="+t.GitSSHCommand(), "GIT_TERMINAL_PROMPT=0")}
-	return &newHub{Transport: t, lay: lay, git: g, keyFile: keyFile, os: a.OS, repoURL: func(name string) string {
-		return user + "@" + transport.PathHost(host) + ":" + strings.TrimRight(lay.Repos, "/") + "/" + name + ".git"
+	return &newHub{Transport: t, lay: lay, git: g, keyFile: keyFile, os: a.OS, repos: lay.Repos, repoURL: func(repos, name string) string {
+		return user + "@" + transport.PathHost(host) + ":" + strings.TrimRight(repos, "/") + "/" + name + ".git"
 	}}, nil
 }
 
@@ -197,7 +202,15 @@ func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bo
 	if len(left.mirrors) > 0 {
 		fmt.Fprintf(env.Stdout, "The new hub keeps its own mirrors of origin in: %s (an edge refreshes them)\n", strings.Join(left.mirrors, ", "))
 	}
-	var problems []string
+	if problems := left.problems(failed, after); len(problems) > 0 {
+		return fmt.Errorf("the copy is not complete:\n  %s\nNo branch was overwritten there. Solve them and run the same command again", strings.Join(problems, "\n  "))
+	}
+	fmt.Fprintf(env.Stdout, "\nCopied and checked: %d repos, %d projects, %d files.\n", len(h.repos), len(h.projects), len(h.files))
+	return nil
+}
+
+// problems says, of what is still pending after a copy, what keeps it from being complete.
+func (left pending) problems(failed map[string]error, after hubState) (problems []string) {
 	for _, name := range left.repos {
 		problem := "repo " + name + ": some branches or tags are different there"
 		if err := failed[name]; err != nil {
@@ -217,11 +230,7 @@ func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bo
 	if len(left.hosts) > 0 {
 		problems = append(problems, "agent hosts missing there: "+strings.Join(left.hosts, ", "))
 	}
-	if len(problems) > 0 {
-		return fmt.Errorf("the copy is not complete:\n  %s\nNo branch was overwritten there. Solve them and run the same command again", strings.Join(problems, "\n  "))
-	}
-	fmt.Fprintf(env.Stdout, "\nCopied and checked: %d repos, %d projects, %d files.\n", len(h.repos), len(h.projects), len(h.files))
-	return nil
+	return problems
 }
 
 func printMove(env *module.Env, h holdings, todo pending, st hubState) {

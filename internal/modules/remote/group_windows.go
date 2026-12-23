@@ -10,6 +10,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
@@ -31,7 +32,6 @@ func encodePS(script string) string {
 }
 
 const (
-	breakAwayFromJob         = 0x01000000
 	createNoWindow           = 0x08000000
 	extendedLimitInformation = 9
 	killOnJobClose           = 0x2000
@@ -52,9 +52,7 @@ type jobLimits struct {
 	processMemory, jobMemory, peakProcessMemory, peakJobMemory uintptr
 }
 
-var detachWorker = func(c *exec.Cmd) {
-	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: breakAwayFromJob | createNoWindow}
-}
+var detachWorker = func(c *exec.Cmd) { procx.Outlive(c) }
 
 func jobCommand(a startArgs) *exec.Cmd {
 	script := "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [Text.Encoding]::UTF8; " + wrap("", a.Command)

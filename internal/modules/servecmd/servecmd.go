@@ -57,12 +57,13 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	if !*stdio {
 		return errors.New("use 'gitsi serve --stdio' (there is no network mode: the hub opens no ports)")
 	}
+	var gone *proto.ErrorPayload
 	if m, ok := machines.Elsewhere(env.Config); ok {
 		moved, err := json.Marshal(m)
 		if err != nil {
 			return err
 		}
-		return hub.Serve(ctx, proto.NewArmorReader(env.Stdin), proto.NewArmorWriter(env.Stdout), hub.Config{Moved: &proto.ErrorPayload{Message: m.MovedMessage(), Moved: moved}})
+		gone = &proto.ErrorPayload{Message: m.MovedMessage(), Moved: moved}
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
@@ -70,7 +71,7 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	cfgPath, _ := config.Path()
 	stale := filesChanged(exe, cfgPath)
 	cfg, mux := m.config(env, hubInfo(env.Config), stale)
-	cfg.Log = env.Stderr
+	cfg.Log, cfg.Moved, cfg.Reserve = env.Stderr, gone, env.Config.Reserve.Host != ""
 	if mux != nil {
 		// A session the edge's watch holds can carry whole sessions (internal/opsrelay): each one is this same serve loop, with its
 		// own handlers (some keep state per session) and without a carrier inside, so nothing nests. Its trace is not written: no

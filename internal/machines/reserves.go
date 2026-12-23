@@ -73,9 +73,14 @@ func (r Register) SetReserve(m Machine, how Reserve) error {
 	})
 }
 
-// Reserves are the machines that may become the hub, except the one with the identity but.
+// Reserves are the machines that may become the hub, except the hub of now (this one) and the one with the identity but.
 func (r Register) Reserves(but string) ([]Machine, error) {
 	list, err := r.List()
+	if err != nil {
+		return nil, err
+	}
+	self, err := LocalID()
+	list = slices.DeleteFunc(list, func(m Machine) bool { return m.ID == self })
 	return onlyReserves(list, but), err
 }
 

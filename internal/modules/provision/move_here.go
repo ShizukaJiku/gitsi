@@ -1,0 +1,433 @@
+package provision
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/prompt"
+	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
+)
+
+// `gitsi move here` makes this machine the hub and the hub an edge (docs/DECISIONS.md, D54). The hub does the work
+// (move_here_hub.go): it copies what this machine lacks, closes its SSH server, copies the last, hands over and opens it again.
+// This file is the machine that becomes the hub.
+
+// places are the folders of a hub that an edge does not keep under the same name: a hub's own, or their copy on a reserve.
+type places struct{ repos, devstack, gateway string }
+
+// reserveSuffix names, next to each of those folders, the copy a machine keeps while it is not the hub. Out of the hub's name, a
+// push from an edge that still uses the machine that was the hub fails, instead of landing where nobody looks.
+const (
+	reserveSuffix = ".reserve"
+	edgeSuffix    = ".edge" // what an edge had under that name, while it is the hub
+	registerFile  = machines.Folder + "/machines.json"
+)
+
+func placesOf(cfg *config.Config, lay layout.Layout) (places, error) {
+	opts, err := gateway.LocalOptions()
+	if err != nil {
+		return places{}, err
+	}
+	p := places{filepath.FromSlash(lay.Repos), devstack.Root(lay.Home), filepath.Clean(opts.Directory)}
+	if cfg.Role != config.RoleHub {
+		p = places{p.repos + reserveSuffix, p.devstack + reserveSuffix, p.gateway + reserveSuffix}
+	}
+	return p, nil
+}
+
+func ownPlaces(cfg *config.Config) (layout.Layout, places, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return layout.Layout{}, places{}, err
+	}
+	lay := layout.ForHub(cfg, home)
+	p, err := placesOf(&config.Config{Role: config.RoleHub}, lay)
+	return lay, p, err
+}
+
+// setAside renames dir out of the way, next to where it was; nothing is deleted.
+func setAside(dir string) error {
+	if !exists(dir) {
+		return nil
+	}
+	return fsx.RenameRetry(dir, dir+".before-"+time.Now().Format("20060102-150405.000"))
+}
+
+// becomeHub puts the copy in its place. Cut at any point, running it again goes on.
+func (p places) becomeHub() error {
+	for _, dir := range []string{p.repos, p.devstack, p.gateway} {
+		if !exists(dir + reserveSuffix) {
+			continue // done
+		}
+		var err error
+		if dir == p.repos || exists(dir+edgeSuffix) {
+			err = setAside(dir)
+		} else {
+			err = moveIfThere(dir, dir+edgeSuffix)
+		}
+		if err == nil {
+			err = fsx.RenameRetry(dir+reserveSuffix, dir)
+		}
+		if err != nil {
+			return fmt.Errorf("%w (close what uses it: a terminal or an editor in that folder)", err)
+		}
+	}
+	return nil
+}
+
+// becomeEdge leaves what this hub held as the copy of a reserve, already up to date. It goes on after a failure: the hub is another
+// machine by now.
+func (p places) becomeEdge() error {
+	var errs []error
+	for _, dir := range []string{p.repos, p.devstack, p.gateway} {
+		if !exists(dir) {
+			continue
+		}
+		err := setAside(dir + reserveSuffix)
+		if err == nil {
+			err = fsx.RenameRetry(dir, dir+reserveSuffix)
+		}
+		if err == nil && dir != p.repos {
+			err = moveIfThere(dir+edgeSuffix, dir)
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+const (
+	moveReadyOp    = "setup.move-ready"
+	moveActivateOp = "setup.move-activate"
+)
+
+// readyArgs prepare the copy of a reserve.
+type readyArgs struct {
+	Create   map[string]string `json:"create,omitempty"`   // repo -> branch of its HEAD
+	Drop     []string          `json:"drop,omitempty"`     // repos the hub no longer has, or has with another history
+	Projects []string          `json:"projects,omitempty"` // projects the hub no longer has
+}
+
+func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+	var a readyArgs
+	if err := hubop.Args(raw, &a); err != nil {
+		return nil, err
+	}
+	if env.Config.Role == config.RoleHub {
+		return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is the hub: it takes no copy of another one"}
+	}
+	var bad []error
+	for name, branch := range a.Create {
+		bad = append(bad, safe.Name("repo name", name), safe.Branch(branch))
+	}
+	for _, name := range a.Drop {
+		bad = append(bad, safe.Name("repo name", name))
+	}
+	for _, name := range a.Projects {
+		bad = append(bad, safe.FileName(name), safe.Name("project", name))
+	}
+	if err := errors.Join(bad...); err != nil {
+		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
+	}
+	lay, err := env.HubLayout(ctx)
+	if err != nil {
+		return nil, err
+	}
+	at, err := placesOf(env.Config, lay)
+	if err != nil {
+		return nil, err
+	}
+	for _, dir := range []string{at.repos, at.devstack, at.gateway} { // becomeHub only replaces what has a copy
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range a.Drop {
+		if err := setAside(filepath.Join(at.repos, name+".git")); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range a.Projects {
+		if err := setAside(filepath.Join(at.devstack, name)); err != nil {
+			return nil, err
+		}
+	}
+	for name, branch := range a.Create {
+		if bare := filepath.Join(at.repos, name+".git"); !exists(filepath.Join(bare, "HEAD")) {
+			if err := bridge.Create(ctx, bare, branch); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return struct{}{}, nil
+}
+
+type activateArgs struct {
+	Term int `json:"term"`
+}
+
+func hubMoveActivate(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+	var a activateArgs
+	if err := hubop.Args(raw, &a); err != nil {
+		return nil, err
+	}
+	return struct{}{}, takeOver(ctx, env.Config, a.Term)
+}
+
+// takeOver makes this machine the hub with that term, which the machine that was the hub handed over. It may be run again: by that
+// machine, or by any command here that finds out, when the first time was cut.
+func takeOver(ctx context.Context, cfg *config.Config, term int) error {
+	path, err := config.Path()
+	if err != nil {
+		return err
+	}
+	release, err := fsx.Lock(filepath.Join(filepath.Dir(path), "take-over.lock"), 30*time.Second)
+	if err != nil {
+		return err
+	}
+	defer release()
+	fresh, err := config.Load() // another process may have done it
+	if err != nil {
+		return err
+	}
+	self, err := machines.LocalID()
+	if err != nil {
+		return err
+	}
+	known, err := machines.KnownMandate()
+	if err != nil {
+		return err
+	}
+	mine := known.Term == term && known.Hub.ID == self
+	switch {
+	case fresh.Role == config.RoleHub && mine:
+		*cfg = *fresh
+		return nil
+	case fresh.Role == config.RoleHub:
+		return &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is already the hub"}
+	case !mine && term <= known.Term:
+		return &hubop.Error{Code: hubop.CodeForbidden, Message: fmt.Sprintf("change of hub number %d is not later than the one this machine knows (%d)", term, known.Term)}
+	}
+	lay, at, err := ownPlaces(fresh)
+	if err != nil {
+		return err
+	}
+	was, knew := (&hubview.Resolver{Config: fresh}).Cached()
+	if err := at.becomeHub(); err != nil {
+		return err
+	}
+	if _, err := machines.KeepMandate(machines.Mandate{Term: term, Hub: machines.Machine{ID: self}}); err != nil {
+		return err
+	}
+	before := fresh.Hub
+	err = cfg.Update(func(c *config.Config) error {
+		c.Role, c.Hub, c.Move = config.RoleHub, config.Hub{}, config.Move{} // Move is of an older handover: its undo would bring old state back
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	_ = policy.Audit(cfg.Policy, "hub.take-over", fmt.Sprintf("term %d, from %s@%s", term, before.User, before.Host))
+	// from here on this machine is the hub; what is left only makes its own clones go to the folder
+	alias := before.HostAlias()
+	if knew {
+		err = redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, remoteBase(alias, was.Repos), localBase(lay.Repos))
+	}
+	home, herr := os.UserHomeDir()
+	if file := filepath.Join(home, ".ssh", "config"); herr == nil {
+		if b, rerr := os.ReadFile(file); rerr == nil && strings.Contains(string(b), blockStart) {
+			err = errors.Join(err, removeSSHBlock(file))
+		}
+	}
+	if err != nil {
+		_ = policy.Audit(cfg.Policy, "hub.take-over", "remotes: "+err.Error())
+	}
+	return nil
+}
+
+// movePoll is how often this machine asks how the move goes, and moveWait how long it waits without an answer. Variables for tests.
+var (
+	movePoll = 2 * time.Second
+	moveWait = 20 * time.Minute // the hub opens SSH again before that, whatever happens (closeForMove)
+)
+
+func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
+	fs := module.NewFlagSet("move here", env.Stderr)
+	dry := fs.Bool("dry-run", false, "check everything and say what would be done, without doing it")
+	yes := fs.Bool("yes", false, "do not ask")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, out := env.Config, env.Stdout
+	switch {
+	case fs.NArg() != 0:
+		return errors.New("usage: gitsi move here [-dry-run] [-yes]")
+	case cfg.Role == config.RoleHub:
+		return errors.New("this machine is already the hub")
+	case cfg.Reserve.Host == "":
+		return errors.New("this machine is not prepared to be the hub. Once, as Administrator: gitsi setup hub -reserve")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	lay, _, err := ownPlaces(cfg)
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if _, err := publishHubSelf(exe, filepath.FromSlash(lay.Binary)); err != nil { // the hub runs it to look at this machine
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	req, err := moveRequest(ctx, env, home)
+	if err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	end := env.Progress().Phase("Checking both machines")
+	var plan movePlan
+	req.Check = true
+	err = env.CallHub(ctx, moveStartOp, req, &plan, nil)
+	end()
+	if err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	fmt.Fprintf(out, "This machine becomes the hub, and %s one of its edges.\n", cfg.Hub.Host)
+	fmt.Fprintf(out, "  To copy: %d repos, %d projects, %d files. The hub works meanwhile; then it closes for the last copy, and the edges wait.\n", plan.Repos, plan.Projects, plan.Files)
+	fmt.Fprintln(out, "  Containers, images and volumes stay where they are.")
+	for _, m := range plan.Missing {
+		fmt.Fprintln(out, watch.Printable("  This machine lacks, to build the projects: "+m, 300))
+	}
+	if cfg.Hub.TunnelHost != "" && cfg.Reserve.TunnelHost == "" {
+		fmt.Fprintln(out, "  Warning: this machine has no tunnel, so the edges on other networks will not reach the hub (docs/TUNNEL.md)")
+	}
+	if *dry {
+		fmt.Fprintln(out, "\nNothing was changed (-dry-run).")
+		return nil
+	}
+	if !*yes && !prompt.Confirm(env.Stdin, out, "Continue?") {
+		return errors.New("cancelled: nothing was changed")
+	}
+
+	// nobody uses an edge's mailbox: what it holds is of an earlier time as the hub, and must not be delivered again
+	if err := setAside(filepath.FromSlash(lay.Mailbox)); err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	req.Check = false
+	if err := env.CallHub(ctx, moveStartOp, req, &plan, nil); err != nil && !silent(err) { // without an answer it may have started: waitMove asks
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	if err := waitMove(ctx, env); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "\nDone. This machine is the hub, and the other edges follow it by themselves.")
+	fmt.Fprintln(out, "  To publish gitsi for edges of other systems: gitsi update")
+	fmt.Fprintln(out, "  What the machine that was the hub may do as an edge is off until it says so, there: gitsi policy show")
+	return nil
+}
+
+// moveRequest is what the hub needs to know of this machine, after checking that it lets in everyone the hub does.
+func moveRequest(ctx context.Context, env *module.Env, home string) (moveStart, error) {
+	cfg := env.Config
+	var a reserveAdmitted
+	if err := env.CallHub(ctx, reserveAdmittedOp, nil, &a, nil); err != nil {
+		return moveStart{}, err
+	}
+	list, err := toAdmit(a, cfg.Hub, hubIPs(ctx, cfg.Hub))
+	if err != nil {
+		return moveStart{}, err
+	}
+	for _, e := range list {
+		fp, err := Fingerprint(e.PublicKey)
+		if err != nil {
+			return moveStart{}, err
+		}
+		if !slices.ContainsFunc(cfg.Edges, func(o config.Edge) bool { return o.Key == fp }) {
+			return moveStart{}, fmt.Errorf("%s would not get in here: run again, as Administrator, gitsi setup hub -reserve", watch.Printable(e.Name, 100))
+		}
+	}
+	id, err := machines.LocalID()
+	if err != nil {
+		return moveStart{}, err
+	}
+	h := cfg.Hub
+	port := h.Port
+	if port == 0 {
+		port = 22
+	}
+	you := machines.Reserve{Reserve: config.Reserve{Host: h.Host, Port: port, TunnelHost: h.TunnelHost}, User: h.User,
+		HostKey: knownFingerprint(filepath.Join(home, ".ssh", "known_hosts"), h.Host, h.Port)}
+	if you.HostKey == "" {
+		return moveStart{}, fmt.Errorf("the host key of %s is not in ~/.ssh/known_hosts, so the edges could not recognize it later: gitsi setup edge -host %s -user %s", h.Host, h.Host, h.User)
+	}
+	known, err := machines.KnownMandate()
+	return moveStart{ID: id, You: you, Term: known.Term}, err
+}
+
+// waitMove follows the move until this machine is the hub or the hub says that it stays. While the hub's SSH server is closed
+// nobody answers.
+func waitMove(ctx context.Context, env *module.Env) error {
+	quiet := *env
+	quiet.Stdout = io.Discard
+	last, heard := "", time.Now()
+	tick := time.NewTicker(movePoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the hub goes on with the move by itself (gitsi machines says which one is the hub): %w", ctx.Err())
+		case <-tick.C:
+		}
+		if now, err := config.Load(); err == nil && now.Role == config.RoleHub {
+			*env.Config = *now
+			return nil
+		}
+		var p moveProgress
+		err := quiet.CallHub(ctx, moveProgressOp, nil, &p, nil)
+		if _, moved := movedTo(err); moved {
+			if _, err := FollowHub(ctx, env.Config, err); err != nil {
+				return err
+			}
+			if env.Config.Role != config.RoleHub {
+				return fmt.Errorf("the hub is another machine now: %s@%s", env.Config.Hub.User, env.Config.Hub.Host)
+			}
+			return nil
+		}
+		switch {
+		case err == nil && p.State == moveFailed:
+			return fmt.Errorf("the hub is still the hub, as it was: %s", watch.Printable(p.Error, 2000))
+		case err == nil && p.State != moveRunning:
+			return errors.New("the hub did not start the move, so nothing was changed: run the command again")
+		case err == nil:
+			heard = time.Now()
+			if p.Step != "" && p.Step != last {
+				last = p.Step
+				fmt.Fprintln(env.Stdout, watch.Printable("  "+p.Step, 200))
+			}
+		case time.Since(heard) > moveWait:
+			return fmt.Errorf("the hub has not answered for %s, so it is not known whether it handed over. Check that it is on; any gitsi command here finishes the change when it did: %w", moveWait, err)
+		}
+	}
+}

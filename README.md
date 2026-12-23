@@ -124,7 +124,17 @@ removed there still enters the reserve until then.
 When the hub changes machine the edges follow it by themselves: `gitsi watch` at once, and any other command says `The hub is <name>
 now` the first time it needs it. The clones go to the new one without touching their remotes.
 
-To use another machine as the hub, prepare it with `setup hub` and run `gitsi setup move` on the current one:
+To change which machine is the hub, on a prepared one:
+
+```powershell
+gitsi move here [-dry-run]   # this machine becomes the hub, and the hub one of its edges
+```
+
+It copies the repos, the projects with their private values, the mailbox and the aliases while the hub works, closes the hub for the
+last copy and hands over. If something fails before that, the hub stays as it was. To go back, run it on the other machine. Stop the
+devstack first: containers, images and volumes are not moved.
+
+To copy the hub to a machine that is not prepared as a reserve, set it up with `setup hub` and run `gitsi setup move` on the current one:
 
 ```powershell
 gitsi setup move -host <new-hub-ip> -user <user-on-it> -dry-run   # what would be copied, and what the new hub lacks to build
@@ -172,6 +182,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | Group | Purpose | Commands |
 |---|---|---|
 | `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `tunnel-token` (the token of the hub's tunnel), `completion` (Tab in PowerShell) |
+| `move` | change which machine is the hub | `here` (this one becomes the hub, and the hub one of its edges) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |

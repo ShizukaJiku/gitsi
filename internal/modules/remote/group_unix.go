@@ -5,9 +5,11 @@ package remote
 import (
 	"os/exec"
 	"syscall"
+
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
 
-var detachWorker = func(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+var detachWorker = func(c *exec.Cmd) { procx.Outlive(c) }
 
 func startGroup(c *exec.Cmd) (func() error, error) {
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

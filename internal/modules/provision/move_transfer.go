@@ -16,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	hubserver "github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -47,23 +48,34 @@ func pushRepos(ctx context.Context, env *module.Env, hub *newHub, h holdings, na
 		if err != nil || safe.Branch(branch) != nil {
 			branch = "main"
 		}
-		if err := hub.call(ctx, env, bridge.EnsureOp, bridge.EnsureArgs{Name: name, Branch: branch}, nil); err != nil {
+		if err := hub.ensureRepo(ctx, env, name, branch); err != nil {
 			failed[name] = err
 			continue
 		}
 		if len(h.repos[name]) == 0 {
 			continue
 		}
-		if _, err := hub.git.Out(ctx, "-c", "safe.directory=*", "--git-dir", bare, "push", "--quiet", hub.repoURL(name), "refs/*:refs/*"); err != nil {
+		if _, err := hub.git.Out(ctx, "-c", "safe.directory=*", "--git-dir", bare, "push", "--quiet", hub.repoURL(hub.repos, name), "refs/*:refs/*"); err != nil {
 			failed[name] = err
 		}
 	}
 	return failed
 }
 
+// ensureRepo has the new hub create the repo where it takes the copy, when it lacks it.
+func (h *newHub) ensureRepo(ctx context.Context, env *module.Env, name, branch string) error {
+	if h.reserve {
+		return h.call(ctx, env, moveReadyOp, readyArgs{Create: map[string]string{name: branch}}, nil)
+	}
+	return h.call(ctx, env, bridge.EnsureOp, bridge.EnsureArgs{Name: name, Branch: branch}, nil)
+}
+
 // sendFiles uploads the missing projects and files as one mailbox item, verified and resumable, and has the new hub place them.
 func sendFiles(ctx context.Context, env *module.Env, hub *newHub, h holdings, todo pending) (installResult, error) {
 	args := installArgs{Hosts: todo.hosts, Projects: map[string]string{}}
+	if hub.reserve {
+		args.Mailbox = &env.Config.Mailbox
+	}
 	var res installResult
 	if len(todo.projects)+len(todo.files) > 0 {
 		f, err := os.CreateTemp("", "gitsi-move-*.tar.gz")
@@ -84,7 +96,7 @@ func sendFiles(ctx context.Context, env *module.Env, hub *newHub, h holdings, to
 			return res, err
 		}
 		item.Enc = mailbox.EncGzip
-		conn, err := hubclient.Dial(ctx, hub.Transport, mailbox.CapDrop)
+		conn, err := hubclient.Dial(ctx, hub.Transport, mailbox.CapDrop, hubserver.ReserveCap)
 		if err != nil {
 			return res, err
 		}

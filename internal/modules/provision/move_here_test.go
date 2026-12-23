@@ -1,0 +1,540 @@
+package provision
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
+)
+
+// herePC is a whole machine: its home, its configuration and its (fake) SSH server.
+type herePC struct {
+	*hereTest
+	name, home, addr, key string
+	env                   *module.Env
+	out                   *bytes.Buffer
+	sys                   *sshSystem
+	sessions              string // what listCommands prints
+}
+
+// hereTest is a hub and an edge that may replace it. Every operation runs with the real code of the machine that serves it.
+type hereTest struct {
+	*moveTest
+	laptop, pc *herePC
+	calls      []string // operations served, "<machine> <op>"
+	fail       func(n int, call string) (before, after bool)
+	twoHubs    bool
+}
+
+func (m *herePC) as(fn func()) {
+	saved := map[string]string{}
+	for k, v := range map[string]string{"HOME": m.home, "USERPROFILE": m.home, "USERNAME": m.name, "COMPUTERNAME": strings.ToUpper(m.name),
+		"ProgramData": filepath.Join(m.home, "ProgramData"), "GIT_CONFIG_GLOBAL": filepath.Join(m.home, "gitconfig")} {
+		saved[k] = os.Getenv(k)
+		os.Setenv(k, v)
+	}
+	machine := hubMachine
+	hubMachine = func() (System, error) { return m, nil }
+	defer func() {
+		hubMachine = machine
+		for k, v := range saved {
+			os.Setenv(k, v)
+		}
+	}()
+	fn()
+}
+
+func (m *herePC) PowerShell(ctx context.Context, s string) (string, error) {
+	if strings.HasSuffix(s, listCommands) {
+		return m.sessions, nil
+	}
+	return m.sys.PowerShell(ctx, s)
+}
+func (m *herePC) Run(ctx context.Context, name string, args ...string) (string, error) {
+	return m.sys.Run(ctx, name, args...)
+}
+func (m *herePC) ReadFile(p string) ([]byte, error)     { return m.sys.ReadFile(p) }
+func (m *herePC) WriteFile(p string, data []byte) error { return m.sys.WriteFile(p, data) }
+func (m *herePC) Logf(string, ...any)                   {}
+
+func (m *herePC) lay() layout.Layout { return layout.ForHub(m.env.Config, m.home) }
+
+func (m *herePC) reload() {
+	m.as(func() {
+		cfg, err := config.Load()
+		if err != nil {
+			m.Fatal(err)
+		}
+		*m.env.Config = *cfg
+	})
+}
+
+// link is ssh from anywhere to m.
+type link struct{ *herePC }
+
+func (link) Run(context.Context, string) (transport.Result, error) {
+	return transport.Result{}, errors.New("not used")
+}
+func (link) Forward(context.Context, []transport.Forward) (transport.Tunnel, error) {
+	return nil, errors.New("not used")
+}
+
+var errCut = &fault.Error{Kind: fault.Unreachable, Msg: "the connection was cut"}
+
+func (l link) Call(ctx context.Context, _ string, in io.Reader, out, stderr io.Writer) (int, error) {
+	if !l.sys.running {
+		return 0, errCut
+	}
+	l.reload()
+	raw, err := io.ReadAll(in)
+	if err != nil {
+		return 0, err
+	}
+	call := l.name + " ?"
+	for op := range l.env.HubOps {
+		if bytes.Contains(raw, []byte(`"`+op+`"`)) {
+			call = l.name + " " + op
+		}
+	}
+	l.calls = append(l.calls, call)
+	var before, after bool
+	if l.fail != nil {
+		before, after = l.fail(len(l.calls), call)
+	}
+	if before {
+		return 0, errCut
+	}
+	answer := out
+	if after {
+		answer = io.Discard
+	}
+	l.as(func() {
+		err = hubop.Serve(ctx, bytes.NewReader(raw), answer, stderr, module.HubLookup(l.env, l.env.HubOps))
+	})
+	l.check()
+	if after {
+		return 0, errCut
+	}
+	return 0, err
+}
+
+func (l link) Stream(ctx context.Context, _ string) (transport.Stream, error) {
+	if !l.sys.running {
+		return nil, errCut
+	}
+	client, server := net.Pipe()
+	root := filepath.FromSlash(l.lay().Mailbox)
+	go func() {
+		rw := proto.Armor(server)
+		_ = hub.Serve(ctx, rw, rw, hub.Config{Agent: "test", Caps: []string{mailbox.CapDrop}, Handler: &mailbox.Handler{Store: &mailbox.Store{Root: root}}})
+		server.Close()
+	}()
+	return client, nil
+}
+
+// check is what must hold at any moment: one hub at most.
+func (h *hereTest) check() {
+	hubs := 0
+	for _, m := range []*herePC{h.laptop, h.pc} {
+		m.as(func() {
+			if cfg, err := config.Load(); err == nil && cfg.Role == config.RoleHub {
+				hubs++
+			}
+		})
+	}
+	h.twoHubs = h.twoHubs || hubs > 1
+}
+
+func (h *hereTest) peer(m *herePC) *herePC {
+	if m == h.pc {
+		return h.laptop
+	}
+	return h.pc
+}
+
+// newHereTest is a laptop that is the hub, with a repo, a project and one item in each box, and a prepared pc.
+func newHereTest(t *testing.T) *hereTest {
+	t.Helper()
+	base := newMoveTest(t)
+	h := &hereTest{moveTest: base}
+	ops := module.IndexHubOps(mod{}.HubOps())
+	build := func(name, home, addr, pub string, env *module.Env, out *bytes.Buffer) *herePC {
+		m := &herePC{hereTest: h, name: name, home: home, addr: addr, key: pub, env: env, out: out}
+		m.sys = &sshSystem{running: true, firewallSystem: firewallSystem{admitted: []string{"192.0.2.1", "192.0.2.5"}, fakeSystem: fakeSystem{adminResp: "False", files: map[string]string{
+			filepath.Join(home, "ProgramData", "ssh", "sshd_config"): "AllowUsers " + name + "\n",
+		}}}}
+		env.HubOps = ops
+		writeTestKey(t, home, pub)
+		return m
+	}
+	h.laptop = build("ana", base.dest.home+"-laptop", "192.0.2.5", keyHub, base.env, base.out)
+	// moveTest made its hub in HOME: that one is the laptop
+	h.laptop.home = os.Getenv("HOME")
+	writeTestKey(t, h.laptop.home, keyHub)
+	h.laptop.sys.files[filepath.Join(h.laptop.home, "ProgramData", "ssh", "sshd_config")] = "AllowUsers ana\n"
+	out := &bytes.Buffer{}
+	h.pc = build("bob", base.dest.home, "192.0.2.1", keyOwn, &module.Env{Config: config.Default(), Stdin: strings.NewReader(""), Stdout: out, Stderr: out}, out)
+	for _, m := range []*herePC{h.laptop, h.pc} {
+		o := h.peer(m)
+		m.sys.files[filepath.Join(m.home, ".ssh", "authorized_keys")] = o.key + "\n"
+		if err := os.WriteFile(filepath.Join(m.home, ".ssh", "known_hosts"), []byte(transport.HostKeyName(o.addr, 0)+" "+edPub+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.env.Transport = link{o}
+		m.env.LayoutFn = func(context.Context) (layout.Layout, error) { return o.lay(), nil }
+	}
+
+	oldWork, oldDial, oldAdmin, oldDocker, oldPublish, oldPoll, oldRetry := startMoveWork, moveDial, moveIsAdmin, moveDocker, publishHubSelf, movePoll, activateRetry
+	t.Cleanup(func() {
+		startMoveWork, moveDial, moveIsAdmin, moveDocker, publishHubSelf, movePoll, activateRetry = oldWork, oldDial, oldAdmin, oldDocker, oldPublish, oldPoll, oldRetry
+	})
+	movePoll, activateRetry = time.Millisecond, 0
+	moveIsAdmin = func() bool { return true }
+	moveDocker = func(context.Context) (string, error) { return "", errors.New("no Docker") }
+	publishHubSelf = func(string, string) (string, error) { return "", nil }
+	moveDial = func(_ context.Context, _ *module.Env, host, _ string, _ int, _ string, _ bool) (*newHub, error) {
+		m := h.pc
+		if host == h.laptop.addr {
+			m = h.laptop
+		}
+		return &newHub{Transport: link{m}, lay: m.lay(), git: gitx.New(""), keyFile: "/keys/gitsi", os: "windows", repoURL: func(repos, name string) string { return repos + "/" + name + ".git" }}, nil
+	}
+	startMoveWork = func() error { // in this process, and whole before the answer: the real one goes on by itself
+		hub := h.laptop
+		h.laptop.reload()
+		if h.laptop.env.Config.Role != config.RoleHub {
+			hub = h.pc
+		}
+		if err := moveWorker(context.Background(), hub.env, nil); err != nil {
+			fmt.Fprintln(hub.out, "worker:", err)
+		}
+		h.check()
+		return nil
+	}
+
+	fp := func(k string) string { s, _ := Fingerprint(k); return s }
+	h.laptop.as(func() {
+		err := h.laptop.env.Config.Update(func(c *config.Config) error {
+			c.Role, c.Mailbox.Shared, c.Agent.Hosts = config.RoleHub, true, []string{"api.example.com"}
+			c.Edges = []config.Edge{{Name: "bob@BOB", Key: fp(keyOwn), Addresses: []string{h.pc.addr}}}
+			return nil
+		})
+		id := h.pc.id()
+		reg := machines.Of(h.laptop.env.Config)
+		err = errors.Join(err, reg.SetReserve(machines.Machine{ID: id, Name: "bob@BOB"}, machines.Reserve{Reserve: config.Reserve{Host: h.pc.addr, Port: 22}, User: "bob", HostKey: edFP}))
+		_, rerr := reg.Rename("bob@BOB", "pc")
+		if err = errors.Join(err, rerr); err != nil {
+			t.Fatal(err)
+		}
+		h.commit(h.laptop.lay().Repos, "api", "refs/heads/develop", "one")
+		h.project()
+		store := &mailbox.Store{Root: filepath.FromSlash(h.laptop.lay().Mailbox)}
+		for box, name := range map[mailbox.Box]string{mailbox.Inbox: "for-the-hub", mailbox.Outbox: "for-an-edge"} {
+			if _, err := store.Add(box, mailbox.Text, name, strings.NewReader(name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	h.pc.as(func() {
+		err := h.pc.env.Config.Update(func(c *config.Config) error {
+			c.Role, c.Hub = config.RoleEdge, config.Hub{Host: h.laptop.addr, User: "ana", KeyFile: filepath.Join(h.pc.home, ".ssh", "gitsi_ed25519"), Alias: "gitsi-hub"}
+			c.Reserve = config.Reserve{Host: h.pc.addr, Port: 22}
+			c.Edges = []config.Edge{{Name: "ana@ANA", Key: fp(keyHub), Addresses: []string{h.laptop.addr}}}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(h.pc.home, ".gitsi", "repos")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h.greet(h.pc)
+	return h
+}
+
+func (m *herePC) id() (id string) {
+	m.as(func() {
+		var err error
+		if id, err = machines.LocalID(); err != nil {
+			m.Fatal(err)
+		}
+	})
+	return id
+}
+
+// greet is any command of m against its hub: it leaves the hub's layout in its cache.
+func (h *hereTest) greet(m *herePC) {
+	h.Helper()
+	m.reload()
+	info := h.peer(m).lay().Info()
+	info["os"], info["hub-ops"] = "windows", "1"
+	m.as(func() {
+		if _, _, err := (&hubview.Resolver{Transport: servedHub{cfg: hub.Config{Agent: "t", Info: info}}, Config: m.env.Config}).Refresh(context.Background()); err != nil {
+			h.Fatal(err)
+		}
+	})
+}
+
+func (m *herePC) moveHere(args ...string) (err error) {
+	m.out.Reset()
+	m.as(func() { err = moveHereCmd(context.Background(), m.env, append([]string{"-yes"}, args...)) })
+	h := m.hereTest
+	h.check()
+	h.laptop.reload()
+	h.pc.reload()
+	return err
+}
+
+// isHub checks that m rules with everything the hub held, and the other one is its edge and reserve.
+func (h *hereTest) isHub(m *herePC, term int, commit string) {
+	h.Helper()
+	o := h.peer(m)
+	if m.env.Config.Role != config.RoleHub || m.env.Config.Hub.Host != "" || !m.sys.running {
+		h.Fatalf("%s is not the hub: %+v, ssh %v", m.name, m.env.Config, m.sys.running)
+	}
+	if c := o.env.Config; c.Role != config.RoleEdge || c.Hub.Host != m.addr || c.Hub.User != m.name || c.Reserve.Host != o.addr || !o.sys.running {
+		h.Fatalf("%s is not its edge: %+v, ssh %v", o.name, c, o.sys.running)
+	}
+	lay, old := m.lay(), o.lay()
+	if got := h.git("--git-dir", filepath.Join(lay.Repos, "api.git"), "for-each-ref", "--format=%(objectname)", "refs/heads/develop"); got != commit {
+		h.Errorf("develop is %s, want %s", got, commit)
+	}
+	if exists(filepath.FromSlash(old.Repos)) || !exists(filepath.FromSlash(old.Repos)+reserveSuffix) {
+		h.Error("a push to the machine that was the hub would still be taken")
+	}
+	projects, err := devstack.Registered(filepath.Join(lay.Home, "devstack"))
+	if err != nil || len(projects) != 1 {
+		h.Errorf("projects: %v %v", projects, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(lay.Home, "devstack", "shop", "folders", "CERTS", "sub", "ca.crt")); err != nil || string(b) != "ca" {
+		h.Errorf("the folder of a private value: %q %v", b, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(lay.Home, "devstack", "shop", "private", "shop.json")); !strings.Contains(string(b), filepath.ToSlash(lay.Home)+"/devstack/shop/folders/CERTS") {
+		h.Errorf("private values: %s", b)
+	}
+	for box, want := range map[mailbox.Box]string{mailbox.Inbox: "for-the-hub", mailbox.Outbox: "for-an-edge"} {
+		items, err := (&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}).List(box)
+		if err != nil || len(items) != 1 || items[0].Name != want {
+			h.Errorf("%s: %+v %v", box, items, err)
+		}
+	}
+	if exists(filepath.FromSlash(old.Mailbox)) {
+		h.Error("the machine that was the hub would deliver its mailbox again")
+	}
+	if !m.env.Config.Mailbox.Shared || !slices.Equal(m.env.Config.Agent.Hosts, []string{"api.example.com"}) {
+		h.Errorf("settings of the hub: %+v", m.env.Config)
+	}
+	m.as(func() {
+		if known, err := machines.KnownMandate(); err != nil || known.Term != term || known.Hub.ID != m.id() {
+			h.Errorf("mandate of the hub: %+v %v", known, err)
+		}
+		reserves, err := machines.Of(m.env.Config).Reserves("")
+		if err != nil || len(reserves) != 1 || reserves[0].ID != o.id() || reserves[0].Reserve.Host != o.addr || reserves[0].Reserve.HostKey != edFP {
+			h.Errorf("it introduces %+v %v", reserves, err)
+		}
+		if list, _ := machines.Of(m.env.Config).List(); !slices.ContainsFunc(list, func(m machines.Machine) bool { return m.Alias == "pc" }) {
+			h.Errorf("the aliases were lost: %+v", list)
+		}
+	})
+	o.as(func() {
+		if known, ok := machines.Elsewhere(o.env.Config); !ok || known.Term != term || known.Hub.ID != m.id() {
+			h.Errorf("it does not say who is the hub: %+v", known)
+		}
+	})
+	if h.twoHubs {
+		h.Error("there were two hubs at once")
+	}
+}
+
+func (h *hereTest) develop(m *herePC) string {
+	return h.git("--git-dir", filepath.Join(m.lay().Repos, "api.git"), "for-each-ref", "--format=%(objectname)", "refs/heads/develop")
+}
+
+func TestMoveHereAndBack(t *testing.T) {
+	h := newHereTest(t)
+	first := h.develop(h.laptop)
+	clone := t.TempDir()
+	h.git("init", "-q", clone)
+	h.git("-C", clone, "remote", "add", "edge", "gitsi-hub:"+h.laptop.lay().Repos+"/api.git")
+	h.git("-C", clone, "remote", "add", "folder", filepath.FromSlash(h.laptop.lay().Repos+"/api.git"))
+	goes := func(m *herePC, remote, want string) {
+		t.Helper()
+		m.as(func() {
+			if got, err := gitx.New(clone).Out(t.Context(), "remote", "get-url", "--push", remote); err != nil || filepath.ToSlash(got) != want {
+				t.Errorf("on %s, %s goes to %q, want %q (%v)", m.name, remote, got, want, err)
+			}
+		})
+	}
+	// what this machine had from an earlier time as the hub, and what it has as an edge
+	h.write(filepath.Join(h.pc.lay().Repos, "stale.git", "HEAD"), "ref: refs/heads/main")
+	h.write(filepath.Join(h.pc.lay().Home, "devstack", "edge-state"), "edge")
+
+	if err := h.pc.moveHere("-dry-run"); err != nil || h.pc.env.Config.Role != config.RoleEdge || h.laptop.env.Config.Role != config.RoleHub || !strings.Contains(h.pc.out.String(), "1 repos, 1 projects") {
+		t.Fatalf("%v\n%s", err, h.pc.out)
+	}
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, h.pc.out, h.laptop.out)
+	}
+	h.isHub(h.pc, 1, first)
+	if exists(filepath.Join(h.pc.lay().Repos, "stale.git")) {
+		t.Error("a repo of an earlier time as the hub came back")
+	}
+	goes(h.pc, "edge", h.pc.lay().Repos+"/api.git")
+	goes(h.laptop, "folder", "gitsi-hub:"+h.pc.lay().Repos+"/api.git")
+	if b, _ := os.ReadFile(filepath.Join(h.laptop.home, ".ssh", "config")); !strings.Contains(string(b), "HostName "+h.pc.addr) {
+		t.Errorf("ssh config: %s", b)
+	}
+
+	// work goes on there, with a rewritten branch, and then the hub goes back
+	h.pc.as(func() {
+		h.git("--git-dir", filepath.Join(h.pc.lay().Repos, "api.git"), "update-ref", "-d", "refs/heads/develop")
+		h.commit(h.pc.lay().Repos, "api", "refs/heads/develop", "rewritten")
+	})
+	second := h.develop(h.pc)
+	h.greet(h.laptop)
+	if err := h.laptop.moveHere(); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, h.laptop.out, h.pc.out)
+	}
+	h.isHub(h.laptop, 2, second)
+	if aside, _ := filepath.Glob(filepath.Join(h.laptop.lay().Repos, "api.git.before-*")); len(aside) != 1 {
+		t.Errorf("the history that was rewritten is not kept: %v", aside)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.pc.lay().Home, "devstack", "edge-state")); string(b) != "edge" {
+		t.Error("what the edge had did not come back")
+	}
+	goes(h.laptop, "folder", h.laptop.lay().Repos+"/api.git")
+	goes(h.pc, "edge", "gitsi-hub:"+h.laptop.lay().Repos+"/api.git")
+}
+
+// The move is cut at every operation between the two machines, before it is done and after, when only the answer is lost.
+func TestMoveHereCutAtEveryStep(t *testing.T) {
+	h := newHereTest(t)
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, h.pc.out, h.laptop.out)
+	}
+	total := len(h.calls)
+	t.Logf("operations: %v", h.calls)
+	for n := 1; n <= total; n++ {
+		for _, lost := range []bool{false, true} {
+			if op := h.calls[n-1]; lost && (strings.HasSuffix(op, moveStateOp) || strings.HasSuffix(op, reserveAdmittedOp)) {
+				continue // it only reads: losing the answer is the same as not asking
+			}
+			t.Run(fmt.Sprintf("%d %s lost=%v", n, h.calls[n-1], lost), func(t *testing.T) {
+				h := newHereTest(t)
+				want := h.develop(h.laptop)
+				h.fail = func(i int, _ string) (bool, bool) { return i == n && !lost, i == n && lost }
+				err := h.pc.moveHere()
+				h.fail = nil
+				if !h.laptop.sys.running || h.twoHubs {
+					t.Fatalf("ssh of the laptop %v, two hubs %v", h.laptop.sys.running, h.twoHubs)
+				}
+				if h.pc.env.Config.Role != config.RoleHub {
+					if h.laptop.env.Config.Role != config.RoleHub || err == nil {
+						t.Fatalf("no hub, or no error: %v", err)
+					}
+					if h.develop(h.laptop) != want {
+						t.Fatal("the hub is not as it was")
+					}
+					if err := h.pc.moveHere(); err != nil {
+						t.Fatalf("running it again: %v\n%s", err, h.laptop.out)
+					}
+				}
+				h.isHub(h.pc, 1, want)
+			})
+		}
+	}
+}
+
+// The hub handed over and could not tell: the other machine finds out by asking it.
+func TestMoveHereFinishesWhenTheOtherMachineWasNotTold(t *testing.T) {
+	h := newHereTest(t)
+	want := h.develop(h.laptop)
+	h.fail = func(_ int, call string) (bool, bool) { return strings.HasSuffix(call, moveActivateOp), false }
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	h.isHub(h.pc, 1, want)
+}
+
+func TestMoveHereRefusesWithoutChangingAnything(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		prepare    func(*hereTest)
+	}{
+		{"not prepared", "not prepared to be the hub", func(h *hereTest) {
+			h.pc.as(func() {
+				_ = h.pc.env.Config.Update(func(c *config.Config) error { c.Reserve = config.Reserve{}; return nil })
+			})
+		}},
+		{"an edge that would not get in", "ana@ANA would not get in here", func(h *hereTest) {
+			h.pc.as(func() { _ = h.pc.env.Config.Update(func(c *config.Config) error { c.Edges = nil; return nil }) })
+		}},
+		{"an old edge", "carl@OLD", func(h *hereTest) {
+			h.laptop.as(func() {
+				_ = h.laptop.env.Config.Update(func(c *config.Config) error {
+					c.Edges = append(c.Edges, config.Edge{Name: "carl@OLD", Key: "SHA256:x"})
+					return nil
+				})
+			})
+		}},
+		{"a command in progress", "mvn install", func(h *hereTest) { h.laptop.sessions = "powershell.exe -c mvn install\r\n" }},
+		{"the stack is up", "devstack containers are running", func(h *hereTest) {
+			moveDocker = func(context.Context) (string, error) {
+				return "api\t" + filepath.Join(h.laptop.lay().Home, "devstack", "shop"), nil
+			}
+		}},
+		{"without administrator rights", "not an administrator", func(*hereTest) { moveIsAdmin = func() bool { return false } }},
+		{"a machine the hub does not know", "does not know that machine", func(h *hereTest) {
+			h.laptop.as(func() { _ = machines.Of(h.laptop.env.Config).Forget("pc") })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHereTest(t)
+			tc.prepare(h)
+			err := h.pc.moveHere()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("%v", err)
+			}
+			if h.pc.env.Config.Role != config.RoleEdge || h.laptop.env.Config.Role != config.RoleHub || !h.laptop.sys.running || slices.ContainsFunc(h.laptop.sys.scripts, func(s string) bool { return strings.Contains(s, "Stop-Service") }) {
+				t.Fatal("something changed")
+			}
+		})
+	}
+}
+
+// The scripts that look at the SSH sessions are real PowerShell: the one that reads runs here, and the one that closes is only parsed.
+func TestSSHSessionScriptsAreValidPowerShell(t *testing.T) {
+	onlyWindows(t)
+	sys := realSystem{out: io.Discard}
+	if out, err := sys.PowerShell(t.Context(), sshSessions+listCommands); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	for _, s := range []string{closeForMove(1234), reopenSSH} {
+		if out, err := sys.PowerShell(t.Context(), "$ErrorActionPreference = 'Stop'; $null = [scriptblock]::Create('"+strings.ReplaceAll(s, "'", "''")+"')"); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+}

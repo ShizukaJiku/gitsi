@@ -130,7 +130,7 @@ func newMoveTest(t *testing.T) *moveTest {
 			t.Fatal(err)
 		}
 	})
-	m.hub = &newHub{Transport: m.dest, lay: m.dest.lay, git: gitx.New(""), repoURL: func(name string) string { return m.dest.lay.Repos + "/" + name + ".git" }}
+	m.hub = &newHub{Transport: m.dest, lay: m.dest.lay, git: gitx.New(""), repos: m.dest.lay.Repos, repoURL: func(repos, name string) string { return repos + "/" + name + ".git" }}
 	for _, dir := range []string{m.lay.Home, m.dest.lay.Home} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -341,7 +341,7 @@ func TestMoveGoesOnAfterACut(t *testing.T) {
 func TestMoveInstallRejectsWhatGitsiDoesNotMove(t *testing.T) {
 	m := newMoveTest(t)
 	for _, name := range []string{"../x", "devstack/../../x", "/x", "C:/x", `devstack\shop\x`, "config.json", "devstack/shop", "proxy-ca/a/b", "devstack/shop//x", "mailbox/inbox/x/data", "mailbox/other/0123456789abcdef/data", "mailbox/inbox/0123456789abcdef/x"} {
-		if p, err := movedPath(m.lay, name); err == nil {
+		if p, err := movedPath(m.lay, places{}, name); err == nil {
 			t.Errorf("%q was accepted: %s", name, p)
 		}
 	}

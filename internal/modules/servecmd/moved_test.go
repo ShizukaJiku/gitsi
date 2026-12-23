@@ -8,16 +8,17 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	server "github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
-func greet(t *testing.T, cfg *config.Config) (proto.Frame, error) {
+func greet(t *testing.T, cfg *config.Config, caps ...string) (proto.Frame, error) {
 	t.Helper()
 	var in, out bytes.Buffer
-	proto.WriteJSON(proto.NewArmorWriter(&in), proto.KindHello, proto.Hello{Version: proto.Version, Agent: "edge"})
+	proto.WriteJSON(proto.NewArmorWriter(&in), proto.KindHello, proto.Hello{Version: proto.Version, Agent: "edge", Caps: caps})
 	env := &module.Env{Stdin: &in, Stdout: &out, Stderr: &bytes.Buffer{}, Config: cfg}
 	if err := (mod{}).run(context.Background(), env, []string{"--stdio"}); err != nil {
 		t.Fatal(err)
@@ -48,6 +49,18 @@ func TestAMachineThatIsNoLongerTheHubSaysWhichOneIs(t *testing.T) {
 	var oe *hubop.Error
 	if !errors.As(err, &oe) || oe.Code != hubop.CodeForbidden || !strings.Contains(string(oe.Moved), pc.ID) {
 		t.Fatalf("__hub: %v", err)
+	}
+
+	// the hub of now copies to it when it is a reserve; for anybody else, and when it is not one, the answer is the same
+	if _, err := greet(t, edge, server.ReserveCap); !errors.As(err, &re) {
+		t.Fatalf("a machine that is not a reserve served: %v", err)
+	}
+	edge.Reserve.Host = "192.0.2.5"
+	if _, err := greet(t, edge); !errors.As(err, &re) {
+		t.Fatalf("a reserve served an edge: %v", err)
+	}
+	if f, err := greet(t, edge, server.ReserveCap); err != nil || !strings.Contains(string(f.Payload), "layout.repos") {
+		t.Fatalf("a reserve must serve the hub: %s %v", f.Payload, err)
 	}
 
 	if f, err := greet(t, hub); err != nil || strings.Contains(string(f.Payload), `"term"`) {

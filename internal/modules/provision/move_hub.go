@@ -48,7 +48,8 @@ type stateArgs struct {
 }
 
 type hubState struct {
-	Repos    map[string]map[string]string `json:"repos"` // repo -> ref -> commit
+	Repos    map[string]map[string]string `json:"repos"`               // repo -> ref -> commit
+	ReposDir string                       `json:"repos_dir,omitempty"` // where they are
 	Projects map[string]string            `json:"projects"`
 	Files    map[string]string            `json:"files"` // name -> SHA256; a missing file is absent
 	Hosts    []string                     `json:"hosts"`
@@ -60,6 +61,7 @@ type installArgs struct {
 	Item     string            `json:"item,omitempty"` // in the hub's inbox; none when only hosts are missing
 	Projects map[string]string `json:"projects,omitempty"`
 	Hosts    []string          `json:"hosts,omitempty"`
+	Mailbox  *config.Mailbox   `json:"mailbox,omitempty"` // how the hub serves the mailbox
 }
 
 type installResult struct {
@@ -68,25 +70,30 @@ type installResult struct {
 
 // HubOps are the operations the hub serves for this module (docs/HUB-OPS.md).
 func (mod) HubOps() []module.HubOp {
-	return []module.HubOp{{Name: moveStateOp, Run: hubMoveState}, {Name: moveInstallOp, Run: hubMoveInstall},
+	return []module.HubOp{{Name: moveStateOp, OnReserve: true, Run: hubMoveState}, {Name: moveInstallOp, OnReserve: true, Run: hubMoveInstall},
+		{Name: moveReadyOp, OnReserve: true, Run: hubMoveReady}, {Name: moveActivateOp, OnReserve: true, Run: hubMoveActivate},
+		{Name: moveStartOp, Run: hubMoveStart}, {Name: moveProgressOp, Run: hubMoveProgress},
 		{Name: reserveAdmittedOp, Run: hubReserveAdmitted}, {Name: reserveLoginOp, Run: hubReserveLogin}}
 }
 
-// movedPath is where a moved file lives on this hub: devstack/<project>/<path>, proxy-ca/<name> or mailbox/<box>/<id>/<file>.
-func movedPath(lay layout.Layout, name string) (string, error) {
+// movedPath is where a moved file lives on this hub: devstack/<project>/<path>, proxy-ca/<name>, mailbox/<box>/<id>/<file>
+// or the register of machines.
+func movedPath(lay layout.Layout, at places, name string) (string, error) {
 	invalid := &hubop.Error{Code: hubop.CodeInvalid, Message: fmt.Sprintf("%q is not a file gitsi moves", name)}
 	if !filepath.IsLocal(filepath.FromSlash(name)) || path.Clean(name) != name || strings.ContainsAny(name, `\:`) {
 		return "", invalid
 	}
 	if rel, ok := strings.CutPrefix(name, projectPrefix); ok && strings.Contains(rel, "/") {
-		return filepath.Join(devstack.Root(lay.Home), filepath.FromSlash(rel)), nil
+		return filepath.Join(at.devstack, filepath.FromSlash(rel)), nil
 	}
 	if rel, ok := strings.CutPrefix(name, caPrefix); ok && !strings.Contains(rel, "/") {
-		opts, err := gateway.LocalOptions()
-		return filepath.Join(opts.Directory, "proxy-ca", rel), err
+		return filepath.Join(at.gateway, "proxy-ca", rel), nil
 	}
 	if rel, ok := strings.CutPrefix(name, mailPrefix); ok && mailFileRe.MatchString(rel) {
 		return filepath.Join(filepath.FromSlash(lay.Mailbox), filepath.FromSlash(rel)), nil
+	}
+	if name == registerFile {
+		return filepath.Join(filepath.FromSlash(lay.Home), filepath.FromSlash(name)), nil
 	}
 	return "", invalid
 }
@@ -102,11 +109,15 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if err != nil {
 		return nil, err
 	}
-	st := hubState{Files: map[string]string{}, Hosts: env.Config.Agent.Hosts, Missing: devstack.ToolProblems(a.Tools, a.Java)}
-	if st.Repos, err = bridgeRefs(ctx, lay.Repos); err != nil {
+	at, err := placesOf(env.Config, lay)
+	if err != nil {
 		return nil, err
 	}
-	if st.Projects, err = devstack.Registered(devstack.Root(lay.Home)); err != nil {
+	st := hubState{ReposDir: filepath.ToSlash(at.repos), Files: map[string]string{}, Hosts: env.Config.Agent.Hosts, Missing: devstack.ToolProblems(a.Tools, a.Java)}
+	if st.Repos, err = bridgeRefs(ctx, st.ReposDir); err != nil {
+		return nil, err
+	}
+	if st.Projects, err = devstack.Registered(at.devstack); err != nil {
 		return nil, err
 	}
 	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
@@ -117,7 +128,7 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 		st.Mail += len(items)
 	}
 	for _, name := range a.Files {
-		p, err := movedPath(lay, name)
+		p, err := movedPath(lay, at, name)
 		if err != nil {
 			return nil, err
 		}
@@ -154,13 +165,20 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 	}
 	var res installResult
 	if a.Item != "" {
-		if res, err = installMoved(lay, a); err != nil {
+		at, err := placesOf(env.Config, lay)
+		if err != nil {
+			return nil, err
+		}
+		if res, err = installMoved(lay, at, a); err != nil {
 			return nil, err
 		}
 	}
-	if len(hosts) > 0 {
+	if len(hosts) > 0 || a.Mailbox != nil {
 		err = env.Config.Update(func(c *config.Config) error {
 			c.Agent.Hosts = union(c.Agent.Hosts, hosts...)
+			if a.Mailbox != nil {
+				c.Mailbox = *a.Mailbox
+			}
 			return nil
 		})
 	}
@@ -168,7 +186,7 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 }
 
 // installMoved puts the uploaded files in their place. The item leaves the mailbox whatever happens: it carries private values.
-func installMoved(lay layout.Layout, a installArgs) (res installResult, err error) {
+func installMoved(lay layout.Layout, at places, a installArgs) (res installResult, err error) {
 	store := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
 	f, it, err := store.Open(mailbox.Inbox, a.Item)
 	if err != nil {
@@ -198,7 +216,7 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 		return res, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(a.Projects)) {
-		work := filepath.Join(devstack.Root(lay.Home), name)
+		work := filepath.Join(at.devstack, name)
 		if err := devstack.InstallRegistered(work, a.Projects[name], filepath.Join(tmp, "projects", name+".tar.gz")); err != nil {
 			return res, fmt.Errorf("project %s: %w", name, err)
 		}
@@ -219,7 +237,7 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 		if err != nil {
 			return err
 		}
-		dest, err := movedPath(lay, filepath.ToSlash(rel))
+		dest, err := movedPath(lay, at, filepath.ToSlash(rel))
 		if err != nil {
 			return err
 		}

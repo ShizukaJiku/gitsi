@@ -97,6 +97,11 @@ in a session of their own with the capability `session/1` (D35).
   The edge's layout cache keeps `hub_ops`; a cache without it is asked again.
 - A 5.0 hub also announces `id` (its identity) and `term` (which change of hub made it the hub; absent when there was none).
 
+## Operations on a reserve
+A machine prepared with `gitsi setup hub -reserve` is an edge, and also serves `setup.move-state`, `setup.move-install`,
+`setup.move-ready` and `setup.move-activate`, so that the hub can copy to it. In the greeting the hub asks for `reserve/1`: with it
+that machine answers as itself, and not with where the hub is.
+
 ## When the hub is another machine now
 A machine that is not the hub any more serves nothing. To the greeting it answers with an error frame, and to `__hub` with a
 `forbidden` error; both carry `message`, for an older edge, and `moved`: the `term` and the `hub` (id, alias, name and how to reach
@@ -119,6 +124,10 @@ it). The edge checks that machine and uses it from then on (docs/DECISIONS.md, D
 | `setup.move-state` | `files` (names of what `setup move` copies), `tools`, `java` | what this hub holds: `repos` (each ref's commit), `projects` (registered revision), `files` (SHA256 of the named ones that exist), `hosts`, `mail` (how many items wait in its mailbox), and `missing`: the tools and JDKs it lacks | none |
 | `setup.reserve-admitted` | - | for `setup hub -reserve`: `hub` (its name and public key), `edges` (name, addresses and public key of each one it admits), `firewall` (every address it admits), `skipped` (keys whose line has options). Public keys only |
 | `setup.reserve-login` | `me` (as in `machines.list`), `how` (`host`, `port`, `user`, `host_key`, `tunnel_host`) | the hub pins that fingerprint and logs in to the reserve: it fails unless its firewall, its SSH server and the hub's key all work. Then it keeps `how` and introduces the machine to the edges |
+| `setup.move-start` | `check` (only look), `id` (the machine that asks to be the hub), `you` (how it reaches this one), `term` (the last change it knows) | `repos`, `projects`, `files` to copy and `missing` tools there. Without `check` it starts the move and answers at once; it refuses while the hub is in use | none |
+| `setup.move-progress` | - | `state` (`running`, `failed`, `done`), `step`, `error` of the last move. Once the hub handed over, the answer is the one of a machine that is not the hub | none |
+| `setup.move-ready` | `create` (repo -> branch), `drop` (repos), `projects` | only on a reserve: prepares its copy; what it drops is renamed, not deleted | none |
+| `setup.move-activate` | `term` | only on a reserve: it becomes the hub with that term, which must be later than the one it knows. Repeating it changes nothing | none |
 | `setup.move-install` | `item` (a mailbox upload), `projects` (revision of each one in it), `hosts` | `set_aside`: the folder where files that were different went. The item always leaves the mailbox: it carries private values. Only `devstack/<project>/...`, `proxy-ca/<name>` and `mailbox/<box>/<id>/` `data` and `meta.json` are accepted | none |
 | `update.binary` | `os`, `arch` (Go's names) | `path` on the hub, `sha256`, `size` of the gitsi published for that platform (an arm64 Windows or macOS edge also gets amd64) | none |
 | `agent.binary` | `name` (`claude`), `os`, `arch` | `path` on the hub, `sha256`, `size` of the agent the hub's user has installed; any other program is refused | egress |

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -74,6 +73,13 @@ func FollowHub(ctx context.Context, cfg *config.Config, cause error) (string, er
 	}
 	f := &follower{ctx: ctx, cfg: cfg, known: known}
 	if m, ok := movedTo(cause); ok {
+		// the hub handed over to this machine, and something was cut before it knew
+		if self, err := machines.LocalID(); err == nil && m.Hub.ID == self && m.Term >= known.Term && cfg.Reserve.Host != "" {
+			if err := takeOver(ctx, cfg, m.Term); err != nil {
+				return "", fmt.Errorf("this machine is the hub now, but it could not finish becoming it: %w", err)
+			}
+			return "this machine", nil
+		}
 		if m.Term < known.Term || m.Term == known.Term && m.Hub.ID != known.Hub.ID {
 			return "", fmt.Errorf("%s says that the hub is %s now, but that is older than what this machine knows: ignored", cfg.Hub.Host, m.Hub.Label())
 		}
@@ -105,10 +111,13 @@ type follower struct {
 	lay   layout.Layout // the last machine greeted
 }
 
-// asHub is m as this edge's hub: the login key, the alias git uses and the way through a tunnel stay this edge's own.
-func (f *follower) asHub(m machines.Machine) config.Hub {
-	h := config.Hub{Host: m.Reserve.Host, User: m.Reserve.User, Port: m.Reserve.Port, KeyFile: f.cfg.Hub.KeyFile, Alias: f.cfg.Hub.Alias,
-		OS: "windows", TunnelHost: m.Reserve.TunnelHost, TunnelCommand: f.cfg.Hub.TunnelCommand} // only a Windows machine can be a reserve
+func (f *follower) asHub(m machines.Machine) config.Hub { return asHub(m, f.cfg.Hub) }
+
+// asHub is m as the hub of an edge that used before: the login key, the alias git uses and the way through a tunnel stay the edge's
+// own.
+func asHub(m machines.Machine, before config.Hub) config.Hub {
+	h := config.Hub{Host: m.Reserve.Host, User: m.Reserve.User, Port: m.Reserve.Port, KeyFile: before.KeyFile, Alias: before.Alias,
+		OS: "windows", TunnelHost: m.Reserve.TunnelHost, TunnelCommand: before.TunnelCommand} // only a Windows machine can be a reserve
 	if h.Port == 22 {
 		h.Port = 0
 	}
@@ -184,35 +193,45 @@ func (f *follower) adopt(m machines.Mandate) (string, error) {
 		return m.Hub.Label(), fmt.Errorf("git still goes to the previous hub: %w", err)
 	}
 	if knew {
-		if err := redirectRemotes(f.ctx, gitx.New(""), after.HostAlias(), was.Repos, f.lay.Repos); err != nil {
+		alias := after.HostAlias()
+		if err := redirectRemotes(f.ctx, gitx.New(""), alias, layout.ForHub(f.cfg, home).Repos, remoteBase(alias, was.Repos), remoteBase(alias, f.lay.Repos)); err != nil {
 			return m.Hub.Label(), fmt.Errorf("the git remotes of the clones could not be redirected (in each one: gitsi share): %w", err)
 		}
 	}
 	return m.Hub.Label(), nil
 }
 
-// redirectRemotes makes every clone of this user that points to a repo in from, on the hub, use the one in to. The clones are not
-// known, so it is a rule of git's own (url.<base>.insteadOf) in the user's configuration, one for each folder the hub had before.
-func redirectRemotes(ctx context.Context, g *gitx.Git, alias, from, to string) error {
-	base := func(repos string) string { return alias + ":" + strings.TrimRight(repos, "/") + "/" }
-	olds := []string{base(from)}
+// remoteBase is what the remotes of the repos in repos start with, on an edge whose git reaches the hub as alias.
+func remoteBase(alias, repos string) string { return alias + ":" + localBase(repos) }
+
+// localBase is the same on the hub itself, where the bridge is one more folder.
+func localBase(repos string) string { return strings.TrimRight(filepath.ToSlash(repos), "/") + "/" }
+
+// redirectRemotes makes every clone of this user whose remote starts with from use the hub at to. The clones are not known, so it
+// is a rule of git's own (url.<base>.insteadOf) in the user's configuration, one for each folder the hub had before. own is the
+// bridge folder of this machine, which its clones name when it is, or was, the hub.
+func redirectRemotes(ctx context.Context, g *gitx.Git, alias, own, from, to string) error {
+	olds := []string{from}
 	// the rules of earlier changes: they must lead to the hub of now, not to a hub that was
-	out, _ := g.Out(ctx, "config", "--global", "--get-regexp", `^url\.`+regexp.QuoteMeta(alias+":")+`.*\.insteadof$`) // it fails when there is none
+	out, _ := g.Out(ctx, "config", "--global", "--get-regexp", `^url\..*\.insteadof$`) // it fails when there is none
 	for line := range strings.Lines(out) {
 		key, old, ok := strings.Cut(strings.TrimSpace(line), ".insteadof ")
-		if !ok {
-			continue
+		if !ok || !strings.HasPrefix(old, alias+":") && localBase(old) != localBase(own) {
+			continue // the user's own
 		}
 		olds = union(olds, old)
 		if _, err := g.Out(ctx, "config", "--global", "--unset-all", key+".insteadof"); err != nil && !strings.Contains(err.Error(), "exit status 5") {
 			return err // 5: already gone, this base had several rules
 		}
 	}
+	if from == localBase(own) {
+		olds = union(olds, filepath.FromSlash(from)) // how a clone made on the hub names it
+	}
 	for _, old := range olds {
-		if old == base(to) {
+		if filepath.ToSlash(old) == to {
 			continue
 		}
-		if _, err := g.Out(ctx, "config", "--global", "--add", "url."+base(to)+".insteadOf", old); err != nil {
+		if _, err := g.Out(ctx, "config", "--global", "--add", "url."+to+".insteadOf", old); err != nil {
 			return err
 		}
 	}

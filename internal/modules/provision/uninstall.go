@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -56,7 +57,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	}
 	for _, root := range []string{own, hubHome} {
 		if root != "" {
-			copies, _ := filepath.Glob(filepath.Join(root, "devstack", "*", "worktrees"))
+			copies, _ := filepath.Glob(filepath.Join(root, "devstack*", "*", "worktrees"))
 			aside, _ := filepath.Glob(filepath.Join(root, "*", "devstack", "*", "worktrees")) // set aside by setup move
 			keep = append(append(keep, copies...), aside...)
 		}
@@ -153,7 +154,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	}
 
 	if hubHome != "" && hubHome != own { // a folder the user chose: only what gitsi creates there
-		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
+		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "devstack.reserve", "devstack.edge", machines.Folder, "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
 			remove(filepath.Join(hubHome, n))
 		}
 		old, _ := filepath.Glob(filepath.Join(hubHome, layout.BinaryName+".old-*"))

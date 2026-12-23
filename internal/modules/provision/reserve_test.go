@@ -106,6 +106,11 @@ func (r *reserveTest) reserve(args ...string) error {
 
 // introduced are the reserves the hub tells the edges about.
 func (r *reserveTest) introduced() []machines.Machine {
+	for _, k := range []string{"HOME", "USERPROFILE"} { // the hub's own identity
+		edge := os.Getenv(k)
+		os.Setenv(k, r.hubHome)
+		defer os.Setenv(k, edge)
+	}
 	list, err := machines.Register{Dir: filepath.Join(r.hubHome, ".gitsi", machines.Folder)}.Reserves("")
 	if err != nil {
 		r.t.Fatal(err)

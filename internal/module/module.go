@@ -179,7 +179,9 @@ type HubOp struct {
 	// Quick marks a short, read-only answer (a list, a status): the edge may send it through the session `watch` keeps instead of a
 	// new ssh (internal/opsrelay). Anything long, with effects or with a large answer stays out.
 	Quick bool
-	Run   func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
+	// OnReserve: a machine prepared to become the hub (gitsi setup hub -reserve) serves it too, so that the hub can copy to it.
+	OnReserve bool
+	Run       func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
 }
 
 // IndexHubOps indexes operations by name (Env.HubOps).
@@ -250,6 +252,16 @@ func (e *Env) DialHub(ctx context.Context, caps ...string) (*hubclient.Conn, err
 // here, so there is one gate whichever way the request arrives.
 func HubLookup(env *Env, ops map[string]HubOp) hubop.Lookup {
 	return func(name string) (hubop.Handler, error) {
+		if op := ops[name]; op.OnReserve && env.Config.Role != config.RoleHub && env.Config.Reserve.Host != "" {
+			return func(ctx context.Context, args json.RawMessage, emit func(hubop.Event)) (any, error) {
+				own := *env // its layout is this machine's, not its hub's
+				own.LayoutFn = func(context.Context) (layout.Layout, error) {
+					home, err := os.UserHomeDir()
+					return layout.ForHub(env.Config, home), err
+				}
+				return op.Run(ctx, &own, args, emit)
+			}, nil
+		}
 		if env.Config.Role != config.RoleHub {
 			if m, ok := machines.Elsewhere(env.Config); ok {
 				moved, _ := json.Marshal(m)

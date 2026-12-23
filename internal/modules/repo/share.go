@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
-	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
@@ -144,17 +142,8 @@ func hubEnsureBare(ctx context.Context, env *module.Env, raw json.RawMessage, _ 
 		roots, _ := g.Out(ctx, "-c", "safe.directory=*", "--git-dir", bare, "rev-list", "--max-parents=0", "--all")
 		return bridge.EnsureResult{Branches: strings.Fields(out), Roots: strings.Fields(roots)}, nil
 	}
-	if _, err := g.Out(ctx, "init", "--bare", "--quiet", "-b", a.Branch, bare); err != nil {
+	if err := bridge.Create(ctx, bare, a.Branch); err != nil {
 		return nil, err
 	}
-	setOwner(ctx, bare)
 	return bridge.EnsureResult{Created: true}, nil
-}
-
-// setOwner hands the new repo to the hub's user: an administrator SSH session creates it owned by the Administrators group, and
-// git then refuses it in the user's other sessions ("dubious ownership"). Best effort, as icacls /C: the repo already exists.
-func setOwner(ctx context.Context, dir string) {
-	if user := os.Getenv("USERNAME"); user != "" {
-		_ = procx.Background(exec.CommandContext(ctx, "icacls", dir, "/setowner", user, "/T", "/C", "/Q")).Run()
-	}
 }

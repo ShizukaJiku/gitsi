@@ -27,7 +27,9 @@ type newHub struct {
 	transport.Transport
 	lay     layout.Layout
 	git     *gitx.Git // logs in to that hub as gitsi does
-	repoURL func(name string) string
+	repoURL func(repos, name string) string
+	repos   string // where it takes the repos (hubState.ReposDir)
+	reserve bool   // it is prepared to be the hub, and still an edge (move_here.go)
 	keyFile string
 	os      string
 }
