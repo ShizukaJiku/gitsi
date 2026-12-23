@@ -31,11 +31,12 @@ type SessionHandler interface {
 
 // Config describes the server.
 type Config struct {
-	Agent   string            // announced in the Hello
-	Caps    []string          // capabilities this hub offers
-	Info    map[string]string // data the hub announces in the greeting (layout, version...)
-	Handler Handler           // nil: only the greeting is served
-	Log     io.Writer         // when the edge asks for it (Hello.Verbose), one line per frame served; nil: none
+	Agent   string              // announced in the Hello
+	Caps    []string            // capabilities this hub offers
+	Info    map[string]string   // data the hub announces in the greeting (layout, version...)
+	Moved   *proto.ErrorPayload // this machine is not the hub any more: the answer to the greeting, instead of serving
+	Handler Handler             // nil: only the greeting is served
+	Log     io.Writer           // when the edge asks for it (Hello.Verbose), one line per frame served; nil: none
 }
 
 // Serve serves frames until the channel closes cleanly (nil) or there is a protocol error. Only frames go out on out. A Handler
@@ -60,6 +61,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, cfg Config) error {
 	if err := json.Unmarshal(f.Payload, &peer); err != nil || peer.Version != proto.Version {
 		_ = proto.WriteError(out, fmt.Sprintf("unsupported version (hub=%d)", proto.Version))
 		return fmt.Errorf("%w: client %d", proto.ErrVersion, peer.Version)
+	}
+	if cfg.Moved != nil {
+		return proto.WriteJSON(out, proto.KindError, cfg.Moved)
 	}
 	if err := proto.WriteJSON(out, proto.KindHello, proto.Hello{Version: proto.Version, Agent: cfg.Agent, Caps: cfg.Caps, Info: cfg.Info}); err != nil {
 		return err

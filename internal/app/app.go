@@ -43,6 +43,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 // Modules returns the registered modules. To add a feature, add it here.
@@ -169,10 +170,40 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if ssh, ok := env.Transport.(*transport.SSHExec); ok && (cmd.NeedsHub || cmd.Name == "check" || res.display == "status") {
 		cfg.Hub.Host = ssh.Settle(ctx) // before anything names the hub
 	}
+	if cmd.DirectSSH && env.LayoutFn != nil {
+		// shortcut: the layout is cached for 10 minutes, so a change in that time is not seen here; watch sees it at once.
+		if _, err := env.HubLayout(ctx); err != nil {
+			moved, ferr := env.Follow(ctx, cfg, err)
+			fe, _ := fault.As(err)
+			switch {
+			case moved != "":
+				tellMoved(stderr, moved, ferr, "")
+				env = newEnv(cfg, stdin, stdout, stderr, mode)
+			case ferr != nil || fe != nil && (fe.Kind == fault.Unreachable || fe.Kind == fault.Timeout):
+				return exitCode(res.display, errors.Join(err, ferr), stderr)
+			}
+			// any other failure is of the hub's gitsi: these commands only need its ssh, and may be how it gets repaired
+		}
+	}
 	if err := cmd.Run(ctx, env, res.rest); err != nil {
-		return exitCode(res.display, err, stderr)
+		code := exitCode(res.display, err, stderr)
+		if cmd.NeedsHub && ctx.Err() == nil {
+			moved, ferr := env.Follow(ctx, cfg, err)
+			tellMoved(stderr, moved, ferr, " Run the command again.") // not repeated here: it may have done part of its work
+		}
+		return code
 	}
 	return 0
+}
+
+// tellMoved says that this machine uses another hub from now on, or why it could not change.
+func tellMoved(stderr io.Writer, hub string, err error, next string) {
+	if hub != "" {
+		fmt.Fprintf(stderr, "The hub is %s now, and this machine already uses it.%s\n", watch.Printable(hub, 100), next)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, watch.Printable(err.Error(), 500))
+	}
 }
 
 // otherRole says where a command of the other role runs, and how to ask for it from here.
@@ -198,7 +229,7 @@ func newOpID() string {
 // decides it: the edge asks for it and caches it).
 func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode outputMode) *module.Env {
 	env := &module.Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Config: cfg, Verbose: mode.verbose, Quiet: mode.quiet, JSON: mode.json,
-		HubOps: module.IndexHubOps(hubOps(Modules()))}
+		HubOps: module.IndexHubOps(hubOps(Modules())), Follow: provision.FollowHub}
 	// a hand-edited config.json with an invalid value gets no transport: authorize explains it (and 'gitsi config set' fixes it)
 	if cfg.Role == config.RoleEdge && cfg.Hub.Host != "" && cfg.Hub.Validate() == nil {
 		ssh := provision.EdgeTransport(cfg.Hub)
@@ -223,7 +254,7 @@ func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode 
 				return c, true
 			}
 		}
-		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf,
+		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf, Greeted: provision.LearnMandate,
 			Dial: func(ctx context.Context, _ transport.Transport, caps ...string) (*hubclient.Conn, error) {
 				return env.DialHub(ctx, caps...)
 			}}

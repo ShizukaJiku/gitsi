@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -69,6 +70,10 @@ type Env struct {
 	// Sessions gives a session with the hub's serve loop through a running watch's carrier (set by app); ok false when it cannot,
 	// and nothing reached the hub. nil: always ssh. DialHub uses it.
 	Sessions func(ctx context.Context, caps []string) (conn *hubclient.Conn, ok bool)
+
+	// Follow makes this edge use the hub's new machine when err says that it changed, or that nobody answers (set by app). It returns
+	// the new hub's label, "" when there is nothing to follow. cfg is brought up to date.
+	Follow func(ctx context.Context, cfg *config.Config, err error) (string, error)
 
 	progress *progress.Reporter
 }
@@ -148,7 +153,9 @@ type Command struct {
 	JSON bool
 	// NeedsHub requires, on the edge, a configured hub (an available transport). It does not apply on the hub.
 	NeedsHub bool
-	Run      func(ctx context.Context, env *Env, args []string) error
+	// DirectSSH: it uses the hub's ssh without greeting gitsi there, so app checks first that this machine is still the hub.
+	DirectSSH bool
+	Run       func(ctx context.Context, env *Env, args []string) error
 	// Flags are the command's options ("-dir", "-keep"...), for tab completion. A test compares them with its FlagSet.
 	Flags []string
 	// Complete proposes values for the argument after args (service names, repos, config keys...). Optional; tab completion calls
@@ -244,6 +251,10 @@ func (e *Env) DialHub(ctx context.Context, caps ...string) (*hubclient.Conn, err
 func HubLookup(env *Env, ops map[string]HubOp) hubop.Lookup {
 	return func(name string) (hubop.Handler, error) {
 		if env.Config.Role != config.RoleHub {
+			if m, ok := machines.Elsewhere(env.Config); ok {
+				moved, _ := json.Marshal(m)
+				return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: m.MovedMessage(), Moved: moved, Exit: fault.NotConfigured.ExitCode()}
+			}
 			return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is not a hub (its role is " + string(env.Config.Role) + ")",
 				Hint: "check the hub's address on the edge (gitsi config show), or set this machine up with: gitsi setup hub"}
 		}

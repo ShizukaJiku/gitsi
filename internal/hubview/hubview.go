@@ -38,6 +38,7 @@ type Resolver struct {
 	TTL       time.Duration
 	Now       func() time.Time
 	Dial      Dialer
+	Greeted   func(Announced) // told of each hub that greeted; nil: nobody
 	// Debugf, when not nil, reports what was done (cache or greeting). gitsi -v uses it.
 	Debugf func(format string, a ...any)
 }
@@ -121,6 +122,8 @@ func (r *Resolver) Refresh(ctx context.Context) (layout.Layout, string, error) {
 type Announced struct {
 	Version string // its gitsi's version
 	OS      string // its system, as Go names it ("windows", "linux"); validated: it chooses commands, never goes into one
+	ID      string // its identity (internal/machines); empty before 5.0
+	Term    int    // its mandate: 0 while the hub never changed machine
 }
 
 // Announce is Refresh with everything the hub announced.
@@ -156,8 +159,19 @@ func (r *Resolver) Announce(ctx context.Context) (layout.Layout, Announced, erro
 	if o := conn.Hello.Info["os"]; osName.MatchString(o) {
 		a.OS = o
 	}
+	a.ID = conn.Hello.Info["id"]
+	a.Term, _ = strconv.Atoi(conn.Hello.Info["term"])
+	if r.Greeted != nil {
+		r.Greeted(a)
+	}
 	r.writeCache(cacheFile{Key: r.key(), Fetched: r.now(), Layout: l, HubVersion: hubVersion, HubOps: ops})
 	return l, a, nil
+}
+
+// Cached is the layout the hub had when it was last asked, however long ago.
+func (r *Resolver) Cached() (layout.Layout, bool) {
+	c, ok := r.readCache()
+	return c.Layout, ok
 }
 
 func (r *Resolver) readCache() (cacheFile, bool) {

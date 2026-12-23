@@ -62,6 +62,8 @@ type Error struct {
 	Message string `json:"message"`
 	Hint    string `json:"hint,omitempty"`
 	Exit    int    `json:"exit,omitempty"`
+	// Moved comes from a machine that is no longer the hub and knows which one is (machines.Mandate).
+	Moved json.RawMessage `json:"moved,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }

@@ -95,6 +95,12 @@ in a session of their own with the capability `session/1` (D35).
 - A 2.0 hub announces in its greeting `hub-ops: 1` (this envelope's version), `os` and `arch` (Go's names: `windows`,
   `amd64`). An edge that does not see `hub-ops` stops before running anything and says the hub runs a gitsi older than 2.0.
   The edge's layout cache keeps `hub_ops`; a cache without it is asked again.
+- A 5.0 hub also announces `id` (its identity) and `term` (which change of hub made it the hub; absent when there was none).
+
+## When the hub is another machine now
+A machine that is not the hub any more serves nothing. To the greeting it answers with an error frame, and to `__hub` with a
+`forbidden` error; both carry `message`, for an older edge, and `moved`: the `term` and the `hub` (id, alias, name and how to reach
+it). The edge checks that machine and uses it from then on (docs/DECISIONS.md, D53). It does not repeat the operation.
 
 ## Operations
 | Operation | Args | Result | Feature |

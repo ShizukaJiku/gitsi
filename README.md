@@ -121,6 +121,9 @@ The hub says which machines to admit, logs in to check it and introduces this ma
 learn it (`gitsi watch`, or `gitsi machines`). Run it again after admitting or removing an edge on the hub: an edge
 removed there still enters the reserve until then.
 
+When the hub changes machine the edges follow it by themselves: `gitsi watch` at once, and any other command says `The hub is <name>
+now` the first time it needs it. The clones go to the new one without touching their remotes.
+
 To use another machine as the hub, prepare it with `setup hub` and run `gitsi setup move` on the current one:
 
 ```powershell

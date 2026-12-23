@@ -94,6 +94,11 @@ it.
 (`gitsi watch`, with the same options) and exits; the user sees an "installed; restarting watch with the new version" line. When the new binary does not start,
 it says so and stays stopped (it does not loop).
 
+**Restart when the hub changes machine:** when the hub answers that it is another machine now, or does not answer and one of the
+machines it introduced is the hub, the edge starts using it and `watch` restarts the same way, so that everything it holds goes to
+the new one. While the new hub cannot be used yet it says why and keeps trying. It also restarts when another gitsi command on this
+machine changed the hub (it looks every 5 s).
+
 **Restart after any update:** the same restart happens when the update was not watch's own: every 30 s `watch` compares its
 executable on disk with the one it started from (size and time first, the SHA-256 only when they differ) and, when the content
 changed, restarts the same way. So a manual `gitsi update` on an edge, or `gitsi update -publish` on the hub, leaves `watch`

@@ -31,7 +31,7 @@ func (m mod) Commands() []module.Command {
 	return []module.Command{{
 		Name:    "docker",
 		Summary: "Set up this machine's docker client to use the hub's Docker",
-		Roles:   module.Edge, Feature: policy.Exec, NeedsHub: true, Run: m.cmd,
+		Roles:   module.Edge, Feature: policy.Exec, NeedsHub: true, DirectSSH: true, Run: m.cmd,
 	}}
 }
 

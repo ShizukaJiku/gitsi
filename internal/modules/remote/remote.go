@@ -30,9 +30,9 @@ func (mod) Name() string { return "remote" }
 func (m mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "run", Summary: "Run a command on the hub with live output",
-			Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: m.run, Flags: []string{"-cwd", "-get", "-repo"}},
+			Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, DirectSSH: true, Run: m.run, Flags: []string{"-cwd", "-get", "-repo"}},
 		{Name: "connect", Summary: "Open the hub's shell in this terminal",
-			Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: connectCmd},
+			Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, DirectSSH: true, Run: connectCmd},
 		{Group: "job", Name: "start", Summary: "Start a command in the background on the hub", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: startCmd, Flags: []string{"-cwd", "-repo"}},
 		{Group: "job", Name: "ls", JSON: true, Summary: "List the hub's jobs", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: jobsCmd},
 		{Group: "job", Name: "logs", Summary: "A job's output: <n|id> [-f] [-tail N]", Roles: module.Edge, Feature: policy.Exec, NeedsHub: true, Run: logsCmd, Flags: []string{"-f", "-tail"}},

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
@@ -78,6 +79,8 @@ type session struct {
 	ui        ui
 	ctx       context.Context // the session's, for what the menu starts
 	cancel    func()
+	restart   func(why string) // ends watch and starts it again
+	why       atomic.Pointer[string]
 
 	// What the tray menu shows, read in the background (menu*.go), and the tunnels it opened.
 	mailbox  cache[[]mailbox.Item]

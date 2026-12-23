@@ -30,6 +30,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -160,10 +161,14 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 	defer cancel()
 	s.cancel = cancel
 	var replaced atomic.Bool
+	s.restart = func(why string) { s.why.Store(&why); replaced.Store(true); cancel() }
+	var watching sync.WaitGroup
+	defer func() { cancel(); watching.Wait() }() // nothing of this command goes on after it returns
 	if self, serr := os.Executable(); serr == nil {
-		var watching sync.WaitGroup
-		defer func() { cancel(); watching.Wait() }() // nothing of this command goes on after it returns
-		watching.Go(func() { runWatchBinary(ctx, self, binaryCheckEvery, func() { replaced.Store(true); cancel() }) })
+		watching.Go(func() { runWatchBinary(ctx, self, binaryCheckEvery, func() { s.restart("gitsi was updated on disk") }) })
+	}
+	if env.Config.Role == config.RoleEdge {
+		watching.Go(func() { s.watchHub(ctx, hubCheckEvery) })
 	}
 	if env.Config.Role == config.RoleHub {
 		err = s.runHub(ctx)
@@ -171,7 +176,7 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 		err = s.runEdge(ctx)
 	}
 	if replaced.Load() {
-		s.printf("gitsi was updated on disk; restarting watch with the new version")
+		s.printf("%s; restarting watch", *s.why.Load())
 		err = watch.ErrRestart
 	}
 	if errors.Is(err, watch.ErrRestart) {
@@ -261,6 +266,7 @@ func (s *session) runEdge(ctx context.Context) error {
 		Dial: reroute.track(func(ctx context.Context) (io.ReadWriter, func(), error) {
 			conn, err := dialNeeding(ctx, env.Transport, watch.Cap, errNoWatch, clip.Cap)
 			if err != nil {
+				s.follow(ctx, err)
 				return nil, nil, err
 			}
 			hubClip.Store(conn.Has(clip.Cap))
@@ -312,8 +318,50 @@ func (s *session) runEdge(ctx context.Context) error {
 	return err
 }
 
+// follow changes to the hub's new machine when err says that there is one. watch then starts again: everything it holds (the
+// transport, the relay, the menu) was made for the hub it had.
+func (s *session) follow(ctx context.Context, err error) {
+	if s.env.Follow == nil || ctx.Err() != nil {
+		return
+	}
+	cfg, lerr := loadConfig() // a copy: the one of this process is being read by others
+	if lerr != nil || !cfg.Hub.SameHub(s.env.Config.Hub) {
+		return // changed already: watchHub sees it
+	}
+	hub, ferr := s.env.Follow(ctx, cfg, err)
+	if ferr != nil {
+		s.printf("%s", watch.Printable(ferr.Error(), 500))
+	}
+	if hub != "" {
+		s.restart("the hub is " + watch.Printable(hub, 100) + " now")
+	}
+}
+
+// hubCheckEvery is how often watch looks at whether another gitsi command changed this machine's hub.
+const hubCheckEvery = 5 * time.Second
+
+func (s *session) watchHub(ctx context.Context, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if cfg, err := loadConfig(); err == nil && (cfg.Role != config.RoleEdge || !cfg.Hub.SameHub(s.env.Config.Hub)) {
+			s.restart("this machine's hub changed")
+			return
+		}
+	}
+}
+
 // fatal: errors that retrying does not fix (configuration, key, host key, hub's gitsi without watch). The network and a powered-off hub do get fixed.
 func fatal(err error) bool {
+	var re *proto.RemoteError
+	if errors.As(err, &re) && re.Moved != nil {
+		return false // the new hub may not answer yet: the next try follows it again
+	}
 	return errors.Is(err, errNoWatch) || fault.Permanent(err)
 }
 

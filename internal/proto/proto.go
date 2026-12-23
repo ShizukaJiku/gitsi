@@ -139,6 +139,8 @@ func OpOf(ctx context.Context) (id string, verbose bool) {
 // ErrorPayload is the payload of KindError.
 type ErrorPayload struct {
 	Message string `json:"message"`
+	// Moved comes from a machine that is no longer the hub and knows which one is (machines.Mandate); the edge follows it.
+	Moved json.RawMessage `json:"moved,omitempty"`
 }
 
 // WriteJSON writes a frame with a JSON payload.
@@ -156,7 +158,10 @@ func WriteError(w io.Writer, msg string) error {
 }
 
 // RemoteError is an error sent by the other side.
-type RemoteError struct{ Message string }
+type RemoteError struct {
+	Message string
+	Moved   json.RawMessage // ErrorPayload.Moved
+}
 
 func (e *RemoteError) Error() string { return "the hub answered: " + e.Message }
 
@@ -169,7 +174,7 @@ func Expect(r io.Reader, k Kind) (Frame, error) {
 	if f.Kind == KindError {
 		var e ErrorPayload
 		_ = json.Unmarshal(f.Payload, &e)
-		return Frame{}, &RemoteError{Message: e.Message}
+		return Frame{}, &RemoteError{Message: e.Message, Moved: e.Moved}
 	}
 	if f.Kind != k {
 		return Frame{}, fmt.Errorf("expected frame %d and got %d", k, f.Kind)

@@ -4,6 +4,7 @@ package servecmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -54,6 +56,13 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	}
 	if !*stdio {
 		return errors.New("use 'gitsi serve --stdio' (there is no network mode: the hub opens no ports)")
+	}
+	if m, ok := machines.Elsewhere(env.Config); ok {
+		moved, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		return hub.Serve(ctx, proto.NewArmorReader(env.Stdin), proto.NewArmorWriter(env.Stdout), hub.Config{Moved: &proto.ErrorPayload{Message: m.MovedMessage(), Moved: moved}})
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
@@ -138,6 +147,12 @@ func hubInfo(cfg *config.Config) map[string]string {
 	info := layout.ForHub(cfg, home).Info()
 	info["version"] = version.String()
 	info["os"], info["arch"] = runtime.GOOS, runtime.GOARCH
+	if id, err := machines.LocalID(); err == nil && cfg.Role == config.RoleHub {
+		info["id"] = id
+		if m, err := machines.KnownMandate(); err == nil && m.Hub.ID == id {
+			info["term"] = strconv.Itoa(m.Term)
+		}
+	}
 	info[hubop.InfoKey] = strconv.Itoa(hubop.Version)
 	return info
 }

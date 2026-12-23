@@ -14,6 +14,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/prompt"
@@ -143,6 +144,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if err := machines.ForgetHub(); err != nil { // what this hub says from now on is what counts
+		fmt.Fprintf(env.Stdout, "Warning: what was known of the previous hub could not be forgotten: %v\n", err)
 	}
 	p, _ := config.Path()
 	fmt.Fprintf(env.Stdout, "Configuration saved in %s\n", p)
@@ -287,7 +291,7 @@ func printHubCommand(env *module.Env, cause error, host string, port int, user, 
 
 // learnHub asks the hub for its folder layout, which the hub decides, and caches it (no foreign paths in this configuration).
 func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
-	r := &hubview.Resolver{Transport: t, Config: env.Config}
+	r := &hubview.Resolver{Transport: t, Config: env.Config, Greeted: LearnMandate}
 	lay, a, err := r.Announce(ctx)
 	if err != nil {
 		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", fault.Line(err))

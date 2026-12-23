@@ -1,0 +1,288 @@
+package provision
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
+)
+
+const idOld, idPC, idX = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"
+
+// followTest is an edge whose hub was 192.0.2.5, and the machines that answer it: what each one says over the real protocol.
+type followTest struct {
+	t     *testing.T
+	cfg   *config.Config
+	home  string
+	hosts map[string]hub.Config
+	keys  map[string]string // host -> the key it presents; edPub when missing
+}
+
+type servedHub struct {
+	transport.Transport
+	cfg hub.Config
+}
+
+func (s servedHub) Stream(context.Context, string) (transport.Stream, error) {
+	client, server := net.Pipe()
+	go func() {
+		rw := proto.Armor(server)
+		_ = hub.Serve(context.Background(), rw, rw, s.cfg)
+		server.Close()
+	}()
+	return client, nil
+}
+
+var errSilent = &fault.Error{Kind: fault.Unreachable, Msg: "the hub does not answer"}
+
+func newFollowTest(t *testing.T) *followTest {
+	t.Helper()
+	env, _, home := edgeEnv(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, "gitconfig"))
+	f := &followTest{t: t, cfg: env.Config, home: home, hosts: map[string]hub.Config{}, keys: map[string]string{}}
+	err := f.cfg.Update(func(c *config.Config) error {
+		c.Hub = config.Hub{Host: "192.0.2.5", User: "owner", KeyFile: filepath.Join(home, ".ssh", "gitsi_ed25519"), Alias: "gitsi-hub"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldGreet := greetHub
+	greetHub = func(ctx context.Context, h config.Hub) (layout.Layout, hubview.Announced, error) {
+		served, ok := f.hosts[h.Host]
+		if !ok {
+			return layout.Layout{}, hubview.Announced{}, errSilent
+		}
+		return (&hubview.Resolver{Transport: servedHub{cfg: served}, Config: &config.Config{Hub: h}, CachePath: os.DevNull}).Announce(ctx)
+	}
+	t.Cleanup(func() { greetHub = oldGreet })
+	withScanner(t, func(_ context.Context, host string, port int) (string, error) {
+		if _, ok := f.hosts[host]; !ok {
+			return "", errors.New("timed out")
+		}
+		key := f.keys[host]
+		if key == "" {
+			key = edPub
+		}
+		return transport.HostKeyName(host, port) + " " + key, nil
+	})
+	// what the edge knew of the hub it had
+	f.rules("192.0.2.5", idOld, 0, "C:/old/repos")
+	f.used()
+	return f
+}
+
+// rules makes host answer as a hub with that term (0: none).
+func (f *followTest) rules(host, id string, term int, repos string) {
+	info := layout.Layout{Home: "C:/g", Binary: "C:/g/gitsi.exe", Mailbox: "C:/g/mailbox", Jobs: "C:/g/jobs", Repos: repos}.Info()
+	info["version"], info["os"], info["hub-ops"], info["id"] = "5.0.0", "windows", "1", id
+	if term > 0 {
+		info["term"] = strconv.Itoa(term)
+	}
+	f.hosts[host] = hub.Config{Agent: "t", Info: info}
+}
+
+// used is any command against the edge's hub: it leaves its layout in the cache.
+func (f *followTest) used() {
+	f.t.Helper()
+	if _, _, err := (&hubview.Resolver{Transport: servedHub{cfg: f.hosts[f.cfg.Hub.Host]}, Config: f.cfg}).Refresh(f.t.Context()); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// ceded makes host answer that the hub is m.
+func (f *followTest) ceded(host string, m machines.Mandate) {
+	raw, _ := json.Marshal(m)
+	f.hosts[host] = hub.Config{Moved: &proto.ErrorPayload{Message: m.MovedMessage(), Moved: raw}}
+}
+
+func pcAt(host string) machines.Machine {
+	return machines.Machine{ID: idPC, Alias: "pc", Name: "ana@PC", Reserve: machines.Reserve{Reserve: config.Reserve{Host: host, Port: 22}, User: "ana", HostKey: edFP}}
+}
+
+// ask greets the edge's hub, as any command does, and follows what comes out.
+func (f *followTest) ask() (string, error) {
+	f.t.Helper()
+	_, _, err := greetHub(f.t.Context(), f.cfg.Hub)
+	if err == nil {
+		f.t.Fatal("the hub answered as a hub")
+	}
+	return FollowHub(f.t.Context(), f.cfg, err)
+}
+
+func (f *followTest) follows(want string) {
+	f.t.Helper()
+	got, err := f.ask()
+	if err != nil || got != want {
+		f.t.Fatalf("followed %q, want %q (%v)", got, want, err)
+	}
+	if saved, err := config.Load(); err != nil || saved.Hub.Host != f.cfg.Hub.Host {
+		f.t.Fatalf("saved hub = %+v %v", saved.Hub, err)
+	}
+}
+
+func (f *followTest) stays(want string) {
+	f.t.Helper()
+	got, err := f.ask()
+	if got != "" || (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
+		f.t.Fatalf("followed %q, error %v; want none and %q", got, err, want)
+	}
+	if saved, _ := config.Load(); saved.Hub.Host != "192.0.2.5" || f.cfg.Hub.Host != "192.0.2.5" {
+		f.t.Fatalf("the hub changed: %+v", saved.Hub)
+	}
+}
+
+func TestAnEdgeFollowsTheHubToItsNewMachine(t *testing.T) {
+	f := newFollowTest(t)
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.stays("cannot use it yet") // it does not answer yet
+	f.rules("192.0.2.1", idPC, 0, "C:/new/repos")
+	f.stays("does not say that it is the hub yet")
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	f.follows("pc")
+	if h := f.cfg.Hub; h.Host != "192.0.2.1" || h.User != "ana" || h.Port != 0 || h.KeyFile == "" || h.Alias != "gitsi-hub" {
+		t.Errorf("hub = %+v", h)
+	}
+	if known, err := machines.KnownMandate(); err != nil || known.Term != 1 || known.Hub.ID != idPC {
+		t.Errorf("mandate = %+v %v", known, err)
+	}
+	ssh, _ := os.ReadFile(filepath.Join(f.home, ".ssh", "config"))
+	if !strings.Contains(string(ssh), "HostName 192.0.2.1") || strings.Contains(string(ssh), "192.0.2.5") {
+		t.Errorf("git goes to:\n%s", ssh)
+	}
+	if known := knownFingerprint(filepath.Join(f.home, ".ssh", "known_hosts"), "192.0.2.1", 0); known != edFP {
+		t.Errorf("its key is not pinned: %q", known)
+	}
+}
+
+// The machine that was the hub is off: the edge asks the ones it was introduced to.
+func TestAnEdgeFindsTheHubAmongTheReserves(t *testing.T) {
+	f := newFollowTest(t)
+	x := pcAt("192.0.2.9")
+	x.ID, x.Name, x.Alias = idX, "ana@X", "x"
+	if _, err := machines.KeepReserves([]machines.Machine{x, pcAt("192.0.2.1")}); err != nil {
+		t.Fatal(err)
+	}
+	delete(f.hosts, "192.0.2.5")
+	f.rules("192.0.2.1", idPC, 0, "C:/new/repos") // a reserve that nobody made the hub
+	f.stays("")
+	f.ceded("192.0.2.9", machines.Mandate{Term: 2, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 2, "C:/new/repos")
+	f.follows("pc")
+}
+
+func TestAnEdgeDoesNotFollowWhatItCannotTrust(t *testing.T) {
+	t.Run("an older term", func(t *testing.T) {
+		f := newFollowTest(t)
+		LearnMandate(hubview.Announced{ID: idOld, Term: 3})
+		f.rules("192.0.2.1", idPC, 2, "C:/new/repos")
+		f.ceded("192.0.2.5", machines.Mandate{Term: 2, Hub: pcAt("192.0.2.1")})
+		f.stays("older than what this machine knows")
+	})
+	t.Run("two hubs with the same term", func(t *testing.T) {
+		f := newFollowTest(t)
+		LearnMandate(hubview.Announced{ID: idX, Term: 2})
+		f.rules("192.0.2.1", idPC, 2, "C:/new/repos")
+		f.ceded("192.0.2.5", machines.Mandate{Term: 2, Hub: pcAt("192.0.2.1")})
+		f.stays("older than what this machine knows")
+	})
+	t.Run("another host key", func(t *testing.T) {
+		f := newFollowTest(t)
+		f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+		f.keys["192.0.2.1"] = keyA
+		f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+		f.stays("does not match the expected one")
+	})
+	t.Run("another machine with that key", func(t *testing.T) {
+		f := newFollowTest(t)
+		f.rules("192.0.2.1", idX, 1, "C:/new/repos")
+		f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+		f.stays("does not say that it is the hub yet")
+	})
+	t.Run("itself", func(t *testing.T) {
+		f := newFollowTest(t)
+		me := pcAt("192.0.2.1")
+		me.ID, _ = machines.LocalID()
+		f.rules("192.0.2.1", me.ID, 1, "C:/new/repos")
+		f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: me})
+		f.stays("")
+	})
+	t.Run("another failure", func(t *testing.T) {
+		f := newFollowTest(t)
+		if hub, err := FollowHub(t.Context(), f.cfg, errors.New("permission denied")); hub != "" || err != nil {
+			t.Fatalf("%q %v", hub, err)
+		}
+	})
+}
+
+// Away from the hub's network the new one is reached through its own tunnel, with this edge's command.
+func TestAnEdgeFollowsThroughTheTunnelOfTheNewHub(t *testing.T) {
+	f := newFollowTest(t)
+	pc := pcAt("192.0.2.1")
+	pc.Reserve.TunnelHost = "ssh2.example.com"
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	f.keys["192.0.2.1"] = keyA // on this network that address is somebody else's
+	var asked []string
+	withTunnelScanner(t, edPub, &asked)
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pc})
+	f.follows("pc")
+	if h := f.cfg.Hub; h.TunnelHost != "ssh2.example.com" || h.TunnelCommand != defaultTunnelCommand || len(asked) != 1 {
+		t.Errorf("hub = %+v, asked %q", h, asked)
+	}
+}
+
+// Every clone keeps working without being touched, also after the hub changes twice and comes back.
+func TestTheRemotesOfTheClonesFollowTheHub(t *testing.T) {
+	f := newFollowTest(t)
+	clone := t.TempDir()
+	g := gitx.New(clone)
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "hub", "gitsi-hub:C:/old/repos/app.git"}, {"remote", "add", "origin", "https://example.com/app.git"}} {
+		if _, err := g.Out(t.Context(), args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goes := func(want string) {
+		t.Helper()
+		if got, err := g.Out(t.Context(), "remote", "get-url", "--push", "hub"); err != nil || got != want {
+			t.Fatalf("git goes to %q, want %q (%v)", got, want, err)
+		}
+	}
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	f.follows("pc")
+	goes("gitsi-hub:C:/new/repos/app.git")
+	f.used()
+
+	x := pcAt("192.0.2.9")
+	x.ID, x.Alias = idX, "x"
+	f.ceded("192.0.2.1", machines.Mandate{Term: 2, Hub: x})
+	f.rules("192.0.2.9", idX, 2, "D:/third/repos")
+	f.follows("x")
+	goes("gitsi-hub:D:/third/repos/app.git")
+	f.used()
+
+	old := pcAt("192.0.2.5")
+	old.ID, old.Alias = idOld, "laptop"
+	f.ceded("192.0.2.9", machines.Mandate{Term: 3, Hub: old})
+	f.rules("192.0.2.5", idOld, 3, "C:/old/repos")
+	f.follows("laptop")
+	goes("gitsi-hub:C:/old/repos/app.git")
+	if got, _ := g.Out(t.Context(), "remote", "get-url", "origin"); got != "https://example.com/app.git" {
+		t.Fatalf("origin changed: %s", got)
+	}
+}
