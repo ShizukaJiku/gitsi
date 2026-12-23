@@ -71,6 +71,9 @@ func KeepMandate(m Mandate) (bool, error) {
 	if err != nil || m.Term <= known.Term {
 		return false, err
 	}
+	if m.Hub.ID == known.Hub.ID && m.Hub.Reserve.Host == "" { // it only announced its term: the way to it stays
+		m.Hub = known.Hub
+	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return false, err

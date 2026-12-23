@@ -517,3 +517,19 @@ func TestAPairedEdgeKnowsWhereTheHubIs(t *testing.T) {
 		t.Errorf("%+v %v", m, ok)
 	}
 }
+
+// A later term of the same hub does not say how to reach it: what was known of that stays, for the edges that ask this machine.
+func TestALaterTermKeepsTheWayToTheHub(t *testing.T) {
+	f := newFollowTest(t)
+	if _, err := machines.KeepMandate(machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")}); err != nil {
+		t.Fatal(err)
+	}
+	LearnMandate(hubview.Announced{ID: idPC, Term: 3})
+	if m, ok := machines.Elsewhere(f.cfg); !ok || m.Term != 3 || m.Hub.Reserve.Host != "192.0.2.1" {
+		t.Errorf("%+v %v", m, ok)
+	}
+	LearnMandate(hubview.Announced{ID: idX, Term: 4})
+	if m, err := machines.KnownMandate(); err != nil || m.Term != 4 || m.Hub.ID != idX || m.Hub.Reserve.Host != "" {
+		t.Errorf("another hub at the address of the earlier one: %+v %v", m, err)
+	}
+}
