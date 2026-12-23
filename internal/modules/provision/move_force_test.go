@@ -247,3 +247,12 @@ func TestYieldChecksWhoAsks(t *testing.T) {
 		t.Error("it is not the hub any more")
 	}
 }
+
+// A copy that was under way when the reserve became the hub ends there.
+func TestTheNewHubTakesNothingOfACopyUnderWay(t *testing.T) {
+	h := newLost(t)
+	h.pc.as(func() {
+		_, err := hubMoveInstall(t.Context(), h.pc.env, []byte(`{"hosts":["old.example.com"],"mailbox":{}}`), nil)
+		refuses(t, "a copy", err, "this machine is the hub")
+	})
+}

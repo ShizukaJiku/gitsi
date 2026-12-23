@@ -157,6 +157,9 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 	if err := hubop.Args(raw, &a); err != nil {
 		return nil, err
 	}
+	if a.Mailbox != nil && env.Config.Role == config.RoleHub { // it took the place of the hub that is copying here
+		return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is the hub: it takes no copy of another one"}
+	}
 	for name := range a.Projects {
 		if err := errors.Join(safe.FileName(name), safe.Name("project", name)); err != nil {
 			return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
