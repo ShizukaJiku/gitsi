@@ -318,6 +318,7 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 	}
 	fmt.Fprintf(env.Stdout, "Hub layout (decided by the hub%s):\n", version)
 	printLayout(env.Stdout, lay)
+	pointClones(ctx, env, lay.Repos)
 	if a.OS != "" {
 		// how later commands start in the hub's shell (PowerShell or sh); a failure only means it is learned again next setup
 		if err := env.Config.Update(func(c *config.Config) error { c.Hub.OS = a.OS; return nil }); err != nil {

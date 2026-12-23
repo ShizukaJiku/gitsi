@@ -136,6 +136,9 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 			})
 		}
 	}
+	add("remove the rules gitsi left in your git configuration for clones that followed the hub, if any", func(ctx context.Context) error {
+		return dropCloneRules(ctx, u.cfg, u.home)
+	})
 	remove(filepath.Join(sshDir, "gitsi_ed25519"))
 	remove(filepath.Join(sshDir, "gitsi_ed25519.pub"))
 

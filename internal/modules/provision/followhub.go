@@ -17,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -278,19 +279,11 @@ func localBase(repos string) string { return strings.TrimRight(filepath.ToSlash(
 // is a rule of git's own (url.<base>.insteadOf) in the user's configuration, one for each folder the hub had before. own is the
 // bridge folder of this machine, which its clones name when it is, or was, the hub.
 func redirectRemotes(ctx context.Context, g *gitx.Git, alias, own, from, to string) error {
-	olds := []string{from}
-	// the rules of earlier changes: they must lead to the hub of now, not to a hub that was
-	out, _ := g.Out(ctx, "config", "--global", "--get-regexp", `^url\..*\.insteadof$`) // it fails when there is none
-	for line := range strings.Lines(out) {
-		key, old, ok := strings.Cut(strings.TrimSpace(line), ".insteadof ")
-		if !ok || !strings.HasPrefix(old, alias+":") && localBase(old) != localBase(own) {
-			continue // the user's own
-		}
-		olds = union(olds, old)
-		if _, err := g.Out(ctx, "config", "--global", "--unset-all", key+".insteadof"); err != nil && !strings.Contains(err.Error(), "exit status 5") {
-			return err // 5: already gone, this base had several rules
-		}
+	olds, err := takeRules(ctx, g, alias, own) // those of earlier changes must lead to the hub of now, not to a hub that was
+	if err != nil {
+		return err
 	}
+	olds = union(olds, from)
 	if from == localBase(own) {
 		olds = union(olds, filepath.FromSlash(from)) // how a clone made on the hub names it
 	}
@@ -303,4 +296,40 @@ func redirectRemotes(ctx context.Context, g *gitx.Git, alias, own, from, to stri
 		}
 	}
 	return nil
+}
+
+// pointClones makes the clones that followed the hub to other machines go to repos, the folder of the hub this edge was just paired
+// with by hand.
+func pointClones(ctx context.Context, env *module.Env, repos string) {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		alias := env.Config.Hub.HostAlias()
+		to := remoteBase(alias, repos)
+		err = redirectRemotes(ctx, gitx.New(""), alias, layout.ForHub(env.Config, home).Repos, to, to)
+	}
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "Warning: the clones of this machine may still go to the folder of an earlier hub: %v\n", err)
+	}
+}
+
+// dropCloneRules removes from the user's git configuration every rule gitsi left there.
+func dropCloneRules(ctx context.Context, cfg *config.Config, home string) error {
+	_, err := takeRules(ctx, gitx.New(""), cfg.Hub.HostAlias(), layout.ForHub(cfg, home).Repos)
+	return err
+}
+
+// takeRules removes the rules redirectRemotes left, and returns what they redirected.
+func takeRules(ctx context.Context, g *gitx.Git, alias, own string) (olds []string, err error) {
+	out, _ := g.Out(ctx, "config", "--global", "--get-regexp", `^url\..*\.insteadof$`) // it fails when there is none
+	for line := range strings.Lines(out) {
+		key, old, ok := strings.Cut(strings.TrimSpace(line), ".insteadof ")
+		if !ok || !strings.HasPrefix(old, alias+":") && localBase(old) != localBase(own) {
+			continue // the user's own
+		}
+		olds = union(olds, old)
+		if _, err := g.Out(ctx, "config", "--global", "--unset-all", key+".insteadof"); err != nil && !strings.Contains(err.Error(), "exit status 5") {
+			return nil, err // 5: already gone, this base had several rules
+		}
+	}
+	return olds, nil
 }

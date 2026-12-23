@@ -433,3 +433,34 @@ func TestForceDryRunFollowsNobody(t *testing.T) {
 		t.Error("it changed the configuration of ssh or git")
 	}
 }
+
+// Paired by hand with an earlier hub, or with another one, the clones go to its folder and not to that of the hub the edge followed.
+func TestTheClonesGoToTheHubPairedByHand(t *testing.T) {
+	f := newFollowTest(t)
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	f.follows("pc")
+	git := func(args ...string) string {
+		out, _ := gitx.New("").Out(t.Context(), args...)
+		return strings.TrimSpace(out)
+	}
+	goes := func(url, want string) {
+		t.Helper()
+		if got := git("ls-remote", "--get-url", url); got != want {
+			t.Errorf("%s goes to %s, want %s", url, got, want)
+		}
+	}
+	git("config", "--global", "url.https://mirror.example.com/.insteadOf", "https://example.com/")
+	goes("gitsi-hub:C:/old/repos/api.git", "gitsi-hub:C:/new/repos/api.git")
+	pointClones(t.Context(), &module.Env{Config: f.cfg, Stderr: io.Discard}, "C:/third/repos")
+	goes("gitsi-hub:C:/old/repos/api.git", "gitsi-hub:C:/third/repos/api.git")
+	pointClones(t.Context(), &module.Env{Config: f.cfg, Stderr: io.Discard}, "C:/old/repos")
+	goes("gitsi-hub:C:/old/repos/api.git", "gitsi-hub:C:/old/repos/api.git")
+
+	git("config", "--global", "url.gitsi-hub:C:/new/repos/.insteadOf", "gitsi-hub:C:/old/repos/")
+	if err := dropCloneRules(t.Context(), f.cfg, f.home); err != nil {
+		t.Fatal(err)
+	}
+	goes("gitsi-hub:C:/old/repos/api.git", "gitsi-hub:C:/old/repos/api.git")
+	goes("https://example.com/x", "https://mirror.example.com/x") // the user's own
+}
