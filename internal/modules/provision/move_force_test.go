@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -254,5 +255,33 @@ func TestTheNewHubTakesNothingOfACopyUnderWay(t *testing.T) {
 	h.pc.as(func() {
 		_, err := hubMoveInstall(t.Context(), h.pc.env, []byte(`{"hosts":["old.example.com"],"mailbox":{}}`), nil)
 		refuses(t, "a copy", err, "this machine is the hub")
+	})
+}
+
+// The copy came from a hub that had replaced the one this machine still used: its term counts, and its address is not the old one's.
+func TestForceFollowsTheTermOfItsCopy(t *testing.T) {
+	h := newHereTest(t)
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	later := strings.Repeat("a", 32)
+	h.pc.as(func() {
+		for _, args := range []string{`{"term":4}`, `{"term":4,"done":{"id":"` + later + `","name":"carl@CARL"}}`} {
+			if _, err := hubMoveReady(t.Context(), h.pc.env, []byte(args), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	h.laptop.sys.running = false
+	if err := h.pc.moveHere("-force"); err != nil || !strings.Contains(h.pc.out.String(), "carl@CARL will not be told") {
+		t.Fatalf("%v\n%s", err, h.pc.out)
+	}
+	h.pc.as(func() {
+		if known, err := machines.KnownMandate(); err != nil || known.Term != 5 {
+			t.Errorf("mandate: %+v %v", known, err)
+		}
+		if list, err := machines.Of(h.pc.env.Config).Reserves(""); err != nil || slices.ContainsFunc(list, func(m machines.Machine) bool { return m.ID == later }) {
+			t.Errorf("reserves: %+v %v", list, err)
+		}
 	})
 }

@@ -66,11 +66,21 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 		return err
 	}
 	lost, before := last.From, cfg.Hub
-	name := before.User + "@" + before.Host
+	name, how := before.User+"@"+before.Host, hubAsReserve(before, home)
 	fmt.Fprintf(out, "The hub (%s) does not answer. This machine can take its place with its last copy, of %s (%s).\n", name, last.At.Local().Format("2006-01-02 15:04"), progress.Ago(time.Now(), last.At))
 	fmt.Fprintln(out, "  Not in the copy: what was done on the hub since then, its waiting mailbox items, containers, images and volumes.")
 	fmt.Fprintln(out, "  When that machine is back it becomes an edge by itself, and sets aside what only it has.")
-	if known.Hub.ID != "" && known.Hub.ID != self && known.Hub.ID != lost.ID {
+	term := max(known.Term, last.Term)
+	if last.Term > known.Term { // the copy is of a later hub than the one this machine still used
+		all, err := machines.KnownReserves()
+		if err != nil {
+			return err
+		}
+		name, how = lost.Label(), machines.Reserve{}
+		if i := slices.IndexFunc(all, func(m machines.Machine) bool { return m.ID == lost.ID }); i >= 0 {
+			how = all[i].Reserve
+		}
+	} else if known.Hub.ID != "" && known.Hub.ID != self && known.Hub.ID != lost.ID {
 		lost = machines.Machine{ID: known.Hub.ID, Name: name}
 		fmt.Fprintln(out, "  Warning: the copy is from before the last change of hub")
 	}
@@ -115,8 +125,7 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	if err := moveIfThere(mail, aside); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
-	how := hubAsReserve(before, home)
-	if err := takeOver(ctx, cfg, known.Term+1); err != nil {
+	if err := takeOver(ctx, cfg, term+1); err != nil {
 		return err
 	}
 	_ = policy.Audit(cfg.Policy, "hub.force", fmt.Sprintf("%s, copy of %s", name, last.At.Format(time.RFC3339)))
@@ -124,7 +133,10 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	if arrived > 0 || cerr != nil {
 		fmt.Fprintf(out, "  %d mailbox items that a move cut halfway had brought are set aside, in %s\n", arrived, aside)
 	}
-	if err := machines.Of(cfg).SetReserve(lost, how); err != nil {
+	if err = how.Valid(); err == nil {
+		err = machines.Of(cfg).SetReserve(lost, how)
+	}
+	if err != nil {
 		fmt.Fprintf(out, "  %s will not be told: when it is back, make it an edge there with gitsi setup edge (%s)\n", name, watch.Printable(err.Error(), 300))
 	}
 	fmt.Fprintln(out, "  To publish gitsi for edges of other systems: gitsi update")
