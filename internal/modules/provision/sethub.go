@@ -335,7 +335,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	pub := fs.String("public-key", "", "the edge's public key (line 'ssh-ed25519 ...')")
 	pubFile := fs.String("public-key-file", "", ".pub file with the edge's public key")
 	user := fs.String("user", os.Getenv("USERNAME"), "user of this machine allowed to log in over SSH")
-	port := fs.Int("port", 22, "SSH port")
+	port := fs.Int("port", 22, "SSH port; with -reserve, the one it had when it is not given")
 	homeDir := fs.String("home", "", "gitsi's root on this hub: binary, mailbox, jobs (default <home folder>/.gitsi)")
 	reposDir := fs.String("repos-dir", "", "folder of the bridge repos (default <home>/repos)")
 	dry := fs.Bool("dry-run", false, "show what it would do without changing anything")
@@ -403,6 +403,11 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 			return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
 		}
 		opts := hubUserOptions(*user)
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "port" })
+		if saved := env.Config.Reserve.Port; !given && saved != 0 {
+			*port = saved
+		}
 		opts.Port, opts.SSHDBinary = *port, sshdBinary()
 		return setupReserve(ctx, env, machine, opts, *host, *tunnel, *dry)
 	}

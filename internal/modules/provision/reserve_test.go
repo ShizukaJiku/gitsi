@@ -353,3 +353,22 @@ func TestEndingAReserveNeedsItsConfiguration(t *testing.T) {
 		t.Errorf("%+v", r.env.Config)
 	}
 }
+
+// The messages of gitsi say to run 'gitsi setup hub -reserve' again: that keeps the port, as it keeps the tunnel.
+func TestReserveKeepsItsPort(t *testing.T) {
+	r := newReserveTest(t)
+	port := func() int { return r.env.Config.Reserve.Port }
+	r.mustReserve()
+	if port() != 22 {
+		t.Errorf("port = %d", port())
+	}
+	r.mustReserve("-port", "2222")
+	r.mustReserve()
+	if list := r.introduced(); port() != 2222 || len(list) != 1 || list[0].Reserve.Port != 2222 {
+		t.Errorf("port = %d, the hub introduces %+v", port(), list)
+	}
+	r.mustReserve("-port", "22")
+	if port() != 22 {
+		t.Errorf("port = %d", port())
+	}
+}
