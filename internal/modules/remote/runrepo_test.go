@@ -218,6 +218,23 @@ func TestRunRepoTakesARemoteThatFollowedTheHub(t *testing.T) {
 	}
 }
 
+// A clone made on a machine while it was the hub names the folder there, and the same kind of rule leads it to the hub of now.
+func TestRunRepoTakesACloneMadeOnAFormerHub(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the hub's script is PowerShell")
+	}
+	hub := &localHub{}
+	e, proj, _ := repoRig(t, hub)
+	lay, _ := e.HubLayout(context.Background())
+	git(t, proj, "remote", "set-url", "hub", "C:/mine/repos/proy.git")
+	git(t, proj, "config", "url.gitsi-hub:"+lay.Repos+"/.insteadOf", "C:/mine/repos/")
+	git(t, proj, "config", "core.sshCommand", "false") // the push itself needs a hub behind ssh
+	err := run(context.Background(), e, []string{"-repo", "make"})
+	if err == nil || strings.Contains(err.Error(), "does not point to") || strings.Contains(err.Error(), "gitsi share again") {
+		t.Fatalf("it must get as far as the push: %v", err)
+	}
+}
+
 // jobsHub is the test hub for jobs: it prepares the real clone (localHub) but does NOT start the job (it records the script) and
 // lists the jobs it is told.
 type jobsHub struct {

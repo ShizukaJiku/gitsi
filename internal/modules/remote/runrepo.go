@@ -43,11 +43,11 @@ func prepareRepo(ctx context.Context, env *module.Env) (run repoRun, err error) 
 	}
 	g.Dir = root
 	rn := env.Config.RemoteName
-	url, err := g.Out(ctx, "config", "--get", "remote."+rn+".url") // as share left it (without insteadOf rewrites)
+	prefix := env.Config.Hub.HostAlias() + ":"
+	url, err := g.RemoteURL(ctx, rn, prefix)
 	if err != nil {
 		return run, fmt.Errorf("this repo is not on the hub (it has no '%s' remote): gitsi share", rn)
 	}
-	prefix := env.Config.Hub.HostAlias() + ":"
 	if !strings.HasPrefix(url, prefix) {
 		return run, fmt.Errorf("the '%s' remote (%s) does not point to gitsi's bridge (%s...)", rn, url, prefix)
 	}

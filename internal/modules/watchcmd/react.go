@@ -50,7 +50,7 @@ func fetchHere(rn, alias string) fetcher {
 			return false, nil
 		}
 		g.Dir = root
-		url, err := g.Out(ctx, "config", "--get", "remote."+rn+".url")
+		url, err := g.RemoteURL(ctx, rn, alias+":")
 		if err != nil || !strings.HasPrefix(url, alias+":") || path.Base(strings.TrimPrefix(url, alias+":")) != repo+".git" {
 			return false, nil
 		}
