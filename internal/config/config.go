@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -377,7 +379,32 @@ func (c *Config) save() error {
 	if err != nil {
 		return err
 	}
+	if old := unknownSettings(p); len(old) > 0 {
+		more, err := json.MarshalIndent(old, "", "  ")
+		if err != nil {
+			return err
+		}
+		b = append(append(b[:len(b)-len("\n}")], ','), more[len("{"):]...)
+	}
 	return fsx.WriteFileAtomic(p, b, 0o600)
+}
+
+// unknownSettings are the ones in the file that this gitsi does not know: a newer one wrote them, and they must be there when it
+// comes back.
+func unknownSettings(p string) map[string]json.RawMessage {
+	b, err := fsx.ReadFileRetry(p)
+	if err != nil {
+		return nil
+	}
+	var all map[string]json.RawMessage
+	if json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), &all) != nil {
+		return nil
+	}
+	for f := range reflect.TypeFor[Config]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		maps.DeleteFunc(all, func(k string, _ json.RawMessage) bool { return strings.EqualFold(k, name) }) // as json reads them
+	}
+	return all
 }
 
 // Exists reports whether a configuration file exists (that is, whether this machine was set up).
