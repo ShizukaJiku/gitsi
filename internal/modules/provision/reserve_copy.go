@@ -20,8 +20,8 @@ import (
 // does not take everything with it (docs/DECISIONS.md, D55). The hub has no process of its own: the session of an edge that runs
 // `gitsi watch` starts this one (watchcmd.HubHandler).
 
-// copyLimit ends a copy that hangs. The next one goes on from what it left.
-const copyLimit = 2 * time.Hour
+// copyLimit ends a copy that hangs, a periodic one or the first of a move. The next one goes on from what it left. A variable for tests.
+var copyLimit = 2 * time.Hour
 
 // copyToReserves is `gitsi __copy-reserves`: it brings up to date the copies that are due.
 func copyToReserves(ctx context.Context, env *module.Env, args []string) error {

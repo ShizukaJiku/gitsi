@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
+	"time"
 )
 
 // fakeDocker is the Docker of each machine, by its home. An image is its content; each engine gives it an ID of its own.
@@ -220,5 +221,30 @@ func TestMovableImagesLeavesOutWhatHasNoName(t *testing.T) {
 	list := []stackContainer{{image: "localhost:5000/a/b:1"}, {image: "redis"}, {image: "redis"}, {image: "sha256:" + strings.Repeat("a", 64)}, {image: "0123456789ab"}, {image: "redis@sha256:" + strings.Repeat("a", 64)}, {image: "--all"}}
 	if got := movableImages(list); !slices.Equal(got, []string{"localhost:5000/a/b:1", "redis"}) {
 		t.Error(got)
+	}
+}
+
+// A docker that hangs ends the move, which holds the lock of every copy.
+func TestMoveHereDoesNotWaitForeverForTheFirstCopy(t *testing.T) {
+	h := newHereTest(t)
+	d, limit := h.stack(), copyLimit
+	t.Cleanup(func() { copyLimit = limit })
+	copyLimit = 2 * time.Second
+	runDocker = func(ctx context.Context, in io.Reader, out io.Writer, args ...string) error {
+		if args[0] != "save" {
+			return d.run(ctx, in, out, args...)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Second):
+			return errors.New("nobody stopped it")
+		}
+	}
+	if err := h.pc.moveHere(); err == nil || !strings.Contains(err.Error(), "took more than 2s") {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	if h.laptop.reload(); h.laptop.env.Config.Role != config.RoleHub || !h.laptop.sys.running {
+		t.Error("the hub does not go on")
 	}
 }

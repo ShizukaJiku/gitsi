@@ -576,10 +576,7 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	if err := w.dial(ctx); err != nil {
 		return err
 	}
-	if err := w.copy(ctx, false); err != nil {
-		return err
-	}
-	if err := w.copyImages(ctx); err != nil {
+	if err := w.firstCopy(ctx); err != nil {
 		return err
 	}
 	if err := w.ready(ctx); err != nil { // it may have taken a while
@@ -617,6 +614,20 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	}
 	w.after(context.WithoutCancel(ctx), term)
 	return nil
+}
+
+// firstCopy is what is copied while the hub works.
+func (w *hubMove) firstCopy(ctx context.Context) error {
+	limited, cancel := context.WithTimeout(ctx, copyLimit)
+	defer cancel()
+	err := w.copy(limited, false)
+	if err == nil {
+		err = w.copyImages(limited)
+	}
+	if err != nil && ctx.Err() == nil && limited.Err() != nil {
+		err = fmt.Errorf("the copy took more than %s, so it was stopped; the next try goes on from what it left: %w", copyLimit, err)
+	}
+	return err
 }
 
 func thisMachine() (machines.Machine, error) {
