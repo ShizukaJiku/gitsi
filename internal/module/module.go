@@ -155,7 +155,9 @@ type Command struct {
 	NeedsHub bool
 	// DirectSSH: it uses the hub's ssh without greeting gitsi there, so app checks first that this machine is still the hub.
 	DirectSSH bool
-	Run       func(ctx context.Context, env *Env, args []string) error
+	// WithoutHub says that with these arguments the command does not use the hub: NeedsHub and DirectSSH do not apply then.
+	WithoutHub func(args []string) bool
+	Run        func(ctx context.Context, env *Env, args []string) error
 	// Flags are the command's options ("-dir", "-keep"...), for tab completion. A test compares them with its FlagSet.
 	Flags []string
 	// Complete proposes values for the argument after args (service names, repos, config keys...). Optional; tab completion calls

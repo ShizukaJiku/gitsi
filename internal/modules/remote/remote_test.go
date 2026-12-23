@@ -149,7 +149,7 @@ func TestRunValidation(t *testing.T) {
 }
 
 func TestRunDeclaresExecPolicy(t *testing.T) {
-	for _, c := range New(nil).Commands() {
+	for _, c := range New(nil, nil).Commands() {
 		if c.Name == "run" && (c.Feature != policy.Exec || !c.NeedsHub || c.Roles != module.Edge) {
 			t.Fatalf("%+v", c)
 		}

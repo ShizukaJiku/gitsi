@@ -286,3 +286,41 @@ func TestTheRemotesOfTheClonesFollowTheHub(t *testing.T) {
 		t.Fatalf("origin changed: %s", got)
 	}
 }
+
+func TestReachChecksTheMachineBeforeUsingIt(t *testing.T) {
+	f := newFollowTest(t)
+	pc := pcAt("192.0.2.1")
+	if _, err := Reach(t.Context(), f.cfg, pc); err == nil || !strings.Contains(err.Error(), "could not reach pc") {
+		t.Fatalf("it is off: %v", err)
+	}
+	f.rules("192.0.2.1", idPC, 0, "C:/r")
+	reach := func(cfg *config.Config) *transport.SSHExec {
+		t.Helper()
+		s, err := Reach(t.Context(), cfg, pc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.(*transport.SSHExec)
+	}
+	if s := reach(f.cfg); s.Host != "192.0.2.1" || s.User != "ana" || s.KeyFile != f.cfg.Hub.KeyFile || s.Proxy != nil {
+		t.Errorf("from an edge: %+v", s)
+	}
+	if s := reach(&config.Config{Role: config.RoleHub}); s.Host != "192.0.2.1" || filepath.Base(s.KeyFile) != "gitsi_ed25519" {
+		t.Errorf("from the hub: %+v", s)
+	}
+
+	// on another network that address is another machine: only its tunnel leads to it
+	var asked []string
+	withTunnelScanner(t, edPub, &asked)
+	f.keys["192.0.2.1"] = keyOwn
+	if _, err := Reach(t.Context(), f.cfg, pc); err == nil || len(asked) != 0 {
+		t.Fatalf("a machine with another key: %v %v", err, asked)
+	}
+	pc.Reserve.TunnelHost = "pc.example.com"
+	if s := reach(f.cfg); s.Proxy == nil || s.Proxy.Host != "pc.example.com" || s.Locate == nil || len(asked) != 1 {
+		t.Errorf("through the tunnel: %+v %v", s, asked)
+	}
+	if f.cfg.Hub.Host != "192.0.2.5" || readRoute() != (route{}) {
+		t.Error("the way to the hub changed")
+	}
+}

@@ -298,6 +298,7 @@ gitsi svc rm api                           # removes a service from the catalog
 ```powershell
 gitsi policy set exec on
 gitsi connect                                              # the hub's shell in this terminal; 'exit' comes back
+gitsi connect pc                                           # the same on another machine, by its alias (below)
 gitsi run -cwd <path-on-the-hub> docker compose up -d      # live output; returns the remote command's exit code
 Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'   # what is piped in is the remote command's input
 gitsi run -repo npm test                                   # from a shared repo: the folder as it is (uncommitted changes too)
@@ -308,6 +309,10 @@ gitsi job start -repo dotnet test                          # the same over the f
 gitsi job ls ; gitsi job logs 1 -f ; gitsi job stop 1      # by list number (or by id)
 gitsi job get 1 TestResults                                # finished: brings that path of its folder to Downloads\gitsi
 ```
+
+`gitsi connect <machine>` opens the shell of any machine that accepts connections: the hub, and the ones prepared with
+`gitsi setup hub -reserve`, whichever is the hub now. It goes straight there, even when the hub is off, by its address or its tunnel, and
+only if it presents the host key the hub introduced it with. It works from the hub too. A machine that is only an edge accepts none.
 
 ## Guide: an agent on the hub that uses the edge (opt-in)
 A coding agent on the hub often needs something only the edge has. Open a session on the edge and, while that terminal stays open,

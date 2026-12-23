@@ -31,7 +31,7 @@ func TestRegisteredRunCommandUsesLiveExecutor(t *testing.T) {
 	transport := &fakeEx{}
 	env, out := env(t, transport)
 	var run module.Command
-	for _, command := range New(nil).Commands() {
+	for _, command := range New(nil, nil).Commands() {
 		if command.Name == "run" && command.Group == "" {
 			run = command
 			break

@@ -13,11 +13,13 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // An edge follows the hub when it changes machine (docs/DECISIONS.md, D53). The machine that was the hub says where it is now; when
@@ -129,21 +131,55 @@ func asHub(m machines.Machine, before config.Hub) config.Hub {
 
 // greet checks m's host key, on its network or through its tunnel, and greets it. Without the key nothing is sent to it.
 func (f *follower) greet(m machines.Machine) (hubview.Announced, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return hubview.Announced{}, err
-	}
-	hub, known := f.asHub(m), filepath.Join(home, ".ssh", "known_hosts")
-	if _, err = VerifyHostKey(f.ctx, hostScanner, hub.Host, hub.Port, m.Reserve.HostKey, known); err != nil && hub.Tunneled() {
-		// on another network its address may be somebody else's: the key decides, whichever way it is read
-		_, err = VerifyHostKey(f.ctx, tunnelScanner(hub.TunnelHost, hub.TunnelCommand, hub.User), hub.Host, hub.Port, m.Reserve.HostKey, known)
-	}
-	if err != nil {
+	hub := f.asHub(m)
+	if _, err := recognize(f.ctx, hub, m.Reserve.HostKey); err != nil {
 		return hubview.Announced{}, err
 	}
 	lay, a, err := greetHub(f.ctx, hub)
 	f.lay = lay
 	return a, err
+}
+
+// recognize checks that hub presents hostKey, on its network or else through its tunnel, and says whether it was through the tunnel.
+func recognize(ctx context.Context, hub config.Hub, hostKey string) (tunnel bool, err error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false, err
+	}
+	known := filepath.Join(home, ".ssh", "known_hosts")
+	if _, err = VerifyHostKey(ctx, hostScanner, hub.Host, hub.Port, hostKey, known); err == nil || !hub.Tunneled() {
+		return false, err
+	}
+	// on another network its address may be somebody else's: the key decides, whichever way it is read
+	_, err = VerifyHostKey(ctx, tunnelScanner(hub.TunnelHost, hub.TunnelCommand, hub.User), hub.Host, hub.Port, hostKey, known)
+	return true, err
+}
+
+// Reach is the ssh transport to m, a machine that can become the hub, whether or not it is the hub now. Before anything is sent to
+// it, it must present the host key the hub introduced it with (D52).
+func Reach(ctx context.Context, cfg *config.Config, m machines.Machine) (transport.Sheller, error) {
+	before := config.Hub{}
+	if cfg.Role == config.RoleEdge {
+		before = cfg.Hub
+	}
+	key, err := keyPath(before.KeyFile)
+	if err != nil {
+		return nil, err
+	}
+	before.KeyFile = key
+	hub := asHub(m, before)
+	if err := hub.Validate(); err != nil {
+		return nil, err
+	}
+	tunnel, err := recognize(ctx, hub, m.Reserve.HostKey)
+	if err != nil {
+		return nil, fmt.Errorf("could not reach %s: %w", m.Label(), err)
+	}
+	if tunnel {
+		return hubssh.Tunnel(hub), nil
+	}
+	hub.TunnelHost, hub.TunnelCommand = "", "" // it answers here
+	return hubssh.New(hub), nil
 }
 
 // to goes where m says, as many hops as needed.

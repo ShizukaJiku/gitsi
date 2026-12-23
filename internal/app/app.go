@@ -49,7 +49,7 @@ import (
 // Modules returns the registered modules. To add a feature, add it here.
 func Modules() []module.Module {
 	mods := []module.Module{
-		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), machinescmd.New(), tunnelcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
+		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID, provision.Reach), doctor.New(), update.New(), watchcmd.New(), machinescmd.New(), tunnelcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
 			statuscmd.Probe{Label: "outbox", Roles: module.Hub, Run: drop.Waiting},
@@ -156,6 +156,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 
+	if cmd.WithoutHub != nil && cmd.WithoutHub(res.rest) {
+		cmd.NeedsHub, cmd.DirectSSH = false, false
+	}
 	env := newEnv(cfg, stdin, stdout, stderr, mode)
 	op := newOpID()
 	ctx = proto.WithOp(ctx, op, env.Verbose) // the hub sessions this command opens carry it (docs/ARCHITECTURE.md, 3.2)
