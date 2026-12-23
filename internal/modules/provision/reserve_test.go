@@ -317,3 +317,22 @@ func TestReserveSaysWhereToForgetTheOldHostKey(t *testing.T) {
 	}
 	refuses(t, "another host key", r.reserve(), "on the hub: ssh-keygen -R 192.0.2.1")
 }
+
+type unreadableSSHD struct{ *firewallSystem }
+
+func (u unreadableSSHD) ReadFile(p string) ([]byte, error) {
+	if filepath.Base(p) == "sshd_config" {
+		return nil, errors.New("in use")
+	}
+	return u.firewallSystem.ReadFile(p)
+}
+
+// Not knowing whether sshd is open is not the same as closed.
+func TestEndingAReserveNeedsItsConfiguration(t *testing.T) {
+	r := newReserveTest(t)
+	r.mustReserve()
+	refuses(t, "sshd_config", endReserve(t.Context(), r.env, unreadableSSHD{r.sys}, false), "nothing was changed")
+	if r.env.Config.Reserve.Host == "" || len(r.env.Config.Edges) == 0 {
+		t.Errorf("%+v", r.env.Config)
+	}
+}

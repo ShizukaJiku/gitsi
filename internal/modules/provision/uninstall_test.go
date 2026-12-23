@@ -212,3 +212,20 @@ func TestUninstallHubRemovesTheKeysOfTheAdmittedUser(t *testing.T) {
 		t.Errorf("the keys file must stay its user's: %q", sys.runs)
 	}
 }
+
+// While sshd runs it keeps gitsi's configuration: the one from before may accept passwords.
+func TestUninstallHubKeepsItsConfigurationWhileSSHDRuns(t *testing.T) {
+	cfgPath := filepath.Join("pd", "ssh", "sshd_config")
+	const ours = "# --- gitsi (x) ---\n"
+	sys := &failingSystem{fakeSystem: &fakeSystem{files: map[string]string{cfgPath: ours, cfgPath + ".gitsi.bak": "PasswordAuthentication yes\n"}}, failPS: "Stop-Service sshd"}
+	list, _ := uninstaller{programData: "pd", home: "home", sys: sys}.hubSteps()
+	failed := 0
+	for _, s := range list {
+		if s.do(t.Context()) != nil {
+			failed++
+		}
+	}
+	if sys.files[cfgPath] != ours || failed != 2 {
+		t.Errorf("%d failed, sshd_config = %q", failed, sys.files[cfgPath])
+	}
+}

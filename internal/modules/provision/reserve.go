@@ -340,6 +340,9 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 		return err
 	}
 	programData := hubUserOptions("").ProgramData
+	if _, err := sys.ReadFile(filepath.Join(programData, "ssh", "sshd_config")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("nothing was changed: what 'gitsi setup hub -reserve' left could not be read: %w", err)
+	}
 	list, _ := uninstaller{home: home, programData: programData, sys: sys}.hubSteps()
 	if len(list) > 0 && len(env.Config.Edges) > 0 {
 		user, err := admittedUser(sys, programData)

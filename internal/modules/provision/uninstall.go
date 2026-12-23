@@ -189,10 +189,12 @@ func (u uninstaller) hubSteps() (list []step, needsAdmin bool) {
 	if err != nil || !strings.Contains(string(current), "# --- gitsi (") {
 		return nil, false
 	}
+	stopped := false
 	list = append(list, step{"stop the sshd service and set it to manual start", func(ctx context.Context) error {
 		_, err := u.sys.PowerShell(ctx, `$ErrorActionPreference = 'Stop'
 Stop-Service sshd
 Set-Service -Name sshd -StartupType Manual`)
+		stopped = err == nil
 		return err
 	}})
 	list = append(list,
@@ -236,6 +238,9 @@ Set-Service -Name sshd -StartupType Manual`)
 	bak := cfgPath + ".gitsi.bak"
 	if original, err := u.sys.ReadFile(bak); err == nil {
 		list = append(list, step{"restore sshd_config as it was before gitsi (" + bak + ")", func(context.Context) error {
+			if !stopped {
+				return errors.New("not done, because sshd still runs and that configuration may accept passwords")
+			}
 			if err := u.sys.WriteFile(cfgPath, original); err != nil {
 				return err
 			}
