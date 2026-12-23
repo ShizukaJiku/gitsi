@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
@@ -22,6 +23,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
@@ -132,6 +134,9 @@ func hubReserveLogin(ctx context.Context, env *module.Env, raw json.RawMessage, 
 		return nil, err
 	}
 	if _, err := VerifyHostKey(ctx, hostScanner, a.How.Host, a.How.Port, a.How.HostKey, filepath.Join(home, ".ssh", "known_hosts")); err != nil {
+		if fe, ok := fault.As(err); ok && fe.Kind == fault.HostKey { // its hint is for the machine that has that file, the hub
+			err = &hubop.Error{Code: hubop.CodeFailed, Message: fe.Msg + ". If this machine was reinstalled, on the hub: ssh-keygen -R " + transport.HostKeyName(a.How.Host, a.How.Port) + ", and here repeat the command"}
+		}
 		return nil, err
 	}
 	key, err := keyPath("")

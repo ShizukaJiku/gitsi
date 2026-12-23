@@ -205,7 +205,7 @@ func TestStatusNamesWhatWasSetAsideWithoutAReserve(t *testing.T) {
 func TestNothingIsCopiedToAnotherHostKey(t *testing.T) {
 	h := newHereTest(t)
 	withScanner(t, func(_ context.Context, host string, _ int) (string, error) { return host + " " + keyHub, nil })
-	if err := h.copies(h.laptop); err == nil || !strings.Contains(err.Error(), "setup hub -reserve") {
+	if err := h.copies(h.laptop); err == nil || !strings.Contains(err.Error(), "ssh-keygen -R 192.0.2.1. Then there, as Administrator: gitsi setup hub -reserve") {
 		t.Errorf("%v", err)
 	}
 	if len(h.calls) != 0 {

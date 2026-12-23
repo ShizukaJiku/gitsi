@@ -308,3 +308,12 @@ func TestEndingAReserveIsRunAgainAfterAFailure(t *testing.T) {
 		t.Fatalf("%v, admitted %v, keys %q", err, r.sys.admitted, r.sys.files[r.keys])
 	}
 }
+
+// Installed again, it has another host key than the one the hub remembers.
+func TestReserveSaysWhereToForgetTheOldHostKey(t *testing.T) {
+	r := newReserveTest(t)
+	if err := os.WriteFile(filepath.Join(r.hubHome, ".ssh", "known_hosts"), []byte("192.0.2.1 ssh-ed25519 "+strings.Fields(keyA)[1]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refuses(t, "another host key", r.reserve(), "on the hub: ssh-keygen -R 192.0.2.1")
+}

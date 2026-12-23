@@ -24,6 +24,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
@@ -300,7 +301,7 @@ func (w *hubMove) dial(ctx context.Context) error {
 	// its address may be another machine's by now, and what is copied has private values
 	if _, err := VerifyHostKey(ctx, hostScanner, r.Host, r.Port, r.HostKey, filepath.Join(home, ".ssh", "known_hosts")); err != nil {
 		if fe, ok := fault.As(err); ok && fe.Kind == fault.HostKey {
-			err = fmt.Errorf("%s. If that machine was reinstalled, there, as Administrator: gitsi setup hub -reserve", fe.Msg)
+			err = fmt.Errorf("%s. If that machine was reinstalled, on the hub: ssh-keygen -R %s. Then there, as Administrator: gitsi setup hub -reserve", fe.Msg, transport.HostKeyName(r.Host, r.Port))
 		}
 		return fmt.Errorf("%s was not reached at %s: %w", w.p.To.Label(), r.Host, err)
 	}
