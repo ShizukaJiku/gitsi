@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -164,7 +166,11 @@ func sendOne(ctx context.Context, env *module.Env, st *mailbox.Store, c *mailbox
 		return errDamaged
 	}
 	if c == nil {
-		to, err := recipients(env.Config, it.To)
+		to, err := forFormerHub(env.Config, it.To)
+		if err != nil {
+			return err
+		}
+		to, err = recipients(env.Config, to)
 		if err != nil {
 			return err
 		}
@@ -174,6 +180,31 @@ func sendOne(ctx context.Context, env *module.Env, st *mailbox.Store, c *mailbox
 	c.To = it.To
 	_, err = c.Put(ctx, mailbox.Item{ID: it.ID, Kind: it.Kind, Name: it.Name, Size: it.Size, SHA256: it.SHA256, Enc: it.Enc}, f, transfer(env, it.Name, it.Size, "verifying on the hub"))
 	return err
+}
+
+// forFormerHub is to, of an item kept before this machine was the hub: "hub" is the machine that was it then. A mailbox that is not
+// shared has no names, so what was only for that one is for the edges.
+func forFormerHub(cfg *config.Config, to []string) ([]string, error) {
+	i := slices.Index(to, mailbox.Hub)
+	if i < 0 {
+		return to, nil
+	}
+	if !cfg.Mailbox.Shared && len(to) == 1 {
+		return nil, nil
+	}
+	self, err := machines.LocalID()
+	if err != nil {
+		return nil, err
+	}
+	copies, err := machines.Of(cfg).Copies()
+	if err != nil {
+		return nil, err
+	}
+	if name := copies[self].From.Name; name != "" {
+		to = slices.Clone(to)
+		to[i] = name
+	}
+	return to, nil
 }
 
 // replaceUnsent forgets what waited here and was just sent again: later it would change on the hub who it is for.

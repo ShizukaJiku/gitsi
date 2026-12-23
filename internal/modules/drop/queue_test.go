@@ -3,6 +3,7 @@ package drop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -250,6 +252,35 @@ func TestABadItemDoesNotStopTheOnesBehind(t *testing.T) {
 			}
 			if r.waiting() != "bad.txt" {
 				t.Errorf("waiting: %q", r.waiting())
+			}
+		})
+	}
+}
+
+// What waited for the hub is for the machine that was the hub, once the one that kept it takes its place.
+func TestWhatWaitedForTheHubGoesToTheOneThatWas(t *testing.T) {
+	for shared, want := range map[bool]string{true: "[ana@OLD]", false: "[]"} {
+		t.Run(want, func(t *testing.T) {
+			r := newRig(t)
+			if _, err := r.send(r.off(errOff), "-to", "hub", r.file("notes.txt", "x")); err != nil || r.waiting() != "notes.txt" {
+				t.Fatalf("%v %q", err, r.waiting())
+			}
+			r.edge.Config.Role, r.edge.Config.Mailbox.Shared = config.RoleHub, shared
+			r.edge.Config.Edges = []config.Edge{{Name: "ana@OLD"}}
+			self, err := machines.LocalID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := machines.Machine{ID: strings.Repeat("a", 32), Name: "ana@OLD"}
+			if err := machines.Of(r.edge.Config).KeepCopy(self, func(c *machines.Copy) { c.From = old }); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := r.send(r.m, "-queued"); err != nil || r.waiting() != "" {
+				t.Fatalf("%v %q\n%s", err, r.waiting(), out)
+			}
+			items, err := mailview.Store(r.edge.Config).List(mailbox.Outbox)
+			if err != nil || len(items) != 1 || fmt.Sprint(items[0].To) != want {
+				t.Fatalf("%+v %v", items, err)
 			}
 		})
 	}
