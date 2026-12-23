@@ -27,8 +27,10 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 // sshSystem keeps whether sshd runs, besides the firewall rule.
@@ -631,6 +633,25 @@ func TestListCommandsTellsTheUsersFromGitsis(t *testing.T) {
 	out, err := realSystem{out: io.Discard}.PowerShell(t.Context(), script+")\n"+listCommands)
 	if got := strings.Count(strings.TrimSpace(out), "\n") + 1; err != nil || got != 2 || !strings.Contains(out, "mvn verify") || !strings.Contains(out, "devstack up") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// The check is one more process of a session, which gitsi started: it is not a command of the user's.
+func TestTheHubDoesNotFindItsOwnCheck(t *testing.T) {
+	onlyWindows(t)
+	const servers = "$_.Name -in 'sshd.exe','sshd-session.exe','sshd-auth.exe'"
+	script := strings.Replace(sshSessions, servers, fmt.Sprintf("$_.ProcessId -eq %d", os.Getpid()), 1) + listCommands // this test is sshd
+	if out, err := (realSystem{out: io.Discard}).PowerShell(t.Context(), script); err != nil || strings.TrimSpace(out) != "" {
+		t.Errorf("an idle hub runs %q (%v)", out, err)
+	}
+	user := winps.Command(t.Context(), "-NoProfile", "-Command", "Start-Sleep 300")
+	procx.Background(user)
+	if err := user.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = user.Process.Kill(); _ = user.Wait() })
+	if out, err := (realSystem{out: io.Discard}).PowerShell(t.Context(), script); err != nil || strings.Count(strings.TrimSpace(out), "\n") != 0 || !strings.Contains(out, "Start-Sleep 300") {
+		t.Errorf("with a command of the user's it runs %q (%v)", out, err)
 	}
 }
 

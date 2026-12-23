@@ -486,8 +486,9 @@ Get-Session
 `
 
 // listCommands prints what the sessions run, one per line. What gitsi itself asks for (gitsi.exe serve --stdio, gitsi.exe __...)
-// answers at once or tries again; a command of the user's may name gitsi too, as every `gitsi run -repo` does.
-const listCommands = `$script:in | Where-Object { $_.Name -in 'powershell.exe','pwsh.exe','cmd.exe' -and $_.CommandLine -notmatch 'gitsi(\.exe)?[''")]*\s+(serve --stdio|__\w)' } |
+// answers at once or tries again; a command of the user's may name gitsi too, as every `gitsi run -repo` does. This very script
+// runs in the session that asks for the move.
+const listCommands = `$script:in | Where-Object { $_.ProcessId -ne $PID -and $_.Name -in 'powershell.exe','pwsh.exe','cmd.exe' -and $_.CommandLine -notmatch 'gitsi(\.exe)?[''")]*\s+(serve --stdio|__\w)' } |
   ForEach-Object { ([string]$_.CommandLine) -replace '\s+', ' ' }`
 
 // closeForMove stops the SSH server and ends the sessions it has, with what they run. Its start with Windows is not changed, so a
