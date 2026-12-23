@@ -110,6 +110,16 @@ A hub admits several edges: repeat both steps for each; the ones already admitte
 addresses and keys, and `gitsi setup hub rm <name>` removes one. `setup hub` and `gitsi check` warn when another firewall rule opens
 the same port.
 
+An edge that may become the hub later is prepared once, as Administrator. It stays an edge, with its SSH server on for the hub and the
+other edges, which can already log in to it:
+
+```powershell
+gitsi setup hub -reserve [-tunnel <host>] [-dry-run]   # -tunnel: a tunnel to THIS machine, for the edges on other networks
+```
+
+The hub says which machines to admit, and logs in to check it. Run it again after admitting or removing an edge on the hub: an edge
+removed there still enters the reserve until then.
+
 To use another machine as the hub, prepare it with `setup hub` and run `gitsi setup move` on the current one:
 
 ```powershell

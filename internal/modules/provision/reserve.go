@@ -1,0 +1,355 @@
+package provision
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/hubssh"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
+)
+
+// `setup hub -reserve` leaves an edge ready to become the hub, and to be entered from the other machines meanwhile: its SSH server
+// admits the hub and the edges the hub admits. It stays an edge. Running it again follows what the hub admits now.
+
+const (
+	reserveAdmittedOp = "setup.reserve-admitted"
+	reserveLoginOp    = "setup.reserve-login"
+)
+
+// defaultTunnelCommand reaches a tunnel with gitsi itself (D49).
+const defaultTunnelCommand = "gitsi tunnel-proxy %h"
+
+// admittedEdge is one machine to admit, as the hub knows it.
+type admittedEdge struct {
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses,omitempty"` // none: registered without a name, so nobody knows them
+	PublicKey string   `json:"public_key"`
+}
+
+type reserveAdmitted struct {
+	Hub      admittedEdge   `json:"hub"` // the hub itself, which logs in to the reserve; the edge knows its addresses
+	Edges    []admittedEdge `json:"edges"`
+	Firewall []string       `json:"firewall"`          // everything the hub's firewall admits
+	Skipped  []string       `json:"skipped,omitempty"` // keys whose line has options gitsi does not copy
+}
+
+type reserveLogin struct {
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	User    string `json:"user"`
+	HostKey string `json:"host_key"` // fingerprint: the hub pins it before logging in
+}
+
+// hubMachine is the hub's own system; a variable for tests.
+var hubMachine = func() (System, error) {
+	if runtime.GOOS != "windows" {
+		return nil, errors.New("only a Windows hub can prepare a reserve for now")
+	}
+	return realSystem{out: io.Discard}, nil
+}
+
+func hubReserveAdmitted(ctx context.Context, env *module.Env, _ json.RawMessage, _ func(hubop.Event)) (any, error) {
+	sys, err := hubMachine()
+	if err != nil {
+		return nil, err
+	}
+	user, err := admittedUser(sys, hubUserOptions("").ProgramData)
+	if err != nil {
+		return nil, fmt.Errorf("could not read which user sshd admits: %w", err)
+	}
+	file, _, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
+	if err != nil {
+		return nil, err
+	}
+	b, err := sys.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("could not read the authorized keys %s: %w", file, err)
+	}
+	res := reserveAdmitted{}
+	if res.Firewall, err = admittedAddresses(ctx, sys); err != nil {
+		return nil, err
+	}
+	lines := map[string]string{}
+	for l := range strings.Lines(string(b)) {
+		if fp, err := Fingerprint(l); err == nil {
+			lines[fp] = strings.TrimSpace(l)
+		}
+	}
+	for _, r := range hubEdges(env.Config.Edges, string(b), true) {
+		switch {
+		case r.Missing: // removed by hand from authorized_keys: it does not log in here either
+		case (HubOptions{EdgeIP: "192.0.2.1", PublicKey: lines[r.Key], User: "x", Port: 22}).Validate() != nil:
+			res.Skipped = append(res.Skipped, r.Name)
+		default:
+			res.Edges = append(res.Edges, admittedEdge{Name: r.Name, Addresses: r.Addresses, PublicKey: lines[r.Key]})
+		}
+	}
+	quiet := *env
+	quiet.Stdout = io.Discard // the real one carries the answer
+	key, err := ensureKey(ctx, &quiet, "")
+	if err != nil {
+		return nil, err
+	}
+	line, _, err := pubBlob(key + ".pub")
+	res.Hub = admittedEdge{Name: localName(), PublicKey: line}
+	return res, err
+}
+
+// hubReserveLogin logs in to the reserve from the hub: the only proof that its firewall, its SSH server and the hub's key work.
+func hubReserveLogin(ctx context.Context, _ *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+	var a reserveLogin
+	if err := hubop.Args(raw, &a); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(safe.Host(a.Host), safe.Name("user", a.User)); err != nil || a.Port < 1 || a.Port > 65535 || a.HostKey == "" {
+		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: "invalid address, user, port or fingerprint of the reserve"}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := VerifyHostKey(ctx, hostScanner, a.Host, a.Port, a.HostKey, filepath.Join(home, ".ssh", "known_hosts")); err != nil {
+		return nil, err
+	}
+	key, err := keyPath("")
+	if err != nil {
+		return nil, err
+	}
+	res, err := initConnectionCheck(ctx, hubssh.New(config.Hub{Host: a.Host, User: a.User, Port: a.Port, KeyFile: key}))
+	if err == nil && !loggedIn(res, nil) {
+		err = fmt.Errorf("unexpected answer: %s", lastLine(res.Stdout+"\n"+res.Stderr))
+	}
+	return struct{}{}, err
+}
+
+// localName is this machine as the hub registers it.
+func localName() string {
+	machine, user := watch.LocalIdentity()
+	return user + "@" + machine
+}
+
+// hubIPs are the addresses this edge knows of its hub.
+func hubIPs(ctx context.Context, h config.Hub) []string {
+	var list []string
+	for _, host := range append([]string{h.Host}, h.Addresses...) {
+		ips := []net.IP{net.ParseIP(host)}
+		if ips[0] == nil {
+			ips, _ = net.DefaultResolver.LookupIP(ctx, "ip", host)
+		}
+		for _, ip := range ips {
+			if a := ip.String(); validEdgeAddr(a) {
+				list = union(list, a)
+			}
+		}
+	}
+	return list
+}
+
+// toAdmit are the machines the reserve admits: the hub and its other edges. This machine is not one of them, whatever key of its
+// own the hub still holds.
+func toAdmit(a reserveAdmitted, hub config.Hub, hubAddresses []string) ([]admittedEdge, error) {
+	skip := map[string]bool{} // by fingerprint: what is left out
+	for _, k := range []string{hub.KeyFile, hub.PrevKeyFile} {
+		if k == "" {
+			continue
+		}
+		if line, _, err := pubBlob(k + ".pub"); err == nil {
+			if fp, err := Fingerprint(line); err == nil {
+				skip[fp] = true
+			}
+		}
+	}
+	a.Hub.Addresses = hubAddresses
+	usable := func(addresses []string) []string { // a rule may hold keywords or ranges setup hub does not write
+		return slices.DeleteFunc(slices.Clone(addresses), func(s string) bool { return !validEdgeAddr(s) })
+	}
+	var list []admittedEdge
+	for _, e := range append([]admittedEdge{a.Hub}, a.Edges...) {
+		fp, err := Fingerprint(e.PublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("the hub sent an invalid key for %q: %w", e.Name, err)
+		}
+		if skip[fp] || strings.EqualFold(e.Name, localName()) {
+			continue
+		}
+		skip[fp] = true // once is enough: the hub may admit its own key too
+		if e.Addresses = usable(e.Addresses); len(e.Addresses) == 0 {
+			if e.Addresses = usable(a.Firewall); len(e.Addresses) == 0 {
+				return nil, fmt.Errorf("the hub knows no address of %s: give it one there, with gitsi setup hub -edge %s -edge-ip <its-ip> and its key", e.Name, e.Name)
+			}
+		}
+		list = append(list, e)
+	}
+	return list, nil
+}
+
+// quietSystem keeps SetupHub's step by step for the first machine only.
+type quietSystem struct{ System }
+
+func (quietSystem) Logf(string, ...any) {}
+
+// setupReserve is `setup hub -reserve`. host is this machine's address as the others reach it.
+func setupReserve(ctx context.Context, env *module.Env, sys System, opts HubOptions, host, tunnel string, dry bool) error {
+	hub, out := env.Config.Hub, env.Stdout
+	switch {
+	case env.Config.Role == config.RoleHub:
+		return errors.New("this machine is the hub: run 'setup hub -reserve' on the edge that may replace it")
+	case hub.Host == "":
+		return errors.New("this machine has no hub yet: gitsi setup edge -host <hub-ip> -user <user-on-the-hub>")
+	}
+	if tunnel == "" {
+		tunnel = env.Config.Reserve.TunnelHost // checked again
+	}
+	if tunnel != "" {
+		if err := safe.Host(tunnel); err != nil {
+			return fmt.Errorf("-tunnel: %w", err)
+		}
+		if strings.EqualFold(tunnel, hub.TunnelHost) {
+			return errors.New("-tunnel is the host of a tunnel to THIS machine, and that one leads to the hub: a reserve needs its own")
+		}
+	}
+	if err := errors.Join(safe.Name("user", opts.User), safe.Host(host)); err != nil {
+		return fmt.Errorf("%w (this machine's address, as the others reach it, goes in -host)", err)
+	}
+	var a reserveAdmitted
+	if err := env.CallHub(ctx, reserveAdmittedOp, nil, &a, nil); err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	ips := hubIPs(ctx, hub)
+	if len(ips) == 0 {
+		return fmt.Errorf("nothing was changed: no address is known for the hub %s", hub.Host)
+	}
+	list, err := toAdmit(a, hub, ips)
+	if err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	// Everything is checked before the first change: one bad entry would leave the SSH server open for only some of them.
+	fingerprints := make([]string, len(list))
+	fmt.Fprintf(out, "This machine stays an edge, with its SSH server on (port %d, keys only) for these machines, as %s:\n", opts.Port, opts.User)
+	for i, e := range list {
+		opts.EdgeIP, opts.PublicKey = strings.Join(e.Addresses, ","), e.PublicKey
+		if err := opts.Validate(); err != nil {
+			return fmt.Errorf("nothing was changed: %s: %w", e.Name, err)
+		}
+		fingerprints[i], _ = Fingerprint(e.PublicKey)
+		fmt.Fprintln(out, watch.Printable(fmt.Sprintf("  %-32s %s", e.Name, strings.Join(e.Addresses, ", ")), 300))
+	}
+	for _, name := range a.Skipped {
+		fmt.Fprintln(out, watch.Printable(fmt.Sprintf("Warning: %s is left out: its line in the hub's authorized keys has options gitsi does not copy", name), 300))
+	}
+	if dry {
+		fmt.Fprintln(out, "\nNothing was changed (-dry-run).")
+		return nil
+	}
+
+	if err := dropStale(ctx, env, sys, opts, fingerprints); err != nil {
+		return err
+	}
+	fmt.Fprintln(out)
+	step := sys
+	for i, e := range list {
+		opts.EdgeIP, opts.PublicKey = strings.Join(e.Addresses, ","), e.PublicKey
+		if err := SetupHub(ctx, step, opts); err != nil {
+			return fmt.Errorf("admitting %s: %w", e.Name, err)
+		}
+		err := env.Config.Update(func(c *config.Config) error { // one by one: a run that is cut leaves what it admitted on record
+			recordEdge(c, e.Name, fingerprints[i], opts.addresses())
+			c.Reserve.Host, c.Reserve.Port = host, opts.Port
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		step = quietSystem{sys}
+	}
+	_ = policy.Audit(env.Config.Policy, "setup.reserve", host)
+	warnOpenRules(ctx, env, sys)
+	warnUnknownKeys(ctx, env, sys, opts)
+
+	hostKey, err := hubHostFingerprint(sys, opts.ProgramData)
+	if err != nil {
+		return fmt.Errorf("could not read this machine's host key: %w", err)
+	}
+	fmt.Fprintln(out, "\nChecking it from outside:")
+	if err := env.CallHub(ctx, reserveLoginOp, reserveLogin{Host: host, Port: opts.Port, User: opts.User, HostKey: hostKey}, &struct{}{}, nil); err != nil {
+		return fmt.Errorf("this machine is prepared, but the hub could not log in to it at %s: run this again on the hub's network, or with -host <the address the hub reaches>: %w", host, err)
+	}
+	fmt.Fprintf(out, "  the hub logs in to %s: OK\n", host)
+	if tunnel == "" {
+		fmt.Fprintln(out, "  tunnel: none. An edge on another network cannot reach this machine; to give it one: docs/TUNNEL.md, then this command with -tunnel <host>")
+		return nil
+	}
+	command := hub.TunnelCommand
+	if command == "" {
+		command = defaultTunnelCommand
+	}
+	res, err := VerifyHostKey(ctx, tunnelScanner(tunnel, command, opts.User), host, opts.Port, "", "")
+	if err == nil && res.Fingerprint != hostKey {
+		err = fmt.Errorf("another machine answers behind it (host key %s; this one's is %s)", res.Fingerprint, hostKey)
+	}
+	if err != nil {
+		return fmt.Errorf("this machine is prepared, but its tunnel %s does not work: %w", tunnel, err)
+	}
+	fmt.Fprintf(out, "  the tunnel %s leads here: OK\n", tunnel)
+	return env.Config.Update(func(c *config.Config) error { c.Reserve.TunnelHost = tunnel; return nil })
+}
+
+// reserveKeys reads the keys sshd admits on this machine.
+func reserveKeys(ctx context.Context, sys System, opts HubOptions) (file, text string, isAdmin bool, err error) {
+	file, isAdmin, err = authorizedKeysFile(ctx, sys, opts)
+	if err != nil {
+		return "", "", false, err
+	}
+	b, err := sys.ReadFile(file)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", "", false, fmt.Errorf("could not read the authorized keys %s: %w", file, err)
+	}
+	return file, string(b), isAdmin, nil
+}
+
+// dropStale removes the machines this one admitted and the hub no longer does.
+func dropStale(ctx context.Context, env *module.Env, sys System, opts HubOptions, keep []string) error {
+	for _, e := range slices.Clone(env.Config.Edges) {
+		if slices.Contains(keep, e.Key) {
+			continue
+		}
+		file, text, isAdmin, err := reserveKeys(ctx, sys, opts)
+		if err != nil {
+			return err
+		}
+		restrict := func() error { return restrictKeys(ctx, sys, file, opts.User, isAdmin) }
+		if err := removeHubEdge(ctx, env, sys, hubEdges(env.Config.Edges, text, true), e.Key, file, text, restrict); err != nil {
+			return fmt.Errorf("removing %s, which the hub no longer admits: %w", e.Name, err)
+		}
+	}
+	return nil
+}
+
+// warnUnknownKeys names the keys that log in here and neither the hub nor gitsi knows. They may be the user's own.
+func warnUnknownKeys(ctx context.Context, env *module.Env, sys System, opts HubOptions) {
+	_, text, _, err := reserveKeys(ctx, sys, opts)
+	if err != nil {
+		fmt.Fprintf(env.Stdout, "Warning: %v\n", err)
+		return
+	}
+	for _, r := range hubEdges(env.Config.Edges, text, true) {
+		if len(r.Addresses) == 0 {
+			fmt.Fprintln(env.Stdout, watch.Printable(fmt.Sprintf("Warning: this machine also accepts a key the hub does not know, '%s'. To remove it: gitsi setup hub rm %s", r.Name, r.Key), 300))
+		}
+	}
+}

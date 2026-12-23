@@ -262,7 +262,7 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if platform != "windows" {
 		return errors.New("setup hub ls and rm are only available on a Windows hub: elsewhere, edit ~/.ssh/authorized_keys and the firewall")
 	}
-	if env.Config.Role != config.RoleHub {
+	if env.Config.Role != config.RoleHub && env.Config.Reserve.Host == "" {
 		return errors.New("this machine is not a hub: run it on the hub")
 	}
 	if (args[0] == "ls" && len(args) != 1) || (args[0] == "rm" && len(args) != 2) {

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -308,6 +309,10 @@ func setupUserHub(env *module.Env, home, repos string, dry bool) error {
 	return nil
 }
 
+func sshdBinary() string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "sshd.exe")
+}
+
 func setupHubForOS(ctx context.Context, env *module.Env, args []string, platform string) error {
 	return setupHubForOSWith(ctx, env, args, platform, IsAdmin, nil)
 }
@@ -326,11 +331,16 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	homeDir := fs.String("home", "", "gitsi's root on this hub: binary, mailbox, jobs (default <home folder>/.gitsi)")
 	reposDir := fs.String("repos-dir", "", "folder of the bridge repos (default <home>/repos)")
 	dry := fs.Bool("dry-run", false, "show what it would do without changing anything")
+	reserve := fs.Bool("reserve", false, "on an edge: prepare it to become the hub, and to be entered from the other machines, without changing hubs")
+	tunnel := fs.String("tunnel", "", "with -reserve: the host of a tunnel to this machine, for the edges on other networks")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return errors.New("unexpected setup hub arguments")
+	}
+	if *tunnel != "" && !*reserve {
+		return errors.New("-tunnel goes with -reserve")
 	}
 	if platform != "windows" {
 		var unsupported []string
@@ -346,6 +356,31 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		}
 		return setupUserHub(env, *homeDir, *reposDir, *dry)
 	}
+	if *reserve {
+		var wrong []string
+		fs.Visit(func(f *flag.Flag) {
+			if !slices.Contains([]string{"reserve", "tunnel", "host", "user", "port", "dry-run"}, f.Name) {
+				wrong = append(wrong, "-"+f.Name)
+			}
+		})
+		if len(wrong) > 0 {
+			return fmt.Errorf("%s does not go with -reserve: the hub says which machines to admit", strings.Join(wrong, ", "))
+		}
+		if *host == "" {
+			*host = localIPToward(env.Config.Hub.Host, env.Config.Hub.Port)
+		} else if !isThisMachine(ctx, *host) {
+			return fmt.Errorf("%s is not an address of this machine. Nothing was changed", *host)
+		}
+		if !*dry && !isAdmin() {
+			return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
+		}
+		if machine == nil {
+			machine = realSystem{out: env.Stdout}
+		}
+		opts := hubUserOptions(*user)
+		opts.Port, opts.SSHDBinary = *port, sshdBinary()
+		return setupReserve(ctx, env, machine, opts, *host, *tunnel, *dry)
+	}
 	if *pubFile != "" {
 		b, err := os.ReadFile(*pubFile)
 		if err != nil {
@@ -360,7 +395,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	}
 	opts := hubUserOptions(*user)
 	opts.EdgeIP, opts.PublicKey, opts.Port = *edgeIP, *pub, *port
-	opts.SSHDBinary = filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "sshd.exe")
+	opts.SSHDBinary = sshdBinary()
 	if err := opts.Validate(); err != nil {
 		return fmt.Errorf("%w\nusage: gitsi setup hub -edge-ip <ip> -public-key \"ssh-ed25519 ...\" [-user <user>] [-dry-run]", err)
 	}

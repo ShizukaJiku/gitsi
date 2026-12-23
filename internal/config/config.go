@@ -167,6 +167,8 @@ type Config struct {
 	// Edges are, on the hub, the machines `setup hub` admitted.
 	Edges []Edge `json:"edges,omitempty"`
 	Move  Move   `json:"move,omitzero"`
+	// Reserve is set on an edge that `setup hub -reserve` left ready to become the hub.
+	Reserve Reserve `json:"reserve,omitzero"`
 	// Mailbox is, on the hub, how it serves the mailbox to every machine.
 	Mailbox Mailbox `json:"mailbox,omitzero"`
 }
@@ -184,6 +186,13 @@ type Move struct {
 	PrevHub  Hub      `json:"prev_hub,omitzero"`
 	Admitted []string `json:"admitted,omitempty"` // what the firewall admitted
 	SSHPort  int      `json:"ssh_port,omitempty"`
+}
+
+// Reserve is how the other machines reach this one, as `setup hub -reserve` checked it.
+type Reserve struct {
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	TunnelHost string `json:"tunnel_host,omitempty"`
 }
 
 // Edge says which authorized key and firewall addresses belong to one edge, so that it can be listed and removed on its own.

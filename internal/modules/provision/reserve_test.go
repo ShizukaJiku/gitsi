@@ -1,0 +1,215 @@
+package provision
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
+)
+
+const (
+	keyHub = "ssh-ed25519 AAAAC3NzHHHH gitsi"
+	keyOwn = "ssh-ed25519 AAAAC3NzOOOO gitsi"
+	keyOld = "ssh-ed25519 AAAAC3NzDDDD gitsi"
+)
+
+// reserveTest is an edge that becomes a reserve and its hub, which runs the real operations on its own home and fake system.
+type reserveTest struct {
+	*testHub // the edge
+	transport.Transport
+	t       *testing.T
+	hub     *firewallSystem
+	hubEnv  *module.Env
+	hubHome string
+	hubKeys string
+	logins  []string // what the hub logged in to
+}
+
+func (r *reserveTest) Call(ctx context.Context, _ string, in io.Reader, out, stderr io.Writer) (int, error) {
+	hub := map[string]string{"HOME": r.hubHome, "USERPROFILE": r.hubHome, "USERNAME": "owner", "ProgramData": filepath.Join(r.hubHome, "ProgramData")}
+	saved := map[string]string{}
+	for k, v := range hub {
+		saved[k] = os.Getenv(k)
+		os.Setenv(k, v)
+	}
+	defer func() {
+		for k, v := range saved {
+			os.Setenv(k, v)
+		}
+	}()
+	return 0, hubop.Serve(ctx, in, out, stderr, module.HubLookup(r.hubEnv, module.IndexHubOps(mod{}.HubOps())))
+}
+
+func writeTestKey(t *testing.T, home, pub string) string {
+	t.Helper()
+	key := filepath.Join(home, ".ssh", "gitsi_ed25519")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(key), 0o700), os.WriteFile(key, []byte("private"), 0o600), os.WriteFile(key+".pub", []byte(pub+"\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func newReserveTest(t *testing.T) *reserveTest {
+	t.Helper()
+	r := &reserveTest{testHub: newTestHub(t), t: t, hubHome: t.TempDir()}
+	home := os.Getenv("HOME")
+	r.sys.files[filepath.Join(os.Getenv("ProgramData"), "ssh", "ssh_host_ed25519_key.pub")] = edPub
+
+	writeTestKey(t, r.hubHome, keyHub)
+	r.hubKeys = filepath.Join(r.hubHome, ".ssh", "authorized_keys")
+	r.hub = &firewallSystem{admitted: []string{"192.0.2.1", "192.0.2.8", "198.51.100.0/255.255.255.0"}, fakeSystem: fakeSystem{adminResp: "False", files: map[string]string{
+		r.hubKeys: strings.Join([]string{keyOwn, keyA, keyB, `from="192.0.2.9" ssh-ed25519 AAAAC3NzFFFF limited`}, "\n") + "\n",
+		filepath.Join(r.hubHome, "ProgramData", "ssh", "sshd_config"): "AllowUsers owner\n",
+	}}}
+	r.hubEnv = &module.Env{Config: config.Default(), Stdout: io.Discard, Stderr: io.Discard}
+	r.hubEnv.Config.Role = config.RoleHub
+	fp := func(k string) string { s, _ := Fingerprint(k); return s }
+	r.hubEnv.Config.Edges = []config.Edge{
+		{Name: "builder@this", Key: fp(keyOwn), Addresses: []string{"192.0.2.1"}},
+		{Name: "ana@laptop", Key: fp(keyA), Addresses: []string{"192.0.2.8"}}, // keyB has no name
+	}
+
+	hub := config.Hub{Host: "192.0.2.5", User: "owner", KeyFile: writeTestKey(t, home, keyOwn), Addresses: []string{"203.0.113.5"}}
+	if err := r.env.Config.Update(func(c *config.Config) error { c.Hub = hub; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	r.env.Transport, r.env.HubOps = r, module.IndexHubOps(mod{}.HubOps())
+	r.env.LayoutFn = func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "gitsi"}, nil }
+
+	oldMachine, oldCheck := hubMachine, initConnectionCheck
+	hubMachine = func() (System, error) { return r.hub, nil }
+	initConnectionCheck = func(_ context.Context, tr *transport.SSHExec) (transport.Result, error) {
+		r.logins = append(r.logins, tr.User+"@"+tr.Host)
+		return transport.Result{Stdout: "gitsi-ok"}, nil
+	}
+	t.Cleanup(func() { hubMachine, initConnectionCheck = oldMachine, oldCheck })
+	withScanner(t, func(_ context.Context, host string, port int) (string, error) {
+		return transport.HostKeyName(host, port) + " " + edPub, nil
+	})
+	return r
+}
+
+func (r *reserveTest) reserve(args ...string) error {
+	return r.setup(append([]string{"-reserve", "-host", "192.0.2.1"}, args...)...)
+}
+
+func (r *reserveTest) mustReserve(args ...string) {
+	r.t.Helper()
+	if err := r.reserve(args...); err != nil {
+		r.t.Fatalf("%v\n%s", err, r.out)
+	}
+}
+
+func TestReserveAdmitsTheHubAndItsEdgesAndStaysAnEdge(t *testing.T) {
+	r := newReserveTest(t)
+	r.mustReserve()
+	if got, want := r.sys.files[r.keys], strings.Join([]string{keyHub, keyA, keyB}, "\n")+"\n"; got != want {
+		t.Errorf("authorized keys = %q, want %q", got, want)
+	}
+	// the unnamed key may come from any address the hub admits
+	if want := []string{"192.0.2.5", "203.0.113.5", "192.0.2.8", "192.0.2.1", "198.51.100.0/24"}; !slices.Equal(r.sys.admitted, want) {
+		t.Errorf("admitted = %v, want %v", r.sys.admitted, want)
+	}
+	if c := r.env.Config; c.Role != config.RoleEdge || c.Hub.Host != "192.0.2.5" || c.Reserve != (config.Reserve{Host: "192.0.2.1", Port: 22}) || len(c.Edges) != 3 {
+		t.Errorf("configuration = %+v", c)
+	}
+	if !slices.Equal(r.logins, []string{"builder@192.0.2.1"}) {
+		t.Errorf("the hub must log in to it: %v", r.logins)
+	}
+	if known, _ := os.ReadFile(filepath.Join(r.hubHome, ".ssh", "known_hosts")); !strings.Contains(string(known), "192.0.2.1 ssh-ed25519") {
+		t.Errorf("the hub must pin its key: %q", known)
+	}
+	if !strings.Contains(r.out.String(), "limited is left out") || !strings.Contains(r.out.String(), "tunnel: none") {
+		t.Errorf("output:\n%s", r.out)
+	}
+}
+
+func TestReserveFollowsWhatTheHubAdmits(t *testing.T) {
+	r := newReserveTest(t)
+	r.sys.files[r.keys] = keyOld + "\n"
+	r.mustReserve()
+	if !strings.Contains(r.out.String(), "a key the hub does not know") {
+		t.Errorf("a key from before must be told:\n%s", r.out)
+	}
+	r.hubEnv.Config.Edges = r.hubEnv.Config.Edges[:1]
+	r.hub.files[r.hubKeys] = keyOwn + "\n" + keyB + "\n"
+	r.mustReserve()
+	if got, want := r.sys.files[r.keys], strings.Join([]string{keyOld, keyHub, keyB}, "\n")+"\n"; got != want {
+		t.Errorf("the edge the hub removed still enters: %q, want %q", got, want)
+	}
+	if err := r.edges("ls"); err != nil || !strings.Contains(r.out.String(), "owner@") {
+		t.Errorf("a reserve lists who it admits: %v\n%s", err, r.out)
+	}
+}
+
+func TestReserveSavesOnlyATunnelThatLeadsHere(t *testing.T) {
+	r := newReserveTest(t)
+	var asked []string
+	withTunnelScanner(t, keyA, &asked)
+	refuses(t, "tunnel to another machine", r.reserve("-tunnel", "ssh2.example.com"), "another machine answers behind it")
+	if r.env.Config.Reserve.TunnelHost != "" {
+		t.Error("a tunnel that leads elsewhere was saved")
+	}
+	withTunnelScanner(t, edPub, &asked)
+	r.mustReserve("-tunnel", "ssh2.example.com")
+	r.mustReserve() // running it again keeps the tunnel
+	if r.env.Config.Reserve.TunnelHost != "ssh2.example.com" || asked[len(asked)-1] != "ssh2.example.com gitsi tunnel-proxy %h builder" {
+		t.Errorf("reserve = %+v, asked %q", r.env.Config.Reserve, asked)
+	}
+}
+
+func TestReserveRefusesWithoutChangingAnything(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		prepare    func(*reserveTest)
+		args       []string
+	}{
+		{"on the hub", "this machine is the hub", func(r *reserveTest) { r.env.Config.Role = config.RoleHub }, nil},
+		{"without a hub", "has no hub yet", func(r *reserveTest) { r.env.Config.Hub = config.Hub{} }, nil},
+		{"with an edge's flags", "-edge-ip does not go with -reserve", nil, []string{"-edge-ip", "192.0.2.8"}},
+		{"another machine's address", "not an address of this machine", nil, []string{"-host", "192.0.2.99"}},
+		{"the hub's tunnel", "leads to the hub", func(r *reserveTest) { r.env.Config.Hub.TunnelHost = "ssh.example.com" }, []string{"-tunnel", "ssh.example.com"}},
+		{"keys the hub cannot read", "nothing was changed", func(r *reserveTest) { delete(r.hub.files, r.hubKeys) }, nil},
+		{"an older hub", "no operation", func(r *reserveTest) { r.Transport = nil; r.env.Transport = oldHub{r} }, nil},
+		{"dry run", "", nil, []string{"-dry-run"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newReserveTest(t)
+			if tc.prepare != nil {
+				tc.prepare(r)
+			}
+			err := r.reserve(tc.args...)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+			if len(r.sys.files) != 2 || len(r.sys.scripts) != 0 || len(r.sys.runs) != 0 || r.env.Config.Reserve.Host != "" {
+				t.Fatalf("something changed: files %v, scripts %v", keys(r.sys.files), r.sys.scripts)
+			}
+		})
+	}
+	refuses(t, "-tunnel alone", newTestHub(t).setup("-tunnel", "ssh.example.com"), "goes with -reserve")
+}
+
+// oldHub knows none of these operations.
+type oldHub struct{ *reserveTest }
+
+func (o oldHub) Call(ctx context.Context, _ string, in io.Reader, out, stderr io.Writer) (int, error) {
+	return 0, hubop.Serve(ctx, in, out, stderr, module.HubLookup(o.hubEnv, nil))
+}
+
+// A reserve the hub cannot enter is said to be so, and running it again goes on.
+func TestReserveReportsThatTheHubCannotLogIn(t *testing.T) {
+	r := newReserveTest(t)
+	withScanner(t, func(context.Context, string, int) (string, error) { return "", errors.New("timed out") })
+	refuses(t, "login", r.reserve(), "the hub could not log in to it at 192.0.2.1")
+}

@@ -68,7 +68,8 @@ type installResult struct {
 
 // HubOps are the operations the hub serves for this module (docs/HUB-OPS.md).
 func (mod) HubOps() []module.HubOp {
-	return []module.HubOp{{Name: moveStateOp, Run: hubMoveState}, {Name: moveInstallOp, Run: hubMoveInstall}}
+	return []module.HubOp{{Name: moveStateOp, Run: hubMoveState}, {Name: moveInstallOp, Run: hubMoveInstall},
+		{Name: reserveAdmittedOp, Run: hubReserveAdmitted}, {Name: reserveLoginOp, Run: hubReserveLogin}}
 }
 
 // movedPath is where a moved file lives on this hub: devstack/<project>/<path>, proxy-ca/<name> or mailbox/<box>/<id>/<file>.
