@@ -72,3 +72,25 @@ func TestWhatIsDeployedReplacesTheBroughtCommits(t *testing.T) {
 		t.Errorf("%+v", s.BroughtPlan)
 	}
 }
+
+// What another hub deployed after this one did is what a reserve must hear, until something is deployed here.
+func TestAppliedPlanPrefersTheBroughtCommits(t *testing.T) {
+	e := fixture(t)
+	if err := os.MkdirAll(e.Work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := e.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Applied = &Plan{Environment: "dev", Revisions: map[string]string{"api": "old"}}
+	if err := e.save(&s); err != nil {
+		t.Fatal(err)
+	}
+	if err := BringPlan(e.Work, &Plan{Environment: "dev", Revisions: map[string]string{"api": "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := AppliedPlan(e.Work); err != nil || p == nil || p.Revisions["api"] != "new" {
+		t.Errorf("%+v %v", p, err)
+	}
+}

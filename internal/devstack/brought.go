@@ -58,11 +58,12 @@ func BringBuilds(work string, builds map[string]BuildRecord) error {
 	return e.save(&s)
 }
 
-// AppliedPlan is what a project's folder has deployed, with only what says which commits that is; nil when nothing is.
+// AppliedPlan is what a project's folder has deployed, with only what says which commits that is; nil when nothing is. What another
+// hub deployed later, and is not up here yet, goes first.
 func AppliedPlan(work string) (*Plan, error) {
 	s, err := Engine{Work: work}.Status()
-	if err != nil || s.Applied == nil {
-		return nil, err
+	if err != nil || s.BroughtPlan != nil || s.Applied == nil {
+		return s.BroughtPlan, err
 	}
 	p := &Plan{Project: s.Applied.Project, Environment: s.Applied.Environment, Revisions: s.Applied.Revisions, Worktrees: s.Applied.Worktrees, Services: s.Applied.Services}
 	for _, item := range s.Applied.Components {
