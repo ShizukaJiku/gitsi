@@ -688,6 +688,12 @@ func (w *hubMove) letsIn(ctx context.Context) ([]admittedEdge, error) {
 func (w *hubMove) demote(ctx context.Context, you config.Reserve) error {
 	edges, err := w.letsIn(ctx)
 	w.tell("whom this machine lets in; before it is the hub again, run there gitsi setup hub -reserve", err)
+	// the new hub says them too, but it may be lost before this machine asks
+	reserves, err := machines.Of(w.env.Config).Reserves("")
+	if err == nil {
+		_, err = machines.KeepReserves(reserves)
+	}
+	w.tell("which machines may become the hub; to know them, run: gitsi machines", err)
 	return w.env.Config.Update(func(c *config.Config) error {
 		c.Role = config.RoleEdge
 		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, PrevKeyFile: c.Hub.PrevKeyFile, Alias: c.Hub.HostAlias()}), w.p.To.Reserve.HostKey)

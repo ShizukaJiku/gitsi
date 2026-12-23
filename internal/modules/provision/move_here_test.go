@@ -907,3 +907,22 @@ func TestTheClonesOfBothMachinesFollowLater(t *testing.T) {
 		})
 	}
 }
+
+// The machine that was the hub knows at once which others may become it: the new one may be lost before it says so.
+func TestTheEarlierHubKnowsTheReserves(t *testing.T) {
+	h := newHereTest(t)
+	other := machines.Machine{ID: strings.Repeat("c", 32), Name: "carl@CARL"}
+	how := machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.9", Port: 22}, User: "carl", HostKey: edFP}
+	h.laptop.as(func() {
+		if err := machines.Of(h.laptop.env.Config).SetReserve(other, how); err != nil {
+			t.Fatal(err)
+		}
+		w := &hubMove{env: h.laptop.env, p: moveProgress{To: machines.Machine{ID: h.pc.id(), Name: "bob@BOB", Reserve: machines.Reserve{Reserve: config.Reserve{Host: h.pc.addr, Port: 22}, User: "bob", HostKey: edFP}}}, hub: &newHub{}}
+		if err := w.demote(t.Context(), config.Reserve{}); err != nil {
+			t.Fatal(err)
+		}
+		if list, err := machines.KnownReserves(); err != nil || !slices.ContainsFunc(list, func(m machines.Machine) bool { return m.ID == other.ID && m.Reserve == how }) {
+			t.Errorf("it knows %+v %v", list, err)
+		}
+	})
+}

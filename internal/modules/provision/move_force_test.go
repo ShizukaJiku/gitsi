@@ -293,10 +293,22 @@ func TestForceFollowsTheTermOfItsCopy(t *testing.T) {
 
 // The hub went to another machine while this one was off, and that one is lost: the machine that was the hub before only says where it
 // went, and that is no reason to refuse.
-func TestForceReplacesALostHubItNeverUsed(t *testing.T) {
+func TestForceReplacesALostHubItNeverUsed(t *testing.T) { forceNeverUsed(t, false) }
+
+// That hub had started its first copy here, and it was cut: the copy is still of the earlier one.
+func TestForceReplacesALostHubThatWasCopying(t *testing.T) { forceNeverUsed(t, true) }
+
+func forceNeverUsed(t *testing.T, copying bool) {
 	h := newHereTest(t)
 	if err := h.copies(h.laptop); err != nil {
 		t.Fatal(err)
+	}
+	if copying {
+		h.pc.as(func() {
+			if _, err := hubMoveReady(t.Context(), h.pc.env, []byte(`{"term":3}`), nil); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 	b := machines.Machine{ID: strings.Repeat("a", 32), Name: "carl@CARL", Reserve: machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.77", Port: 22, TunnelHost: "ssh.example.com"}, User: "carl", HostKey: edFP}}
 	var asked []string

@@ -75,7 +75,8 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	}
 	lost, before := last.From, cfg.Hub
 	name, how := before.User+"@"+before.Host, hubAsReserve(before, home)
-	unknown := latest.Term > max(known.Term, last.Term) // it replaced the one this machine uses, and does not answer either
+	// it replaced the one this machine uses, and does not answer either. With the term of the copy, it was cut while it made its first one
+	unknown := latest.Term > known.Term && (latest.Term > last.Term || latest.Term == last.Term && latest.Hub.ID != last.From.ID)
 	if unknown {
 		name, how = latest.Hub.Label(), latest.Hub.Reserve
 	}
