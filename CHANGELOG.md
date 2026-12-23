@@ -3,6 +3,48 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-12-23
+
+Any prepared machine can become the hub, and what the edges hold and send survives the change. Update the hub first and then every edge:
+a hub and an edge of 4.2.0 keep working with 5.0.0, but changing the hub's machine needs 5.0.0 on all of them.
+
+### Added
+- `gitsi setup hub -reserve` prepares an edge, once and as Administrator, to become the hub. It stays an edge, with its SSH server on
+  for the hub and the edges the hub admits. `-reserve -off` ends it. `gitsi check` there looks at what it needs.
+- `gitsi move here`, on a prepared machine, makes it the hub and the hub one of its edges: repos, projects with their private values,
+  mailbox, aliases and the running devstack with its images (its volumes start empty). `-force` takes the place of a hub that is lost,
+  with the last copy; when that machine is back it becomes an edge by itself and sets aside what only it has.
+- The hub keeps a copy of what it holds on each prepared machine, every 15 minutes, while any edge runs `gitsi watch`. `gitsi status` says
+  how old it is.
+- The edges follow the hub to its new machine by themselves, after checking its host key, and so do their clones.
+- `gitsi machines` lists the hub and its edges, and `machines rename` gives one an alias that `send -to`, `agent run -edge`, `devstack --via`,
+  `connect` and `setup hub rm` take.
+- `gitsi connect <machine>` opens the shell of any machine prepared to be the hub, also when the hub is off.
+- `gitsi send` keeps what it could not send because no hub answered, and it goes with the next send, with `gitsi send -queued` or by itself
+  while `watch` runs. `-queued -list` and `-queued -rm` show it and discard it.
+- A threat model in the security review guide, and what to expect between versions (`docs/DECISIONS.md`, D60).
+
+### Changed
+- `gitsi setup move` only copies.
+- `gitsi check` on the hub starts with gitsi's version, and on both machines says that the report has user and machine names.
+- `gitsi edges` leaves the help; it still works. `gitsi machines` covers it.
+
+### Removed
+- `setup move -finish` and `-undo`: `gitsi move here` does it, and going back is the same command on the other machine.
+
+### Security
+- `gitsi watch` wrote a text that another machine copied as private through a way that cannot mark it, so Windows kept it in the
+  clipboard history.
+- `gitsi setup hub` that failed halfway on a new machine left the SSH server in automatic start with its stock configuration, which takes
+  passwords: the next restart of Windows opened it.
+- The devstack's output could show part of a private value when another private value was contained in it.
+- `gitsi setup key -retire-old` names the machines where the old key still logs in.
+- `gitsi uninstall` on a hub no longer brings back the `sshd_config` from before gitsi, which may take passwords, while `sshd` still runs.
+
+### Fixed
+- Saving the configuration keeps the settings that a later gitsi wrote.
+- `gitsi setup hub` without options and the installer say to start on the edge.
+
 ## [4.2.0] - 2026-12-22
 
 ### Added

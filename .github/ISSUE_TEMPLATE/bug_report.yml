@@ -30,7 +30,7 @@ body:
     attributes:
       label: Version on each machine
       description: "`gitsi version` on the hub and on the edge (they must be equal)"
-      placeholder: hub 3.10.0, edge 3.10.0
+      placeholder: hub 5.0.0, edge 5.0.0
     validations:
       required: true
   - type: dropdown

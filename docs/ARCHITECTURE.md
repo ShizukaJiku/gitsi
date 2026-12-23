@@ -96,7 +96,7 @@ internal/
   bridge             how the edge reaches the hub's bare repos: their git URL and the hub operation that creates one
   -- features (one package per CLI group) --
   modules/
-    provision        setup edge | hub | key | move | tunnel-token, config, uninstall
+    provision        setup edge | hub | key | move | tunnel-token, move here, config, uninstall
                                                          (OpenSSH, firewall, keys, ~/.ssh/config; HubTransport: the route to
                                                           the hub, another address or the tunnel, remembered in route.json)
     repo             share get sync publish list status (get on the hub: working clone of the local bridge)
@@ -108,7 +108,8 @@ internal/
     doctor           check                               (diagnosis of edge and hub, report, active tests)
     policycmd        policy
     update           update [-check | -publish]
-    watchcmd         watch (both: notices and clipboard; -tray, -autostart on the hub), edges (hub)
+    watchcmd         watch (both: notices and clipboard; -tray, -autostart on the hub), edges (hidden)
+    machinescmd      machines [rename]                   (the hub and its edges, their aliases)
     tunnelcmd        tunnel-proxy (edge, hidden)            (the ProxyCommand that carries ssh through the hub's tunnel)
     cleancmd         clean [-dry-run]                    (applies retention on the spot)
     dockercmd        docker                              (edge: sets up the official docker against the hub's Docker)
@@ -132,8 +133,9 @@ and registering it in `app`; the core is not touched.
 
 ### 3.1 CLI map
 ```
-setup   edge | hub [ls | rm] | key       set the machine's role, the hub's edges, change the key
+setup   edge | hub [ls | rm | -reserve] | key    set the machine's role, the hub's edges, prepare a replacement, change the key
         move | tunnel-token | completion copy the hub to another machine, the token of its tunnel, Tab in PowerShell
+move    here [-force]                    change which machine is the hub
 repo    share get list sync status publish
 mirror  add ls rm sync
 svc     add rm ls up
@@ -141,7 +143,7 @@ job     start ls logs stop get
 agent   open chat install (edge) | run ls host (hub)       commands on the edge while it keeps a session open; a way out by the hub
 devstack / gateway / provider             a versioned Compose selection; private TCP destinations; the edge's providers
 check   [--active]                       diagnosis
-run, update, policy, config, watch      top level (+ edges on the hub; watch also on the hub, for the clipboard)
+run, connect, update, policy, config, watch, machines   top level (watch also on the hub, for the clipboard)
 clean, docker                           top level
 daily use: status send take share sync publish (status, send and take are top level)
 ```
