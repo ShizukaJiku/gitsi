@@ -337,24 +337,36 @@ func listHubEdges(env *module.Env, rows []edgeRow, unreadable error) error {
 	return nil
 }
 
-// unregister takes the machine of a removed row out of the register, and says whether it was a reserve. One admitted with another key
-// too stays as it is (again), and one whose key was missing may go on with another, so it only stops being a reserve.
-func unregister(reg machines.Register, row edgeRow, again bool) (reserve bool, err error) {
+// unregister takes the machine of a removed row out of the register, and says whether it was there and whether it was a reserve. One
+// admitted with another key too stays as it is (again), and one whose key was missing may go on with another, so it only stops being
+// a reserve.
+func unregister(reg machines.Register, row edgeRow, rows []edgeRow, again bool) (found, reserve bool, err error) {
 	list, err := reg.List()
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	m, ok := machines.Find(list, row.Name)
-	if !ok || again {
-		return false, nil
+	m, found := machines.Find(list, row.Name)
+	if !found { // registered without a name: a reserve is also known by its address
+		i := slices.IndexFunc(list, func(m machines.Machine) bool {
+			return slices.Contains(row.Addresses, m.Reserve.Host) && !slices.ContainsFunc(rows, func(o edgeRow) bool {
+				return o.Key != row.Key && !o.Missing && strings.EqualFold(reg.Name(o.Name), m.Name)
+			})
+		})
+		if i < 0 {
+			return false, false, nil
+		}
+		m = list[i]
+	}
+	if again {
+		return true, false, nil
 	}
 	if reserve = m.Reserve != (machines.Reserve{}); !row.Missing {
-		return reserve, reg.Forget(row.Name)
+		return true, reserve, reg.Forget(m.Name)
 	}
 	if reserve {
 		err = reg.SetReserve(m, machines.Reserve{})
 	}
-	return reserve, err
+	return true, reserve, err
 }
 
 // removeHubEdge takes away an edge's key first (it is what lets it in), then its addresses, unless another edge uses them or may
@@ -366,6 +378,14 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 		i := slices.IndexFunc(rows, func(r edgeRow) bool { return strings.EqualFold(reg.Name(r.Name), reg.Name(arg)) })
 		if i >= 0 {
 			row, err = findEdge(rows, rows[i].Name)
+		} else if list, lerr := reg.Reserves(""); lerr == nil && env.Config.Role == config.RoleHub { // its key is here under no name, or gone
+			if m, ok := machines.Find(list, arg); ok {
+				if err := reg.SetReserve(m, machines.Reserve{}); err != nil {
+					return err
+				}
+				fmt.Fprintf(env.Stdout, "%s was a reserve: it gets no more copies of this hub. No key here has its name; see the ones that log in with: gitsi setup hub ls\n", m.Label())
+				return nil
+			}
 		}
 	}
 	if err != nil {
@@ -405,7 +425,7 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 		return o.Key != row.Key && !o.Missing && strings.EqualFold(reg.Name(o.Name), reg.Name(row.Name))
 	})
 	// before it leaves the configuration: when this fails, the same command finds it again
-	reserve, err := unregister(reg, row, again)
+	found, reserve, err := unregister(reg, row, rows, again)
 	if err != nil {
 		return fmt.Errorf("%s is still in the register of machines, and if it is a reserve it gets copies of what this hub holds, private values included; run this again: %w", row.Name, err)
 	}
@@ -426,6 +446,9 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	}
 	if reserves, err := reg.Reserves(""); err == nil && env.Config.Role == config.RoleHub {
 		for _, m := range reserves {
+			if !found {
+				fmt.Fprintf(env.Stdout, "Which machine had that key is not known. If it was %s, it still gets a copy of all this hub holds, private values included. To stop it: gitsi setup hub rm %s\n", m.Label(), m.Name)
+			}
 			fmt.Fprintf(env.Stdout, "It still logs in to %s, which may become the hub. To remove it there too, on that machine as Administrator: gitsi setup hub -reserve\n", m.Label())
 		}
 	}

@@ -382,3 +382,48 @@ func TestReserveDoesNotWarnOfItsOwnKey(t *testing.T) {
 		t.Errorf("output:\n%s", r.out)
 	}
 }
+
+// The key of a reserve may be registered under its address, or under no name: removing it must not leave the copies going there.
+func TestRemovingTheKeyOfAReserveEndsItsCopies(t *testing.T) {
+	how := machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}
+	prepare := func(t *testing.T) (*testHub, machines.Register) {
+		h := newTestHub(t)
+		if err := h.env.Config.Update(func(c *config.Config) error {
+			c.Role, c.Home = config.RoleHub, filepath.ToSlash(t.TempDir())
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reg := machines.Of(h.env.Config)
+		if err := reg.SetReserve(machines.Machine{ID: strings.Repeat("b", 32), Name: "ana@pc"}, how); err != nil {
+			t.Fatal(err)
+		}
+		return h, reg
+	}
+	ended := func(t *testing.T, h *testHub, reg machines.Register) {
+		t.Helper()
+		if list, err := reg.Reserves(""); err != nil || len(list) != 0 {
+			t.Errorf("it still gets copies: %+v %v\n%s", list, err, h.out)
+		}
+	}
+	t.Run("under its address", func(t *testing.T) {
+		h, reg := prepare(t)
+		h.admit(t, "192.0.2.8", "192.0.2.8", keyA)
+		if err := h.edges("rm", "192.0.2.8"); err != nil || !strings.Contains(h.out.String(), "no more copies") {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		ended(t, h, reg)
+	})
+	t.Run("under no name", func(t *testing.T) {
+		h, reg := prepare(t)
+		h.sys.files[h.keys] = keyB + "\n"
+		fp, _ := Fingerprint(keyB)
+		if err := h.edges("rm", fp); err != nil || !strings.Contains(h.out.String(), "To stop it: gitsi setup hub rm ana@pc") {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		if err := h.edges("rm", "ana@pc"); err != nil || !strings.Contains(h.out.String(), "no more copies") {
+			t.Fatalf("%v\n%s", err, h.out)
+		}
+		ended(t, h, reg)
+	})
+}
