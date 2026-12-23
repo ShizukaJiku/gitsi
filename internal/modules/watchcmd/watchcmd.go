@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -82,11 +84,26 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 				_ = machines.Of(env.Config).See(machines.Machine{ID: req.ID, Name: req.User + "@" + req.Edge, Version: req.Version})
 			}
 		},
+		Beat: func() {
+			if due, err := machines.Of(env.Config).CopiesDue(time.Now()); err == nil && len(due) > 0 {
+				startCopies()
+			}
+		},
 		Reserves:    machines.Of(env.Config).Reserves,
 		Clip:        hubSlot(env.Config),
 		ClipAllowed: livePolicy(env.Config.Policy.AllowClip, time.Now),
 		ClipMax:     env.Config.Clip.MaxBytes(),
 	}, []string{watch.Cap, clip.Cap}
+}
+
+// startCopies starts the copy to the reserves (provision) as a process of its own: it goes on when this session ends. Several
+// sessions may start it at once, and only one does it. A variable in tests.
+var startCopies = func() {
+	if self, err := os.Executable(); err == nil {
+		if cmd := procx.Outlive(exec.Command(self, "__copy-reserves")); cmd.Start() == nil {
+			_ = cmd.Process.Release()
+		}
+	}
 }
 
 // loadConfig reads the configuration again (a variable in tests).

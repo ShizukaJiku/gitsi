@@ -419,8 +419,12 @@ func TestMoveHereAndBack(t *testing.T) {
 		t.Fatalf("%v\n%s\n%s", err, h.laptop.out, h.pc.out)
 	}
 	h.isHub(h.laptop, 2, second)
-	if aside, _ := filepath.Glob(filepath.Join(h.laptop.lay().Repos, "api.git.before-*")); len(aside) != 1 {
-		t.Errorf("the history that was rewritten is not kept: %v", aside)
+	// the history that was rewritten can still be brought back: the audit names its commit
+	if got := h.git("--git-dir", filepath.Join(h.laptop.lay().Repos, "api.git"), "cat-file", "-t", first); got != "commit" {
+		t.Errorf("the commit of the branch that was rewritten: %q", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.laptop.home, ".gitsi", "audit.log")); !strings.Contains(string(b), "api refs/heads/develop "+first) {
+		t.Errorf("audit: %s", b)
 	}
 	if b, _ := os.ReadFile(filepath.Join(h.pc.lay().Home, "devstack", "edge-state")); string(b) != "edge" {
 		t.Error("what the edge had did not come back")

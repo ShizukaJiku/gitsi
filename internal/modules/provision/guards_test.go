@@ -149,6 +149,6 @@ func TestMoveAndConfigRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = installMoved(lay, places{}, installArgs{Item: item.ID})
+	_, err = installMoved(lay, places{}, installArgs{Item: item.ID}, true)
 	refuses(t, "another item", err, "is not a move")
 }

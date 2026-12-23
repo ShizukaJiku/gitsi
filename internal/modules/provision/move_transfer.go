@@ -74,7 +74,7 @@ func (h *newHub) ensureRepo(ctx context.Context, env *module.Env, name, branch s
 func sendFiles(ctx context.Context, env *module.Env, hub *newHub, h holdings, todo pending) (installResult, error) {
 	args := installArgs{Hosts: todo.hosts, Projects: map[string]string{}}
 	if hub.reserve {
-		args.Mailbox = &env.Config.Mailbox
+		args.Hosts, args.Mailbox = h.hosts, &env.Config.Mailbox
 	}
 	var res installResult
 	if len(todo.projects)+len(todo.files) > 0 {

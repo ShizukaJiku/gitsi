@@ -55,13 +55,14 @@ type hubState struct {
 	Hosts    []string                     `json:"hosts"`
 	Missing  []string                     `json:"missing"` // what the projects need to build and the hub lacks
 	Mail     int                          `json:"mail"`    // items waiting in its mailbox
+	Mailbox  config.Mailbox               `json:"mailbox,omitzero"`
 }
 
 type installArgs struct {
 	Item     string            `json:"item,omitempty"` // in the hub's inbox; none when only hosts are missing
 	Projects map[string]string `json:"projects,omitempty"`
 	Hosts    []string          `json:"hosts,omitempty"`
-	Mailbox  *config.Mailbox   `json:"mailbox,omitempty"` // how the hub serves the mailbox
+	Mailbox  *config.Mailbox   `json:"mailbox,omitempty"` // how the hub serves the mailbox; with it Hosts is the whole list, not what to add
 }
 
 type installResult struct {
@@ -113,7 +114,7 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if err != nil {
 		return nil, err
 	}
-	st := hubState{ReposDir: filepath.ToSlash(at.repos), Files: map[string]string{}, Hosts: env.Config.Agent.Hosts, Missing: devstack.ToolProblems(a.Tools, a.Java)}
+	st := hubState{ReposDir: filepath.ToSlash(at.repos), Files: map[string]string{}, Hosts: env.Config.Agent.Hosts, Mailbox: env.Config.Mailbox, Missing: devstack.ToolProblems(a.Tools, a.Java)}
 	if st.Repos, err = bridgeRefs(ctx, st.ReposDir); err != nil {
 		return nil, err
 	}
@@ -169,16 +170,17 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 		if err != nil {
 			return nil, err
 		}
-		if res, err = installMoved(lay, at, a); err != nil {
+		if res, err = installMoved(lay, at, a, env.Config.Role == config.RoleHub); err != nil {
 			return nil, err
 		}
 	}
 	if len(hosts) > 0 || a.Mailbox != nil {
 		err = env.Config.Update(func(c *config.Config) error {
-			c.Agent.Hosts = union(c.Agent.Hosts, hosts...)
-			if a.Mailbox != nil {
-				c.Mailbox = *a.Mailbox
+			if a.Mailbox == nil {
+				c.Agent.Hosts = union(c.Agent.Hosts, hosts...)
+				return nil
 			}
+			c.Agent.Hosts, c.Mailbox = hosts, *a.Mailbox
 			return nil
 		})
 	}
@@ -186,7 +188,8 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 }
 
 // installMoved puts the uploaded files in their place. The item leaves the mailbox whatever happens: it carries private values.
-func installMoved(lay layout.Layout, at places, a installArgs) (res installResult, err error) {
+// With keep, a file that was different is set aside; a reserve only holds what the hub sent it before.
+func installMoved(lay layout.Layout, at places, a installArgs, keep bool) (res installResult, err error) {
 	store := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
 	f, it, err := store.Open(mailbox.Inbox, a.Item)
 	if err != nil {
@@ -241,7 +244,7 @@ func installMoved(lay layout.Layout, at places, a installArgs) (res installResul
 		if err != nil {
 			return err
 		}
-		if _, err := os.Lstat(dest); err == nil { // only files that differ are sent
+		if _, err := os.Lstat(dest); err == nil && keep { // only files that differ are sent
 			old := filepath.Join(aside, rel)
 			if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
 				return err

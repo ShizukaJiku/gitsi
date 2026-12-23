@@ -99,7 +99,8 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 		}()
 	}
 	wg.Wait()
-	lines = append(lines, rows...)
+	// a query with nothing to say on this machine has no line
+	lines = append(lines, slices.DeleteFunc(rows, func(l line) bool { return l.Text == "" && l.Error == "" && l.Data == nil })...)
 	if env.JSON {
 		if err := env.PrintJSON(lines); err != nil {
 			return err

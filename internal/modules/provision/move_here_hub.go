@@ -267,19 +267,17 @@ func (w *hubMove) plan(ctx context.Context) (movePlan, error) {
 	return movePlan{Repos: len(todo.repos), Projects: len(todo.projects), Files: len(todo.files), Missing: st.Missing}, nil
 }
 
-// compare reads what this hub holds and what the other machine has of it. The last copy also takes the mailbox and the register.
+// compare reads what this hub holds and what the other machine has of it. The last copy also takes the mailbox.
 func (w *hubMove) compare(ctx context.Context, last bool) (h holdings, st hubState, err error) {
 	if h, err = readHoldings(ctx, w.env, w.hub.lay.Home, last); err != nil {
 		return h, st, err
 	}
-	if last {
-		from := filepath.Join(filepath.FromSlash(h.lay.Home), filepath.FromSlash(registerFile))
-		sum, size, err := fileSum(from)
-		if err != nil {
-			return h, st, err
-		}
-		h.files[registerFile] = movedFile{path: from, sum: sum, size: size}
+	from := filepath.Join(filepath.FromSlash(h.lay.Home), filepath.FromSlash(registerFile))
+	sum, size, err := fileSum(from)
+	if err != nil {
+		return h, st, err
 	}
+	h.files[registerFile] = movedFile{path: from, sum: sum, size: size}
 	st, err = w.theirs(ctx, h)
 	return h, st, err
 }
@@ -291,16 +289,24 @@ func (w *hubMove) theirs(ctx context.Context, h holdings) (st hubState, err erro
 	return st, err
 }
 
-// extra is what the copy holds and this hub no longer does: it would come back to life there.
-func (h holdings) extra(st hubState) (a readyArgs) {
+// extra is what the copy holds and this hub no longer does: it would come back to life there. With rewritten, also the refs that
+// are at another commit: what a push could not move forward.
+func (h holdings) extra(st hubState, rewritten bool) (a readyArgs) {
+	a.Unref = map[string]map[string]string{}
 	for name, refs := range st.Repos {
 		ours, known := h.repos[name]
-		stale := !known
-		for ref := range refs {
-			stale = stale || ours[ref] == "" && !strings.HasPrefix(ref, "refs/gitsi/")
-		}
-		if stale {
+		if !known {
 			a.Drop = append(a.Drop, name)
+			continue
+		}
+		stale := map[string]string{}
+		for ref, commit := range refs {
+			if ours[ref] == "" || rewritten && ours[ref] != commit {
+				stale[ref] = commit
+			}
+		}
+		if len(stale) > 0 {
+			a.Unref[name] = stale
 		}
 	}
 	for name := range st.Projects {
@@ -311,14 +317,13 @@ func (h holdings) extra(st hubState) (a readyArgs) {
 	return a
 }
 
-// copy leaves on the other machine the same this hub holds. A repo whose history was rewritten here is set aside there and copied
-// whole.
+// copy leaves on the other machine the same this hub holds: also without the branches, hosts and projects it no longer has.
 func (w *hubMove) copy(ctx context.Context, last bool) error {
 	h, st, err := w.compare(ctx, last)
 	if err != nil {
 		return err
 	}
-	if err := w.hub.call(ctx, w.env, moveReadyOp, h.extra(st), nil); err != nil {
+	if err := w.hub.call(ctx, w.env, moveReadyOp, h.extra(st, false), nil); err != nil {
 		return err
 	}
 	if st, err = w.theirs(ctx, h); err != nil {
@@ -332,21 +337,22 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if last || len(todo.projects)+len(todo.files)+len(todo.hosts) > 0 {
+	settings := st.Mailbox != w.env.Config.Mailbox || !slices.Equal(slices.Sorted(slices.Values(st.Hosts)), slices.Sorted(slices.Values(h.hosts)))
+	if settings || len(todo.projects)+len(todo.files) > 0 {
 		if _, err := sendFiles(ctx, w.env, w.hub, h, todo); err != nil {
 			return err
 		}
 	}
-	after, err := w.theirs(ctx, h)
+	h, after, err := w.compare(ctx, last) // read again: the hub may be in use
 	if err != nil {
 		return err
 	}
 	left := h.missingIn(after)
-	if len(left.repos) > 0 {
-		if err := w.hub.call(ctx, w.env, moveReadyOp, readyArgs{Drop: left.repos}, nil); err != nil {
+	if again := slices.Concat(left.repos, left.mirrors); len(again) > 0 {
+		if err := w.hub.call(ctx, w.env, moveReadyOp, h.extra(after, true), nil); err != nil {
 			return err
 		}
-		failed = pushRepos(ctx, w.env, w.hub, h, left.repos)
+		failed = pushRepos(ctx, w.env, w.hub, h, again)
 		if after, err = w.theirs(ctx, h); err != nil {
 			return err
 		}
@@ -355,7 +361,7 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	if problems := left.problems(failed, after); len(problems) > 0 {
 		return fmt.Errorf("the copy is not complete:\n  %s", strings.Join(problems, "\n  "))
 	}
-	return nil
+	return w.hub.call(ctx, w.env, moveReadyOp, readyArgs{Done: true}, nil)
 }
 
 // sshSessions leaves in $in every process an ssh session started, and in $servers the server's own.
@@ -447,6 +453,11 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	if err := w.step("copying, with the hub working"); err != nil {
 		return err
 	}
+	release, err := lockCopies(copyWait)
+	if err != nil {
+		return fmt.Errorf("the periodic copy to a reserve is in progress: try again in a few minutes: %w", err)
+	}
+	defer release()
 	if err := w.dial(ctx); err != nil {
 		return err
 	}
@@ -542,6 +553,10 @@ func (w *hubMove) after(ctx context.Context, term int) {
 		err = errors.Join(at.becomeEdge(), setAside(filepath.FromSlash(lay.Mailbox)))
 	}
 	tell("some folders of the hub could not be renamed", err)
+	if self, serr := machines.LocalID(); err == nil && serr == nil { // what it held is the copy now
+		err = machines.Of(w.env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now()} })
+		tell("the date of the copy", err)
+	}
 	hub := w.env.Config.Hub
 	tell("~/.ssh/config", w.sshBlock(hub))
 	alias := hub.HostAlias()
@@ -550,5 +565,8 @@ func (w *hubMove) after(ctx context.Context, term int) {
 	tell("move.json", w.step("done"))
 }
 
-// activateRetry is a variable for tests.
-var activateRetry = 3 * time.Second
+// Variables for tests: the pause between attempts, and how long a move waits for a copy in progress.
+var (
+	activateRetry = 3 * time.Second
+	copyWait      = 5 * time.Minute
+)

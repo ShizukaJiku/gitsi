@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -124,8 +125,11 @@ const (
 // readyArgs prepare the copy of a reserve.
 type readyArgs struct {
 	Create   map[string]string `json:"create,omitempty"`   // repo -> branch of its HEAD
-	Drop     []string          `json:"drop,omitempty"`     // repos the hub no longer has, or has with another history
+	Drop     []string          `json:"drop,omitempty"`     // repos the hub no longer has
 	Projects []string          `json:"projects,omitempty"` // projects the hub no longer has
+	// Unref is repo -> ref -> commit it holds: refs the hub deleted, or rewrote and is about to send again.
+	Unref map[string]map[string]string `json:"unref,omitempty"`
+	Done  bool                         `json:"done,omitempty"` // the copy is complete
 }
 
 func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
@@ -145,6 +149,14 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	}
 	for _, name := range a.Projects {
 		bad = append(bad, safe.FileName(name), safe.Name("project", name))
+	}
+	for name, refs := range a.Unref {
+		bad = append(bad, safe.Name("repo name", name))
+		for ref, commit := range refs {
+			if !strings.HasPrefix(ref, "refs/") || !commitRe.MatchString(commit) {
+				bad = append(bad, fmt.Errorf("invalid ref %q", ref))
+			}
+		}
 	}
 	if err := errors.Join(bad...); err != nil {
 		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
@@ -168,8 +180,24 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 		}
 	}
 	for _, name := range a.Projects {
-		if err := setAside(filepath.Join(at.devstack, name)); err != nil {
+		if !exists(filepath.Join(at.devstack, name)) {
+			continue
+		}
+		aside := at.devstack + ".before-" + time.Now().Format("20060102-150405.000") // out of the folder: in it, it would still be a project
+		if err := os.MkdirAll(aside, 0o700); err != nil {
 			return nil, err
+		}
+		if err := fsx.RenameRetry(filepath.Join(at.devstack, name), filepath.Join(aside, name)); err != nil {
+			return nil, err
+		}
+	}
+	for name, refs := range a.Unref {
+		for ref, commit := range refs {
+			// git keeps the commit for two weeks at least, and the audit says which one it was
+			if _, err := gitx.New("").Out(ctx, "-c", "safe.directory=*", "--git-dir", filepath.Join(at.repos, name+".git"), "update-ref", "--no-deref", "-d", ref, commit); err != nil {
+				return nil, err
+			}
+			_ = policy.Audit(env.Config.Policy, "reserve.unref", name+" "+ref+" "+commit)
 		}
 	}
 	for name, branch := range a.Create {
@@ -179,8 +207,17 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 			}
 		}
 	}
+	if a.Done {
+		self, err := machines.LocalID()
+		if err != nil {
+			return nil, err
+		}
+		return struct{}{}, machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now()} })
+	}
 	return struct{}{}, nil
 }
+
+var commitRe = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 type activateArgs struct {
 	Term int `json:"term"`
