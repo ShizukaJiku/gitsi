@@ -52,8 +52,9 @@ type Handler struct {
 	Now        func() time.Time
 	// Seen is told who opened a session, once its identity is valid (nil: nobody).
 	Seen func(Request)
-	// Beat runs with each heartbeat, on the session's own goroutine: the hub has no other process that lasts (nil: nothing).
-	Beat func()
+	// Beat runs with each heartbeat, on the session's own goroutine: the hub has no other process that lasts (nil: nothing). It
+	// returns false when this machine is no longer the hub: the session ends, and the edge learns on connecting where the hub is.
+	Beat func() bool
 	// Reserves are the machines that may become the hub, except the one with that identity (nil: this hub introduces none).
 	Reserves func(but string) ([]machines.Machine, error)
 
@@ -380,11 +381,11 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 				return err
 			}
 		case <-tk.C:
+			if h.Beat != nil && !h.Beat() {
+				return nil
+			}
 			if err := proto.WriteFrame(w, proto.Frame{Kind: proto.KindPing}); err != nil {
 				return err
-			}
-			if h.Beat != nil {
-				h.Beat()
 			}
 			st.LastPing = h.now()
 			h.saveState(st)

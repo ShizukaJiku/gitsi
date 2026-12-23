@@ -10,6 +10,15 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 )
 
+// A machine that is not the hub any more ends the session: the edge connects again, and is told where the hub is.
+func TestTheSessionEndsWhenTheMachineIsNoLongerTheHub(t *testing.T) {
+	w := newWorld(t)
+	var beats atomic.Int32
+	w.hubH.Beat = func() bool { return beats.Add(1) != 2 }
+	w.run(t)
+	waitFor(t, "the edge connects again", func() bool { return strings.Contains(w.out.String(), "no connection to the hub") && beats.Load() > 2 })
+}
+
 // The hub introduces its reserves on connect and when they change; a list it cannot read is not an empty one.
 func TestTheHubIntroducesItsReserves(t *testing.T) {
 	w := newWorld(t)

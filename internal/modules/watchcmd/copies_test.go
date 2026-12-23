@@ -18,7 +18,9 @@ func TestTheSessionOfAnEdgeStartsTheCopiesThatAreDue(t *testing.T) {
 	startCopies = func() { started++ }
 	t.Cleanup(func() { startCopies = old })
 	cfg := config.Default()
-	cfg.Role = config.RoleHub
+	if err := cfg.Update(func(c *config.Config) error { c.Role = config.RoleHub; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	router, _ := HubHandler(&module.Env{Config: cfg})
 	beat := router.(*watch.Handler).Beat
 	beat()
@@ -47,5 +49,15 @@ func TestTheSessionOfAnEdgeStartsTheCopiesThatAreDue(t *testing.T) {
 	started = 0
 	if beat(); started != 0 {
 		t.Error("another was started while one is being made")
+	}
+	if !beat() {
+		t.Error("the session ended, and this machine is the hub")
+	}
+	other := config.Default() // another process saves that this machine is an edge
+	if err := other.Update(func(c *config.Config) error { c.Role = config.RoleEdge; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if beat() {
+		t.Error("the session goes on, and this machine is not the hub any more")
 	}
 }

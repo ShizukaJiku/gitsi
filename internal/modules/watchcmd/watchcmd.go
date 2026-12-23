@@ -84,7 +84,13 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 				_ = machines.Of(env.Config).See(machines.Machine{ID: req.ID, Name: req.User + "@" + req.Edge, Version: req.Version})
 			}
 		},
-		Beat:        func() { copyIfDue(env.Config) },
+		Beat: func() bool {
+			if now, err := loadConfig(); err == nil && now.Role != config.RoleHub {
+				return false
+			}
+			copyIfDue(env.Config)
+			return true
+		},
 		Reserves:    machines.Of(env.Config).Reserves,
 		Clip:        hubSlot(env.Config),
 		ClipAllowed: livePolicy(env.Config.Policy.AllowClip, time.Now),
