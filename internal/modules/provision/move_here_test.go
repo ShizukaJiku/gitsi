@@ -655,6 +655,28 @@ func TestTheHubDoesNotFindItsOwnCheck(t *testing.T) {
 	}
 }
 
+// Whoever asks how the move goes takes the worker's lock for a moment, also just when the worker starts.
+func TestTheMoveStartsWhileItIsAskedAbout(t *testing.T) {
+	h := newHereTest(t)
+	want, work := h.develop(h.laptop), startMoveWork
+	startMoveWork = func() error {
+		file, err := moveRecord()
+		if err != nil {
+			return err
+		}
+		release, err := fsx.Lock(file+".lock", 0)
+		if err != nil {
+			return err
+		}
+		time.AfterFunc(200*time.Millisecond, release)
+		return work()
+	}
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	h.isHub(h.pc, 1, want)
+}
+
 func TestMoveHereRefusesWhileTheHubWorks(t *testing.T) {
 	h := newHereTest(t)
 	job := filepath.Join(filepath.FromSlash(h.laptop.lay().Jobs), "0a0b0c0d", "running")

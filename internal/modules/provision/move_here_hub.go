@@ -519,18 +519,18 @@ func moveWorker(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	p, _, err := readMove()
+	release, err := fsx.Lock(file+".lock", 5*time.Second) // readMove holds it for a moment, and hubMoveStart calls it until this one has it
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := readMoveFile(file)
 	if err != nil {
 		return err
 	}
 	if p.State != moveRunning {
 		return errors.New("there is no move to do")
 	}
-	release, err := fsx.Lock(file+".lock", 0)
-	if err != nil {
-		return err
-	}
-	defer release()
 	w, err := newMove(env, p)
 	if err == nil {
 		err = w.run(ctx)
