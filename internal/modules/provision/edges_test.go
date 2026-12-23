@@ -19,6 +19,7 @@ import (
 	"cmp"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
@@ -482,5 +483,31 @@ func TestSetupHubAdmitsAnIPv6Edge(t *testing.T) {
 		if validEdgeAddr(bad) {
 			t.Errorf("%s was accepted", bad)
 		}
+	}
+}
+
+// An edge is removed by its alias, also when Windows gave its user another name after it was admitted, and its alias is free again.
+func TestSetupHubRemovesAnEdgeByItsAlias(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.admit(t, "ana@laptop", "192.0.2.9", keyB)
+	h.env.Config.Home = t.TempDir()
+	reg := machines.Of(h.env.Config)
+	for _, name := range []string{"ana@pc", "a.perez@pc"} {
+		if err := reg.See(machines.Machine{ID: strings.Repeat("a", 32), Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := reg.Rename("a.perez@pc", "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.edges("rm", "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sys.files[h.keys]; got != keyB+"\n" {
+		t.Fatalf("authorized keys = %q", got)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 0 {
+		t.Fatalf("it is still registered: %+v %v", list, err)
 	}
 }

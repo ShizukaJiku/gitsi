@@ -166,7 +166,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
 | `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `connect` (edge) `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
-| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `connect`, `run`, `update`, `policy`, `watch`, `edges`, `clean`, `docker`, `uninstall`, `version` |
+| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `connect`, `run`, `update`, `policy`, `watch`, `machines`, `clean`, `docker`, `uninstall`, `version` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and
 `gitsi <command> -h` shows its options. `gitsi --json <command>` prints JSON, or fails with code 2 when the command has no JSON form.
@@ -243,7 +243,7 @@ once every machine it was for took it (or after 14 days). `take -list` says who 
 ```powershell
 gitsi send report.pdf                      # for every other machine: the hub and the other edges
 gitsi send -to hub log.txt                 # only the hub (what an agent or watch.report sends to the hub uses it)
-gitsi send -to user@machine notes.txt      # only that edge (gitsi setup hub ls on the hub lists them)
+gitsi send -to laptop notes.txt            # only that machine: its alias or user@machine (gitsi machines lists them)
 ```
 
 ## Guide: hub services through local tunnels (opt-in)
@@ -346,6 +346,8 @@ commands ([`docs/WATCH.md`](docs/WATCH.md)).
 ```powershell
 gitsi watch      # EDGE: new version, outbox item, finished job, bridge branch that changes; Ctrl+C quits
 gitsi edges      # EDGE or HUB: which edges are connected, with which version and their last heartbeat
+gitsi machines   # EDGE or HUB: the hub and its edges, with their aliases
+gitsi machines rename <user@machine> laptop   # from then on, 'laptop' names it: send -to, agent run -edge, --via
 ```
 Automatic reactions, opt-in (all off by default):
 ```powershell

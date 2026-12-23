@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -93,6 +95,54 @@ func TestSharedMailboxBetweenTwoEdgesAndTheHub(t *testing.T) {
 	}
 	if in, _ := mailview.Store(r.hubEnv.Config).List(mailbox.Inbox); len(in) != 1 || in[0].Name != "log.txt" {
 		t.Fatalf("-to hub stays in the hub's inbox: %+v", in)
+	}
+}
+
+// An alias stands for the machine on both roles, also for the hub itself; an alias nobody has is refused.
+func TestSendToAnAlias(t *testing.T) {
+	r := newRig(t)
+	r.hubEnv.Config.Mailbox.Shared = true
+	r.hubEnv.Config.Edges = []config.Edge{{Name: "me@A"}, {Name: "me@B"}}
+	reg := machines.Of(r.hubEnv.Config)
+	for i, m := range []string{"A", "B", "TOWER"} {
+		if err := reg.See(machines.Machine{ID: strings.Repeat(strconv.Itoa(i), 32), Name: "me@" + m}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.Rename("me@"+m, []string{"laptop", "corp", "tower"}[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, st := context.Background(), mailview.Store(r.hubEnv.Config)
+	as(t, "TOWER") // where the hub resolves the names; the rig runs both sides in this process
+	if err := r.m.send(ctx, r.hubEnv, []string{"-to", "Corp", "-text", "from the hub", "-name", "h.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.send(ctx, r.edge, []string{"-to", "corp", "-text", "for b", "-name", "b.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := st.List(mailbox.Outbox)
+	for _, it := range out {
+		if len(it.To) != 1 || it.To[0] != "me@B" {
+			t.Fatalf("%s is for %v", it.Name, it.To)
+		}
+	}
+	if err := reg.See(machines.Machine{ID: strings.Repeat("0", 32), Name: "new@A"}); err != nil { // admitted as me@A
+		t.Fatal(err)
+	}
+	if err := checkRecipients(r.hubEnv.Config, []string{mailview.Recipient(r.hubEnv.Config, "laptop")}); err != nil {
+		t.Fatalf("a renamed edge is still one of this hub's: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("%+v", out)
+	}
+	if err := r.m.send(ctx, r.edge, []string{"-to", "tower", "-text", "for the hub", "-name", "t.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := st.List(mailbox.Inbox); len(in) != 1 || in[0].Name != "t.txt" {
+		t.Fatalf("the hub's alias must mean the hub: %+v", in)
+	}
+	if err := r.m.send(ctx, r.edge, []string{"-to", "nobody", "-text", "x"}); err == nil || !strings.Contains(err.Error(), "gitsi machines") {
+		t.Fatalf("%v", err)
 	}
 }
 

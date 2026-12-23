@@ -14,6 +14,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/ident"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -151,7 +152,7 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 		}
 	}
 	if !a.NoProxy && a.Action != "undo" {
-		if e.Proxy, err = hubProxy(a.Via); err != nil {
+		if e.Proxy, err = hubProxy(machines.Of(env.Config).Name(a.Via)); err != nil {
 			return nil, err
 		}
 	}

@@ -113,10 +113,10 @@ type sendOptions struct {
 // parseSend reads send's options. On the hub nothing travels yet: what it sends is left for the edges.
 func parseSend(env *module.Env, args []string, onHub bool) (sendOptions, error) {
 	o := sendOptions{sending: "sending"}
-	verb, to := "send", "only for these machines: hub or user@machine, repeatable (with the hub's mailbox.shared; default: every other machine)"
+	verb, to := "send", "only for these machines: hub, an alias or user@machine, repeatable (with the hub's mailbox.shared; default: every other machine)"
 	if onHub {
 		o.sending = "leaving"
-		verb, to = "leave", "only for these edges (user@machine), repeatable (with mailbox.shared; default: every edge)"
+		verb, to = "leave", "only for these edges (alias or user@machine), repeatable (with mailbox.shared; default: every edge)"
 	}
 	fs := module.NewFlagSet("send", env.Stderr)
 	text := fs.String("text", "", "text to "+verb+"; '-' reads stdin")

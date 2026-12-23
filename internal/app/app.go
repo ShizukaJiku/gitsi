@@ -24,6 +24,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/drop"
 	"github.com/ShizukaJiku/gitsi/internal/modules/gatewaycmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/hubcmd"
+	"github.com/ShizukaJiku/gitsi/internal/modules/machinescmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/mirrorcmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/policycmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/providercmd"
@@ -47,7 +48,7 @@ import (
 // Modules returns the registered modules. To add a feature, add it here.
 func Modules() []module.Module {
 	mods := []module.Module{
-		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), tunnelcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
+		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), machinescmd.New(), tunnelcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
 			statuscmd.Probe{Label: "outbox", Roles: module.Hub, Run: drop.Waiting},

@@ -48,6 +48,8 @@ type Handler struct {
 	Poll       time.Duration // how often the state is checked (2 s)
 	Ping       time.Duration // how often the heartbeat is sent (30 s)
 	Now        func() time.Time
+	// Seen is told who opened a session, once its identity is valid (nil: nobody).
+	Seen func(Request)
 
 	// Clip is the hub's clipboard slot; nil when this hub cannot share a clipboard at all.
 	Clip *clip.Slot
@@ -146,6 +148,9 @@ func (h *Handler) newSession(req Request, w io.Writer) *session {
 		seenOutbox: set(req.Outbox), seenJobs: set(req.Jobs), seenHeads: map[string]string{}}
 	for k, c := range req.Heads {
 		s.seenHeads[k] = c
+	}
+	if h.Seen != nil {
+		h.Seen(req)
 	}
 	s.notices() // the ones from before this session are not news
 	return s

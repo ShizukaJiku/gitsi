@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
@@ -52,8 +53,8 @@ func (t *toFlag) String() string { return strings.Join(*t, ",") }
 func (t *toFlag) Set(v string) error {
 	for _, who := range strings.Split(v, ",") {
 		who = strings.TrimSpace(who)
-		if !mailbox.ValidMachine(who) {
-			return fmt.Errorf("-to %q: give hub or user@machine (gitsi setup hub ls on the hub lists the edges)", who)
+		if !ident.Named(who) {
+			return fmt.Errorf("-to %q: give hub, an alias or user@machine (gitsi machines lists them)", who)
 		}
 		*t = append(*t, who)
 	}

@@ -10,12 +10,13 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/agentexec"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/shellcmd"
 )
 
-const runUsage = "usage: gitsi agent run [-edge <user@machine>] [-cwd <folder>] [-timeout 10m] -- <program> [args...]\n" +
+const runUsage = "usage: gitsi agent run [-edge <machine>] [-cwd <folder>] [-timeout 10m] -- <program> [args...]\n" +
 	"       gitsi agent run -shell <powershell|cmd|bash|sh> \"<script>\"   (- reads the script from the input)"
 
 // maxScript bounds a script read from the input; agentexec has the exact limit.
@@ -23,7 +24,7 @@ const maxScript = 1 << 20
 
 func runCmd(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("agent run", env.Stderr)
-	edge := fs.String("edge", "", "which edge (user@machine), when several have a session open")
+	edge := fs.String("edge", "", "which edge (alias or user@machine), when several have a session open")
 	cwd := fs.String("cwd", "", "folder on the edge, absolute or relative to the one 'agent open' was started in")
 	timeout := fs.Duration("timeout", 10*time.Minute, "stop the command after this long; 0 = no limit")
 	shell := fs.String("shell", "", "run a script in this shell: "+strings.Join(shellcmd.Shells, ", "))
@@ -63,7 +64,7 @@ func runCmd(ctx context.Context, env *module.Env, args []string) error {
 	if env.JSON {
 		stdout, stderr = out, errOut
 	}
-	name, end, err := runOnEdge(ctx, dir, *edge, req, func(e agentexec.Event) {
+	name, end, err := runOnEdge(ctx, dir, machines.Of(env.Config).Name(*edge), req, func(e agentexec.Event) {
 		switch e.Type {
 		case agentexec.EventOut:
 			_, _ = io.WriteString(stdout, e.Data)

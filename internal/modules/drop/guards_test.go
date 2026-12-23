@@ -46,7 +46,7 @@ func TestSendAndTakeRefusals(t *testing.T) {
 
 func TestSourceRefusals(t *testing.T) {
 	var to toFlag
-	refuses(t, "recipient", to.Set("../x"), "give hub or user@machine")
+	refuses(t, "recipient", to.Set("../x"), "give hub, an alias or user@machine")
 	refuses(t, "nothing to send", checkSendArgs(nil, nil, "", nil), "at least one path")
 	dash := "-"
 	_, err := sources(nil, &dash, "", strings.NewReader(""), archive.Options{})

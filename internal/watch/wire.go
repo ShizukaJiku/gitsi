@@ -33,13 +33,14 @@ const (
 
 // Request is what the edge sends when subscribing: who it is and what it knows.
 type Request struct {
-	Edge      string   `json:"edge"`      // machine name
-	User      string   `json:"user"`      // user
-	Version   string   `json:"version"`   // the edge's gitsi version
-	SHA256    string   `json:"sha256"`    // hash of the installed gitsi
-	Announced string   `json:"announced"` // last published hash it was already notified about
-	Outbox    []string `json:"outbox"`    // outbox ids already seen
-	Jobs      []string `json:"jobs"`      // jobs whose end was already notified
+	Edge      string   `json:"edge"`         // machine name
+	User      string   `json:"user"`         // user
+	ID        string   `json:"id,omitempty"` // the machine's identity (internal/machines); empty before 5.0
+	Version   string   `json:"version"`      // the edge's gitsi version
+	SHA256    string   `json:"sha256"`       // hash of the installed gitsi
+	Announced string   `json:"announced"`    // last published hash it was already notified about
+	Outbox    []string `json:"outbox"`       // outbox ids already seen
+	Jobs      []string `json:"jobs"`         // jobs whose end was already notified
 	// Heads are the bridge branch tips the edge already knows: "repo/branch" -> commit.
 	Heads     map[string]string `json:"heads"`
 	First     bool              `json:"first"`     // no saved state: asks for a baseline

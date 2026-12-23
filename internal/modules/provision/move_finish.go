@@ -17,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -29,7 +30,7 @@ import (
 // change, so a run that was cut can always be undone.
 
 // hubFolders are the folders, in gitsi's home, that make a machine a hub. The bridge repos stay where they are: an edge has none.
-var hubFolders = []string{"devstack", "gateway", "mailbox", "jobs", "work", "watch", "clip", "mirror", "docker-ssh"}
+var hubFolders = []string{"devstack", "gateway", "mailbox", "jobs", "work", "watch", "clip", "mirror", "docker-ssh", machines.Folder}
 
 // handover is one -finish or -undo.
 type handover struct {

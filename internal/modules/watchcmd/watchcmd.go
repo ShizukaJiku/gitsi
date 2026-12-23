@@ -26,6 +26,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -45,7 +46,8 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "watch", Summary: "Hub notices and the shared clipboard, in a terminal or the tray", Roles: module.Both, NeedsHub: true,
 			Run: watchCmd, Flags: []string{"-autostart", "-tray"}},
-		{Name: "edges", JSON: true, Summary: "The hub's edges and whether they are connected (gitsi watch)", Roles: module.Both, NeedsHub: true, Run: edgesCmd},
+		{Name: "edges", JSON: true, Summary: "The hub's edges and whether they are connected (gitsi watch)", Roles: module.Both, NeedsHub: true, Run: edgesCmd,
+			Hidden: true}, // machines lists them too; this one adds their reactions and last heartbeat
 	}
 }
 
@@ -72,8 +74,13 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 			JobsDir:    filepath.FromSlash(lay.Jobs),
 			ReposDir:   filepath.FromSlash(lay.Repos),
 		},
-		StateDir:    stateDir(env.Config),
-		HubVersion:  version.Version,
+		StateDir:   stateDir(env.Config),
+		HubVersion: version.Version,
+		Seen: func(req watch.Request) {
+			if req.ID != "" { // an edge older than 5.0 has none; the notices do not depend on the register
+				_ = machines.Of(env.Config).See(machines.Machine{ID: req.ID, Name: req.User + "@" + req.Edge, Version: req.Version})
+			}
+		},
 		Clip:        hubSlot(env.Config),
 		ClipAllowed: livePolicy(env.Config.Policy.AllowClip, time.Now),
 		ClipMax:     env.Config.Clip.MaxBytes(),
@@ -232,6 +239,7 @@ func (s *session) runEdge(ctx context.Context) error {
 	self, _ := os.Executable()
 	sum, _ := install.FileSHA256(self)
 	id := identity(sum)
+	id.ID, _ = machines.LocalID() // without it the hub still serves this session, as it does for an older edge
 	r := &reactor{cfg: env.Config.Watch, self: execSelf, fetch: fetchHere(env.Config.RemoteName, env.Config.Hub.HostAlias()),
 		out: s.out, edge: id.User + "@" + id.Edge, now: time.Now, liveUpdate: func() bool { return s.liveConfig().Watch.AutoUpdate },
 		liveMirror: func() bool { return s.liveConfig().Watch.Mirror },

@@ -18,6 +18,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -339,7 +340,14 @@ func listHubEdges(env *module.Env, rows []edgeRow, unreadable error) error {
 // removeHubEdge takes away an edge's key first (it is what lets it in), then its addresses, unless another edge uses them or may
 // use them: nobody knows the addresses of one registered without a name, and an address without a key lets nobody in.
 func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edgeRow, arg, file, authorized string, restrict func() error) error {
+	reg := machines.Of(env.Config)
 	row, err := findEdge(rows, arg)
+	if err != nil { // an alias, or the name of now for an edge admitted under an earlier one
+		i := slices.IndexFunc(rows, func(r edgeRow) bool { return strings.EqualFold(reg.Name(r.Name), reg.Name(arg)) })
+		if i >= 0 {
+			row, err = findEdge(rows, rows[i].Name)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -379,6 +387,9 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	})
 	if err != nil {
 		return err
+	}
+	if err := reg.Forget(row.Name); err != nil {
+		fmt.Fprintf(env.Stderr, "Warning: its alias was not freed: %v\n", err)
 	}
 	if row.Missing {
 		fmt.Fprintf(env.Stdout, "%s removed, but its key was not in %s: it may have changed it with 'gitsi setup key'. Look for it in 'gitsi setup hub ls' and remove it by its fingerprint.\n", row.Name, file)

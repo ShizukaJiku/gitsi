@@ -14,6 +14,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -30,6 +31,18 @@ func Store(cfg *config.Config) *mailbox.Store {
 func Me() string {
 	edge, user := watch.LocalIdentity()
 	return user + "@" + edge
+}
+
+// Recipient turns, on the hub, what the user typed for a machine into its name in the shared mailbox: Hub or user@machine.
+func Recipient(cfg *config.Config, who string) string {
+	if who == mailbox.Hub {
+		return who
+	}
+	name := machines.Of(cfg).Name(who)
+	if name != who && mailbox.SameMachine(name, Me()) { // the alias of this hub
+		return mailbox.Hub
+	}
+	return name
 }
 
 // Client is a mailbox client of this edge over a session whose greeting is done: the hub lists and takes for it.
@@ -64,12 +77,12 @@ func HubItems(cfg *config.Config) ([]mailbox.Item, error) {
 // admitted under a name that is not user@machine it cannot be told apart, so it is nil: an item then stays until the retention
 // rather than going before that edge took it.
 func Machines(cfg *config.Config) []string {
-	out := []string{mailbox.Hub}
+	out, reg := []string{mailbox.Hub}, machines.Of(cfg)
 	for _, e := range cfg.Edges {
 		if !mailbox.ValidMachine(e.Name) || e.Name == mailbox.Hub {
 			return nil
 		}
-		out = append(out, e.Name)
+		out = append(out, reg.Name(e.Name)) // it may have another name since it was admitted
 	}
 	return out
 }

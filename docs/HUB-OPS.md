@@ -100,6 +100,8 @@ in a session of their own with the capability `session/1` (D35).
 | Operation | Args | Result | Feature |
 |---|---|---|---|
 | `repo.list` | none | names of the bridge's repos (`[]string`) | none |
+| `machines.list` | `me` (`id`, `name`, `version`: who asks, which registers it) | the hub and its edges: `id`, `alias`, `name`, `former`, `version`, `role`, `state`, `last_seen` | none |
+| `machines.rename` | `me`, `who` (alias, name or id), `alias` | the renamed machine | none |
 | `watch.edges` | none | the edges that have listened with `watch`: `edge`, `user`, `version`, `connected`, `since`, `last_ping`, `reactions` | none |
 | `jobs.list` | none | the hub's jobs: `id`, `state` (running, exited, lost), `exit`, `started`, `exe`, `cwd` | exec |
 | `jobs.logs` | `id`, `offset` (negative: from the end) | `state`, `exit`, `offset` after the read, `data` (at most 1 MiB, base64), `no_job` | exec |

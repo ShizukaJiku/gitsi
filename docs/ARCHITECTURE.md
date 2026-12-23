@@ -56,6 +56,7 @@ internal/
                      trees that stop together (job objects: a tunnel's ssh.exe) (leaf)
   workdirs           the working folders of the bridge's repos on this machine, for the tray (~/.gitsi/workdirs.json)
   ident              the user@machine identity of an edge and its validation (leaf)
+  machines           the hub's register of machines: identity, alias, names
   testhome           tests only: TestMain with a temporary profile (nothing touches the user's real data)
   -- system adapters --
   transport          Transport interface + SSHExec (ssh.exe/scp.exe): Run, Stream, Forward (-L only); optional

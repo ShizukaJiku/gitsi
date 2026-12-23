@@ -99,6 +99,9 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 	if err != nil {
 		return err
 	}
+	for i, who := range o.to {
+		o.to[i] = mailview.Recipient(env.Config, who)
+	}
 	if err := checkRecipients(env.Config, o.to); err != nil {
 		return err
 	}
