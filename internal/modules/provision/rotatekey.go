@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -237,7 +238,14 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 	if err != nil {
 		return newKey, err
 	}
-	fmt.Fprintf(d.Out, "Login with the new key: OK. The previous one no longer gives access; its files are still in %s(.pub) and you can delete them.\n", oldKey)
+	fmt.Fprintf(d.Out, "Login with the new key: OK. The previous one no longer gives access to the hub; its files are still in %s(.pub) and you can delete them.\n", oldKey)
+	reserves, err := machines.KnownReserves()
+	if err != nil {
+		fmt.Fprintf(d.Out, "Warning: the machines that may become the hub could not be read, and the previous key may still log in to them: %v\n", err)
+	}
+	for _, m := range reserves {
+		fmt.Fprintf(d.Out, "It still logs in to %s, which may become the hub. To remove it there too, on that machine as Administrator: gitsi setup hub -reserve\n", m.Label())
+	}
 	return newKey, nil
 }
 

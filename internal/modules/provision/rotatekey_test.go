@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
@@ -194,7 +195,10 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 		t.Fatal("the new one must not be duplicated")
 	}
 
-	// 3. retire the old one (in another run, as the user would)
+	// 3. retire the old one (in another run, as the user would). A reserve admits it still
+	if _, err := machines.KeepReserves([]machines.Machine{{ID: strings.Repeat("a", 32), Name: "ana@spare", Reserve: machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.9", Port: 22}, User: "ana", HostKey: edFP}}}); err != nil {
+		t.Fatal(err)
+	}
 	w.out.Reset()
 	if err := w.rotate(t, true); err != nil {
 		t.Fatalf("%v\n%s", err, w.out)
@@ -206,7 +210,8 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 	if _, err := (&psHub{t: t, dir: w.hubDir, key: w.oldKey}).Run(context.Background(), "echo gitsi-ok"); err == nil {
 		t.Fatal("the old key must no longer log in")
 	}
-	if !strings.Contains(w.out.String(), "Previous key removed from the hub") || !strings.Contains(w.out.String(), "you can delete them") {
+	if !strings.Contains(w.out.String(), "Previous key removed from the hub") || !strings.Contains(w.out.String(), "you can delete them") ||
+		!strings.Contains(w.out.String(), "It still logs in to ana@spare") {
 		t.Fatal(w.out.String())
 	}
 	if !exists(w.oldKey) {
