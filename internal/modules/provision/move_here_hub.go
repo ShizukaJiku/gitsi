@@ -409,6 +409,7 @@ func (h holdings) extra(st hubState) (a readyArgs) {
 			a.Projects = append(a.Projects, name)
 		}
 	}
+	a.Files = st.Stale
 	return a
 }
 

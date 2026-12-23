@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -57,6 +58,7 @@ type hubState struct {
 	Hosts    []string                     `json:"hosts"`
 	Missing  []string                     `json:"missing"` // what the projects need to build and the hub lacks
 	Mailbox  config.Mailbox               `json:"mailbox,omitzero"`
+	Stale    []string                     `json:"stale,omitempty"` // private files and certificates of the copy that were not asked about: the hub has them no more
 	// Hub says that this machine is a hub too, and You how it reaches the one that asks. Term is the latest change of hub it knows.
 	Hub  bool           `json:"hub,omitempty"`
 	Term int            `json:"term,omitempty"`
@@ -149,7 +151,52 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 			return nil, err
 		}
 	}
+	if !st.Hub && len(a.Files) > 0 {
+		if st.Stale, err = at.notIn(a.Files); err != nil {
+			return nil, err
+		}
+	}
 	return st, nil
+}
+
+// notIn are the private files and the certificates p holds that are not in names. It looks only where a copy writes: a machine that
+// was the hub has more of its own in those folders.
+func (p places) notIn(names []string) (out []string, err error) {
+	asked := map[string]bool{}
+	for _, name := range names {
+		asked[name] = true
+	}
+	roots := map[string]string{caPrefix: filepath.Join(p.gateway, "proxy-ca")}
+	projects, err := os.ReadDir(p.devstack)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, project := range projects {
+		// shortcut: a manifest may keep its values file outside private/, and one like that is not noticed; read the manifest if it happens
+		for _, dir := range []string{"private", "folders"} {
+			roots[projectPrefix+project.Name()+"/"+dir+"/"] = filepath.Join(p.devstack, project.Name(), dir)
+		}
+	}
+	for prefix, root := range roots {
+		err := filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && entry.Name() == ".git" { // never copied, as in devstack.Movables
+				return filepath.SkipDir
+			}
+			rel, err := filepath.Rel(root, file)
+			if name := prefix + filepath.ToSlash(rel); err == nil && entry.Type().IsRegular() && entry.Name() != ".git" && !asked[name] {
+				out = append(out, name)
+			}
+			return err
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {

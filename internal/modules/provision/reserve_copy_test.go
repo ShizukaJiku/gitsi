@@ -297,3 +297,42 @@ func TestReadyRefusesWhatIsNotARef(t *testing.T) {
 		}
 	})
 }
+
+// A certificate or a private file the hub no longer has does not come back when the reserve becomes the hub.
+func TestAFileTheHubRemovedIsNotOnTheReserve(t *testing.T) {
+	h := newHereTest(t)
+	var there, here places
+	h.laptop.as(func() { _, there, _ = ownPlaces(h.laptop.env.Config) })
+	h.pc.as(func() { _, here, _ = ownPlaces(h.pc.env.Config) })
+	ca := func(gateway, name string) string { return filepath.Join(gateway, "proxy-ca", name) }
+	h.write(ca(there.gateway, "old.cer"), "old")
+	h.write(ca(there.gateway, "company.cer"), "company")
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(here.devstack+reserveSuffix, "shop", "folders", "CERTS", "sub", "ca.crt")
+	for _, p := range []string{ca(here.gateway+reserveSuffix, "old.cer"), ca(here.gateway+reserveSuffix, "company.cer"), private} {
+		if !exists(p) {
+			t.Fatalf("not copied: %s", p)
+		}
+	}
+	var values map[string]string
+	b, err := os.ReadFile(filepath.Join(there.devstack, "shop", "private", "shop.json"))
+	if err = errors.Join(err, json.Unmarshal(b, &values), os.Remove(ca(there.gateway, "old.cer")), os.Remove(filepath.Join(values["CERTS"], "sub", "ca.crt"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	if exists(ca(here.gateway+reserveSuffix, "old.cer")) || exists(private) {
+		t.Error("what the hub removed is still in the copy")
+	}
+	if !exists(ca(here.gateway+reserveSuffix, "company.cer")) || !exists(filepath.Join(here.devstack+reserveSuffix, "shop", "private", "shop.json")) {
+		t.Error("it lost what the hub still has")
+	}
+	for _, pattern := range []string{ca(here.gateway+reserveSuffix+".before-*", "old.cer"), filepath.Join(here.devstack+reserveSuffix+".before-*", "shop", "folders", "CERTS", "sub", "ca.crt")} {
+		if aside, _ := filepath.Glob(pattern); len(aside) != 1 {
+			t.Errorf("set aside in %s: %v", pattern, aside)
+		}
+	}
+}

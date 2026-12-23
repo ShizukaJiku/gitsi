@@ -133,6 +133,7 @@ type readyArgs struct {
 	Create   map[string]string `json:"create,omitempty"`   // repo -> branch of its HEAD
 	Drop     []string          `json:"drop,omitempty"`     // repos the hub no longer has
 	Projects []string          `json:"projects,omitempty"` // projects the hub no longer has
+	Files    []string          `json:"files,omitempty"`    // private files and certificates the hub no longer has
 	// Repo -> ref -> commit it holds: refs the hub deleted, and those it is about to replace, which are only noted.
 	Unref   map[string]map[string]string `json:"unref,omitempty"`
 	Replace map[string]map[string]string `json:"replace,omitempty"`
@@ -175,6 +176,11 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	}
 	for _, name := range a.Projects {
 		bad = append(bad, safe.FileName(name), safe.Name("project", name))
+	}
+	for _, name := range a.Files {
+		if !strings.HasPrefix(name, projectPrefix) && !strings.HasPrefix(name, caPrefix) {
+			bad = append(bad, fmt.Errorf("%q is not a file of the copy", name))
+		}
 	}
 	for _, all := range []map[string]map[string]string{a.Unref, a.Replace} {
 		for name, refs := range all {
@@ -220,6 +226,24 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 			continue
 		}
 		if err := moveIfThere(filepath.Join(at.devstack, name), filepath.Join(asideOf(at.devstack), name)); err != nil { // in the folder it would still be a project
+			return nil, err
+		}
+	}
+	day := ".before-" + time.Now().Format("20060102") // one folder a day: a copy is made every 15 minutes
+	for _, name := range a.Files {
+		file, err := movedPath(lay, at, name)
+		if err != nil {
+			return nil, err
+		}
+		root := at.devstack
+		if strings.HasPrefix(name, caPrefix) {
+			root = at.gateway
+		}
+		rel, err := filepath.Rel(root, file)
+		if err != nil {
+			return nil, err
+		}
+		if err := moveIfThere(file, filepath.Join(root+day, rel)); err != nil {
 			return nil, err
 		}
 	}

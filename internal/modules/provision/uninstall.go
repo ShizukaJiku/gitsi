@@ -149,7 +149,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "devstack.reserve", "devstack.edge", "before-move", machines.Folder, "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
 			remove(filepath.Join(hubHome, n))
 		}
-		for _, pattern := range []string{layout.BinaryName + ".old-*", "devstack.before-*", "devstack.reserve.before-*", "mailbox.before-*"} {
+		for _, pattern := range []string{layout.BinaryName + ".old-*", "devstack.before-*", "devstack.reserve.before-*", "gateway.reserve.before-*", "mailbox.before-*"} {
 			old, _ := filepath.Glob(filepath.Join(hubHome, pattern))
 			for _, p := range old {
 				remove(p)
