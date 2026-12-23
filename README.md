@@ -273,6 +273,14 @@ gitsi take -show 1                         # view a text without taking it out o
 gitsi take -rm 2 3                         # discard without bringing them
 ```
 
+**Without a hub.** What an edge sends while the hub does not answer is kept on the edge as it was, and goes by itself when the hub is
+back, while `gitsi watch` runs, or with the next `send`. `gitsi status` says how much waits.
+```powershell
+gitsi send -queued                         # send now what waits
+gitsi send -queued -list                   # what waits
+gitsi send -queued -rm 1                   # discard one without sending it
+```
+
 **Shared mailbox (several edges).** With `gitsi config set mailbox.shared on` on the hub, what any machine sends reaches every
 other one: edge A's `send` is taken by edge B and by the hub, never by A again. Each machine takes an item for itself, and it goes
 once every machine it was for took it (or after 14 days). `take -list` says who sent each item.

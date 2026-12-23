@@ -53,6 +53,7 @@ func Modules() []module.Module {
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
 			statuscmd.Probe{Label: "outbox", Roles: module.Hub, Run: drop.Waiting},
+			statuscmd.Probe{Label: "unsent", Roles: module.Both, Run: drop.Unsent},
 			statuscmd.Probe{Label: "jobs", Roles: module.Edge, NeedsHub: true, Run: remote.Jobs},
 			statuscmd.Probe{Label: "watch", Roles: module.Hub, Run: watchcmd.Listening},
 			statuscmd.Probe{Label: "reserve", Roles: module.Both, Run: provision.Copied},

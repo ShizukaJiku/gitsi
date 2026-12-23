@@ -377,6 +377,7 @@ func (s *session) watchHub(ctx context.Context, every time.Duration) {
 		if cfg.Role == config.RoleHub { // also how a hub that was off finds out that another machine took its place
 			copyIfDue(cfg)
 		}
+		s.sendUnsent(ctx)
 	}
 }
 

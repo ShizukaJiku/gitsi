@@ -45,7 +45,7 @@ func (mod) Name() string { return "drop" }
 func (m mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "send", Shortcut: true, Summary: "Send what is copied (by default), paths or -text to the other side",
-			Roles: module.Both, Feature: policy.Send, NeedsHub: true, Run: m.send, Flags: []string{"-clip", "-exclude", "-name", "-text", "-to"}},
+			Roles: module.Both, Feature: policy.Send, NeedsHub: true, Run: m.send, Flags: []string{"-clip", "-exclude", "-list", "-name", "-queued", "-rm", "-text", "-to"}},
 		{Name: "take", JSON: true, Shortcut: true, Summary: "Receive what arrived (by default: the latest, to the clipboard)",
 			Roles: module.Both, Feature: policy.Take, NeedsHub: true, Run: m.take, Flags: []string{"-clip", "-dir", "-keep", "-last", "-list", "-rm", "-show"}},
 	}

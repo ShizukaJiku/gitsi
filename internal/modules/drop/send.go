@@ -2,13 +2,13 @@ package drop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
-	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
@@ -20,6 +20,9 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 	o, err := parseSend(env, args, false)
 	if err != nil {
 		return err
+	}
+	if o.queued {
+		return m.queued(ctx, env, o)
 	}
 	// The clipboard is read before connecting: when it is empty no SSH connection is spent.
 	clipContent, err := m.readClip(ctx, env, &o)
@@ -34,14 +37,11 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// It connects before packing: that tells whether the hub accepts compressed folders, and a connection failure does not cost a packing.
-	sess, err := m.open(ctx, env)
-	if err != nil {
-		return err
+	c, closeSession, away := m.dial(ctx, env)
+	if away != nil && !unanswered(ctx, away) {
+		return away
 	}
-	defer sess.Close()
-	c := mailview.Client(sess.RW)
-	c.Abort = sess.Close
-	c.Share, c.To = true, o.to
+	defer closeSession()
 
 	var srcs []*source
 	if clipContent != nil {
@@ -71,6 +71,12 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 		if s.Excluded > 0 {
 			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude\n", s.Name, s.Excluded)
 		}
+	}
+	if away != nil {
+		return keepUnsent(ctx, env, srcs, o.to, away)
+	}
+	c.To = o.to
+	for _, s := range srcs {
 		var it mailbox.Item
 		var err error
 		if s.SHA256 != "" {
@@ -89,6 +95,9 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 		}
 		_ = policy.Audit(env.Config.Policy, "send", fmt.Sprintf("kind=%s name=%s size=%d id=%s", it.Kind, it.Name, it.Size, it.ID))
 		fmt.Fprintf(env.Stdout, "Sent: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(o.to))
+	}
+	if err := sendUnsent(ctx, env, c); err != nil && !errors.Is(err, errSending) { // what was asked for is done
+		fmt.Fprintf(env.Stderr, "Some of what was waiting to be sent is still here: %v\n", err)
 	}
 	return nil
 }

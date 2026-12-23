@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -92,6 +93,9 @@ type session struct {
 	tunnels  tunnels
 	bg       sync.WaitGroup // what the session started in the background (close waits for it)
 	closing  bool           // set by close under mu: nothing new starts in the background after it
+
+	sending   sync.Mutex   // held while what waits here for the hub is being sent (sendUnsent)
+	sendAfter atomic.Int64 // unix time: not to try again before, since the last time failed
 
 	mu        sync.Mutex
 	connected bool
@@ -182,6 +186,37 @@ func (s *session) setConnected(on bool) {
 	s.connected = on
 	s.mu.Unlock()
 	s.refresh()
+}
+
+// unsentRetry is how long what the hub refused waits before trying again; a hub that does not answer is not even asked.
+const unsentRetry = 10 * time.Minute
+
+// sendUnsent sends, once the hub answers, what `gitsi send` kept here because it did not.
+func (s *session) sendUnsent(ctx context.Context) {
+	s.mu.Lock()
+	ready := s.connected || s.isHub()
+	s.mu.Unlock()
+	if !ready || time.Now().Unix() < s.sendAfter.Load() || !s.featureOn(policy.Send) {
+		return
+	}
+	st, err := mailview.Unsent()
+	if err != nil {
+		return
+	}
+	if items, err := st.List(mailbox.Outbox); err != nil || len(items) == 0 || !s.sending.TryLock() {
+		return
+	}
+	s.background(func() {
+		defer s.sending.Unlock()
+		out, errOut, err := runSelf(ctx, "", "send", "-queued")
+		for line := range strings.Lines(out) {
+			s.printf("%s", watch.Printable(strings.TrimSpace(line), 300))
+		}
+		if err != nil && ctx.Err() == nil {
+			s.sendAfter.Store(time.Now().Add(unsentRetry).Unix())
+			s.printf("could not send what waits here (gitsi send -queued): %s", lastLine(errOut, err))
+		}
+	})
 }
 
 // startUI starts the desktop when something needs it: the clipboard (hotkey and change listener) or the tray. Without either,

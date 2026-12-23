@@ -99,10 +99,10 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 	if err != nil {
 		return err
 	}
-	for i, who := range o.to {
-		o.to[i] = mailview.Recipient(env.Config, who)
+	if o.queued {
+		return m.queued(ctx, env, o)
 	}
-	if err := checkRecipients(env.Config, o.to); err != nil {
+	if o.to, err = recipients(env.Config, o.to); err != nil {
 		return err
 	}
 	content, err := m.readClip(ctx, env, &o)
@@ -141,6 +141,15 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 		fmt.Fprintf(env.Stdout, "Left for the edges: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(o.to))
 	}
 	return nil
+}
+
+// recipients are the edges to names, by the name the mailbox knows.
+func recipients(cfg *config.Config, to []string) ([]string, error) {
+	var names []string
+	for _, who := range to {
+		names = append(names, mailview.Recipient(cfg, who))
+	}
+	return names, checkRecipients(cfg, names)
 }
 
 // checkRecipients validates send -to on the hub: it needs the shared mailbox, and names an admitted edge.

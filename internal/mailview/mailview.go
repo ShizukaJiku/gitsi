@@ -27,6 +27,13 @@ func Store(cfg *config.Config) *mailbox.Store {
 	return &mailbox.Store{Root: filepath.FromSlash(layout.ForHub(cfg, home).Mailbox)}
 }
 
+// Unsent is where this machine keeps what it could not send because the hub did not answer (its outbox; the inbox is not used). It is
+// the machine's own, next to its configuration: it is not part of the hub's state.
+func Unsent() (*mailbox.Store, error) {
+	cfg, err := config.Path()
+	return &mailbox.Store{Root: filepath.Join(filepath.Dir(cfg), "unsent")}, err
+}
+
 // Me is this machine as the shared mailbox names it: user@machine, the name every session of this edge declares to the hub.
 func Me() string {
 	edge, user := watch.LocalIdentity()
