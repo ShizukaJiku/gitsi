@@ -69,7 +69,7 @@ func winClipboard(ctx context.Context, write bool, action func() error) error {
 		if ok != 0 {
 			break
 		}
-		if attempts == 19 {
+		if attempts == 99 { // over a second: another program may hold it for a while
 			return fmt.Errorf("open clipboard: %w", err)
 		}
 		select {

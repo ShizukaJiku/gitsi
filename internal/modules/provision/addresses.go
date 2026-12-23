@@ -54,12 +54,7 @@ func locateAnswering(ctx context.Context, sshDir string, hub config.Hub, checkCu
 		return hub.Host, true
 	}
 	knownHosts := filepath.Join(sshDir, "known_hosts")
-	want := ""
-	for _, a := range union([]string{hub.Host}, hub.Addresses...) {
-		if want = knownFingerprint(knownHosts, a, hub.Port); want != "" {
-			break
-		}
-	}
+	want := hubFingerprint(knownHosts, hub)
 	if want == "" {
 		return hub.Host, current // no known key to compare: ssh decides
 	}
@@ -140,10 +135,55 @@ func knownFingerprint(path, host string, port int) string {
 	return ""
 }
 
+// hubFingerprint is the key known_hosts has for hub, on any of its addresses, or "".
+func hubFingerprint(knownHosts string, hub config.Hub) string {
+	for _, a := range union([]string{hub.Host}, hub.Addresses...) {
+		if fp := knownFingerprint(knownHosts, a, hub.Port); fp != "" {
+			return fp
+		}
+	}
+	return ""
+}
+
+// leaveHub keeps the addresses of the hub c has, which is about to be another machine.
+func leaveHub(c *config.Config) {
+	home, err := os.UserHomeDir()
+	if err != nil || c.Hub.Host == "" {
+		return
+	}
+	if fp := hubFingerprint(filepath.Join(home, ".ssh", "known_hosts"), c.Hub); fp != "" {
+		if c.HubAddresses == nil {
+			c.HubAddresses = map[string][]string{}
+		}
+		c.HubAddresses[fp] = union(c.Hub.Addresses, c.Hub.Host)
+	}
+}
+
+// changeHub makes hub, whose host key is fingerprint, the hub of c, with the addresses c knew of it.
+func changeHub(c *config.Config, hub config.Hub, fingerprint string) {
+	leaveHub(c)
+	if all := union(c.HubAddresses[fingerprint], hub.Host); len(all) > 1 {
+		hub.Addresses = all
+	}
+	delete(c.HubAddresses, fingerprint)
+	c.Hub = hub
+}
+
+// usesAddress says whether host is an address of hub, the one it uses now or another it had.
+func usesAddress(hub config.Hub, host string) bool {
+	return hub.Host == host || slices.Contains(hub.Addresses, host)
+}
+
 // sameHub says whether now is the hub before was: same user and port, and the key pinned for before's address is the one now
-// presents.
+// presents. When it presents none (fingerprint is ""), because it does not answer, the address decides.
 func sameHub(knownHosts string, before, now config.Hub, fingerprint string) bool {
-	return before.Host != "" && before.User == now.User && before.Port == now.Port && fingerprint != "" && knownFingerprint(knownHosts, before.Host, before.Port) == fingerprint
+	if before.Host == "" || before.User != now.User || before.Port != now.Port {
+		return false
+	}
+	if fingerprint == "" {
+		return usesAddress(before, now.Host)
+	}
+	return knownFingerprint(knownHosts, before.Host, before.Port) == fingerprint
 }
 
 // keepAddresses are the addresses of now, a hub just paired: those of before too when it is the same hub on another network,

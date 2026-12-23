@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -69,6 +70,10 @@ type Env struct {
 	// Sessions gives a session with the hub's serve loop through a running watch's carrier (set by app); ok false when it cannot,
 	// and nothing reached the hub. nil: always ssh. DialHub uses it.
 	Sessions func(ctx context.Context, caps []string) (conn *hubclient.Conn, ok bool)
+
+	// Follow makes this edge use the hub's new machine when err says that it changed, or that nobody answers (set by app). It returns
+	// the new hub's label, "" when there is nothing to follow. cfg is brought up to date.
+	Follow func(ctx context.Context, cfg *config.Config, err error) (string, error)
 
 	progress *progress.Reporter
 }
@@ -148,7 +153,11 @@ type Command struct {
 	JSON bool
 	// NeedsHub requires, on the edge, a configured hub (an available transport). It does not apply on the hub.
 	NeedsHub bool
-	Run      func(ctx context.Context, env *Env, args []string) error
+	// DirectSSH: it uses the hub's ssh without greeting gitsi there, so app checks first that this machine is still the hub.
+	DirectSSH bool
+	// WithoutHub says that with these arguments the command does not use the hub: NeedsHub and DirectSSH do not apply then.
+	WithoutHub func(args []string) bool
+	Run        func(ctx context.Context, env *Env, args []string) error
 	// Flags are the command's options ("-dir", "-keep"...), for tab completion. A test compares them with its FlagSet.
 	Flags []string
 	// Complete proposes values for the argument after args (service names, repos, config keys...). Optional; tab completion calls
@@ -172,7 +181,9 @@ type HubOp struct {
 	// Quick marks a short, read-only answer (a list, a status): the edge may send it through the session `watch` keeps instead of a
 	// new ssh (internal/opsrelay). Anything long, with effects or with a large answer stays out.
 	Quick bool
-	Run   func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
+	// OnReserve: a machine prepared to become the hub (gitsi setup hub -reserve) serves it too, so that the hub can copy to it.
+	OnReserve bool
+	Run       func(ctx context.Context, env *Env, args json.RawMessage, emit func(hubop.Event)) (any, error)
 }
 
 // IndexHubOps indexes operations by name (Env.HubOps).
@@ -243,7 +254,21 @@ func (e *Env) DialHub(ctx context.Context, caps ...string) (*hubclient.Conn, err
 // here, so there is one gate whichever way the request arrives.
 func HubLookup(env *Env, ops map[string]HubOp) hubop.Lookup {
 	return func(name string) (hubop.Handler, error) {
+		if op := ops[name]; op.OnReserve && env.Config.Role != config.RoleHub && env.Config.Reserve.Host != "" {
+			return func(ctx context.Context, args json.RawMessage, emit func(hubop.Event)) (any, error) {
+				own := *env // its layout is this machine's, not its hub's
+				own.LayoutFn = func(context.Context) (layout.Layout, error) {
+					home, err := os.UserHomeDir()
+					return layout.ForHub(env.Config, home), err
+				}
+				return op.Run(ctx, &own, args, emit)
+			}, nil
+		}
 		if env.Config.Role != config.RoleHub {
+			if m, ok := machines.Elsewhere(env.Config); ok {
+				moved, _ := json.Marshal(m)
+				return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: m.MovedMessage(), Moved: moved, Exit: fault.NotConfigured.ExitCode()}
+			}
 			return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is not a hub (its role is " + string(env.Config.Role) + ")",
 				Hint: "check the hub's address on the edge (gitsi config show), or set this machine up with: gitsi setup hub"}
 		}

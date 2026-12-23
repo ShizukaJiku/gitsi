@@ -23,6 +23,8 @@ type Handler struct {
 	// Everyone names the machines that share the mailbox (Hub and the admitted edges), so an item goes once each one it is for
 	// took it; nil leaves it to the retention.
 	Everyone func() []string
+	// Resolve turns a recipient as the user typed it (an alias) into Hub or user@machine; nil leaves it as it is.
+	Resolve func(string) string
 
 	active    string // id of the upload in progress in this session
 	activeBox Box
@@ -38,6 +40,11 @@ func ValidMachine(s string) bool { return s == Hub || ident.Valid(s) }
 func (h *Handler) destination(req PutBeginReq) (Box, Item, error) {
 	it := req.Item
 	it.From, it.To, it.TakenBy = "", nil, nil // the addressing is the request's, never the item's
+	if h.Resolve != nil {
+		for i, to := range req.To {
+			req.To[i] = h.Resolve(to)
+		}
+	}
 	if !req.Share || (len(req.To) == 1 && req.To[0] == Hub) {
 		return Inbox, it, nil
 	}
@@ -52,7 +59,7 @@ func (h *Handler) destination(req PutBeginReq) (Box, Item, error) {
 	}
 	for _, to := range req.To {
 		if !ValidMachine(to) {
-			return "", it, fmt.Errorf("invalid recipient %q: hub or user@machine", to)
+			return "", it, fmt.Errorf("no machine called %q: give its alias (see: gitsi machines), user@machine or hub", to)
 		}
 	}
 	it.From, it.To = req.Who, slices.Compact(slices.Sorted(slices.Values(req.To)))

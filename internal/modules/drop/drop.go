@@ -45,7 +45,7 @@ func (mod) Name() string { return "drop" }
 func (m mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "send", Shortcut: true, Summary: "Send what is copied (by default), paths or -text to the other side",
-			Roles: module.Both, Feature: policy.Send, NeedsHub: true, Run: m.send, Flags: []string{"-clip", "-exclude", "-name", "-text", "-to"}},
+			Roles: module.Both, Feature: policy.Send, NeedsHub: true, Run: m.send, Flags: []string{"-clip", "-exclude", "-list", "-name", "-queued", "-rm", "-text", "-to"}},
 		{Name: "take", JSON: true, Shortcut: true, Summary: "Receive what arrived (by default: the latest, to the clipboard)",
 			Roles: module.Both, Feature: policy.Take, NeedsHub: true, Run: m.take, Flags: []string{"-clip", "-dir", "-keep", "-last", "-list", "-rm", "-show"}},
 	}
@@ -66,7 +66,8 @@ func sshOpen(ctx context.Context, env *module.Env) (*session, error) {
 
 // HubHandler is used by `serve --stdio` on the hub: it serves the mailbox with the configured folder.
 func HubHandler(env *module.Env) (hub.Router, []string) {
-	return &mailbox.Handler{Store: store(env.Config), Shared: env.Config.Mailbox.Shared, Everyone: func() []string { return mailview.Machines(env.Config) }}, []string{mailbox.CapDrop}
+	return &mailbox.Handler{Store: store(env.Config), Shared: env.Config.Mailbox.Shared, Everyone: func() []string { return mailview.Machines(env.Config) },
+		Resolve: func(who string) string { return mailview.Recipient(env.Config, who) }}, []string{mailbox.CapDrop}
 }
 
 // store is THIS machine's mailbox (the hub's): it lives where the hub decides (layout.ForHub), never where an edge asks.

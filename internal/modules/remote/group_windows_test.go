@@ -9,6 +9,7 @@ import (
 )
 
 func TestWindowsWorkerCommandLifecycleConfiguration(t *testing.T) {
+	const breakAwayFromJob = 0x01000000
 	worker := &exec.Cmd{}
 	detachWorker(worker)
 	if worker.SysProcAttr == nil || worker.SysProcAttr.CreationFlags&(breakAwayFromJob|createNoWindow) != breakAwayFromJob|createNoWindow {

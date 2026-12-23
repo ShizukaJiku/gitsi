@@ -194,7 +194,7 @@ func TestRunBGAndLimits(t *testing.T) {
 }
 
 func TestJobsCommandsDeclarePolicy(t *testing.T) {
-	for _, c := range New(nil).Commands() {
+	for _, c := range New(nil, nil).Commands() {
 		switch c.Name {
 		case "run", "jobs", "logs", "stop":
 			if c.Feature != policy.Exec || !c.NeedsHub || c.Roles != module.Edge || c.Hidden {

@@ -9,10 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 func TestPairingGuidanceGivesTheExactEdgeCommand(t *testing.T) {
@@ -117,7 +120,21 @@ func TestSetupEdgeWithoutHostKeyOnlyShowsFingerprint(t *testing.T) {
 	env, out, home := edgeEnv(t)
 	line := "127.0.0.1 " + strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1]
 	withScanner(t, scanner(line, nil))
+	// a reserve of another hub: it is told who still gets in
+	env.Config.Hub, env.Config.Reserve = config.Hub{Host: "192.0.2.5", User: "ana", Port: 22}, config.Reserve{Host: "192.0.2.1", Port: 22}
+	persist(t, env.Config)
+	self, err := machines.LocalID()
+	reg := machines.Of(env.Config)
+	if err = errors.Join(err, reg.KeepCopy(self, func(c *machines.Copy) { c.At, c.Kept = time.Now(), []string{"kept"} })); err != nil {
+		t.Fatal(err)
+	}
 	_ = initCmd(context.Background(), env, []string{"-host", "127.0.0.1", "-port", "1", "-user", "u"})
+	if copies, err := reg.Copies(); err != nil || !copies[self].At.IsZero() || len(copies[self].Kept) != 1 {
+		t.Errorf("the copy of its previous hub: %+v %v", copies[self], err)
+	}
+	if !strings.Contains(out.String(), "-reserve -off") {
+		t.Errorf("nothing about its previous hub:\n%s", out)
+	}
 	if !strings.Contains(out.String(), "Hub fingerprint: "+edFP) || !strings.Contains(out.String(), "-hostkey") {
 		t.Fatalf("it must show the fingerprint and how to pin it:\n%s", out)
 	}
@@ -184,4 +201,43 @@ func TestSSHConfigDoesNotTakeTheFoldersPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+// The hub died, and pairing with it again is the first thing its user tries: what is needed to replace it stays.
+func TestPairingAgainWithASilentHubForgetsNothing(t *testing.T) {
+	for host, kept := range map[string]bool{"192.0.2.5": true, "198.51.100.5": true, "192.0.2.77": false} {
+		t.Run(host, func(t *testing.T) {
+			env, out, home := edgeEnv(t)
+			withScanner(t, scanner("", errors.New("timed out")))
+			previous := initConnectionCheck
+			t.Cleanup(func() { initConnectionCheck = previous })
+			initConnectionCheck = func(context.Context, *transport.SSHExec) (transport.Result, error) {
+				return transport.Result{}, errSilent
+			}
+			self, err := machines.LocalID()
+			err = errors.Join(err, env.Config.Update(func(c *config.Config) error {
+				c.Hub = config.Hub{Host: "192.0.2.5", User: "owner", KeyFile: writeTestKey(t, home, keyOwn), Addresses: []string{"192.0.2.5", "198.51.100.5"}}
+				return nil
+			}), machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) { c.At, c.Term = time.Now(), 2 }))
+			_, rerr := machines.KeepReserves([]machines.Machine{pcAt("192.0.2.1")})
+			_, merr := machines.KeepMandate(machines.Mandate{Term: 2, Hub: machines.Machine{ID: idOld}})
+			if err = errors.Join(err, rerr, merr); err != nil {
+				t.Fatal(err)
+			}
+			_ = initCmd(t.Context(), env, []string{"-host", host, "-user", "owner"})
+			copies, cerr := machines.Of(env.Config).Copies()
+			reserves, rerr := machines.KnownReserves()
+			known, merr := machines.KnownMandate()
+			if err := errors.Join(cerr, rerr, merr); err != nil {
+				t.Fatal(err)
+			}
+			c := copies[self]
+			if !c.At.IsZero() != kept || (c.Term == 2) != kept || (len(reserves) == 1) != kept || (known.Term == 2) != kept {
+				t.Errorf("kept = %v, want %v: %+v %+v %+v\n%s", !kept, kept, c, reserves, known, out)
+			}
+			if kept && len(env.Config.Hub.Addresses) != 2 {
+				t.Errorf("addresses = %v", env.Config.Hub.Addresses)
+			}
+		})
+	}
 }

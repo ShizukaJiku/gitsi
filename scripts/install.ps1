@@ -70,5 +70,5 @@
   Write-Host "           $exe"
   $first = (Get-Command gitsi -CommandType Application | Select-Object -First 1).Source
   if ($first -ne $exe) { Write-Warning "another gitsi comes first in the PATH, and it is the one that runs: $first" }
-  Write-Host 'Next: gitsi setup edge (the machine you work on) or gitsi setup hub (the one that serves)'
+  Write-Host 'Next, on the machine you work on: gitsi setup edge -host <address of the one that serves> -user <your user there>. It prints what to run on the other one'
 }

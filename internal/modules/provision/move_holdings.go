@@ -17,7 +17,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
-	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -27,9 +26,11 @@ type newHub struct {
 	transport.Transport
 	lay     layout.Layout
 	git     *gitx.Git // logs in to that hub as gitsi does
-	repoURL func(name string) string
+	repoURL func(repos, name string) string
+	repos   string // where it takes the repos (hubState.ReposDir)
+	reserve bool   // it is prepared to be the hub, and still an edge (move_here.go)
 	keyFile string
-	os      string
+	term    int // of this hub, as the reserve has to compare it
 }
 
 func (h *newHub) call(ctx context.Context, env *module.Env, op string, args, result any) error {
@@ -57,8 +58,8 @@ type holdings struct {
 	hosts    []string
 }
 
-// readHoldings reads them; the waiting mailbox items only when mail is set.
-func readHoldings(ctx context.Context, env *module.Env, remoteHome string, mail bool) (h holdings, err error) {
+// readHoldings reads them, without what waits in the mailbox (addMail).
+func readHoldings(ctx context.Context, env *module.Env, remoteHome string) (h holdings, err error) {
 	if h.lay, err = env.HubLayout(ctx); err != nil {
 		return h, err
 	}
@@ -83,25 +84,6 @@ func readHoldings(ctx context.Context, env *module.Env, remoteHome string, mail 
 		for rel, data := range p.Values {
 			sum := sha256.Sum256(data)
 			h.files[projectPrefix+p.Name+"/"+rel] = movedFile{data: data, sum: hex.EncodeToString(sum[:]), size: int64(len(data))}
-		}
-	}
-	if mail {
-		for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
-			items, err := (&mailbox.Store{Root: filepath.FromSlash(h.lay.Mailbox)}).List(box)
-			if err != nil {
-				return h, err
-			}
-			for _, it := range items {
-				for _, file := range []string{"data", "meta.json"} {
-					rel := string(box) + "/" + it.ID + "/" + file
-					if it.Name == moveItem {
-						continue // left by a copy to this hub that was cut
-					}
-					if err := add(mailPrefix+rel, filepath.Join(filepath.FromSlash(h.lay.Mailbox), filepath.FromSlash(rel))); err != nil {
-						return h, err
-					}
-				}
-			}
 		}
 	}
 	opts, err := gateway.LocalOptions()

@@ -61,6 +61,7 @@ dies with the session.
 | `job.finished` | id, exit code | a job started with `job start` ends |
 | `repo.updated` | repo, branch, commit | a bridge branch changes or appears (e.g. an agent on the hub pushed `feature/x`) |
 | `devstack.done`, `devstack.failed` | project/service, reason | a `devstack debug`, `undo` or `follow` this edge asked for ended (the hub's operation leaves a short-lived note; only the edge it names receives it) |
+| `hub.reserves` | the machines that may become the hub: id, alias, name, address, user, host key, tunnel host | on connection, and when the list changes. The edge keeps it in `~/.gitsi/reserves.json` and prints and audits only what changed |
 | `proxy.lost` | - | the build proxy session this edge kept open with `devstack proxy` ended |
 | `hello` | hub version, time | on connection (to show which hub is talking) |
 
@@ -92,6 +93,11 @@ it.
 **Restart after updating:** `watch` is `gitsi.exe` itself. After replacing itself, it starts the new binary in the same terminal
 (`gitsi watch`, with the same options) and exits; the user sees an "installed; restarting watch with the new version" line. When the new binary does not start,
 it says so and stays stopped (it does not loop).
+
+**Restart when the hub changes machine:** when the hub answers that it is another machine now, or does not answer and one of the
+machines it introduced is the hub, the edge starts using it and `watch` restarts the same way, so that everything it holds goes to
+the new one. While the new hub cannot be used yet it says why and keeps trying. It also restarts when another gitsi command on this
+machine changed the hub (it looks every 5 s).
 
 **Restart after any update:** the same restart happens when the update was not watch's own: every 30 s `watch` compares its
 executable on disk with the one it started from (size and time first, the SHA-256 only when they differ) and, when the content

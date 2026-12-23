@@ -4,6 +4,7 @@ package servecmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -55,13 +57,23 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 	if !*stdio {
 		return errors.New("use 'gitsi serve --stdio' (there is no network mode: the hub opens no ports)")
 	}
+	var gone *proto.ErrorPayload
+	if m, ok := machines.Elsewhere(env.Config); ok {
+		moved, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		gone = &proto.ErrorPayload{Message: m.MovedMessage(), Moved: moved}
+	} else if h := env.Config.Hub; env.Config.Role == config.RoleEdge && h.Host != "" { // what an edge left here nobody would read
+		gone = &proto.ErrorPayload{Message: fmt.Sprintf("this machine is not a hub: it is an edge of %s@%s. To use that one: gitsi setup edge -host %s -user %s", h.User, h.Host, h.Host, h.User)}
+	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes
 	exe, _ := os.Executable()
 	cfgPath, _ := config.Path()
 	stale := filesChanged(exe, cfgPath)
 	cfg, mux := m.config(env, hubInfo(env.Config), stale)
-	cfg.Log = env.Stderr
+	cfg.Log, cfg.Moved, cfg.Reserve = env.Stderr, gone, env.Config.Reserve.Host != ""
 	if mux != nil {
 		// A session the edge's watch holds can carry whole sessions (internal/opsrelay): each one is this same serve loop, with its
 		// own handlers (some keep state per session) and without a carrier inside, so nothing nests. Its trace is not written: no
@@ -138,6 +150,12 @@ func hubInfo(cfg *config.Config) map[string]string {
 	info := layout.ForHub(cfg, home).Info()
 	info["version"] = version.String()
 	info["os"], info["arch"] = runtime.GOOS, runtime.GOARCH
+	if id, err := machines.LocalID(); err == nil && cfg.Role == config.RoleHub {
+		info["id"] = id
+		if m, err := machines.KnownMandate(); err == nil && m.Hub.ID == id {
+			info["term"] = strconv.Itoa(m.Term)
+		}
+	}
 	info[hubop.InfoKey] = strconv.Itoa(hubop.Version)
 	return info
 }

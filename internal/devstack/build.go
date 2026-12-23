@@ -135,7 +135,7 @@ func (e Engine) newBuildJob(p Plan, item Planned, hashes map[string]string) (bui
 
 // jobReason says why the image has to be built, "" when the recorded one still serves.
 func (e Engine) jobReason(ctx context.Context, s *State, job buildJob, checkOnly bool) string {
-	reason := e.buildReason(ctx, s, job.item.Name, job.c.Image, job.key, checkOnly)
+	reason := e.buildReason(ctx, s, job.item.Name, job.c.Image, broughtKey(s, job), checkOnly)
 	if reason == "build inputs changed" {
 		reason += changedParts(s.BuildParts[job.item.Name], job.parts)
 	}

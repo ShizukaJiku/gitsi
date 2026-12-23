@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -44,22 +45,14 @@ type step struct {
 func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	add := func(what string, do func(context.Context) error) { list = append(list, step{what, do}) }
 	own := filepath.Join(u.home, ".gitsi")
-	var hubHome string
-	var keep []string
-	if u.cfg.Role == config.RoleHub {
-		lay := layout.ForHub(u.cfg, u.home)
-		hubHome = filepath.FromSlash(lay.Home)
-		keep = append(keep, filepath.FromSlash(lay.Repos))
-	}
-	if u.cfg.Move.Aside != "" { // a hub that handed over: its repos stayed
-		keep = append(keep, filepath.FromSlash(layout.ForHub(u.cfg, u.home).Repos))
-	}
+	// an edge may have a hub's folders too: a copy of the hub's, or what was set aside when it stopped being the hub
+	lay := layout.ForHub(u.cfg, u.home)
+	hubHome := filepath.FromSlash(lay.Home)
+	keep, _ := filepath.Glob(filepath.FromSlash(lay.Repos) + "*")
 	for _, root := range []string{own, hubHome} {
-		if root != "" {
-			copies, _ := filepath.Glob(filepath.Join(root, "devstack", "*", "worktrees"))
-			aside, _ := filepath.Glob(filepath.Join(root, "*", "devstack", "*", "worktrees")) // set aside by setup move
-			keep = append(append(keep, copies...), aside...)
-		}
+		copies, _ := filepath.Glob(filepath.Join(root, "devstack*", "*", "worktrees"))
+		aside, _ := filepath.Glob(filepath.Join(root, "*", "devstack", "*", "worktrees")) // set aside by setup move
+		keep = append(append(keep, copies...), aside...)
 	}
 	within := func(dir, p string) bool {
 		rel, err := filepath.Rel(dir, p)
@@ -95,7 +88,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 
 		clientDir := filepath.Join(u.cache, "gitsi", "docker", dockercli.Dir)
 		dirs := []string{filepath.Join(u.cache, "gitsi", "bin"), filepath.Join(u.home, ".gitsi", "bin"), clientDir}
-		if hubHome != "" {
+		if hubHome != own || u.cfg.Role == config.RoleHub {
 			dirs = append(dirs, hubHome)
 		}
 		add("remove from the account's PATH: "+strings.Join(dirs, ", "), func(ctx context.Context) error {
@@ -143,6 +136,9 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 			})
 		}
 	}
+	add("remove the rules gitsi left in your git configuration for clones that followed the hub, if any", func(ctx context.Context) error {
+		return dropCloneRules(ctx, u.cfg, u.home)
+	})
 	remove(filepath.Join(sshDir, "gitsi_ed25519"))
 	remove(filepath.Join(sshDir, "gitsi_ed25519.pub"))
 
@@ -152,13 +148,15 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 		list = append(list, hub...)
 	}
 
-	if hubHome != "" && hubHome != own { // a folder the user chose: only what gitsi creates there
-		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
+	if hubHome != own { // a folder the user chose: only what gitsi creates there
+		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "devstack.reserve", "devstack.edge", "before-move", machines.Folder, "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
 			remove(filepath.Join(hubHome, n))
 		}
-		old, _ := filepath.Glob(filepath.Join(hubHome, layout.BinaryName+".old-*"))
-		for _, p := range old {
-			remove(p)
+		for _, pattern := range []string{layout.BinaryName + ".old-*", "devstack.before-*", "devstack.reserve.before-*", "gateway.reserve.before-*", "mailbox.before-*"} {
+			old, _ := filepath.Glob(filepath.Join(hubHome, pattern))
+			for _, p := range old {
+				remove(p)
+			}
 		}
 		// bin may be a folder of the user's: only the per-platform gitsi update -publish put there, then what is left empty
 		bin := filepath.Join(hubHome, "bin")
@@ -189,22 +187,14 @@ func (u uninstaller) hubSteps() (list []step, needsAdmin bool) {
 	if err != nil || !strings.Contains(string(current), "# --- gitsi (") {
 		return nil, false
 	}
+	stopped := false
 	list = append(list, step{"stop the sshd service and set it to manual start", func(ctx context.Context) error {
 		_, err := u.sys.PowerShell(ctx, `$ErrorActionPreference = 'Stop'
 Stop-Service sshd
 Set-Service -Name sshd -StartupType Manual`)
+		stopped = err == nil
 		return err
 	}})
-	bak := cfgPath + ".gitsi.bak"
-	if original, err := u.sys.ReadFile(bak); err == nil {
-		list = append(list, step{"restore sshd_config as it was before gitsi (" + bak + ")", func(context.Context) error {
-			if err := u.sys.WriteFile(cfgPath, original); err != nil {
-				return err
-			}
-			// left behind, the next setup would keep it and a later uninstall would undo every change made in between
-			return removeIfThere(bak)
-		}})
-	}
 	list = append(list,
 		step{"remove the gitsi-ssh firewall rule", func(ctx context.Context) error {
 			_, err := u.sys.PowerShell(ctx, `Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue | Remove-NetFirewallRule`)
@@ -240,6 +230,20 @@ Set-Service -Name sshd -StartupType Manual`)
 				return err
 			}
 			return restrictKeys(ctx, u.sys, p, f.user, f.user == "")
+		}})
+	}
+	// the last one: gitsi's block in it is how the next run knows that there is something left to undo
+	bak := cfgPath + ".gitsi.bak"
+	if original, err := u.sys.ReadFile(bak); err == nil {
+		list = append(list, step{"restore sshd_config as it was before gitsi (" + bak + ")", func(context.Context) error {
+			if !stopped {
+				return errors.New("not done, because sshd still runs and that configuration may accept passwords")
+			}
+			if err := u.sys.WriteFile(cfgPath, original); err != nil {
+				return err
+			}
+			// left behind, the next setup would keep it and a later uninstall would undo every change made in between
+			return removeIfThere(bak)
 		}})
 	}
 	return list, true

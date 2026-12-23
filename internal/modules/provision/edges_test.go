@@ -19,6 +19,7 @@ import (
 	"cmp"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
@@ -243,8 +244,15 @@ func TestSetupHubSaysWhenTheRemovedKeyWasNotThere(t *testing.T) {
 	if err := h.edges("ls"); err != nil || !strings.Contains(h.out.String(), "no longer authorized") {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
+	reg := machines.Of(h.env.Config) // that machine goes on with another key
+	if err := reg.See(machines.Machine{ID: strings.Repeat("a", 32), Name: "ana@pc"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.edges("rm", "ana@pc"); err != nil {
 		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 1 {
+		t.Errorf("the register forgot it: %v %v", list, err)
 	}
 	if h.sys.files[h.keys] != keyB+"\n" || strings.Contains(h.out.String(), "no longer logs in") || !strings.Contains(h.out.String(), "by its fingerprint") {
 		t.Fatalf("%s", h.out)
@@ -482,5 +490,115 @@ func TestSetupHubAdmitsAnIPv6Edge(t *testing.T) {
 		if validEdgeAddr(bad) {
 			t.Errorf("%s was accepted", bad)
 		}
+	}
+}
+
+// A machine admitted again with another key is still the same one when its old key goes, also under the name it has now.
+func TestRemovingAnOldKeyKeepsTheMachineRegistered(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.admit(t, "a.perez@pc", "192.0.2.8", keyB)
+	if err := h.env.Config.Update(func(c *config.Config) error { c.Home = filepath.ToSlash(t.TempDir()); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	reg, id := machines.Of(h.env.Config), strings.Repeat("a", 32)
+	how := machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}
+	err := errors.Join(reg.See(machines.Machine{ID: id, Name: "ana@pc"}), reg.SetReserve(machines.Machine{ID: id, Name: "a.perez@pc"}, how))
+	if _, rerr := reg.Rename("a.perez@pc", "corp"); err != nil || rerr != nil {
+		t.Fatal(err, rerr)
+	}
+	old, _ := Fingerprint(keyA)
+	if err := h.edges("rm", old); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 1 || list[0].Alias != "corp" || list[0].Reserve != how {
+		t.Fatalf("registered: %+v %v", list, err)
+	}
+	if err := h.edges("rm", "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 0 {
+		t.Fatalf("its last key went, and it is still registered: %+v %v", list, err)
+	}
+}
+
+// An edge is removed by its alias, also when Windows gave its user another name after it was admitted, and its alias is free again.
+func TestSetupHubRemovesAnEdgeByItsAlias(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.admit(t, "ana@laptop", "192.0.2.9", keyB)
+	h.env.Config.Home = t.TempDir()
+	reg := machines.Of(h.env.Config)
+	for _, name := range []string{"ana@pc", "a.perez@pc"} {
+		if err := reg.See(machines.Machine{ID: strings.Repeat("a", 32), Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := reg.Rename("a.perez@pc", "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.edges("rm", "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.sys.files[h.keys]; got != keyB+"\n" {
+		t.Fatalf("authorized keys = %q", got)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 0 {
+		t.Fatalf("it is still registered: %+v %v", list, err)
+	}
+}
+
+// A reserve removed after it changed its key gets no more copies of the hub, although nobody knows which key it uses now.
+func TestARemovedReserveGetsNoMoreCopies(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.sys.files[h.keys] = keyB + "\n"
+	reg, m := machines.Of(h.env.Config), machines.Machine{ID: strings.Repeat("a", 32), Name: "ana@pc"}
+	if err := reg.SetReserve(m, machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.edges("rm", "ana@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 1 || list[0].Reserve != (machines.Reserve{}) {
+		t.Errorf("registered: %+v %v", list, err)
+	}
+	if !strings.Contains(h.out.String(), "gets no more copies") {
+		t.Errorf("output:\n%s", h.out)
+	}
+}
+
+// Removed while the register cannot be written, a reserve would go on receiving copies: that is an error, and the command can be repeated.
+func TestARemovedReserveIsTakenOutOfTheRegisterOnRetry(t *testing.T) {
+	for name, key := range map[string]string{"with its key": keyA, "with another key": keyB} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHub(t)
+			h.admit(t, "ana@pc", "192.0.2.8", keyA)
+			h.sys.files[h.keys] = key + "\n"
+			reg, m := machines.Of(h.env.Config), machines.Machine{ID: strings.Repeat("a", 32), Name: "ana@pc"}
+			if err := reg.SetReserve(m, machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(reg.Dir, "machines.json")
+			good, err := os.ReadFile(file)
+			if err = errors.Join(err, os.WriteFile(file, []byte("{"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.edges("rm", "ana@pc"); err == nil || !strings.Contains(err.Error(), "run this again") {
+				t.Fatalf("%v\n%s", err, h.out)
+			}
+			if strings.Contains(h.sys.files[h.keys], keyA) {
+				t.Error("its key still logs in")
+			}
+			if err := os.WriteFile(file, good, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.edges("rm", "ana@pc"); err != nil {
+				t.Fatalf("again: %v\n%s", err, h.out)
+			}
+			if left, err := reg.Reserves(""); err != nil || len(left) != 0 {
+				t.Errorf("it still gets copies: %+v %v", left, err)
+			}
+		})
 	}
 }

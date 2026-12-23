@@ -292,3 +292,29 @@ func TestApplyRefusesABinaryThisMachineCannotRun(t *testing.T) {
 		t.Fatalf("the download must not remain: %v", left)
 	}
 }
+
+// The hub runs the copy in the gitsi folder of a reserve, which must not stay behind the one that was updated.
+func TestAReserveUpdatesTheGitsiTheHubRuns(t *testing.T) {
+	for name, cur := range map[string]string{"updated": "stale", "already up to date": "fresh"} {
+		t.Run(name, func(t *testing.T) {
+			env, _, self, ft := setup(t, cur, "fresh")
+			home := t.TempDir()
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("HOME", home)
+			env.Config.Role, env.Config.Reserve.Host = config.RoleEdge, "192.0.2.1"
+			published := filepath.FromSlash(layout.ForHub(env.Config, home).Binary)
+			if err := apply(t.Context(), env, ft, self, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(published); !os.IsNotExist(err) {
+				t.Fatalf("-check must change nothing: %v", err)
+			}
+			if err := apply(t.Context(), env, ft, self, false); err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(published); string(b) != "fresh" {
+				t.Errorf("the hub would run %q", b)
+			}
+		})
+	}
+}

@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/clip"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
@@ -48,6 +50,13 @@ type Handler struct {
 	Poll       time.Duration // how often the state is checked (2 s)
 	Ping       time.Duration // how often the heartbeat is sent (30 s)
 	Now        func() time.Time
+	// Seen is told who opened a session, once its identity is valid (nil: nobody).
+	Seen func(Request)
+	// Beat runs with each heartbeat, on the session's own goroutine: the hub has no other process that lasts (nil: nothing). It
+	// returns false when this machine is no longer the hub: the session ends, and the edge learns on connecting where the hub is.
+	Beat func() bool
+	// Reserves are the machines that may become the hub, except the one with that identity (nil: this hub introduces none).
+	Reserves func(but string) ([]machines.Machine, error)
 
 	// Clip is the hub's clipboard slot; nil when this hub cannot share a clipboard at all.
 	Clip *clip.Slot
@@ -137,6 +146,7 @@ type session struct {
 	seenOutbox map[string]bool
 	seenJobs   map[string]bool
 	seenHeads  map[string]string
+	reserves   *[]machines.Machine // the last list sent; nil: none yet
 }
 
 func (h *Handler) newSession(req Request, w io.Writer) *session {
@@ -146,6 +156,9 @@ func (h *Handler) newSession(req Request, w io.Writer) *session {
 		seenOutbox: set(req.Outbox), seenJobs: set(req.Jobs), seenHeads: map[string]string{}}
 	for k, c := range req.Heads {
 		s.seenHeads[k] = c
+	}
+	if h.Seen != nil {
+		h.Seen(req)
 	}
 	s.notices() // the ones from before this session are not news
 	return s
@@ -229,8 +242,24 @@ func (s *session) notices() []Event {
 	return noticesFor(filepath.Join(s.h.StateDir, "notices"), s.edgeID, s.seenNotice)
 }
 
+// checkReserves introduces the machines that may become the hub. An empty list is sent too: the edge may keep one from before.
+func (s *session) checkReserves() error {
+	if s.h.Reserves == nil {
+		return nil
+	}
+	list, err := s.h.Reserves(s.req.ID)
+	if err != nil || s.reserves != nil && reflect.DeepEqual(*s.reserves, list) {
+		return nil // one that cannot be read now is not "none"
+	}
+	s.reserves = &list
+	return s.send(Event{Type: EvReserves, Reserves: list})
+}
+
 // check tells the edge what changed since the last time.
 func (s *session) check() error {
+	if err := s.checkReserves(); err != nil {
+		return err
+	}
 	for _, e := range s.notices() {
 		if err := s.send(e); err != nil {
 			return err
@@ -352,6 +381,9 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 				return err
 			}
 		case <-tk.C:
+			if h.Beat != nil && !h.Beat() {
+				return nil
+			}
 			if err := proto.WriteFrame(w, proto.Frame{Kind: proto.KindPing}); err != nil {
 				return err
 			}

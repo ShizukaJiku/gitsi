@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
@@ -283,7 +284,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	}
 	e := devstack.Engine{Work: chosen.project.work, Run: devstack.ExecOn("hub"), DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos)}
 	if (action == "debug" || action == "follow") && !noProxy {
-		if e.Proxy, err = hubProxy(via); err != nil {
+		if e.Proxy, err = hubProxy(machines.Of(env.Config).Name(via)); err != nil {
 			return err
 		}
 	}

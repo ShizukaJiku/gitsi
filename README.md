@@ -14,12 +14,13 @@ A single Go binary that connects two machines with a deliberate asymmetry: a **h
 
 ## Why
 - **Outbound from the edge.** The edge starts every connection and opens nothing: no `ssh -R`, no server on the edge. At most it
-  listens on `127.0.0.1`.
+  listens on `127.0.0.1`. The one exception is an edge you prepare to replace the hub (`gitsi setup hub -reserve`): it runs an SSH
+  server for the hub and the other edges, until `gitsi setup hub -reserve -off`.
 - **The hub never initiates toward the edge.** Whatever goes from the hub to the edge, the edge *pulls* (mailbox). The hub runs
   commands on the edge only inside an agent session the edge's owner opens by hand (`gitsi agent open`) and keeps open in a terminal.
 - **Explicit opt-in.** Mailbox, services, remote execution and everything for agents come disabled; they are enabled with `gitsi policy set <feature> on`
   and audited.
-- **Standard pieces.** It uses the system's `ssh`, `scp` and `git`; no agents or daemons on the edge, no third-party Go modules.
+- **Standard pieces.** It uses the system's `ssh`, `scp` and `git`; no agents or daemons of its own, no third-party Go modules.
 - **Content-agnostic, with integrity.** It does not judge what you share; it verifies SHA256 end to end and resumes transfers.
 
 See the [TCP gateway guide](docs/GATEWAY.md) and the [project philosophy](docs/PHILOSOPHY.md).
@@ -34,7 +35,8 @@ See the [TCP gateway guide](docs/GATEWAY.md) and the [project philosophy](docs/P
 
 ## Windows requirements
 - Windows 10/11 on both machines, with Windows PowerShell 5.1 (included) and the OpenSSH client (included).
-- The hub needs administrator rights once, for `gitsi setup hub` (it installs and hardens OpenSSH Server).
+- The hub needs administrator rights for `gitsi setup hub` (it installs and hardens OpenSSH Server), `setup hub rm` and `uninstall`,
+  and so does an edge prepared to replace it (`setup hub -reserve`). Nothing else does.
 - [Git for Windows](https://git-scm.com/download/win) on both machines for the repo features.
 - Optional: Docker Desktop on the hub for `gitsi docker` and `gitsi svc up -docker`.
 - The edge must reach the hub's SSH port (same LAN, VPN or any routed network).
@@ -84,9 +86,10 @@ Expand-Archive .\gitsi-<version>-windows-amd64.zip $env:LOCALAPPDATA\gitsi\bin
 gitsi version
 ```
 
-Both machines must run the same gitsi version: from 2.0 the edge asks the hub's own gitsi for its operations, so an edge on 2.0
-refuses a hub on 1.x (it says so and what to do). To upgrade a pair, run `gitsi update` on the hub (it installs
-the latest release and publishes it) and then `gitsi update` on the edge ([`docs/HUB-OPS.md`](docs/HUB-OPS.md)).
+Run the same gitsi version on every machine: it is what is tested. To upgrade, run `gitsi update` on the hub (it installs the latest
+release and publishes it) and then `gitsi update` on each edge. Meanwhile a hub and an edge of the same or the previous major version
+work together with the commands both have, and one that the other lacks says so (`docs/DECISIONS.md`, D60). Changing the hub's machine
+needs 5.0 on all of them.
 
 Once paired, the edge gets the exact same binary from the hub with `gitsi update`. To build from source, see [Development](#development).
 
@@ -110,23 +113,60 @@ A hub admits several edges: repeat both steps for each; the ones already admitte
 addresses and keys, and `gitsi setup hub rm <name>` removes one. `setup hub` and `gitsi check` warn when another firewall rule opens
 the same port.
 
-To use another machine as the hub, prepare it with `setup hub` and run `gitsi setup move` on the current one:
+An edge that may become the hub later is prepared once, as Administrator. It stays an edge, with its SSH server on for the hub and the
+other edges, which can already log in to it:
+
+```powershell
+gitsi setup hub -reserve [-tunnel <host>] [-dry-run]   # -tunnel: a tunnel to THIS machine, for the edges on other networks
+```
+
+The hub says which machines to admit, logs in to check it and introduces this machine to the other edges, which say so when they
+learn it (`gitsi watch`, or `gitsi machines`). Run it again after admitting or removing an edge on the hub: an edge
+removed there still enters the reserve until then. `gitsi check` on it looks at its SSH server, its firewall rule and its address.
+`gitsi setup hub -reserve -off` ends it: the SSH server closes, the keys of the other machines go, yours stay, and the hub stops
+copying there. What it had copied stays on the disk, private values included, and the command says where.
+
+When the hub changes machine the edges follow it by themselves: `gitsi watch` at once, and any other command says `The hub is <name>
+now` the first time it needs it. The clones go to the new one without touching their remotes.
+
+To change which machine is the hub, on a prepared one:
+
+```powershell
+gitsi move here [-dry-run]   # this machine becomes the hub, and the hub one of its edges
+```
+
+It copies the repos, the projects with their private values, the mailbox and the aliases while the hub works, closes the hub for the
+last copy and hands over. If something fails before that, the hub stays as it was. To go back, run it on the other machine.
+
+A devstack that is running goes along: its Docker images are copied, its containers stop on the old hub and start on the new one,
+with empty volumes. If it uses destinations of an edge, the command says what to run on that edge to start it.
+
+While any edge runs `gitsi watch`, the hub also brings the copy on each prepared machine up to date every 15 minutes, private values
+included, so that there is little left to copy. `gitsi status` says how old it is, on the hub and on that machine. The waiting mailbox
+items are only copied when the hub moves.
+
+When the hub is lost and does not answer, a prepared machine takes its place with that copy:
+
+```powershell
+gitsi move here -force [-dry-run]
+```
+
+It says how old the copy is and asks; what was done on the hub since then is not in it. The other edges follow it. When the machine
+that was the hub is back, it becomes an edge by itself the first time either one sees the other (at a heartbeat of `gitsi watch`):
+the repos and projects it holds different, and its waiting mailbox items, are set aside in `~/.gitsi/repos.before-<date>`,
+`devstack.before-<date>` and `mailbox.before-<date>`, and `gitsi status` there names them until you delete them. Until that moment an
+edge that reaches it still uses it.
+
+To copy the hub to a machine that is not prepared as a reserve, set it up with `setup hub` and run `gitsi setup move` on the current one:
 
 ```powershell
 gitsi setup move -host <new-hub-ip> -user <user-on-it> -dry-run   # what would be copied, and what the new hub lacks to build
 gitsi setup move -host <new-hub-ip> -user <user-on-it>            # copies it and checks the copy; run it again to copy what changed
-gitsi setup move -finish                                          # as Administrator: this machine becomes an edge of the new hub
-gitsi setup move -undo                                            # as Administrator: it becomes the hub again, with what it held
 ```
 
 It copies the bridge repos with every branch and mirror, the registered devstack projects with their private values, the folders of
 this machine those values name, the proxy's CAs and the agents' hosts. The current hub keeps working. On the new one no branch is
 overwritten, and a file that was different goes to `~/.gitsi/before-move`.
-
-`-finish` closes this machine's SSH server, copies what changed since and the waiting mailbox items, and sets the hub's state aside
-in `~/.gitsi/hub-<date>`; the bridge repos stay where they are and nothing is deleted. It refuses while a job, a deployment or a
-devstack's containers are running, and if a step fails everything goes back as it was. Then each other edge runs `setup edge` with the
-new hub. `-undo` lists first what was done on the new hub, which it does not bring. Both accept `-dry-run`.
 
 With `-hostkey SHA256:...`, `setup edge` compares the fingerprint itself, pins it, and a different one aborts before the configuration
 is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to
@@ -149,15 +189,16 @@ gitsi uninstall             # removes it after asking (-yes skips the question);
 ```
 
 It closes gitsi, removes its settings and state, its SSH block and default key, the tab completion, the PATH entries, the logon
-entry and the docker context. On a hub it also restores `sshd_config`, leaves `sshd` stopped, removes the firewall rule and the
-keys gitsi generated from `authorized_keys`. It keeps repos, git remotes, received files, other keys, custom key files, Docker
+entry and the docker context. On a hub, and on an edge prepared to replace it, it also restores `sshd_config`, leaves `sshd` stopped,
+removes the firewall rule and the keys gitsi generated from `authorized_keys`. It keeps repos (also the copies of the hub's), git remotes, received files, other keys, custom key files, Docker
 resources and OpenSSH itself. It acts only on
 the machine where it runs, and ends by naming the program file to delete.
 
 ## Commands at a glance
 | Group | Purpose | Commands |
 |---|---|---|
-| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `tunnel-token` (the token of the hub's tunnel), `completion` (Tab in PowerShell) |
+| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy what the hub holds to another one), `tunnel-token` (the token of the hub's tunnel), `completion` (Tab in PowerShell) |
+| `move` | change which machine is the hub | `here` (this one becomes the hub, and the hub one of its edges; `-force` when the hub is lost) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |
@@ -166,7 +207,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
 | `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `connect` (edge) `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
-| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `connect`, `run`, `update`, `policy`, `watch`, `edges`, `clean`, `docker`, `uninstall`, `version` |
+| (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `connect`, `run`, `update`, `policy`, `watch`, `machines`, `clean`, `docker`, `uninstall`, `version` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and
 `gitsi <command> -h` shows its options. `gitsi --json <command>` prints JSON, or fails with code 2 when the command has no JSON form.
@@ -237,13 +278,21 @@ gitsi take -show 1                         # view a text without taking it out o
 gitsi take -rm 2 3                         # discard without bringing them
 ```
 
+**Without a hub.** What an edge sends while the hub does not answer is kept on the edge as it was, and goes by itself when the hub is
+back, while `gitsi watch` runs, or with the next `send`. `gitsi status` says how much waits.
+```powershell
+gitsi send -queued                         # send now what waits
+gitsi send -queued -list                   # what waits
+gitsi send -queued -rm 1                   # discard one without sending it
+```
+
 **Shared mailbox (several edges).** With `gitsi config set mailbox.shared on` on the hub, what any machine sends reaches every
 other one: edge A's `send` is taken by edge B and by the hub, never by A again. Each machine takes an item for itself, and it goes
 once every machine it was for took it (or after 14 days). `take -list` says who sent each item.
 ```powershell
 gitsi send report.pdf                      # for every other machine: the hub and the other edges
 gitsi send -to hub log.txt                 # only the hub (what an agent or watch.report sends to the hub uses it)
-gitsi send -to user@machine notes.txt      # only that edge (gitsi setup hub ls on the hub lists them)
+gitsi send -to laptop notes.txt            # only that machine: its alias or user@machine (gitsi machines lists them)
 ```
 
 ## Guide: hub services through local tunnels (opt-in)
@@ -262,6 +311,7 @@ gitsi svc rm api                           # removes a service from the catalog
 ```powershell
 gitsi policy set exec on
 gitsi connect                                              # the hub's shell in this terminal; 'exit' comes back
+gitsi connect pc                                           # the same on another machine, by its alias (below)
 gitsi run -cwd <path-on-the-hub> docker compose up -d      # live output; returns the remote command's exit code
 Get-Content s.ps1 | gitsi run 'gitsi agent run -shell powershell -'   # what is piped in is the remote command's input
 gitsi run -repo npm test                                   # from a shared repo: the folder as it is (uncommitted changes too)
@@ -272,6 +322,10 @@ gitsi job start -repo dotnet test                          # the same over the f
 gitsi job ls ; gitsi job logs 1 -f ; gitsi job stop 1      # by list number (or by id)
 gitsi job get 1 TestResults                                # finished: brings that path of its folder to Downloads\gitsi
 ```
+
+`gitsi connect <machine>` opens the shell of any machine that accepts connections: the hub, and the ones prepared with
+`gitsi setup hub -reserve`, whichever is the hub now. It goes straight there, even when the hub is off, by its address or its tunnel, and
+only if it presents the host key the hub introduced it with. It works from the hub too. A machine that is only an edge accepts none.
 
 ## Guide: an agent on the hub that uses the edge (opt-in)
 A coding agent on the hub often needs something only the edge has. Open a session on the edge and, while that terminal stays open,
@@ -345,7 +399,8 @@ The edge keeps a terminal listening and the hub tells it what happens. The edge 
 commands ([`docs/WATCH.md`](docs/WATCH.md)).
 ```powershell
 gitsi watch      # EDGE: new version, outbox item, finished job, bridge branch that changes; Ctrl+C quits
-gitsi edges      # EDGE or HUB: which edges are connected, with which version and their last heartbeat
+gitsi machines   # EDGE or HUB: the hub and its edges, with their aliases, version and last heartbeat
+gitsi machines rename <user@machine> laptop   # from then on, 'laptop' names it: send -to, agent run -edge, --via
 ```
 Automatic reactions, opt-in (all off by default):
 ```powershell
@@ -421,6 +476,7 @@ Nobody has to choose paths: the hub uses defaults under its home folder and **an
     jobs\                           background jobs
     clip\                           the shared clipboard's slot (the latest copy, for 10 minutes)
     work\<repo>\                    each repo's working clone for run -repo (keeps ignored files)
+    machines\                       the machines the hub knows, their aliases and the state of the copies on the reserves
 ```
 A hub that already keeps its repos elsewhere sets `gitsi config set repos_dir <path>` on the hub. The edge **discovers** the layout
 with a greeting and caches it for 10 minutes (`gitsi check` shows and refreshes it); it neither stores nor accepts hub paths.

@@ -108,15 +108,17 @@ type sendOptions struct {
 	to      toFlag
 	paths   []string
 	sending string // the verb of the messages
+
+	queued, list, rm bool // what waits here for the hub, instead of something new
 }
 
 // parseSend reads send's options. On the hub nothing travels yet: what it sends is left for the edges.
 func parseSend(env *module.Env, args []string, onHub bool) (sendOptions, error) {
 	o := sendOptions{sending: "sending"}
-	verb, to := "send", "only for these machines: hub or user@machine, repeatable (with the hub's mailbox.shared; default: every other machine)"
+	verb, to := "send", "only for these machines: hub, an alias or user@machine, repeatable (with the hub's mailbox.shared; default: every other machine)"
 	if onHub {
 		o.sending = "leaving"
-		verb, to = "leave", "only for these edges (user@machine), repeatable (with mailbox.shared; default: every edge)"
+		verb, to = "leave", "only for these edges (alias or user@machine), repeatable (with mailbox.shared; default: every edge)"
 	}
 	fs := module.NewFlagSet("send", env.Stderr)
 	text := fs.String("text", "", "text to "+verb+"; '-' reads stdin")
@@ -124,6 +126,9 @@ func parseSend(env *module.Env, args []string, onHub bool) (sendOptions, error) 
 	fs.BoolVar(&o.clip, "clip", false, verb+" the clipboard: files or folders copied in Explorer, an image or a text. It is what plain 'gitsi send' does")
 	fs.Var(&o.exclude, "exclude", "when "+o.sending+" a folder, leave out what matches this pattern (e.g. node_modules, *.log); repeatable")
 	fs.Var(&o.to, "to", to)
+	fs.BoolVar(&o.queued, "queued", false, "send what waits here since the hub did not answer (gitsi watch does it by itself)")
+	fs.BoolVar(&o.list, "list", false, "with -queued: only list it")
+	fs.BoolVar(&o.rm, "rm", false, "with -queued: discard without sending: send -queued -rm <n|id>...")
 	var err error
 	if o.paths, err = module.ParseInterleaved(fs, args); err != nil {
 		return o, err
@@ -136,6 +141,12 @@ func parseSend(env *module.Env, args []string, onHub bool) (sendOptions, error) 
 			o.text = text
 		}
 	})
+	switch {
+	case !o.queued && (o.list || o.rm):
+		return o, errors.New("-list and -rm go with -queued (what is in the mailbox: gitsi take -list)")
+	case o.queued && (o.list && o.rm || o.rm != (len(o.paths) > 0) || o.clip || o.text != nil || o.name != "" || len(o.exclude)+len(o.to) > 0):
+		return o, errors.New("usage: gitsi send -queued [-list | -rm <n|id>...]")
+	}
 	if o.clip && (len(o.paths) > 0 || o.text != nil) {
 		return o, errors.New("-clip does not combine with paths or -text")
 	}

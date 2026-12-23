@@ -139,7 +139,7 @@ without walking it whole.
 - **Hub only**: `watch -autostart on|off` adds or removes the value `gitsi-watch` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
   which starts `watch -tray` on logon. Windows opens a console for an instant before the detached start. On the edge the option is
   refused (`PHILOSOPHY.md`: nothing starts on its own there).
-- On the hub, `watch` only shares the clipboard; `gitsi edges` still lists the edges.
+- On the hub, `watch` only shares the clipboard; `gitsi machines` still lists the edges.
 
 ## 8. Protocol
 

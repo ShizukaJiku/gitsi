@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
@@ -18,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -78,6 +80,8 @@ type session struct {
 	ui        ui
 	ctx       context.Context // the session's, for what the menu starts
 	cancel    func()
+	restart   func(why string) // ends watch and starts it again
+	why       atomic.Pointer[string]
 
 	// What the tray menu shows, read in the background (menu*.go), and the tunnels it opened.
 	mailbox  cache[[]mailbox.Item]
@@ -89,6 +93,9 @@ type session struct {
 	tunnels  tunnels
 	bg       sync.WaitGroup // what the session started in the background (close waits for it)
 	closing  bool           // set by close under mu: nothing new starts in the background after it
+
+	sending   sync.Mutex   // held while what waits here for the hub is being sent (sendUnsent)
+	sendAfter atomic.Int64 // unix time: not to try again before, since the last time failed
 
 	mu        sync.Mutex
 	connected bool
@@ -136,13 +143,13 @@ func (s *session) read(ctx context.Context) (clipboard.Content, error) {
 	return readClip(ctx)
 }
 
-// write writes the clipboard: a text directly through the desktop window, anything else (or a text the direct way refuses)
-// through PowerShell.
+// write writes the clipboard: a text directly through the desktop window, anything else (a text the direct way refuses, or a
+// private one, which that way cannot mark so that it stays out of the clipboard history) through PowerShell.
 func (s *session) write(ctx context.Context, c clipboard.Content) error {
 	s.mu.Lock()
 	u := s.ui
 	s.mu.Unlock()
-	if u != nil && c.Kind == clipboard.Text && len(c.PNG) == 0 && len(c.Files) == 0 {
+	if u != nil && c.Kind == clipboard.Text && !c.Private && len(c.PNG) == 0 && len(c.Files) == 0 {
 		if err := u.WriteText(c.Text); err == nil {
 			return nil
 		}
@@ -179,6 +186,37 @@ func (s *session) setConnected(on bool) {
 	s.connected = on
 	s.mu.Unlock()
 	s.refresh()
+}
+
+// unsentRetry is how long what the hub refused waits before trying again; a hub that does not answer is not even asked.
+const unsentRetry = 10 * time.Minute
+
+// sendUnsent sends, once the hub answers, what `gitsi send` kept here because it did not.
+func (s *session) sendUnsent(ctx context.Context) {
+	s.mu.Lock()
+	ready := s.connected || s.isHub()
+	s.mu.Unlock()
+	if !ready || time.Now().Unix() < s.sendAfter.Load() || !s.featureOn(policy.Send) {
+		return
+	}
+	st, err := mailview.Unsent()
+	if err != nil {
+		return
+	}
+	if items, err := st.List(mailbox.Outbox); err != nil || len(items) == 0 || !s.sending.TryLock() {
+		return
+	}
+	s.background(func() {
+		defer s.sending.Unlock()
+		out, errOut, err := runSelf(ctx, "", "send", "-queued")
+		for line := range strings.Lines(out) {
+			s.printf("%s", watch.Printable(strings.TrimSpace(line), 300))
+		}
+		if err != nil && ctx.Err() == nil {
+			s.sendAfter.Store(time.Now().Add(unsentRetry).Unix())
+			s.printf("could not send what waits here (gitsi send -queued): %s", lastLine(errOut, err))
+		}
+	})
 }
 
 // startUI starts the desktop when something needs it: the clipboard (hotkey and change listener) or the tray. Without either,

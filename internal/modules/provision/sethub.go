@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -108,12 +109,11 @@ func SetupHub(ctx context.Context, sys System, o HubOptions) error {
 	// 1. OpenSSH Server. A hub that already works keeps sshd running: stopping it would cut every session the other edges hold
 	// (watch, tunnels, agent sessions), and admitting one more edge changes nothing sshd reads at start. A fresh one is started
 	// once, so that it creates sshd_config and its host keys, and stopped until it is hardened: the stock configuration takes
-	// passwords.
+	// passwords. Until then it does not start with Windows either, or a restart after a failure would open it.
 	sys.Logf("Installing/verifying OpenSSH Server...")
 	state, err := sys.PowerShell(ctx, `$cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
 if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
-Set-Service -Name sshd -StartupType Automatic
-if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Start-Service sshd; Stop-Service sshd; 'stopped' }`)
+if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Set-Service -Name sshd -StartupType Manual; Start-Service sshd; Stop-Service sshd; 'stopped' }`)
 	if err != nil {
 		return fmt.Errorf("installing OpenSSH Server: %w", err)
 	}
@@ -200,7 +200,7 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	// 6. Validate and (re)start, only what needs it: a new key and the firewall take effect without a restart.
 	if running && !changed {
 		sys.Logf("sshd keeps running: its configuration did not change.")
-		return nil
+		return startWithWindows(ctx, sys)
 	}
 	restorePort := func() error {
 		if prevPort == 0 {
@@ -228,8 +228,10 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	if running {
 		start = `Restart-Service sshd`
 	}
-	_, err = sys.PowerShell(ctx, start)
-	if err == nil || !running { // a fresh hub stays stopped: its previous configuration takes passwords
+	if _, err = sys.PowerShell(ctx, start); err == nil {
+		return startWithWindows(ctx, sys)
+	}
+	if !running { // a fresh hub stays stopped: its previous configuration takes passwords
 		return err
 	}
 	// It worked before this run: sshd -t does not see, for instance, that another program has the new port.
@@ -241,6 +243,13 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("its previous configuration was restored, but no edge may be able to log in: %w", errors.Join(serr, back)))
 	}
 	return fmt.Errorf("sshd did not start with the new configuration; the previous one was restored and it is running again: %w", err)
+}
+
+func startWithWindows(ctx context.Context, sys System) error {
+	if _, err := sys.PowerShell(ctx, `Set-Service -Name sshd -StartupType Automatic`); err != nil {
+		return fmt.Errorf("sshd is running, but it will not start with Windows: %w", err)
+	}
+	return nil
 }
 
 // ---- System implementations ----
@@ -308,6 +317,10 @@ func setupUserHub(env *module.Env, home, repos string, dry bool) error {
 	return nil
 }
 
+func sshdBinary() string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "sshd.exe")
+}
+
 func setupHubForOS(ctx context.Context, env *module.Env, args []string, platform string) error {
 	return setupHubForOSWith(ctx, env, args, platform, IsAdmin, nil)
 }
@@ -322,15 +335,24 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	pub := fs.String("public-key", "", "the edge's public key (line 'ssh-ed25519 ...')")
 	pubFile := fs.String("public-key-file", "", ".pub file with the edge's public key")
 	user := fs.String("user", os.Getenv("USERNAME"), "user of this machine allowed to log in over SSH")
-	port := fs.Int("port", 22, "SSH port")
+	port := fs.Int("port", 22, "SSH port; with -reserve, the one it had when it is not given")
 	homeDir := fs.String("home", "", "gitsi's root on this hub: binary, mailbox, jobs (default <home folder>/.gitsi)")
 	reposDir := fs.String("repos-dir", "", "folder of the bridge repos (default <home>/repos)")
 	dry := fs.Bool("dry-run", false, "show what it would do without changing anything")
+	reserve := fs.Bool("reserve", false, "on an edge: prepare it to become the hub, and to be entered from the other machines, without changing hubs")
+	tunnel := fs.String("tunnel", "", "with -reserve: the host of a tunnel to this machine, for the edges on other networks")
+	off := fs.Bool("off", false, "with -reserve: undo it. The SSH server closes and the hub stops copying here")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return errors.New("unexpected setup hub arguments")
+	}
+	if *off && !*reserve {
+		return errors.New("-off goes with -reserve")
+	}
+	if *tunnel != "" && !*reserve {
+		return errors.New("-tunnel goes with -reserve")
 	}
 	if platform != "windows" {
 		var unsupported []string
@@ -346,6 +368,49 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		}
 		return setupUserHub(env, *homeDir, *reposDir, *dry)
 	}
+	if *reserve {
+		takes := []string{"reserve", "tunnel", "host", "user", "port", "dry-run"}
+		if *off {
+			takes = []string{"reserve", "off", "dry-run"}
+		}
+		var wrong []string
+		fs.Visit(func(f *flag.Flag) {
+			if !slices.Contains(takes, f.Name) {
+				wrong = append(wrong, "-"+f.Name)
+			}
+		})
+		if len(wrong) > 0 && *off {
+			return fmt.Errorf("%s does not go with -reserve -off", strings.Join(wrong, ", "))
+		}
+		if len(wrong) > 0 {
+			return fmt.Errorf("%s does not go with -reserve: the hub says which machines to admit", strings.Join(wrong, ", "))
+		}
+		if *off && !*dry && !isAdmin() {
+			return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
+		}
+		if machine == nil {
+			machine = realSystem{out: env.Stdout}
+		}
+		if *off {
+			return endReserve(ctx, env, machine, *dry)
+		}
+		if *host == "" {
+			*host = localIPToward(env.Config.Hub.Host, env.Config.Hub.Port)
+		} else if !isThisMachine(ctx, *host) {
+			return fmt.Errorf("%s is not an address of this machine. Nothing was changed", *host)
+		}
+		if !*dry && !isAdmin() {
+			return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
+		}
+		opts := hubUserOptions(*user)
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "port" })
+		if saved := env.Config.Reserve.Port; !given && saved != 0 {
+			*port = saved
+		}
+		opts.Port, opts.SSHDBinary = *port, sshdBinary()
+		return setupReserve(ctx, env, machine, opts, *host, *tunnel, *dry)
+	}
 	if *pubFile != "" {
 		b, err := os.ReadFile(*pubFile)
 		if err != nil {
@@ -360,7 +425,10 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	}
 	opts := hubUserOptions(*user)
 	opts.EdgeIP, opts.PublicKey, opts.Port = *edgeIP, *pub, *port
-	opts.SSHDBinary = filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "sshd.exe")
+	opts.SSHDBinary = sshdBinary()
+	if *edgeIP == "" && *pub == "" {
+		return fmt.Errorf("start on the edge, the machine you work on: gitsi setup edge -host <this machine's address> -user %s. It prints the whole command to run here", *user)
+	}
 	if err := opts.Validate(); err != nil {
 		return fmt.Errorf("%w\nusage: gitsi setup hub -edge-ip <ip> -public-key \"ssh-ed25519 ...\" [-user <user>] [-dry-run]", err)
 	}

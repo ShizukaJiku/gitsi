@@ -25,6 +25,9 @@ func TestSetupHubWindowsPreflightUsesDefaultsWithoutChangingMachine(t *testing.T
 	if err == nil || !strings.Contains(err.Error(), "usage: gitsi setup hub") {
 		t.Fatalf("invalid options should fail before provisioning: %v", err)
 	}
+	if err := setupHubForOS(context.Background(), env, nil, "windows"); err == nil || !strings.Contains(err.Error(), "gitsi setup edge") {
+		t.Fatalf("without the edge's data it must say where to start: %v", err)
+	}
 	if strings.Contains(out.String(), "[dry-run]") {
 		t.Fatalf("validation failure must not enter the provisioning plan: %s", out.String())
 	}

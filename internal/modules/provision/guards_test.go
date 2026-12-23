@@ -2,7 +2,6 @@ package provision
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
-	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -34,61 +32,6 @@ func TestUnterminatedSSHBlockIsNotRemoved(t *testing.T) {
 	if b, _ := os.ReadFile(file); string(b) != content {
 		t.Errorf("changed: %q", b)
 	}
-}
-
-func TestHandoverRefusalsChangeNothing(t *testing.T) {
-	f := newFinishTest(t)
-	ctx := context.Background()
-	f.sys.readErr = errors.New("denied")
-	refuses(t, "rule unreadable", f.h.finish(ctx, false, true), "nothing was changed")
-	f.isHub()
-	f.sys.readErr = nil
-
-	// the last copy fails and SSH cannot be started again: it must say the hub was not put back
-	f.commit(f.lay.Repos, "api", "refs/heads/develop", "two")
-	if err := f.move(false, true); err != nil {
-		t.Fatal(err)
-	}
-	f.dest.failOp, f.sys.startErr = moveInstallOp, errors.New("the service does not start")
-	refuses(t, "not restored", f.h.finish(ctx, false, true), "could not be put back")
-}
-
-func TestUndoAsksFirst(t *testing.T) {
-	f := newFinishTest(t)
-	if err := f.h.finish(context.Background(), false, true); err != nil {
-		t.Fatal(err)
-	}
-	f.reload()
-	refuses(t, "undo without a yes", f.h.undo(context.Background(), nil, false, false), "cancelled")
-	if saved, err := config.Load(); err != nil || saved.Role != config.RoleEdge || f.sys.running {
-		t.Errorf("something changed: %+v %v", saved, err)
-	}
-}
-
-// A -dry-run of the handover must not go on to say (and audit) that it was done.
-func TestHandoverDryRunClaimsNothing(t *testing.T) {
-	f := newFinishTest(t)
-	previous := dialHandoverHub
-	t.Cleanup(func() { dialHandoverHub = previous })
-	dialHandoverHub = func(context.Context, *module.Env, string, string, int, string, bool) (*newHub, error) {
-		return f.hub, nil
-	}
-	run := func(undo bool) {
-		t.Helper()
-		f.out.Reset()
-		if err := handoverCmd(context.Background(), f.env, "linux", func() bool { return true }, undo, true, true); err != nil {
-			t.Fatalf("%v\n%s", err, f.out)
-		}
-		if strings.Contains(f.out.String(), "Done.") {
-			t.Errorf("a dry run claims it was done:\n%s", f.out)
-		}
-	}
-	run(false)
-	if err := f.env.Config.Update(func(c *config.Config) error { c.Move.Aside = "hub-old"; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	f.env.Config.Role = config.RoleEdge
-	run(true)
 }
 
 type answering struct {
@@ -149,6 +92,6 @@ func TestMoveAndConfigRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = installMoved(lay, installArgs{Item: item.ID})
+	_, err = installMoved(lay, places{}, installArgs{Item: item.ID}, true)
 	refuses(t, "another item", err, "is not a move")
 }

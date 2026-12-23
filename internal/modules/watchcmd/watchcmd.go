@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -26,9 +27,12 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
+	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -45,7 +49,8 @@ func (mod) Commands() []module.Command {
 	return []module.Command{
 		{Name: "watch", Summary: "Hub notices and the shared clipboard, in a terminal or the tray", Roles: module.Both, NeedsHub: true,
 			Run: watchCmd, Flags: []string{"-autostart", "-tray"}},
-		{Name: "edges", JSON: true, Summary: "The hub's edges and whether they are connected (gitsi watch)", Roles: module.Both, NeedsHub: true, Run: edgesCmd},
+		{Name: "edges", JSON: true, Summary: "The hub's edges and whether they are connected (gitsi watch)", Roles: module.Both, NeedsHub: true, Run: edgesCmd,
+			Hidden: true}, // machines lists them too; this one adds their reactions and last heartbeat
 	}
 }
 
@@ -72,12 +77,47 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 			JobsDir:    filepath.FromSlash(lay.Jobs),
 			ReposDir:   filepath.FromSlash(lay.Repos),
 		},
-		StateDir:    stateDir(env.Config),
-		HubVersion:  version.Version,
+		StateDir:   stateDir(env.Config),
+		HubVersion: version.Version,
+		Seen: func(req watch.Request) {
+			if req.ID != "" { // an edge older than 5.0 has none; the notices do not depend on the register
+				_ = machines.Of(env.Config).See(machines.Machine{ID: req.ID, Name: req.User + "@" + req.Edge, Version: req.Version})
+			}
+		},
+		Beat: func() bool {
+			if now, err := loadConfig(); err == nil && now.Role != config.RoleHub {
+				return false
+			}
+			copyIfDue(env.Config)
+			return true
+		},
+		Reserves:    machines.Of(env.Config).Reserves,
 		Clip:        hubSlot(env.Config),
 		ClipAllowed: livePolicy(env.Config.Policy.AllowClip, time.Now),
 		ClipMax:     env.Config.Clip.MaxBytes(),
 	}, []string{watch.Cap, clip.Cap}
+}
+
+// startCopies starts the copy to the reserves (provision) as a process of its own: it goes on when this session ends. Several
+// sessions may start it at once, and only one does it. A variable in tests.
+var startCopies = func() {
+	if self, err := os.Executable(); err == nil {
+		if cmd := procx.Outlive(exec.Command(self, "__copy-reserves")); cmd.Start() == nil {
+			_ = cmd.Process.Release()
+		}
+	}
+}
+
+func copyIfDue(cfg *config.Config) {
+	if due, err := machines.Of(cfg).CopiesDue(time.Now()); err != nil || len(due) == 0 {
+		return
+	}
+	release, err := machines.LockCopies(0)
+	if err != nil { // one is being made, and it may last longer than the time between two
+		return
+	}
+	release()
+	startCopies()
 }
 
 // loadConfig reads the configuration again (a variable in tests).
@@ -152,18 +192,20 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 	defer cancel()
 	s.cancel = cancel
 	var replaced atomic.Bool
+	s.restart = func(why string) { s.why.Store(&why); replaced.Store(true); cancel() }
+	var watching sync.WaitGroup
+	defer func() { cancel(); watching.Wait() }() // nothing of this command goes on after it returns
 	if self, serr := os.Executable(); serr == nil {
-		var watching sync.WaitGroup
-		defer func() { cancel(); watching.Wait() }() // nothing of this command goes on after it returns
-		watching.Go(func() { runWatchBinary(ctx, self, binaryCheckEvery, func() { replaced.Store(true); cancel() }) })
+		watching.Go(func() { runWatchBinary(ctx, self, binaryCheckEvery, func() { s.restart("gitsi was updated on disk") }) })
 	}
+	watching.Go(func() { s.watchHub(ctx, hubCheckEvery) })
 	if env.Config.Role == config.RoleHub {
 		err = s.runHub(ctx)
 	} else {
 		err = s.runEdge(ctx)
 	}
 	if replaced.Load() {
-		s.printf("gitsi was updated on disk; restarting watch with the new version")
+		s.printf("%s; restarting watch", *s.why.Load())
 		err = watch.ErrRestart
 	}
 	if errors.Is(err, watch.ErrRestart) {
@@ -232,6 +274,7 @@ func (s *session) runEdge(ctx context.Context) error {
 	self, _ := os.Executable()
 	sum, _ := install.FileSHA256(self)
 	id := identity(sum)
+	id.ID, _ = machines.LocalID() // without it the hub still serves this session, as it does for an older edge
 	r := &reactor{cfg: env.Config.Watch, self: execSelf, fetch: fetchHere(env.Config.RemoteName, env.Config.Hub.HostAlias()),
 		out: s.out, edge: id.User + "@" + id.Edge, now: time.Now, liveUpdate: func() bool { return s.liveConfig().Watch.AutoUpdate },
 		liveMirror: func() bool { return s.liveConfig().Watch.Mirror },
@@ -252,6 +295,7 @@ func (s *session) runEdge(ctx context.Context) error {
 		Dial: reroute.track(func(ctx context.Context) (io.ReadWriter, func(), error) {
 			conn, err := dialNeeding(ctx, env.Transport, watch.Cap, errNoWatch, clip.Cap)
 			if err != nil {
+				s.follow(ctx, err)
 				return nil, nil, err
 			}
 			hubClip.Store(conn.Has(clip.Cap))
@@ -276,6 +320,7 @@ func (s *session) runEdge(ctx context.Context) error {
 		StatePath: filepath.Join(home, ".gitsi", "watch-state.json"),
 		Out:       s.out,
 		Audit:     s.audit,
+		Reserves:  machines.KeepReserves,
 		Quit:      s.quitHint(),
 		State:     s.setConnected,
 	}
@@ -302,8 +347,58 @@ func (s *session) runEdge(ctx context.Context) error {
 	return err
 }
 
+// follow changes to the hub's new machine when err says that there is one. watch then starts again: everything it holds (the
+// transport, the relay, the menu) was made for the hub it had.
+func (s *session) follow(ctx context.Context, err error) {
+	if s.env.Follow == nil || ctx.Err() != nil {
+		return
+	}
+	cfg, lerr := loadConfig() // a copy: the one of this process is being read by others
+	if lerr != nil || !cfg.Hub.SameHub(s.env.Config.Hub) {
+		return // changed already: watchHub sees it
+	}
+	hub, ferr := s.env.Follow(ctx, cfg, err)
+	if ferr != nil {
+		s.printf("%s", watch.Printable(ferr.Error(), 500))
+	}
+	if hub != "" {
+		s.restart("the hub is " + watch.Printable(hub, 100) + " now")
+	}
+}
+
+// hubCheckEvery is how often watch looks at whether another gitsi command changed this machine's hub, or its role.
+const hubCheckEvery = 5 * time.Second
+
+func (s *session) watchHub(ctx context.Context, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		cfg, err := loadConfig()
+		if err != nil {
+			continue
+		}
+		if cfg.Role != s.env.Config.Role || !cfg.Hub.SameHub(s.env.Config.Hub) {
+			s.restart("this machine's hub changed")
+			return
+		}
+		if cfg.Role == config.RoleHub { // also how a hub that was off finds out that another machine took its place
+			copyIfDue(cfg)
+		}
+		s.sendUnsent(ctx)
+	}
+}
+
 // fatal: errors that retrying does not fix (configuration, key, host key, hub's gitsi without watch). The network and a powered-off hub do get fixed.
 func fatal(err error) bool {
+	var re *proto.RemoteError
+	if errors.As(err, &re) && re.Moved != nil {
+		return false // the new hub may not answer yet: the next try follows it again
+	}
 	return errors.Is(err, errNoWatch) || fault.Permanent(err)
 }
 

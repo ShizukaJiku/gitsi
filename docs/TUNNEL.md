@@ -43,6 +43,10 @@ is no reason to expose it. In Cloudflare Zero Trust:
 Without the token the hostname turns everyone away: 403, or a redirect to a login page if the policy also lets people in by
 email.
 
+An edge prepared to become the hub (`gitsi setup hub -reserve`) needs a tunnel of its own, with another hostname, or the edges on
+other networks could not follow it. Set it up on that machine in the same way, then run `gitsi setup hub -reserve -tunnel <host>`,
+which checks that it leads there.
+
 ## 2. The edge's side
 
 Pair on the hub's network first, as always (`gitsi setup edge`). Then give the edge the tunnel. gitsi carries a WebSocket tunnel

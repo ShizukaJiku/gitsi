@@ -88,7 +88,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	if len(roots) > 0 && e.resume(ctx, &p, old, &s, resolveStarted) {
 		return s, nil
 	}
-	s.Pending, s.PendingSource, s.Restoration = &p, e.Source, ""
+	s.Pending, s.PendingSource, s.Restoration, s.BroughtTried = &p, e.Source, "", s.BroughtPlan != nil
 	p.effectiveGroups = map[string]effectiveGroup{}
 	if err := e.stateStage(&s, "validate", func() error { return e.validate(ctx, &p, roots, old, before) }); err != nil {
 		return s, err
@@ -152,6 +152,7 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	}
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
 	s.effective, s.change, s.Kept = effective, nil, false
+	s.BroughtPlan, s.BroughtTried = nil, false
 	s.previous = history
 	if next != nil && len(s.stopped) > 0 {
 		s.stopped = maps.Clone(s.stopped)

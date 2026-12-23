@@ -14,6 +14,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/prompt"
@@ -128,10 +129,13 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 3. gitsi's configuration
 	var hub config.Hub
+	another, same := false, false
 	err = cfg.Update(func(c *config.Config) error {
 		now := paired
+		same = sameHub(knownHosts, c.Hub, now, hk.Fingerprint)
+		another = c.Reserve.Host != "" && c.Hub.Host != "" && c.Hub.Host != now.Host && !same
 		now.Addresses = keepAddresses(knownHosts, c.Hub, now, hk.Fingerprint)
-		if !now.Tunneled() && sameHub(knownHosts, c.Hub, now, hk.Fingerprint) { // pairing again on its network keeps its tunnel
+		if !now.Tunneled() && same { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
 		}
 		hub = now
@@ -144,8 +148,27 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	var forget error
+	if same && hk.Fingerprint == "" {
+		// the same hub, which does not answer: what this machine knows of it is what may replace it
+	} else if self, err := machines.LocalID(); err != nil {
+		forget = errors.Join(machines.ForgetHub(), err)
+	} else {
+		forget = errors.Join(machines.ForgetHub(), machines.Of(cfg).KeepCopy(self, func(c *machines.Copy) {
+			if c.Term = 0; !same { // a copy of another hub cannot take the place of this one
+				*c = machines.Copy{Kept: c.Kept}
+			}
+		}))
+	}
+	if err := forget; err != nil { // what this hub says from now on is what counts
+		fmt.Fprintf(env.Stdout, "Warning: what was known of the previous hub could not be forgotten: %v\n", err)
+	}
 	p, _ := config.Path()
 	fmt.Fprintf(env.Stdout, "Configuration saved in %s\n", p)
+	if another {
+		fmt.Fprintln(env.Stdout, "Warning: this machine was a reserve of its previous hub, and the machines of that one still log in here. As Administrator, "+
+			"'gitsi setup hub -reserve' follows the new hub and 'gitsi setup hub -reserve -off' lets nobody in.")
+	}
 
 	// 4. Test the connection, through the tunnel when the hub's address does not answer. Until the hub admits this machine, its
 	// firewall ignores it or sshd rejects its key.
@@ -287,7 +310,7 @@ func printHubCommand(env *module.Env, cause error, host string, port int, user, 
 
 // learnHub asks the hub for its folder layout, which the hub decides, and caches it (no foreign paths in this configuration).
 func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
-	r := &hubview.Resolver{Transport: t, Config: env.Config}
+	r := &hubview.Resolver{Transport: t, Config: env.Config, Greeted: learnPaired(env.Config.Hub)}
 	lay, a, err := r.Announce(ctx)
 	if err != nil {
 		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", fault.Line(err))
@@ -299,6 +322,7 @@ func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
 	}
 	fmt.Fprintf(env.Stdout, "Hub layout (decided by the hub%s):\n", version)
 	printLayout(env.Stdout, lay)
+	pointClones(ctx, env, lay.Repos)
 	if a.OS != "" {
 		// how later commands start in the hub's shell (PowerShell or sh); a failure only means it is learned again next setup
 		if err := env.Config.Update(func(c *config.Config) error { c.Hub.OS = a.OS; return nil }); err != nil {

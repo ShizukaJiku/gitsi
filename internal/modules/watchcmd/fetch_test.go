@@ -89,6 +89,14 @@ func TestFetchHereWithRealGit(t *testing.T) {
 	if git(proj, "rev-parse", "HEAD") != head || git(proj, "status", "--porcelain") != "" {
 		t.Fatal("it touches neither the branch nor the files")
 	}
+	// a clone made while this machine was the hub: git's rule leads it to the hub of now
+	git(proj, "config", "--unset-all", "url."+bridge+".insteadOf")
+	git(proj, "remote", "set-url", "hub", "C:/mine/repos/proy.git")
+	git(proj, "config", "url.gitsi-hub:C:/repos/.insteadOf", "C:/mine/repos/")
+	git(proj, "config", "core.sshCommand", "false") // there is no hub behind ssh
+	if here, err := f(context.Background(), "proy"); !here || err == nil {
+		t.Fatalf("it must try the hub: %v %v", here, err)
+	}
 	t.Chdir(t.TempDir())
 	if here, _ := f(context.Background(), "proy"); here {
 		t.Fatal("outside a repo it does nothing")

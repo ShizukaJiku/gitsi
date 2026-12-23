@@ -8,15 +8,17 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	hubserver "github.com/ShizukaJiku/gitsi/internal/hub"
+	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -26,11 +28,11 @@ import (
 )
 
 // `setup move` copies to another hub what this one holds: bridge repos, registered projects with their private values and the
-// folders those name, the proxy's CAs and the agents' hosts. This hub keeps working (until -finish, in move_finish.go) and nothing is deleted on either side: a
+// folders those name, the proxy's CAs and the agents' hosts. This hub keeps working and nothing is deleted on either side: a
 // ref that moved on there stays, and a different file there is set aside. Running it again copies only what is missing.
 // The new hub's side is in move_hub.go.
 
-const moveUsage = "usage: gitsi setup move -host <new-hub-ip> -user <user-on-it> [-dry-run] [-port N] [-key file] [-yes]\n       gitsi setup move -finish | -undo [-dry-run] [-yes]"
+const moveUsage = "usage: gitsi setup move -host <new-hub-ip> -user <user-on-it> [-dry-run] [-port N] [-key file] [-yes]"
 
 func setupMoveCmd(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("setup move", env.Stderr)
@@ -39,17 +41,9 @@ func setupMoveCmd(ctx context.Context, env *module.Env, args []string) error {
 	port := fs.Int("port", 0, "the new hub's SSH port (default 22)")
 	key := fs.String("key", "", "private key (default ~/.ssh/gitsi_ed25519; created when missing)")
 	dry := fs.Bool("dry-run", false, "show what would be copied and what the new hub lacks, without copying")
-	yes := fs.Bool("yes", false, "do not ask before copying or handing over")
-	finish := fs.Bool("finish", false, "copy what is left and hand over: this machine becomes an edge of the new hub and closes its SSH server")
-	undo := fs.Bool("undo", false, "after -finish, make this machine the hub again, with what it held")
+	yes := fs.Bool("yes", false, "do not ask before copying")
 	if err := fs.Parse(args); err != nil {
 		return err
-	}
-	if *finish || *undo {
-		if fs.NArg() != 0 || *finish && *undo || *host != "" || *user != "" || *port != 0 || *key != "" {
-			return errors.New(moveUsage)
-		}
-		return handoverCmd(ctx, env, runtime.GOOS, IsAdmin, *undo, *dry, *yes)
 	}
 	if env.Config.Role != config.RoleHub {
 		return errors.New("this machine is not a hub: run setup move on the hub whose content you want to copy")
@@ -70,25 +64,18 @@ func setupMoveCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := moveTo(ctx, env, hub, *dry, *yes, false); err != nil {
+	if err := moveTo(ctx, env, hub, *dry, *yes); err != nil {
 		return err
 	}
 	if !*dry {
-		err := env.Config.Update(func(c *config.Config) error {
-			c.Move.Hub = config.Hub{Host: *host, User: *user, Port: *port, KeyFile: hub.keyFile, Alias: "gitsi-hub", OS: hub.os}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		fmt.Fprintln(env.Stdout, "This machine is still the hub. To hand over to the new one: gitsi setup move -finish")
+		fmt.Fprintln(env.Stdout, "This machine is still the hub. To change which one is, there: gitsi setup hub -reserve, and then gitsi move here")
 		_ = policy.Audit(env.Config.Policy, "setup.move", *user+"@"+*host)
 	}
 	return nil
 }
 
 // dialNewHub logs in to the new hub, pairing this machine with it first when needed, and learns its layout. With wait, it
-// waits for that hub to admit this machine. This hub's configuration is not touched.
+// waits for that hub to admit this machine; without it, that machine may be a reserve. This hub's configuration is not touched.
 func dialNewHub(ctx context.Context, env *module.Env, host, user string, port int, key string, wait bool) (*newHub, error) {
 	keyFile, err := ensureKey(ctx, env, key)
 	if err != nil {
@@ -120,28 +107,38 @@ func dialNewHub(ctx context.Context, env *module.Env, host, user string, port in
 	if hk, err := VerifyHostKey(ctx, hostScanner, host, port, "", ""); err == nil {
 		fmt.Fprintf(env.Stdout, "New hub: %s@%s, fingerprint %s\n", user, host, hk.Fingerprint)
 	}
-	tmp, err := os.MkdirTemp("", "gitsi-move-") // the layout's cache: the usual one belongs to this machine's own hub
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	r := &hubview.Resolver{Transport: t, Config: &config.Config{Hub: config.Hub{Host: host, User: user, Port: port}}, CachePath: filepath.Join(tmp, "layout.json")}
-	lay, a, err := r.Announce(ctx)
+	lay, a, err := announceNewHub(ctx, t, config.Hub{Host: host, User: user, Port: port}, !wait)
 	if err != nil {
 		return nil, err
 	}
 	t.OS = a.OS
 	g := &gitx.Git{Run: gitx.EnvRunner("GIT_SSH_COMMAND="+t.GitSSHCommand(), "GIT_TERMINAL_PROMPT=0")}
-	return &newHub{Transport: t, lay: lay, git: g, keyFile: keyFile, os: a.OS, repoURL: func(name string) string {
-		return user + "@" + transport.PathHost(host) + ":" + strings.TrimRight(lay.Repos, "/") + "/" + name + ".git"
+	return &newHub{Transport: t, lay: lay, git: g, keyFile: keyFile, repos: lay.Repos, repoURL: func(repos, name string) string {
+		return user + "@" + transport.PathHost(host) + ":" + strings.TrimRight(repos, "/") + "/" + name + ".git"
 	}}, nil
 }
 
-// moveTo copies to hub what it lacks and checks it there. The last copy, the one of -finish, takes the waiting mailbox items too
-// (earlier they would be delivered twice) and only prints problems.
-func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bool) error {
+// announceNewHub greets hub and returns its layout and what it announces. With reserve it may be one, which answers only to who asks
+// for that: 'setup move' does not, because what it sends there would replace the files of the hub's copy.
+func announceNewHub(ctx context.Context, t transport.Transport, hub config.Hub, reserve bool) (layout.Layout, hubview.Announced, error) {
+	tmp, err := os.MkdirTemp("", "gitsi-move-") // the layout's cache: the usual one belongs to this machine's own hub
+	if err != nil {
+		return layout.Layout{}, hubview.Announced{}, err
+	}
+	defer os.RemoveAll(tmp)
+	r := &hubview.Resolver{Transport: t, Config: &config.Config{Hub: hub}, CachePath: filepath.Join(tmp, "layout.json")}
+	if reserve {
+		r.Dial = func(ctx context.Context, t transport.Transport, caps ...string) (*hubclient.Conn, error) {
+			return hubclient.Dial(ctx, t, append(caps, hubserver.ReserveCap)...)
+		}
+	}
+	return r.Announce(ctx)
+}
+
+// moveTo copies to hub what it lacks and checks it there.
+func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes bool) error {
 	end := env.Progress().Phase("Comparing both hubs")
-	h, err := readHoldings(ctx, env, hub.lay.Home, last)
+	h, err := readHoldings(ctx, env, hub.lay.Home)
 	var st hubState
 	if err == nil {
 		err = hub.call(ctx, env, moveStateOp, h.query(), &st)
@@ -151,17 +148,12 @@ func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bo
 		return err
 	}
 	todo := h.missingIn(st)
-	if !last {
-		printMove(env, h, todo, st)
-	}
+	printMove(env, h, todo, st)
 	if err := h.fits(todo); err != nil {
 		return err
 	}
 	if dry {
 		fmt.Fprintln(env.Stdout, "\nNothing was copied (-dry-run).")
-		return nil
-	}
-	if todo.empty() && last {
 		return nil
 	}
 	if todo.empty() {
@@ -197,7 +189,15 @@ func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bo
 	if len(left.mirrors) > 0 {
 		fmt.Fprintf(env.Stdout, "The new hub keeps its own mirrors of origin in: %s (an edge refreshes them)\n", strings.Join(left.mirrors, ", "))
 	}
-	var problems []string
+	if problems := left.problems(failed, after); len(problems) > 0 {
+		return fmt.Errorf("the copy is not complete:\n  %s\nNo branch was overwritten there. Solve them and run the same command again", strings.Join(problems, "\n  "))
+	}
+	fmt.Fprintf(env.Stdout, "\nCopied and checked: %d repos, %d projects, %d files.\n", len(h.repos), len(h.projects), len(h.files))
+	return nil
+}
+
+// problems says, of what is still pending after a copy, what keeps it from being complete.
+func (left pending) problems(failed map[string]error, after hubState) (problems []string) {
 	for _, name := range left.repos {
 		problem := "repo " + name + ": some branches or tags are different there"
 		if err := failed[name]; err != nil {
@@ -217,11 +217,7 @@ func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes, last bo
 	if len(left.hosts) > 0 {
 		problems = append(problems, "agent hosts missing there: "+strings.Join(left.hosts, ", "))
 	}
-	if len(problems) > 0 {
-		return fmt.Errorf("the copy is not complete:\n  %s\nNo branch was overwritten there. Solve them and run the same command again", strings.Join(problems, "\n  "))
-	}
-	fmt.Fprintf(env.Stdout, "\nCopied and checked: %d repos, %d projects, %d files.\n", len(h.repos), len(h.projects), len(h.files))
-	return nil
+	return problems
 }
 
 func printMove(env *module.Env, h holdings, todo pending, st hubState) {
@@ -269,5 +265,5 @@ func printMove(env *module.Env, h holdings, todo pending, st hubState) {
 			fmt.Fprintf(out, "  %s\n", m)
 		}
 	}
-	fmt.Fprintln(out, "\nNot copied: waiting mailbox items (-finish takes them), containers, images, volumes, SSH keys and Maven's settings.xml.")
+	fmt.Fprintln(out, "\nNot copied: waiting mailbox items (gitsi move here takes them), containers, images, volumes, SSH keys and Maven's settings.xml.")
 }

@@ -100,6 +100,19 @@ func (g *Git) HasRemote(ctx context.Context, name string) bool {
 	return err == nil
 }
 
+// RemoteURL is the URL of the remote as it was set or, when that one does not start with prefix, as the insteadOf rules of git leave
+// it: a clone made on a machine that was the hub names a folder there, and reaches the hub of now through such a rule.
+func (g *Git) RemoteURL(ctx context.Context, name, prefix string) (string, error) {
+	url, err := g.Out(ctx, "config", "--get", "remote."+name+".url")
+	if err != nil || strings.HasPrefix(url, prefix) {
+		return url, err
+	}
+	if used, err := g.Out(ctx, "remote", "get-url", name); err == nil && strings.HasPrefix(used, prefix) {
+		return used, nil
+	}
+	return url, nil
+}
+
 // SetRemote creates the remote or updates its URL.
 func (g *Git) SetRemote(ctx context.Context, name, url string) error {
 	if g.HasRemote(ctx, name) {

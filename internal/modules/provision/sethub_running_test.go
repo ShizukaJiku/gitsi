@@ -54,7 +54,8 @@ func TestSetupHubRestartsSSHDOnlyAtTheEndWhenItsConfigurationChanged(t *testing.
 		t.Fatal(err)
 	}
 	got := serviceScripts(f)
-	if len(got) != 1 || strings.TrimSpace(got[0]) != "Restart-Service sshd" || strings.TrimSpace(f.scripts[len(f.scripts)-1]) != "Restart-Service sshd" {
+	// after it, only that it starts with Windows
+	if len(got) != 1 || strings.TrimSpace(got[0]) != "Restart-Service sshd" || strings.TrimSpace(f.scripts[len(f.scripts)-2]) != "Restart-Service sshd" {
 		t.Fatalf("%q", got)
 	}
 }

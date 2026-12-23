@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,7 +33,10 @@ func TunnelScanner(tunnelHost, command, user string) Scanner {
 		args := tunnelScanArgs(known, name, command, user+"@"+tunnelHost, port)
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		out, _ := procx.Background(exec.CommandContext(cctx, "ssh", args...)).CombinedOutput() // it always fails: nothing logs in
+		out, err := procx.Background(exec.CommandContext(cctx, "ssh", args...)).CombinedOutput() // it always fails: nothing logs in
+		if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
+			return "", fmt.Errorf("ssh could not be run: %w", err)
+		}
 		b, _ := os.ReadFile(known)
 		for l := range strings.Lines(string(b)) {
 			if f := strings.Fields(l); len(f) >= 3 && f[0] == name && f[1] == "ssh-ed25519" {
@@ -47,6 +51,7 @@ func TunnelScanner(tunnelHost, command, user string) Scanner {
 func tunnelScanArgs(known, name, command, target string, port int) []string {
 	args := []string{
 		"-o", "BatchMode=yes",
+		"-o", "IgnoreUnknown=WarnWeakCrypto,UseKeychain", // ~/.ssh/config may have them, and an older ssh would not start
 		"-o", "StrictHostKeyChecking=accept-new",
 		// quoted: the value is a list of files separated by spaces, and the temporary folder can have one (C:\Users\Jane Doe)
 		"-o", "UserKnownHostsFile=" + transport.QuoteOption(filepath.ToSlash(known)),

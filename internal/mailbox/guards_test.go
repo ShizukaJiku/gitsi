@@ -38,7 +38,7 @@ func TestHandlerRefusals(t *testing.T) {
 		"delete as the hub":        {send(true, proto.KindDelete, DeleteReq{Box: Outbox, ID: item.ID, Who: Hub}), "did not say who it is"},
 		"share without a name":     {send(true, proto.KindPutBegin, PutBeginReq{Item: item, Share: true}), "did not say who it is"},
 		"share as the hub":         {send(true, proto.KindPutBegin, PutBeginReq{Item: item, Share: true, Who: Hub}), "did not say who it is"},
-		"share with a bad machine": {send(true, proto.KindPutBegin, PutBeginReq{Item: item, Share: true, Who: "dev@laptop", To: []string{"../x"}}), "invalid recipient"},
+		"share with a bad machine": {send(true, proto.KindPutBegin, PutBeginReq{Item: item, Share: true, Who: "dev@laptop", To: []string{"../x"}}), "no machine called"},
 	} {
 		if c.err == nil || !strings.Contains(c.err.Error(), c.want) {
 			t.Errorf("%s: %v", name, c.err)

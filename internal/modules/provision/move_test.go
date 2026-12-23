@@ -130,7 +130,7 @@ func newMoveTest(t *testing.T) *moveTest {
 			t.Fatal(err)
 		}
 	})
-	m.hub = &newHub{Transport: m.dest, lay: m.dest.lay, git: gitx.New(""), repoURL: func(name string) string { return m.dest.lay.Repos + "/" + name + ".git" }}
+	m.hub = &newHub{Transport: m.dest, lay: m.dest.lay, git: gitx.New(""), repos: m.dest.lay.Repos, repoURL: func(repos, name string) string { return repos + "/" + name + ".git" }}
 	for _, dir := range []string{m.lay.Home, m.dest.lay.Home} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -204,7 +204,7 @@ func (m *moveTest) project() string {
 
 func (m *moveTest) move(dry, yes bool) error {
 	m.out.Reset()
-	return moveTo(context.Background(), m.env, m.hub, dry, yes, false)
+	return moveTo(context.Background(), m.env, m.hub, dry, yes)
 }
 
 func (m *moveTest) theirs(rel string) string {
@@ -341,7 +341,7 @@ func TestMoveGoesOnAfterACut(t *testing.T) {
 func TestMoveInstallRejectsWhatGitsiDoesNotMove(t *testing.T) {
 	m := newMoveTest(t)
 	for _, name := range []string{"../x", "devstack/../../x", "/x", "C:/x", `devstack\shop\x`, "config.json", "devstack/shop", "proxy-ca/a/b", "devstack/shop//x", "mailbox/inbox/x/data", "mailbox/other/0123456789abcdef/data", "mailbox/inbox/0123456789abcdef/x"} {
-		if p, err := movedPath(m.lay, name); err == nil {
+		if p, err := movedPath(m.lay, places{}, name); err == nil {
 			t.Errorf("%q was accepted: %s", name, p)
 		}
 	}
@@ -361,5 +361,19 @@ func TestMoveRefusesBeforeConnecting(t *testing.T) {
 	}
 	if exists(filepath.Join(home, ".ssh")) {
 		t.Error("a key was created")
+	}
+}
+
+// A reserve serves only the hub's copy: 'setup move' would replace the files of that copy with nothing set aside.
+func TestSetupMoveRefusesAReserve(t *testing.T) {
+	edgeEnv(t)
+	info := layout.Layout{Home: "C:/g", Binary: "C:/g/gitsi.exe", Mailbox: "C:/g/mailbox", Jobs: "C:/g/jobs", Repos: "C:/g/repos"}.Info()
+	info["version"], info["os"], info["hub-ops"], info["id"] = "5.0.0", "windows", "1", idPC
+	reserve := servedHub{cfg: hub.Config{Agent: "t", Info: info, Reserve: true, Moved: &proto.ErrorPayload{Message: "this machine is not a hub"}}}
+	if _, _, err := announceNewHub(t.Context(), reserve, config.Hub{Host: "192.0.2.1", User: "ana"}, false); err == nil || !strings.Contains(err.Error(), "not a hub") {
+		t.Errorf("setup move takes a reserve for a hub: %v", err)
+	}
+	if lay, _, err := announceNewHub(t.Context(), reserve, config.Hub{Host: "192.0.2.1", User: "ana"}, true); err != nil || lay.Repos != "C:/g/repos" {
+		t.Errorf("the hub cannot copy to its reserve: %+v %v", lay, err)
 	}
 }

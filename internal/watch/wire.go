@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ShizukaJiku/gitsi/internal/ident"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 )
 
 // Cap is the capability a hub that can serve watch announces in its greeting.
@@ -26,6 +27,7 @@ const (
 	EvOutbox   = "outbox.item"      // an item appeared in the outbox
 	EvJobDone  = "job.finished"     // a job finished
 	EvRepo     = "repo.updated"     // a bridge branch changed (or is new)
+	EvReserves = "hub.reserves"     // the machines that may become the hub: on connect, and when they change
 
 	EvClipStored  = "clip.stored"  // the hub stored the edge's clipboard item in its slot
 	EvClipRefused = "clip.refused" // a clipboard item was not stored (from the edge) or not delivered (to the edge), and why
@@ -33,13 +35,14 @@ const (
 
 // Request is what the edge sends when subscribing: who it is and what it knows.
 type Request struct {
-	Edge      string   `json:"edge"`      // machine name
-	User      string   `json:"user"`      // user
-	Version   string   `json:"version"`   // the edge's gitsi version
-	SHA256    string   `json:"sha256"`    // hash of the installed gitsi
-	Announced string   `json:"announced"` // last published hash it was already notified about
-	Outbox    []string `json:"outbox"`    // outbox ids already seen
-	Jobs      []string `json:"jobs"`      // jobs whose end was already notified
+	Edge      string   `json:"edge"`         // machine name
+	User      string   `json:"user"`         // user
+	ID        string   `json:"id,omitempty"` // the machine's identity (internal/machines); empty before 5.0
+	Version   string   `json:"version"`      // the edge's gitsi version
+	SHA256    string   `json:"sha256"`       // hash of the installed gitsi
+	Announced string   `json:"announced"`    // last published hash it was already notified about
+	Outbox    []string `json:"outbox"`       // outbox ids already seen
+	Jobs      []string `json:"jobs"`         // jobs whose end was already notified
 	// Heads are the bridge branch tips the edge already knows: "repo/branch" -> commit.
 	Heads     map[string]string `json:"heads"`
 	First     bool              `json:"first"`     // no saved state: asks for a baseline
@@ -72,6 +75,8 @@ type Event struct {
 	Branch  string            `json:"branch,omitempty"`  // repo.updated
 	Commit  string            `json:"commit,omitempty"`  // repo.updated
 	Detail  string            `json:"detail,omitempty"`  // clip.refused: why
+	// Reserves is the whole list of hub.reserves, except the edge it is sent to.
+	Reserves []machines.Machine `json:"reserves,omitempty"`
 }
 
 // HeadKey is the key of a branch tip in Heads: the repo name has no "/", so the split is at the first one.
@@ -110,6 +115,8 @@ func (e Event) Valid() bool {
 			}
 		}
 		return e.SHA256 == "" || shaRe.MatchString(e.SHA256)
+	case EvReserves:
+		return machines.ValidReserves(e.Reserves)
 	case EvRepo:
 		return validHead(e.Repo, e.Branch, e.Commit)
 	case EvUpdate:

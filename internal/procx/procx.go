@@ -44,6 +44,12 @@ func StartGroup(cmd *exec.Cmd) (stop, release func(), err error) {
 	return startGroup(cmd)
 }
 
+// Outlive prepares cmd to go on after the ssh session that starts it: sshd ends what is still in the session's group when it closes.
+func Outlive(cmd *exec.Cmd) *exec.Cmd {
+	outlive(cmd)
+	return cmd
+}
+
 // Detached prepares cmd to keep running on its own after this process and its terminal end (the tray): no console, and its own
 // process group, so a Ctrl+C in the terminal that started it does not reach it.
 func Detached(cmd *exec.Cmd) *exec.Cmd {

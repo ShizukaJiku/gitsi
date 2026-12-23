@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -136,10 +137,15 @@ func failureTail(stderr []byte, env map[string]string, keep int) string {
 // redactLog is output from outside, with the private values hidden and no control characters.
 func redactLog(out []byte, env map[string]string) string {
 	text := string(out)
+	var private []string
 	for key, value := range env {
 		if len(value) >= 4 && !strings.HasPrefix(key, "GITSI_") {
-			text = strings.ReplaceAll(text, value, "***")
+			private = append(private, value)
 		}
+	}
+	slices.SortFunc(private, func(a, b string) int { return len(b) - len(a) }) // one may hold another: what is left of it would show
+	for _, value := range private {
+		text = strings.ReplaceAll(text, value, "***")
 	}
 	text = strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\n' {

@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -28,9 +30,10 @@ const (
 
 // Hub describes how to reach the hub from the edge.
 type Hub struct {
-	Host    string `json:"host"`
-	User    string `json:"user"`
-	Port    int    `json:"port,omitempty"`
+	Host string `json:"host"`
+	User string `json:"user"`
+	Port int    `json:"port,omitempty"`
+	// KeyFile is the private key this machine logs in with; also on the hub, to the reserves (empty: ~/.ssh/gitsi_ed25519).
 	KeyFile string `json:"key_file,omitempty"`
 	// PrevKeyFile is the key used before 'setup key': it stays registered on the hub until 'setup key -retire-old'.
 	PrevKeyFile string `json:"prev_key_file,omitempty"`
@@ -149,6 +152,9 @@ type Config struct {
 	Version int  `json:"version"`
 	Role    Role `json:"role"`
 	Hub     Hub  `json:"hub"`
+	// HubAddresses are the addresses of the hubs this machine used before (Hub.Addresses), by host key: a hub that comes back is looked
+	// for on all of them.
+	HubAddresses map[string][]string `json:"hub_addresses,omitempty"`
 	// Home and ReposDir are decided by the HUB (in its own configuration) and announced to the edge in the protocol greeting;
 	// the edge never configures them. Empty = defaults (see internal/layout). Unused on an edge.
 	Home     string `json:"home,omitempty"`
@@ -166,7 +172,8 @@ type Config struct {
 	Agent     Agent               `json:"agent,omitzero"`
 	// Edges are, on the hub, the machines `setup hub` admitted.
 	Edges []Edge `json:"edges,omitempty"`
-	Move  Move   `json:"move,omitzero"`
+	// Reserve is set on an edge that `setup hub -reserve` left ready to become the hub.
+	Reserve Reserve `json:"reserve,omitzero"`
 	// Mailbox is, on the hub, how it serves the mailbox to every machine.
 	Mailbox Mailbox `json:"mailbox,omitzero"`
 }
@@ -177,13 +184,11 @@ type Mailbox struct {
 	Shared bool `json:"shared,omitempty"`
 }
 
-// Move is the hub this one was copied to (gitsi setup move). Once -finish hands over to it, the rest is what -undo needs.
-type Move struct {
-	Hub      Hub      `json:"hub"`
-	Aside    string   `json:"aside,omitempty"` // folder, in this hub's home, that holds its state
-	PrevHub  Hub      `json:"prev_hub,omitzero"`
-	Admitted []string `json:"admitted,omitempty"` // what the firewall admitted
-	SSHPort  int      `json:"ssh_port,omitempty"`
+// Reserve is how the other machines reach this one, as `setup hub -reserve` checked it.
+type Reserve struct {
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	TunnelHost string `json:"tunnel_host,omitempty"`
 }
 
 // Edge says which authorized key and firewall addresses belong to one edge, so that it can be listed and removed on its own.
@@ -378,7 +383,32 @@ func (c *Config) save() error {
 	if err != nil {
 		return err
 	}
+	if old := unknownSettings(p); len(old) > 0 {
+		more, err := json.MarshalIndent(old, "", "  ")
+		if err != nil {
+			return err
+		}
+		b = append(append(b[:len(b)-len("\n}")], ','), more[len("{"):]...)
+	}
 	return fsx.WriteFileAtomic(p, b, 0o600)
+}
+
+// unknownSettings are the ones in the file that this gitsi does not know: a newer one wrote them, and they must be there when it
+// comes back.
+func unknownSettings(p string) map[string]json.RawMessage {
+	b, err := fsx.ReadFileRetry(p)
+	if err != nil {
+		return nil
+	}
+	var all map[string]json.RawMessage
+	if json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), &all) != nil {
+		return nil
+	}
+	for f := range reflect.TypeFor[Config]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		maps.DeleteFunc(all, func(k string, _ json.RawMessage) bool { return strings.EqualFold(k, name) }) // as json reads them
+	}
+	return all
 }
 
 // Exists reports whether a configuration file exists (that is, whether this machine was set up).

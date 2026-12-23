@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -157,6 +158,9 @@ func TestSetupEdgeAgainKeepsTheTunnel(t *testing.T) {
 func TestTheTunnelScanPassesItsKnownHostsAsOneValue(t *testing.T) {
 	known := filepath.Join("C:", "Users", "Jane Doe", "AppData", "Local", "Temp", "gitsi-hostkey-1", "known_hosts")
 	args := tunnelScanArgs(known, "[192.0.2.1]:2222", "proxy %h", "ana@ssh.example.com", 2222)
+	if !slices.Contains(args, "IgnoreUnknown=WarnWeakCrypto,UseKeychain") {
+		t.Errorf("an ssh older than the options of ~/.ssh/config refuses to start: %q", args)
+	}
 	want := `UserKnownHostsFile="` + filepath.ToSlash(known) + `"`
 	if !slices.Contains(args, want) {
 		t.Fatalf("missing %q in %q", want, args)
@@ -196,5 +200,13 @@ func TestSetupEdgeTriesTheTunnelAtHome(t *testing.T) {
 	tunnelCheck = func(context.Context, config.Hub) error { return nil }
 	if err := initCmd(context.Background(), env, append(tunnelFlags, "-hostkey", edFP)); err != nil || !strings.Contains(out.String(), "Tunnel to the hub: OK") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Without ssh nothing can tell whether the hub answers through its tunnel, and that is said.
+func TestTunnelScannerSaysThatSSHIsMissing(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if _, err := TunnelScanner("ssh.example.com", "proxy %h", "ana")(t.Context(), "192.0.2.1", 22); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("%v", err)
 	}
 }

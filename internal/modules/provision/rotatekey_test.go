@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
@@ -151,6 +152,9 @@ func blobOf(t *testing.T, key string) string {
 
 func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T) {
 	w := newKeyWorld(t)
+	if _, err := machines.KeepReserves([]machines.Machine{{ID: strings.Repeat("a", 32), Name: "ana@spare", Reserve: machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.9", Port: 22}, User: "ana", HostKey: edFP}}}); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. migrate: the new one is registered, tested and used; the old one stays as a fallback
 	if err := w.rotate(t, false); err != nil {
@@ -179,7 +183,7 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 	if err != nil || saved.Hub.KeyFile != w.newKey || saved.Hub.PrevKeyFile != w.oldKey {
 		t.Fatalf("it must be saved in config.json: %v %+v", err, saved.Hub)
 	}
-	for _, want := range []string{"Registered on the hub", "Login with the new key: OK", "stays registered on the hub as a fallback", "-retire-old"} {
+	for _, want := range []string{"Registered on the hub", "Login with the new key: OK", "stays registered on the hub as a fallback", "-retire-old", "ana@spare, which may become the hub, does not admit the new key yet"} {
 		if !strings.Contains(w.out.String(), want) {
 			t.Errorf("missing %q:\n%s", want, w.out)
 		}
@@ -194,7 +198,7 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 		t.Fatal("the new one must not be duplicated")
 	}
 
-	// 3. retire the old one (in another run, as the user would)
+	// 3. retire the old one (in another run, as the user would). A reserve admits it still
 	w.out.Reset()
 	if err := w.rotate(t, true); err != nil {
 		t.Fatalf("%v\n%s", err, w.out)
@@ -206,7 +210,8 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 	if _, err := (&psHub{t: t, dir: w.hubDir, key: w.oldKey}).Run(context.Background(), "echo gitsi-ok"); err == nil {
 		t.Fatal("the old key must no longer log in")
 	}
-	if !strings.Contains(w.out.String(), "Previous key removed from the hub") || !strings.Contains(w.out.String(), "you can delete them") {
+	if !strings.Contains(w.out.String(), "Previous key removed from the hub") || !strings.Contains(w.out.String(), "you can delete them") ||
+		!strings.Contains(w.out.String(), "It still logs in to ana@spare") {
 		t.Fatal(w.out.String())
 	}
 	if !exists(w.oldKey) {

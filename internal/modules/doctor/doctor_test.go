@@ -426,3 +426,39 @@ func TestCheckOnTheHubRefusesTheEdgesOptions(t *testing.T) {
 		}
 	}
 }
+
+// An edge prepared to become the hub is checked as one too, even when its hub does not answer.
+func TestEdgeChecksItsReserve(t *testing.T) {
+	old := hostOS
+	hostOS = "windows"
+	t.Cleanup(func() { hostOS = old })
+	c := cfg()
+	c.Reserve = config.Reserve{Host: "192.0.2.11", Port: 22}
+	for _, tc := range []struct {
+		service, address string
+		want             Level
+	}{{"Running", "True", Pass}, {"Stopped", "False", Fail}} {
+		d := deps(errors.New("timeout"), "")
+		d.Output = func(_ context.Context, name string, args ...string) (string, error) {
+			script := strings.Join(args, " ")
+			switch {
+			case name == "netstat":
+				return netstatSample, nil
+			case strings.Contains(script, "Get-Service"):
+				return tc.service, nil
+			case strings.Contains(script, "Get-NetIPAddress"):
+				return tc.address, nil
+			case strings.Contains(script, "[bool](Get-NetFirewallRule"):
+				return "True", nil
+			}
+			return "", nil
+		}
+		l := levels(EdgeChecks(t.Context(), c, fakeTr{}, d, Options{Layout: annLayout}))
+		if l["sshd service"] != tc.want || l["reserve address"] != tc.want {
+			t.Errorf("%s: %v", tc.service, l)
+		}
+		if _, ok := l["edge client only"]; ok {
+			t.Error("it is not a client only")
+		}
+	}
+}

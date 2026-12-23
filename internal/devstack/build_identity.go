@@ -71,6 +71,7 @@ func (e Engine) recordBuild(s *State, name, image, key, id string) error {
 	}
 	s.Builds[name] = key + ":" + id
 	delete(s.restoredTags, image)
+	delete(s.Brought, name)
 	return e.save(s)
 }
 

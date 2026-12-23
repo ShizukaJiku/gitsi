@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -281,5 +282,37 @@ func TestUpdateRefreshesTheReceiver(t *testing.T) {
 	}
 	if err := c.Update(func(*Config) error { return errors.New("no") }); err == nil {
 		t.Fatal("fn's error must be returned")
+	}
+}
+
+// Going back to an earlier gitsi and changing something there must not lose what the later one had set.
+func TestUpdateKeepsTheSettingsItDoesNotKnow(t *testing.T) {
+	isolate(t)
+	p, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700),
+		os.WriteFile(p, []byte(`{"version": 1, "Remote_Name": "old", "future": {"a": [1, "x"]}, "later": true}`), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := Default().Update(func(c *Config) error { c.RemoteName = "hub"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	if fmt.Sprint(got["future"]) != "map[a:[1 x]]" || got["later"] != true || got["remote_name"] != "hub" || got["Remote_Name"] != nil {
+		t.Errorf("%s", b)
+	}
+	if c, err := Load(); err != nil || c.RemoteName != "hub" {
+		t.Errorf("%v %+v", err, c)
 	}
 }

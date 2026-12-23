@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -170,16 +171,15 @@ func TestUninstallHubKeepsTheUsersBinFolder(t *testing.T) {
 	}
 }
 
-// A hub that handed over is an edge, but its bridge repos stayed on it.
-func TestUninstallKeepsTheReposOfAHubThatHandedOver(t *testing.T) {
+// An edge that was the hub, or may be it, holds repos too: the copy, and what was set aside because no other machine has it.
+func TestUninstallKeepsTheReposOfAReserve(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	head := filepath.Join(home, ".gitsi", "repos", "app.git", "HEAD")
+	head := filepath.Join(home, ".gitsi", "repos.before-20260101-000000.000", "app.git", "HEAD")
 	if err := os.MkdirAll(filepath.Dir(head), 0o755); err != nil || os.WriteFile(head, []byte("ref"), 0o600) != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.Move.Aside = "hub-1"
 	u := uninstaller{
 		cfg: cfg, home: home, cache: filepath.Join(root, "cache"), self: filepath.Join(root, "gitsi.exe"), sys: &uninstallSystem{}, admin: true,
 		removeLogon: func() error { return nil }, removeCompletion: func(context.Context) error { return nil },
@@ -191,6 +191,49 @@ func TestUninstallKeepsTheReposOfAHubThatHandedOver(t *testing.T) {
 	}
 	if _, err := os.Stat(head); err != nil {
 		t.Fatalf("the repos must stay: %v\n%s", err, &out)
+	}
+}
+
+// The hub's folders of a reserve are in the home it chose, with the private values of the projects, whatever its role is now.
+func TestUninstallRemovesTheHubsFoldersOfAReserve(t *testing.T) {
+	root := t.TempDir()
+	place := filepath.Join(root, "place")
+	const aside = ".before-20260101-000000.000"
+	write := func(rel string) string {
+		p := filepath.Join(place, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil || os.WriteFile(p, []byte("x"), 0o600) != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	var gone, kept []string
+	for _, rel := range []string{"devstack.reserve/shop/private/shop.json", "devstack" + aside + "/shop/private/shop.json", "devstack.reserve" + aside + "/shop/private/shop.json",
+		"mailbox" + aside + "/inbox/x/data", "before-move/20260101-000000/devstack/shop/private/shop.json", "machines/machines.json", layout.BinaryName} {
+		gone = append(gone, write(rel))
+	}
+	for _, rel := range []string{"mine.txt", "repos.reserve/app.git/HEAD", "repos" + aside + "/app.git/HEAD", "devstack" + aside + "/shop/worktrees/app/mine.txt"} {
+		kept = append(kept, write(rel))
+	}
+	cfg := config.Default()
+	cfg.Home = filepath.ToSlash(place)
+	u := uninstaller{
+		cfg: cfg, home: filepath.Join(root, "home"), cache: filepath.Join(root, "cache"), self: filepath.Join(root, "gitsi.exe"), sys: &uninstallSystem{}, admin: true,
+		removeLogon: func() error { return nil }, removeCompletion: func(context.Context) error { return nil },
+	}
+	var out bytes.Buffer
+	env := &module.Env{Stdin: strings.NewReader("y\n"), Stdout: &out, Stderr: &out, Config: cfg}
+	if err := u.run(context.Background(), env, false, false); err != nil {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+	for _, p := range gone {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s must go: %v", p, err)
+		}
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s must stay: %v", p, err)
+		}
 	}
 }
 
@@ -211,5 +254,22 @@ func TestUninstallHubRemovesTheKeysOfTheAdmittedUser(t *testing.T) {
 	}
 	if want := "icacls " + keys + " /inheritance:r /grant SYSTEM:F /grant user2:F"; !slices.Contains(sys.runs, want) {
 		t.Errorf("the keys file must stay its user's: %q", sys.runs)
+	}
+}
+
+// While sshd runs it keeps gitsi's configuration: the one from before may accept passwords.
+func TestUninstallHubKeepsItsConfigurationWhileSSHDRuns(t *testing.T) {
+	cfgPath := filepath.Join("pd", "ssh", "sshd_config")
+	const ours = "# --- gitsi (x) ---\n"
+	sys := &failingSystem{fakeSystem: &fakeSystem{files: map[string]string{cfgPath: ours, cfgPath + ".gitsi.bak": "PasswordAuthentication yes\n"}}, failPS: "Stop-Service sshd"}
+	list, _ := uninstaller{programData: "pd", home: "home", sys: sys}.hubSteps()
+	failed := 0
+	for _, s := range list {
+		if s.do(t.Context()) != nil {
+			failed++
+		}
+	}
+	if sys.files[cfgPath] != ours || failed != 2 {
+		t.Errorf("%d failed, sshd_config = %q", failed, sys.files[cfgPath])
 	}
 }

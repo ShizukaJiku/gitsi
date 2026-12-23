@@ -150,7 +150,7 @@ func TestSetupHubAdminUser(t *testing.T) {
 		t.Errorf("the key is not in administrators_authorized_keys: %v", f.files)
 	}
 	all := strings.Join(f.scripts, "\n") + "\n" + strings.Join(f.runs, "\n")
-	for _, want := range []string{"S-1-5-32-544", "-RemoteAddress '192.0.2.7'", "-LocalPort 22", "DefaultShell", "icacls", "*S-1-5-32-544:F", "sshd.exe -t", "Start-Service sshd"} {
+	for _, want := range []string{"S-1-5-32-544", "-RemoteAddress '192.0.2.7'", "-LocalPort 22", "DefaultShell", "icacls", "*S-1-5-32-544:F", "sshd.exe -t", "Start-Service sshd", "-StartupType Automatic"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in what ran:\n%s", want, all)
 		}

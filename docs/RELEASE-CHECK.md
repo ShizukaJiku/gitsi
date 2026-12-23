@@ -42,6 +42,12 @@ On the real hub and the real edge, with the release candidate on both (`gitsi up
 - [ ] `watch` in the tray: the icon, the menu, a notice and the shared clipboard with a real desktop session.
 - [ ] `scripts/e2e-ssh.ps1` on a machine with Docker in Linux-containers mode: the CI's Docker cannot run Linux images, so the devstack mirror
   test (it builds a Linux image through a real sshd) only runs there.
+- [ ] The hub moves, if the release touches `provision`, `machines` or `connect` (three machines, or two and a virtual one):
+  - `setup hub -reserve` on an edge, `check` there, and `gitsi connect <that machine>` from another edge and with the hub off;
+  - `move here` with a stack running, a push from a third machine that has not followed yet, and `move here` back;
+  - with the hub off: `gitsi send` waits, `move here -force`, the item arrives; then turn the old hub on and check that it stands down and
+    that `gitsi status` names what it set aside;
+  - `setup hub -reserve -off`: `connect` to it fails, and the user's own key still logs in once sshd is started by hand.
 - [ ] `devstack up` of a real project, if the release touches devstack, the gateway or the build proxy.
 - [ ] A hub or an edge that is one release behind: the message says which gitsi each machine runs and what to do.
 - [ ] After the tag: the release page has the checksums and `gitsi update` on an edge installs the published file.

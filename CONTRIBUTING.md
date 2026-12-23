@@ -14,12 +14,12 @@ consumes. A single Go binary. Before changing something, read what applies:
 | `docs/TRAY.md` | the tray menu of `gitsi watch -tray` |
 
 ## Principles the code cannot break
-- **The edge opens every connection**: it listens only on loopback and never uses `ssh -R`. The optional gateway can dial only explicitly approved, edge-owned destinations. `transport.Transport` has no reverse forwarding API on purpose.
+- **The edge opens every connection**: it listens only on loopback and never uses `ssh -R`. Only an edge its owner prepared to replace the hub runs an SSH server (D51). The optional gateway can dial only explicitly approved, edge-owned destinations. `transport.Transport` has no reverse forwarding API on purpose.
 - **The hub never initiates anything toward the edge**: whatever goes from the hub to the edge, the edge pulls (mailbox, `watch`
   notices) or asked for inside a session it holds open. Commands travel only in an agent session, which the edge's owner opens by
   hand in a terminal and which ends with it (D43): nothing else may carry or open one.
 - **Opt-in**: whatever moves content or runs something on the edge is declared with `Command.Feature` and audited.
-- **Nothing hidden or unattended on the edge**: no services, scheduled tasks or logon entries; long-running things are started by
+- **Nothing hidden or unattended on the edge**: no services, scheduled tasks or logon entries of gitsi; long-running things are started by
   hand and stay visible, in a terminal (`svc up`, `watch`) or in the tray (`watch -tray`), and quit from there.
 - **Simplicity**: one way to do each thing; good defaults (bare commands do the common thing).
 - **No real names**: this repository is public. No names of companies, projects, services, machines, users or private addresses

@@ -13,9 +13,10 @@ import (
 
 // Command groups: each one is a workflow. A command belongs to a group through module.Command.Group.
 var (
-	groupOrder   = []string{"setup", "repo", "mirror", "svc", "job", "agent", "devstack", "gateway", "provider"}
+	groupOrder   = []string{"setup", "move", "repo", "mirror", "svc", "job", "agent", "devstack", "gateway", "provider"}
 	groupSummary = map[string]string{
 		"setup":    "Set this machine up as an edge or a hub and see its role",
+		"move":     "Change which machine is the hub",
 		"repo":     "Git repos through the hub's bridge",
 		"mirror":   "Origin branches the edge mirrors on the bridge",
 		"svc":      "Hub services through local tunnels (-L)",
@@ -150,7 +151,7 @@ func (g *group) visibleSubs(role config.Role) []entry {
 }
 
 func (r *registry) help(w io.Writer, role config.Role, configured bool) {
-	fmt.Fprintf(w, "gitsi %s\n%s\n\nUsage: gitsi <group> <command> [options]   or a shortcut   (gitsi <group> lists its commands)\n\nGroups:\n", version.Version, roleLine(role, configured))
+	fmt.Fprintf(w, "gitsi %s\n%s\nUsage: gitsi <group> <command> [options]   or a shortcut   (gitsi <group> lists its commands)\n\nGroups:\n", version.Version, roleLine(role, configured))
 	nameWidth, summaryWidth := 0, 0
 	for _, name := range groupOrder {
 		if g := r.groups[name]; g != nil && len(g.visibleSubs(role)) > 0 {

@@ -10,7 +10,8 @@ A command-line tool written in Go (a single `gitsi.exe`, with no third-party dep
 to work between two machines of the same user: the managed machine (the "edge") and another machine the user controls (the
 "hub"). It moves Git repos, files and text between them, opens local tunnels to services on the hub and runs commands there.
 
-Design principle: **the edge only makes outbound connections**. Nothing on the edge listens to the network. The hub can run commands
+Design principle: **the edge only makes outbound connections**. Nothing on the edge listens to the network, unless its user prepares it, as
+an administrator, to replace the hub (`gitsi setup hub -reserve`, section 2). The hub can run commands
 on the edge only inside an **agent session**, which comes disabled and which the edge's user opens by hand in a terminal (`gitsi agent open`); while it
 is open, the hub runs commands there with that user's rights.
 
@@ -38,8 +39,13 @@ is open, the hub runs commands there with that user's rights.
     without a port;
   - the proxy of `gitsi agent chat` (disabled by default), while it runs;
   - the debugger's tunnel of `gitsi devstack debug`, until Ctrl+C. A local `devstack debug` also reserves the debugger's port.
-- It does **not** run `sshd`, does **not** use `ssh -R` or reverse forwarding, and does **not** open ports reachable from the
-  network. `gitsi check` verifies it and warns if anything of gitsi listened outside loopback.
+- It does **not** use `ssh -R` or reverse forwarding, and, unless it is a reserve, it does **not** run `sshd` or open ports reachable
+  from the network. `gitsi check` verifies it and warns if anything of gitsi listened outside loopback.
+- **A reserve** is an edge that may become the hub. `gitsi setup hub -reserve` (administrator, never by itself) turns on Windows' OpenSSH
+  server with keys only, no reverse forwarding, and a firewall rule for the addresses of the hub and of the edges the hub admits. From then
+  on those machines have a shell there as that user, and the hub keeps a copy of its repos and private values there. `gitsi setup hub
+  -reserve -off` closes it. To forbid it, do not give the user administrator rights or do not allow the OpenSSH Server feature.
+- `gitsi connect <machine>` (`exec` policy) opens a shell on a reserve, after checking the host key the hub introduced it with.
 - `gitsi watch` (optional, opened by the user in a terminal or in the tray) keeps an outbound SSH session over which the hub sends
   **notices** (new version, item available, job finished). `watch` never receives commands; only an agent session does. With the `clip` policy on, the
   same session also carries **clipboard items** both ways (text, image or files the user copied and chose to share: the hotkey, or
@@ -105,9 +111,15 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
     one folder per project under `gateway\devstack\`. They stay until the user removes them.
   - `devstack\`: each project's private values (`devstack config import`: database addresses, passwords) and its state. They stay
     until the user removes them.
+  - `machine-id`: a random identity of the machine; `reserves.json`: the machines the hub introduced as its possible replacements, with
+    their address and host key; `mandate.json`: which machine is the hub and the number of that change.
+  - `unsent\`: what `gitsi send` kept because the hub did not answer, until it is sent or discarded.
+  - On a reserve, `repos.reserve\`, `devstack.reserve\` and `gateway.reserve\`: the copy of what the hub holds, private values included. On a
+    machine that was the hub, also `*.before-<date>\` (what only it had) and `move.json`, `move.log` (the last change of hub).
   - `verify-report.txt`: the last report of `gitsi check` (replaced on each run).
 - `%USERPROFILE%\.ssh\config` (adds/replaces **only** the `gitsi-hub` block), `known_hosts` (gitsi pins the hub's fingerprint when
   the user gives it), `gitsi_ed25519` and `.pub` (its own key).
+- The user's git configuration: after a change of hub, one rule `url.<new>.insteadOf <old>`, so that the clones go to the new one.
 - Received items: `%USERPROFILE%\Downloads\gitsi` (or the folder the user gives). Files and folders taken to the clipboard:
   `%LOCALAPPDATA%\gitsi\clipboard\<id>\` (deleted after 7 days).
 - With the shared clipboard: received files and images in `%LOCALAPPDATA%\gitsi\clipboard\<id>\` (deleted after 7 days), and in
@@ -125,12 +137,14 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
 
 ## 3. What it does NOT do on the edge
 - It does not scan or read the user's files on its own: it only sends what the user explicitly tells it to.
-- It does not persist: no services, scheduled tasks, Run keys or autostart on the edge (`watch -autostart` is refused there).
+- It does not persist: no services, scheduled tasks, Run keys or autostart on the edge (`watch -autostart` is refused there). On a
+  reserve, Windows' `sshd` service starts with the machine.
   `gitsi watch` is started by hand, in a terminal (closes with Ctrl+C) or in the tray (a visible icon; quits from its menu).
 - It does not monitor the clipboard unless the user enabled the `clip` policy and runs `gitsi watch`; then it is notified of
   clipboard changes, and reads the clipboard only on the hotkey, or on every copy when the user turned on `clip.auto`. Auto mode
   skips copies marked private by password managers. Every item sent or received is recorded in `audit.log` (never its content).
-- It does not elevate privileges: it runs as the user and does not need more.
+- It does not elevate privileges: it runs as the user and does not need more. Only preparing a reserve, or ending it, needs a console the
+  user opened as an administrator.
 - It uses no hiding techniques: no code injection, no obfuscation or packing. It is built **with** its symbol table (and without
   the build machine's paths), which makes it easier to inspect.
 - It does not contact the Internet or cloud services on its own: its own traffic goes only to the hub address the user configured.
@@ -139,7 +153,8 @@ Every helper process whose output gitsi reads is started with `CREATE_NO_WINDOW`
 
 ### But the binary CONTAINS code that does not run on the edge (transparency)
 There is a single `gitsi.exe` for both roles, so the file includes, besides the edge's code, the code of `gitsi setup hub`, which
-**only runs on the hub and requires an Administrator** (the command checks it and refuses otherwise). That code, which static
+**only runs on the hub, or on an edge the user prepares as a reserve, and requires an Administrator** (the command checks it and refuses
+otherwise). That code, which static
 analysis of the file will see, can:
 - install/start the `sshd` service and set it to start automatically (`Set-Service`, `Start-Service`, `Add-WindowsCapability`);
 - write to the registry at `HKLM:\SOFTWARE\OpenSSH` (the SSH server's default shell);
@@ -193,3 +208,24 @@ Data that would help understand why (usually only visible in the security consol
 
 Note: some endpoint protection products quarantine Go binaries built without a symbol table (`-s -w`). That is why the build keeps
 the symbols.
+
+## 7. Threat model
+What each party can do, so that the decision to allow gitsi is an informed one. One person owns all the machines: gitsi has no users
+and no roles inside a hub.
+
+| If this happens | What it gives | What limits it | How to take it back |
+|---|---|---|---|
+| An edge is compromised | The hub's user: shell, repos, private values. The same on every reserve | The key and the address the firewall admits; nothing reaches the other edges by itself | On the hub, `gitsi setup hub rm <name>`; on each reserve, `gitsi setup hub -reserve` again |
+| The hub is compromised | All it holds; the gitsi the edges install, since they take it and its SHA256 from the hub; a false replacement introduced to the edges; a shell on the reserves; commands on an edge while its owner keeps `agent open` | Installing on the edge is a command or an opt-in reaction; every new replacement is printed and audited; `agentexec` is off | On each edge, `gitsi setup edge` to another hub; on a reserve, `gitsi setup hub -reserve -off` |
+| A machine is stolen | What its user has. The SSH key has no passphrase | The firewall, unless the thief also has the tunnel's token | As for an edge, plus a new tunnel token. Encrypt the disk: a reserve holds a copy of the hub |
+| A key leaks | A login as the hub's user, from an address the firewall admits or through the tunnel | The firewall; no passwords | `gitsi setup key`, then `-retire-old`, and `-reserve` again on each reserve |
+| The tunnel's token leaks | Reaching the hub's SSH server from the internet | It still asks for a key, and through a tunnel ssh accepts only the host key it knows | A new token at the provider, then `gitsi setup tunnel-token` |
+| A release is replaced | The hub, and from it the edges | HTTPS and SHA256, which come from the same release: they find corruption, not a replaced release | A new release |
+| Another machine has the hub's address | Connection attempts | The host key: ssh stops. Pair with `-hostkey` so that the first time is checked too | Nothing to take back |
+
+What follows from it:
+- Admitting an edge is giving it the hub's account. The feature policies protect the owner of the edge, not the hub: the hub does not
+  check them.
+- The name an edge gives is what it says. The hub's audit is written by that same account, so it is a record and not a proof.
+- Prepare the hub with an account that is not an administrator when it does not have to move to another machine: closing and opening the
+  SSH server during a move needs one.

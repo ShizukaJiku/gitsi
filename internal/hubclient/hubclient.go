@@ -119,6 +119,10 @@ func negotiate(ctx context.Context, st transport.Stream, rw io.ReadWriter, name 
 	case r := <-ch:
 		if r.err != nil {
 			fe, tail := closeAndDiagnose(st)
+			var re *proto.RemoteError
+			if errors.As(r.err, &re) && re.Moved != nil { // it answered: trying again does not make it the hub
+				return nil, &fault.Error{Kind: fault.NotConfigured, Err: re}
+			}
 			if fe != nil {
 				return nil, fe
 			}

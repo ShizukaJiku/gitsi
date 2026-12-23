@@ -197,6 +197,16 @@ func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr.CreationFlags |= detachedProcess | createNewProcessGroup
 }
 
+// breakAwayFromJob is CREATE_BREAKAWAY_FROM_JOB.
+const breakAwayFromJob = 0x01000000
+
+func outlive(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= breakAwayFromJob | createNoWindow
+}
+
 func hide(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

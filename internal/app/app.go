@@ -24,6 +24,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/modules/drop"
 	"github.com/ShizukaJiku/gitsi/internal/modules/gatewaycmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/hubcmd"
+	"github.com/ShizukaJiku/gitsi/internal/modules/machinescmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/mirrorcmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/policycmd"
 	"github.com/ShizukaJiku/gitsi/internal/modules/providercmd"
@@ -42,17 +43,20 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 	"github.com/ShizukaJiku/gitsi/internal/version"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 // Modules returns the registered modules. To add a feature, add it here.
 func Modules() []module.Module {
 	mods := []module.Module{
-		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID), doctor.New(), update.New(), watchcmd.New(), tunnelcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
+		provision.New(completion.Remove), repo.New(), mirrorcmd.New(), providercmd.New(), services.New(), policycmd.New(), servecmd.New(drop.HubHandler, watchcmd.HubHandler, mirrorcmd.HubHandler, gatewaycmd.HubHandler, hubcmd.HubHandler, agentcmd.HubHandler), gatewaycmd.New(), agentcmd.New(), devstackcmd.New(mirrorcmd.SyncSelection), drop.New(), remote.New(drop.TakeByID, provision.Reach), doctor.New(), update.New(), watchcmd.New(), machinescmd.New(), tunnelcmd.New(), cleancmd.New(), dockercmd.New(), completion.New(),
 		statuscmd.New(
 			statuscmd.Probe{Label: "mailbox", Roles: module.Both, NeedsHub: true, Run: drop.Pending},
 			statuscmd.Probe{Label: "outbox", Roles: module.Hub, Run: drop.Waiting},
+			statuscmd.Probe{Label: "unsent", Roles: module.Both, Run: drop.Unsent},
 			statuscmd.Probe{Label: "jobs", Roles: module.Edge, NeedsHub: true, Run: remote.Jobs},
 			statuscmd.Probe{Label: "watch", Roles: module.Hub, Run: watchcmd.Listening},
+			statuscmd.Probe{Label: "reserve", Roles: module.Both, Run: provision.Copied},
 			statuscmd.Probe{Label: "repo", Roles: module.Both, Run: repo.Here},
 		),
 	}
@@ -71,8 +75,13 @@ func hubOps(mods []module.Module) []module.HubOp {
 	return ops
 }
 
+// sshdState is what the sshd of Windows leaves in the environment of its sessions, about its own files. An ssh.exe started there, as
+// the hub does to copy to a reserve, takes it for its own: it answers and never ends, or never reads its input.
+const sshdState = "c28fc6f98a2c44abbbd89d6a3037d0d9_POSIX_FD_STATE"
+
 // Run runs gitsi and returns the process exit code.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	os.Unsetenv(sshdState)
 	if len(args) == 1 && args[0] == "__job_worker" && stdin == os.Stdin && stdout == os.Stdout {
 		return remote.JobWorker()
 	}
@@ -153,6 +162,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 
+	if cmd.WithoutHub != nil && cmd.WithoutHub(res.rest) {
+		cmd.NeedsHub, cmd.DirectSSH = false, false
+	}
+	provision.FinishLeaving(ctx, cfg)
+	provision.FinishFollowing(ctx, cfg)
 	env := newEnv(cfg, stdin, stdout, stderr, mode)
 	op := newOpID()
 	ctx = proto.WithOp(ctx, op, env.Verbose) // the hub sessions this command opens carry it (docs/ARCHITECTURE.md, 3.2)
@@ -168,10 +182,40 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if ssh, ok := env.Transport.(*transport.SSHExec); ok && (cmd.NeedsHub || cmd.Name == "check" || res.display == "status") {
 		cfg.Hub.Host = ssh.Settle(ctx) // before anything names the hub
 	}
+	if cmd.DirectSSH && env.LayoutFn != nil {
+		// shortcut: the layout is cached for 10 minutes, so a change in that time is not seen here; watch sees it at once.
+		if _, err := env.HubLayout(ctx); err != nil {
+			moved, ferr := env.Follow(ctx, cfg, err)
+			fe, _ := fault.As(err)
+			switch {
+			case moved != "":
+				tellMoved(stderr, moved, ferr, "")
+				env = newEnv(cfg, stdin, stdout, stderr, mode)
+			case ferr != nil || fe != nil && (fe.Kind == fault.Unreachable || fe.Kind == fault.Timeout):
+				return exitCode(res.display, errors.Join(err, ferr), stderr)
+			}
+			// any other failure is of the hub's gitsi: these commands only need its ssh, and may be how it gets repaired
+		}
+	}
 	if err := cmd.Run(ctx, env, res.rest); err != nil {
-		return exitCode(res.display, err, stderr)
+		code := exitCode(res.display, err, stderr)
+		if cmd.NeedsHub && ctx.Err() == nil {
+			moved, ferr := env.Follow(ctx, cfg, err)
+			tellMoved(stderr, moved, ferr, " Run the command again.") // not repeated here: it may have done part of its work
+		}
+		return code
 	}
 	return 0
+}
+
+// tellMoved says that this machine uses another hub from now on, or why it could not change.
+func tellMoved(stderr io.Writer, hub string, err error, next string) {
+	if hub != "" {
+		fmt.Fprintf(stderr, "The hub is %s now, and this machine already uses it.%s\n", watch.Printable(hub, 100), next)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, watch.Printable(err.Error(), 500))
+	}
 }
 
 // otherRole says where a command of the other role runs, and how to ask for it from here.
@@ -197,7 +241,7 @@ func newOpID() string {
 // decides it: the edge asks for it and caches it).
 func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode outputMode) *module.Env {
 	env := &module.Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, Config: cfg, Verbose: mode.verbose, Quiet: mode.quiet, JSON: mode.json,
-		HubOps: module.IndexHubOps(hubOps(Modules()))}
+		HubOps: module.IndexHubOps(hubOps(Modules())), Follow: provision.FollowHub}
 	// a hand-edited config.json with an invalid value gets no transport: authorize explains it (and 'gitsi config set' fixes it)
 	if cfg.Role == config.RoleEdge && cfg.Hub.Host != "" && cfg.Hub.Validate() == nil {
 		ssh := provision.EdgeTransport(cfg.Hub)
@@ -222,7 +266,7 @@ func newEnv(cfg *config.Config, stdin io.Reader, stdout, stderr io.Writer, mode 
 				return c, true
 			}
 		}
-		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf,
+		res := &hubview.Resolver{Transport: ssh, Config: cfg, Debugf: env.Debugf, Greeted: provision.LearnMandate,
 			Dial: func(ctx context.Context, _ transport.Transport, caps ...string) (*hubclient.Conn, error) {
 				return env.DialHub(ctx, caps...)
 			}}

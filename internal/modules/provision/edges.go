@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -261,7 +263,7 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if platform != "windows" {
 		return errors.New("setup hub ls and rm are only available on a Windows hub: elsewhere, edit ~/.ssh/authorized_keys and the firewall")
 	}
-	if env.Config.Role != config.RoleHub {
+	if env.Config.Role != config.RoleHub && env.Config.Reserve.Host == "" {
 		return errors.New("this machine is not a hub: run it on the hub")
 	}
 	if (args[0] == "ls" && len(args) != 1) || (args[0] == "rm" && len(args) != 2) {
@@ -336,10 +338,60 @@ func listHubEdges(env *module.Env, rows []edgeRow, unreadable error) error {
 	return nil
 }
 
+// unregister takes the machine of a removed row out of the register, and says whether it was there and whether it was a reserve. One
+// admitted with another key too stays as it is (again), and one whose key was missing may go on with another, so it only stops being
+// a reserve.
+func unregister(reg machines.Register, row edgeRow, rows []edgeRow, again bool) (found, reserve bool, err error) {
+	list, err := reg.List()
+	if err != nil {
+		return false, false, err
+	}
+	m, found := machines.Find(list, row.Name)
+	if !found && ident.Valid(row.Name) { // its own name: whoever else had its address is another machine
+		return false, false, nil
+	}
+	if !found { // registered without a name: a reserve is also known by its address
+		i := slices.IndexFunc(list, func(m machines.Machine) bool {
+			return slices.Contains(row.Addresses, m.Reserve.Host) && !slices.ContainsFunc(rows, func(o edgeRow) bool {
+				return o.Key != row.Key && !o.Missing && strings.EqualFold(reg.Name(o.Name), m.Name)
+			})
+		})
+		if i < 0 {
+			return false, false, nil
+		}
+		m = list[i]
+	}
+	if again {
+		return true, false, nil
+	}
+	if reserve = m.Reserve != (machines.Reserve{}); !row.Missing {
+		return true, reserve, reg.Forget(m.Name)
+	}
+	if reserve {
+		err = reg.SetReserve(m, machines.Reserve{})
+	}
+	return true, reserve, err
+}
+
 // removeHubEdge takes away an edge's key first (it is what lets it in), then its addresses, unless another edge uses them or may
 // use them: nobody knows the addresses of one registered without a name, and an address without a key lets nobody in.
 func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edgeRow, arg, file, authorized string, restrict func() error) error {
+	reg := machines.Of(env.Config)
 	row, err := findEdge(rows, arg)
+	if err != nil { // an alias, or the name of now for an edge admitted under an earlier one
+		i := slices.IndexFunc(rows, func(r edgeRow) bool { return strings.EqualFold(reg.Name(r.Name), reg.Name(arg)) })
+		if i >= 0 {
+			row, err = findEdge(rows, rows[i].Name)
+		} else if list, lerr := reg.Reserves(""); lerr == nil && env.Config.Role == config.RoleHub { // its key is here under no name, or gone
+			if m, ok := machines.Find(list, arg); ok {
+				if err := reg.SetReserve(m, machines.Reserve{}); err != nil {
+					return err
+				}
+				fmt.Fprintf(env.Stdout, "%s was a reserve: it gets no more copies of this hub. No key here has its name; see the ones that log in with: gitsi setup hub ls\n", m.Label())
+				return nil
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -373,6 +425,14 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 			return fmt.Errorf("its key was removed, but not its address: %w", err)
 		}
 	}
+	again := slices.ContainsFunc(rows, func(o edgeRow) bool { // admitted with another key too, maybe under an earlier name
+		return o.Key != row.Key && !o.Missing && strings.EqualFold(reg.Name(o.Name), reg.Name(row.Name))
+	})
+	// before it leaves the configuration: when this fails, the same command finds it again
+	found, reserve, err := unregister(reg, row, rows, again)
+	if err != nil {
+		return fmt.Errorf("%s is still in the register of machines, and if it is a reserve it gets copies of what this hub holds, private values included; run this again: %w", row.Name, err)
+	}
 	err = env.Config.Update(func(c *config.Config) error {
 		c.Edges = slices.DeleteFunc(c.Edges, func(e config.Edge) bool { return e.Key == row.Key })
 		return nil
@@ -384,6 +444,17 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 		fmt.Fprintf(env.Stdout, "%s removed, but its key was not in %s: it may have changed it with 'gitsi setup key'. Look for it in 'gitsi setup hub ls' and remove it by its fingerprint.\n", row.Name, file)
 	} else {
 		fmt.Fprintf(env.Stdout, "%s removed: its key no longer logs in. A session it has open lasts until it closes.\n", row.Name)
+	}
+	if reserve {
+		fmt.Fprintf(env.Stdout, "%s was a reserve: it gets no more copies of this hub. To make it one again, there: gitsi setup hub -reserve\n", row.Name)
+	}
+	if reserves, err := reg.Reserves(""); err == nil && env.Config.Role == config.RoleHub {
+		for _, m := range reserves {
+			if !found {
+				fmt.Fprintf(env.Stdout, "Which machine had that key is not known. If it was %s, it still gets a copy of all this hub holds, private values included. To stop it: gitsi setup hub rm %s\n", m.Label(), m.Name)
+			}
+			fmt.Fprintf(env.Stdout, "It still logs in to %s, which may become the hub. To remove it there too, on that machine as Administrator: gitsi setup hub -reserve\n", m.Label())
+		}
 	}
 	if len(row.Addresses) == 0 {
 		fmt.Fprintf(env.Stdout, "Its address is not known, so the firewall still admits: %s\n", strings.Join(admitted, ", "))

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -25,6 +26,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -45,21 +47,30 @@ type stateArgs struct {
 	Files []string `json:"files,omitempty"` // names (movedPath) whose hash is wanted
 	Tools []string `json:"tools,omitempty"`
 	Java  []string `json:"java,omitempty"`
+	Me    string   `json:"me,omitempty"` // the machine that asks
 }
 
 type hubState struct {
-	Repos    map[string]map[string]string `json:"repos"` // repo -> ref -> commit
+	Repos    map[string]map[string]string `json:"repos"`               // repo -> ref -> commit
+	ReposDir string                       `json:"repos_dir,omitempty"` // where they are
 	Projects map[string]string            `json:"projects"`
 	Files    map[string]string            `json:"files"` // name -> SHA256; a missing file is absent
 	Hosts    []string                     `json:"hosts"`
 	Missing  []string                     `json:"missing"` // what the projects need to build and the hub lacks
-	Mail     int                          `json:"mail"`    // items waiting in its mailbox
+	Mailbox  config.Mailbox               `json:"mailbox,omitzero"`
+	Stale    []string                     `json:"stale,omitempty"` // private files and certificates of the copy that were not asked about: the hub has them no more
+	// Hub says that this machine is a hub too, and You how it reaches the one that asks. Term is the latest change of hub it knows.
+	Hub  bool           `json:"hub,omitempty"`
+	Term int            `json:"term,omitempty"`
+	You  config.Reserve `json:"you,omitzero"`
 }
 
 type installArgs struct {
 	Item     string            `json:"item,omitempty"` // in the hub's inbox; none when only hosts are missing
 	Projects map[string]string `json:"projects,omitempty"`
 	Hosts    []string          `json:"hosts,omitempty"`
+	Mailbox  *config.Mailbox   `json:"mailbox,omitempty"` // how the hub serves the mailbox; with it Hosts is the whole list, not what to add
+	Term     int               `json:"term,omitempty"`    // of the hub that copies, with Mailbox
 }
 
 type installResult struct {
@@ -68,24 +79,30 @@ type installResult struct {
 
 // HubOps are the operations the hub serves for this module (docs/HUB-OPS.md).
 func (mod) HubOps() []module.HubOp {
-	return []module.HubOp{{Name: moveStateOp, Run: hubMoveState}, {Name: moveInstallOp, Run: hubMoveInstall}}
+	return []module.HubOp{{Name: moveStateOp, OnReserve: true, Run: hubMoveState}, {Name: moveInstallOp, OnReserve: true, Run: hubMoveInstall},
+		{Name: moveReadyOp, OnReserve: true, Run: hubMoveReady}, {Name: moveActivateOp, OnReserve: true, Run: hubMoveActivate},
+		{Name: moveImagesOp, OnReserve: true, Run: hubMoveImages}, {Name: moveYieldOp, Run: hubMoveYield}, {Name: moveStartOp, Run: hubMoveStart}, {Name: moveProgressOp, Run: hubMoveProgress},
+		{Name: reserveAdmittedOp, Run: hubReserveAdmitted}, {Name: reserveLoginOp, Run: hubReserveLogin}}
 }
 
-// movedPath is where a moved file lives on this hub: devstack/<project>/<path>, proxy-ca/<name> or mailbox/<box>/<id>/<file>.
-func movedPath(lay layout.Layout, name string) (string, error) {
+// movedPath is where a moved file lives on this hub: devstack/<project>/<path>, proxy-ca/<name>, mailbox/<box>/<id>/<file>
+// or the register of machines.
+func movedPath(lay layout.Layout, at places, name string) (string, error) {
 	invalid := &hubop.Error{Code: hubop.CodeInvalid, Message: fmt.Sprintf("%q is not a file gitsi moves", name)}
 	if !filepath.IsLocal(filepath.FromSlash(name)) || path.Clean(name) != name || strings.ContainsAny(name, `\:`) {
 		return "", invalid
 	}
 	if rel, ok := strings.CutPrefix(name, projectPrefix); ok && strings.Contains(rel, "/") {
-		return filepath.Join(devstack.Root(lay.Home), filepath.FromSlash(rel)), nil
+		return filepath.Join(at.devstack, filepath.FromSlash(rel)), nil
 	}
 	if rel, ok := strings.CutPrefix(name, caPrefix); ok && !strings.Contains(rel, "/") {
-		opts, err := gateway.LocalOptions()
-		return filepath.Join(opts.Directory, "proxy-ca", rel), err
+		return filepath.Join(at.gateway, "proxy-ca", rel), nil
 	}
 	if rel, ok := strings.CutPrefix(name, mailPrefix); ok && mailFileRe.MatchString(rel) {
 		return filepath.Join(filepath.FromSlash(lay.Mailbox), filepath.FromSlash(rel)), nil
+	}
+	if name == registerFile {
+		return filepath.Join(filepath.FromSlash(lay.Home), filepath.FromSlash(name)), nil
 	}
 	return "", invalid
 }
@@ -101,22 +118,31 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if err != nil {
 		return nil, err
 	}
-	st := hubState{Files: map[string]string{}, Hosts: env.Config.Agent.Hosts, Missing: devstack.ToolProblems(a.Tools, a.Java)}
-	if st.Repos, err = bridgeRefs(ctx, lay.Repos); err != nil {
+	at, err := placesOf(env.Config, lay)
+	if err != nil {
 		return nil, err
 	}
-	if st.Projects, err = devstack.Registered(devstack.Root(lay.Home)); err != nil {
+	st := hubState{ReposDir: filepath.ToSlash(at.repos), Files: map[string]string{}, Hosts: env.Config.Agent.Hosts, Mailbox: env.Config.Mailbox, Missing: devstack.ToolProblems(a.Tools, a.Java)}
+	if st.Repos, err = bridgeRefs(ctx, st.ReposDir); err != nil {
 		return nil, err
 	}
-	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
-		items, err := (&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}).List(box)
+	if st.Projects, err = devstack.Registered(at.devstack); err != nil {
+		return nil, err
+	}
+	if st.Term, err = latestTerm(env.Config); err != nil {
+		return nil, err
+	}
+	if st.Hub = env.Config.Role == config.RoleHub; st.Hub {
+		list, err := machines.Of(env.Config).List()
 		if err != nil {
 			return nil, err
 		}
-		st.Mail += len(items)
+		if i := slices.IndexFunc(list, func(m machines.Machine) bool { return m.ID == a.Me }); i >= 0 {
+			st.You = list[i].Reserve.Reserve
+		}
 	}
 	for _, name := range a.Files {
-		p, err := movedPath(lay, name)
+		p, err := movedPath(lay, at, name)
 		if err != nil {
 			return nil, err
 		}
@@ -126,13 +152,61 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 			return nil, err
 		}
 	}
+	if !st.Hub && len(a.Files) > 0 {
+		if st.Stale, err = at.notIn(a.Files); err != nil {
+			return nil, err
+		}
+	}
 	return st, nil
+}
+
+// notIn are the private files and the certificates p holds that are not in names. It looks only where a copy writes: a machine that
+// was the hub has more of its own in those folders.
+func (p places) notIn(names []string) (out []string, err error) {
+	asked := map[string]bool{}
+	for _, name := range names {
+		asked[name] = true
+	}
+	roots := map[string]string{caPrefix: filepath.Join(p.gateway, "proxy-ca")}
+	projects, err := os.ReadDir(p.devstack)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, project := range projects {
+		// shortcut: a manifest may keep its values file outside private/, and one like that is not noticed; read the manifest if it happens
+		for _, dir := range []string{"private", "folders"} {
+			roots[projectPrefix+project.Name()+"/"+dir+"/"] = filepath.Join(p.devstack, project.Name(), dir)
+		}
+	}
+	for prefix, root := range roots {
+		err := filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && entry.Name() == ".git" { // never copied, as in devstack.Movables
+				return filepath.SkipDir
+			}
+			rel, err := filepath.Rel(root, file)
+			if name := prefix + filepath.ToSlash(rel); err == nil && entry.Type().IsRegular() && entry.Name() != ".git" && !asked[name] {
+				out = append(out, name)
+			}
+			return err
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
 	var a installArgs
 	if err := hubop.Args(raw, &a); err != nil {
 		return nil, err
+	}
+	if a.Mailbox != nil && env.Config.Role == config.RoleHub { // it took the place of the hub that is copying here
+		return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is the hub: it takes no copy of another one"}
 	}
 	for name := range a.Projects {
 		if err := errors.Join(safe.FileName(name), safe.Name("project", name)); err != nil {
@@ -151,15 +225,31 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 	if err != nil {
 		return nil, err
 	}
-	var res installResult
-	if a.Item != "" {
-		if res, err = installMoved(lay, a); err != nil {
+	if a.Mailbox != nil {
+		if err := staleHub(env.Config, a.Term); err != nil {
+			if a.Item != "" { // it carries private values
+				err = errors.Join(err, (&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}).Remove(mailbox.Inbox, a.Item))
+			}
 			return nil, err
 		}
 	}
-	if len(hosts) > 0 {
+	var res installResult
+	if a.Item != "" {
+		at, err := placesOf(env.Config, lay)
+		if err != nil {
+			return nil, err
+		}
+		if res, err = installMoved(lay, at, a, env.Config.Role == config.RoleHub); err != nil {
+			return nil, err
+		}
+	}
+	if len(hosts) > 0 || a.Mailbox != nil {
 		err = env.Config.Update(func(c *config.Config) error {
-			c.Agent.Hosts = union(c.Agent.Hosts, hosts...)
+			if a.Mailbox == nil {
+				c.Agent.Hosts = union(c.Agent.Hosts, hosts...)
+				return nil
+			}
+			c.Agent.Hosts, c.Mailbox = hosts, *a.Mailbox
 			return nil
 		})
 	}
@@ -167,7 +257,8 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 }
 
 // installMoved puts the uploaded files in their place. The item leaves the mailbox whatever happens: it carries private values.
-func installMoved(lay layout.Layout, a installArgs) (res installResult, err error) {
+// With keep, a file that was different is set aside; a reserve only holds what the hub sent it before.
+func installMoved(lay layout.Layout, at places, a installArgs, keep bool) (res installResult, err error) {
 	store := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
 	f, it, err := store.Open(mailbox.Inbox, a.Item)
 	if err != nil {
@@ -197,7 +288,7 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 		return res, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(a.Projects)) {
-		work := filepath.Join(devstack.Root(lay.Home), name)
+		work := filepath.Join(at.devstack, name)
 		if err := devstack.InstallRegistered(work, a.Projects[name], filepath.Join(tmp, "projects", name+".tar.gz")); err != nil {
 			return res, fmt.Errorf("project %s: %w", name, err)
 		}
@@ -218,11 +309,11 @@ func installMoved(lay layout.Layout, a installArgs) (res installResult, err erro
 		if err != nil {
 			return err
 		}
-		dest, err := movedPath(lay, filepath.ToSlash(rel))
+		dest, err := movedPath(lay, at, filepath.ToSlash(rel))
 		if err != nil {
 			return err
 		}
-		if _, err := os.Lstat(dest); err == nil { // only files that differ are sent
+		if _, err := os.Lstat(dest); err == nil && keep { // only files that differ are sent
 			old := filepath.Join(aside, rel)
 			if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
 				return err

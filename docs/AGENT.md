@@ -53,7 +53,7 @@ gitsi --json agent run -- git status              # one JSON object
 - **Output is live**, as UTF-8 text with LF line ends. It is text: bring a binary file with the mailbox.
 - For something long, leave `gitsi agent run` in the background the way any other program is; up to 8 run at once. Stopping it stops
   the command on the edge.
-- With several edges open, choose one: `-edge <user@machine>`.
+- With several edges open, choose one: `-edge <machine>`, its alias or `user@machine` (`gitsi machines`).
 
 ### Files
 Through the mailbox, which needs the edge's `send` (to bring) and `take` (to take) features:

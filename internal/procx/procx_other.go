@@ -26,6 +26,8 @@ func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setsid = true
 }
 
+func outlive(cmd *exec.Cmd) { detach(cmd) }
+
 func startTree(cmd *exec.Cmd) (func(), error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

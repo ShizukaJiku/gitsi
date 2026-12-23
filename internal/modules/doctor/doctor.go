@@ -94,6 +94,18 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		}
 	}
 
+	reserve := cfg.Reserve.Host != "" && transport.IsWindows(hostOS)
+	if reserve { // before the hub: it matters the day that one does not answer
+		reserveChecks(ctx, d, cfg.Reserve, &rs)
+	}
+	listeners := func() {
+		if reserve {
+			listenerChecks(ctx, d, &rs, servicePorts(cfg), true, sshdPIDs(powerShell(ctx, d))...)
+			return
+		}
+		listenerChecks(ctx, d, &rs, servicePorts(cfg), false)
+	}
+
 	vpnCheck(ctx, d, &rs)
 	if o.SSHConfig {
 		sshOptions(ctx, d, h, &rs)
@@ -110,7 +122,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		add(&rs, Info, "TCP to the hub", "%s does not answer from this network: the tunnel (%s) carries the connection", addr, h.TunnelHost)
 	case err != nil:
 		add(&rs, Fail, "TCP to the hub", "%s does not answer: %v (is the network, a VPN or the hub's firewall blocking it?)", addr, err)
-		listenerChecks(ctx, d, &rs, servicePorts(cfg), false)
+		listeners()
 		return rs
 	default:
 		add(&rs, Pass, "TCP to the hub", "%s reachable", addr)
@@ -167,7 +179,7 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		add(&rs, Fail, "hub shell", "no answer from a POSIX shell (exit code %d): %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
 
-	listenerChecks(ctx, d, &rs, servicePorts(cfg), false)
+	listeners()
 	policyChecks(cfg, &rs)
 
 	if o.Tunnel {
@@ -330,13 +342,10 @@ func HubChecks(ctx context.Context, cfg *config.Config, d Deps) []Result {
 	var rs []Result
 	toolChecks(ctx, d, &rs, "git", "ssh")
 
-	ps := func(script string) string {
-		out, _ := d.Output(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
-		return strings.TrimSpace(out)
-	}
+	ps := powerShell(ctx, d)
 	windows := transport.IsWindows(hostOS)
 	if windows {
-		windowsSSHChecks(ps, &rs)
+		windowsSSHChecks(ps, "gitsi setup hub", &rs)
 	} else {
 		add(&rs, Info, "sshd and firewall", "not checked on Linux and macOS: they are configured outside gitsi")
 	}
@@ -360,25 +369,47 @@ func HubChecks(ctx context.Context, cfg *config.Config, d Deps) []Result {
 	if !windows {
 		return rs // the listening ports are read from Windows' netstat
 	}
-	var pids []string
+	listenerChecks(ctx, d, &rs, nil, true, sshdPIDs(ps)...)
+	return rs
+}
+
+func powerShell(ctx context.Context, d Deps) func(string) string {
+	return func(script string) string {
+		out, _ := d.Output(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+		return strings.TrimSpace(out)
+	}
+}
+
+func sshdPIDs(ps func(string) string) (pids []string) {
 	for _, f := range strings.Fields(ps("(Get-Process sshd -ErrorAction SilentlyContinue).Id")) {
 		if _, err := strconv.Atoi(f); err == nil {
 			pids = append(pids, f)
 		}
 	}
-	listenerChecks(ctx, d, &rs, nil, true, pids...)
-	return rs
+	return pids
 }
 
-// windowsSSHChecks looks at the sshd service and the firewall rule that gitsi setup hub leaves.
-func windowsSSHChecks(ps func(string) string, rs *[]Result) {
+// reserveChecks looks at what lets this edge become the hub and be entered from the other machines.
+func reserveChecks(ctx context.Context, d Deps, r config.Reserve, rs *[]Result) {
+	const setup = "gitsi setup hub -reserve"
+	ps := powerShell(ctx, d)
+	windowsSSHChecks(ps, setup, rs)
+	if net.ParseIP(r.Host) != nil && ps("[bool](Get-NetIPAddress -IPAddress '"+r.Host+"' -ErrorAction SilentlyContinue)") != "True" {
+		add(rs, Fail, "reserve address", "this machine no longer has %s, where the others look for it; as Administrator: %s", r.Host, setup)
+		return
+	}
+	add(rs, Pass, "reserve address", "%s", r.Host)
+}
+
+// windowsSSHChecks looks at the sshd service and the firewall rule that setup, the command, leaves.
+func windowsSSHChecks(ps func(string) string, setup string, rs *[]Result) {
 	if st := ps("(Get-Service sshd -ErrorAction SilentlyContinue).Status"); st == "Running" {
 		add(rs, Pass, "sshd service", "running")
 	} else {
-		add(rs, Fail, "sshd service", "not running (%q); run 'gitsi setup hub'", st)
+		add(rs, Fail, "sshd service", "not running (%q); run '%s'", st, setup)
 	}
 	if ps("[bool](Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue)") != "True" {
-		add(rs, Warn, "firewall", "the gitsi-ssh rule does not exist; run 'gitsi setup hub'")
+		add(rs, Warn, "firewall", "the gitsi-ssh rule does not exist; run '%s'", setup)
 		return
 	}
 	add(rs, Pass, "firewall", "gitsi-ssh rule present (only the edges' IPs)")
