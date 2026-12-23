@@ -1,9 +1,11 @@
 package provision
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,6 +21,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -397,5 +400,36 @@ func TestAnEdgeThatFollowsKeepsTheKeyToRetire(t *testing.T) {
 	f.follows("pc")
 	if got := f.cfg.Hub.PrevKeyFile; got != old {
 		t.Errorf("key to retire = %q, want %q", got, old)
+	}
+}
+
+type silentHub struct{ transport.Transport }
+
+func (silentHub) Call(context.Context, string, io.Reader, io.Writer, io.Writer) (int, error) {
+	return -1, errSilent
+}
+
+// -dry-run says which machine is the hub now, and goes on using the one it used.
+func TestForceDryRunFollowsNobody(t *testing.T) {
+	f := newFollowTest(t)
+	if _, err := machines.KeepReserves([]machines.Machine{pcAt("192.0.2.1")}); err != nil {
+		t.Fatal(err)
+	}
+	delete(f.hosts, "192.0.2.5")
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	var out bytes.Buffer
+	env := &module.Env{Config: f.cfg, Transport: silentHub{}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out, HubOps: module.IndexHubOps(mod{}.HubOps()),
+		LayoutFn: func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "gitsi"}, nil }}
+	path, _ := config.Path()
+	before, _ := os.ReadFile(path)
+	if err := forceHere(t.Context(), env, f.home, true, true); err != nil || !strings.Contains(out.String(), "The hub is pc now") || !strings.Contains(out.String(), "Nothing was changed") {
+		t.Errorf("%v\n%s", err, &out)
+	}
+	known, err := machines.KnownMandate()
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) || f.cfg.Hub.Host != "192.0.2.5" || err != nil || known.Term != 0 {
+		t.Errorf("it changed the hub: %+v %+v %v", f.cfg.Hub, known, err)
+	}
+	if exists(filepath.Join(f.home, ".ssh", "config")) || exists(filepath.Join(f.home, "gitconfig")) {
+		t.Error("it changed the configuration of ssh or git")
 	}
 }

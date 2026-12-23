@@ -33,6 +33,16 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	end := env.Progress().Phase("Looking for the hub")
 	cause := env.CallHub(ctx, moveProgressOp, nil, &moveProgress{}, nil)
 	end()
+	if dry && cause != nil {
+		hub, err := followHub(ctx, cfg, cause, true)
+		if hub != "" {
+			fmt.Fprintf(out, "The hub is %s now, and any other command makes this machine use it: there is no hub to replace.\n\nNothing was changed (-dry-run).\n", watch.Printable(hub, 100))
+			return nil
+		}
+		if err != nil {
+			return errors.New(err.Error()) // only its text: the caller follows the hub an error names
+		}
+	}
 	if _, moved := movedTo(cause); moved {
 		return cause // the hub is another machine, or this one already: following it settles it
 	}

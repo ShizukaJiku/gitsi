@@ -66,6 +66,11 @@ func silent(err error) bool {
 // FollowHub makes this edge use the hub's new machine when cause, a command's failure, says that it changed or that nobody answers.
 // It returns the new hub's label, or "" when there is nothing to follow. cfg is brought up to date.
 func FollowHub(ctx context.Context, cfg *config.Config, cause error) (string, error) {
+	return followHub(ctx, cfg, cause, false)
+}
+
+// followHub is FollowHub; with dry it only says which machine it would use.
+func followHub(ctx context.Context, cfg *config.Config, cause error, dry bool) (string, error) {
 	if cfg.Role != config.RoleEdge || cfg.Hub.Host == "" {
 		return "", nil
 	}
@@ -73,10 +78,13 @@ func FollowHub(ctx context.Context, cfg *config.Config, cause error) (string, er
 	if err != nil {
 		return "", err
 	}
-	f := &follower{ctx: ctx, cfg: cfg, known: known}
+	f := &follower{ctx: ctx, cfg: cfg, known: known, dry: dry}
 	if m, ok := movedTo(cause); ok {
 		// the hub handed over to this machine, and something was cut before it knew
 		if self, err := machines.LocalID(); err == nil && m.Hub.ID == self && m.Term >= known.Term && cfg.Reserve.Host != "" {
+			if dry {
+				return "this machine", nil
+			}
 			if err := takeOver(ctx, cfg, m.Term); err != nil {
 				return "", fmt.Errorf("this machine is the hub now, but it could not finish becoming it: %w", err)
 			}
@@ -129,6 +137,7 @@ type follower struct {
 	cfg   *config.Config
 	known machines.Mandate // the latest one heard of: only a later one is followed
 	lay   layout.Layout    // the last machine greeted
+	dry   bool
 }
 
 func (f *follower) asHub(m machines.Machine) config.Hub { return asHub(m, f.cfg.Hub) }
@@ -223,6 +232,9 @@ func (f *follower) adopt(m machines.Mandate) (string, error) {
 	was, knew := (&hubview.Resolver{Config: &config.Config{Hub: before}}).Cached()
 	if self, err := machines.LocalID(); err != nil || self == m.Hub.ID {
 		return "", err // this very machine: becoming the hub is not something an edge follows
+	}
+	if f.dry {
+		return m.Hub.Label(), nil
 	}
 	err := f.cfg.Update(func(c *config.Config) error {
 		if c.Role == config.RoleEdge && c.Hub.SameHub(before) { // otherwise another gitsi process, or the user, changed it meanwhile
