@@ -372,3 +372,13 @@ func TestReserveKeepsItsPort(t *testing.T) {
 		t.Errorf("port = %d", port())
 	}
 }
+
+// A machine that was the hub may still let its own key in: the hub knows it, and it is no stranger.
+func TestReserveDoesNotWarnOfItsOwnKey(t *testing.T) {
+	r := newReserveTest(t)
+	r.sys.files[r.keys] = keyOwn + "\n"
+	r.mustReserve()
+	if strings.Contains(r.out.String(), "does not know") {
+		t.Errorf("output:\n%s", r.out)
+	}
+}

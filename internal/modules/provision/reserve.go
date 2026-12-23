@@ -176,20 +176,26 @@ func hubIPs(ctx context.Context, h config.Hub) []string {
 	return list
 }
 
-// toAdmit are the machines the reserve admits: the hub and its other edges. This machine is not one of them, whatever key of its
-// own the hub still holds.
-func toAdmit(a reserveAdmitted, hub config.Hub, hubAddresses []string) ([]admittedEdge, error) {
-	skip := map[string]bool{} // by fingerprint: what is left out
+// ownKeys are the fingerprints of the keys this machine logs in to its hub with.
+func ownKeys(hub config.Hub) map[string]bool {
+	own := map[string]bool{}
 	for _, k := range []string{hub.KeyFile, hub.PrevKeyFile} {
 		if k == "" {
 			continue
 		}
 		if line, _, err := pubBlob(k + ".pub"); err == nil {
 			if fp, err := Fingerprint(line); err == nil {
-				skip[fp] = true
+				own[fp] = true
 			}
 		}
 	}
+	return own
+}
+
+// toAdmit are the machines the reserve admits: the hub and its other edges. This machine is not one of them, whatever key of its
+// own the hub still holds.
+func toAdmit(a reserveAdmitted, hub config.Hub, hubAddresses []string) ([]admittedEdge, error) {
+	skip := ownKeys(hub) // by fingerprint: what is left out
 	a.Hub.Addresses = hubAddresses
 	usable := func(addresses []string) []string { // a rule may hold keywords or ranges setup hub does not write
 		return slices.DeleteFunc(slices.Clone(addresses), func(s string) bool { return !validEdgeAddr(s) })
@@ -461,8 +467,9 @@ func warnUnknownKeys(ctx context.Context, env *module.Env, sys System, opts HubO
 		fmt.Fprintf(env.Stdout, "Warning: %v\n", err)
 		return
 	}
+	own := ownKeys(env.Config.Hub)
 	for _, r := range hubEdges(env.Config.Edges, text, true) {
-		if len(r.Addresses) == 0 {
+		if len(r.Addresses) == 0 && !own[r.Key] {
 			fmt.Fprintln(env.Stdout, watch.Printable(fmt.Sprintf("Warning: this machine also accepts a key the hub does not know, '%s'. To remove it: gitsi setup hub rm %s", r.Name, r.Key), 300))
 		}
 	}
