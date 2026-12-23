@@ -186,6 +186,34 @@ func TestAnEdgeFindsTheHubAmongTheReserves(t *testing.T) {
 	f.follows("pc")
 }
 
+// The machine it is sent to is lost too, and another one took its place: a reserve says so, although the one that was the hub does not
+// know it yet.
+func TestAnEdgeSentToALostHubAsksTheReserves(t *testing.T) {
+	x := pcAt("192.0.2.9")
+	x.ID, x.Name, x.Alias = idX, "ana@X", "x"
+	for name, moved := range map[string]func(*followTest){
+		"by the machine that was the hub": func(f *followTest) { f.ceded("192.0.2.5", machines.Mandate{Term: 2, Hub: x}) },
+		"by a reserve": func(f *followTest) {
+			delete(f.hosts, "192.0.2.5")
+			f.ceded("192.0.2.7", machines.Mandate{Term: 2, Hub: x})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFollowTest(t)
+			other := pcAt("192.0.2.7")
+			other.ID, other.Name, other.Alias = strings.Repeat("d", 32), "ana@Y", "y"
+			if _, err := machines.KeepReserves([]machines.Machine{other, x, pcAt("192.0.2.1")}); err != nil {
+				t.Fatal(err)
+			}
+			moved(f)
+			f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+			f.stays("the hub is x now, but this machine cannot use it yet") // the pc is a hub of before x
+			f.rules("192.0.2.1", idPC, 3, "C:/new/repos")
+			f.follows("pc")
+		})
+	}
+}
+
 func TestAnEdgeDoesNotFollowWhatItCannotTrust(t *testing.T) {
 	t.Run("an older term", func(t *testing.T) {
 		f := newFollowTest(t)

@@ -85,32 +85,50 @@ func FollowHub(ctx context.Context, cfg *config.Config, cause error) (string, er
 		if m.Term < known.Term || m.Term == known.Term && m.Hub.ID != known.Hub.ID {
 			return "", fmt.Errorf("%s says that the hub is %s now, but that is older than what this machine knows: ignored", cfg.Hub.Host, m.Hub.Label())
 		}
-		return f.to(m, maxHops)
+		hub, err := f.to(m, maxHops)
+		if hub != "" || err == nil {
+			return hub, err
+		}
+		return f.askReserves(err) // that machine may be lost too, and another one in its place
 	}
 	if !silent(cause) {
 		return "", nil
 	}
+	return f.askReserves(nil)
+}
+
+// askReserves looks for a hub later than the known one among the machines the hub introduced. Without one it returns why the machine
+// this edge was sent to cannot be used: cause, or what a reserve sent it to.
+func (f *follower) askReserves(cause error) (string, error) {
 	reserves, err := machines.KnownReserves()
 	if err != nil {
-		return "", err
+		return "", errors.Join(cause, err)
 	}
 	for _, r := range reserves {
-		a, err := f.greet(r)
-		if m, ok := movedTo(err); ok && m.Term > known.Term {
-			return f.to(m, maxHops)
+		if r.ID == f.known.Hub.ID && cause != nil {
+			continue // it was just tried
 		}
-		if err == nil && a.ID == r.ID && a.Term > known.Term {
+		a, err := f.greet(r)
+		if m, ok := movedTo(err); ok && m.Term > f.known.Term {
+			hub, err := f.to(m, maxHops)
+			if hub != "" || err == nil {
+				return hub, err
+			}
+			cause = err
+			continue
+		}
+		if err == nil && a.ID == r.ID && a.Term > f.known.Term {
 			return f.adopt(machines.Mandate{Term: a.Term, Hub: r})
 		}
 	}
-	return "", nil
+	return "", cause
 }
 
 type follower struct {
 	ctx   context.Context
 	cfg   *config.Config
-	known machines.Mandate
-	lay   layout.Layout // the last machine greeted
+	known machines.Mandate // the latest one heard of: only a later one is followed
+	lay   layout.Layout    // the last machine greeted
 }
 
 func (f *follower) asHub(m machines.Machine) config.Hub { return asHub(m, f.cfg.Hub) }
@@ -192,6 +210,7 @@ func (f *follower) to(m machines.Mandate, hops int) (string, error) {
 		err = errors.New("it does not say that it is the hub yet")
 	}
 	if err != nil {
+		f.known = m
 		return "", fmt.Errorf("the hub is %s now, but this machine cannot use it yet: %w", m.Hub.Label(), err)
 	}
 	m.Term = a.Term
