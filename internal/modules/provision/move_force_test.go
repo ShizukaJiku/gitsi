@@ -215,7 +215,8 @@ func TestForceRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.laptop.sys.running = false
-	if err := h.pc.moveHere("-force", "-dry-run"); err != nil || h.pc.env.Config.Role != config.RoleEdge || !strings.Contains(h.pc.out.String(), "Nothing was changed") {
+	if err := h.pc.moveHere("-force", "-dry-run"); err != nil || h.pc.env.Config.Role != config.RoleEdge || !strings.Contains(h.pc.out.String(), "Nothing was changed") ||
+		!strings.Contains(h.pc.out.String(), "left them: ana@ANA") {
 		t.Errorf("%v\n%s", err, h.pc.out)
 	}
 	cut := errCut

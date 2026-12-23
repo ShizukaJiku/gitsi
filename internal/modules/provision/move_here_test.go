@@ -550,6 +550,14 @@ func TestMoveHereRefusesWithoutChangingAnything(t *testing.T) {
 		{"an edge that would not get in", "ana@ANA would not get in here", func(h *hereTest) {
 			h.pc.as(func() { _ = h.pc.env.Config.Update(func(c *config.Config) error { c.Edges = nil; return nil }) })
 		}},
+		{"an edge the hub removed", "no longer admits carl@GONE", func(h *hereTest) {
+			h.pc.as(func() {
+				_ = h.pc.env.Config.Update(func(c *config.Config) error {
+					c.Edges = append(c.Edges, config.Edge{Name: "carl@GONE", Key: "SHA256:x"})
+					return nil
+				})
+			})
+		}},
 		{"an old edge", "carl@OLD", func(h *hereTest) {
 			h.laptop.as(func() {
 				_ = h.laptop.env.Config.Update(func(c *config.Config) error {

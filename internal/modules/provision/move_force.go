@@ -77,6 +77,11 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	if before.TunnelHost != "" && cfg.Reserve.TunnelHost == "" {
 		fmt.Fprintln(out, "  Warning: this machine has no tunnel, so the edges on other networks will not reach the hub (docs/TUNNEL.md)")
 	}
+	var names []string
+	for _, e := range cfg.Edges {
+		names = append(names, e.Name)
+	}
+	fmt.Fprintln(out, watch.Printable("  These log in here, as the last 'gitsi setup hub -reserve' left them: "+strings.Join(names, ", ")+". To remove one the hub had removed since: gitsi setup hub rm <name>", 2000))
 	fmt.Fprintln(out, "  If the hub works and it is this machine that has no network, do not go on: the work done there would be set aside.")
 	if dry {
 		fmt.Fprintln(out, "\nNothing was changed (-dry-run).")

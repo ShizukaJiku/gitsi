@@ -436,13 +436,20 @@ func moveRequest(ctx context.Context, env *module.Env, home string) (moveStart, 
 	if err != nil {
 		return moveStart{}, err
 	}
+	var admitted []string
 	for _, e := range list {
 		fp, err := Fingerprint(e.PublicKey)
 		if err != nil {
 			return moveStart{}, err
 		}
+		admitted = append(admitted, fp)
 		if !slices.ContainsFunc(cfg.Edges, func(o config.Edge) bool { return o.Key == fp }) {
 			return moveStart{}, fmt.Errorf("%s would not get in here: run again, as Administrator, gitsi setup hub -reserve", watch.Printable(e.Name, 100))
+		}
+	}
+	for _, e := range cfg.Edges {
+		if !slices.Contains(admitted, e.Key) {
+			return moveStart{}, fmt.Errorf("the hub no longer admits %s, and this machine would let it in again: run again, as Administrator, gitsi setup hub -reserve", watch.Printable(e.Name, 100))
 		}
 	}
 	id, err := machines.LocalID()
