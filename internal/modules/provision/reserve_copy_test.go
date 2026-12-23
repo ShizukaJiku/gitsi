@@ -186,6 +186,21 @@ func TestARewrittenBranchIsNeverMissingOnTheReserve(t *testing.T) {
 	}
 }
 
+// What only this machine has is named in status also when it is no reserve any more.
+func TestStatusNamesWhatWasSetAsideWithoutAReserve(t *testing.T) {
+	h := newHereTest(t)
+	dir := t.TempDir()
+	h.pc.as(func() {
+		if err := errors.Join(machines.Of(h.pc.env.Config).KeepCopy(h.pc.id(), func(c *machines.Copy) { c.Kept = []string{dir} }),
+			h.pc.env.Config.Update(func(c *config.Config) error { c.Reserve = config.Reserve{}; return nil })); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if s := h.status(h.pc); !strings.Contains(s, dir) || strings.Contains(s, "what the hub holds") {
+		t.Errorf("status: %q", s)
+	}
+}
+
 // Another machine has the address of the reserve now.
 func TestNothingIsCopiedToAnotherHostKey(t *testing.T) {
 	h := newHereTest(t)

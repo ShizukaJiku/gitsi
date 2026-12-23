@@ -98,17 +98,20 @@ func Copied(_ context.Context, env *module.Env) (string, any, error) {
 	}
 	kept := slices.DeleteFunc(slices.Clone(all[self].Kept), func(dir string) bool { return !exists(dir) }) // until the user deletes them
 	if env.Config.Role != config.RoleHub {
-		if env.Config.Reserve.Host == "" {
-			return "", nil, nil
+		var parts []string
+		if env.Config.Reserve.Host != "" {
+			parts = append(parts, "what the hub holds: "+age(all[self]))
 		}
-		text := "what the hub holds: " + age(all[self])
-		if len(kept) > 0 {
-			text += "; it was the hub, and only here are: " + strings.Join(kept, ", ")
+		if len(kept) > 0 { // also once it is not a reserve
+			parts = append(parts, "it was the hub, and only here are: "+strings.Join(kept, ", "))
 		}
 		if left := stillLeft(env.Config); len(left) > 0 {
-			text += "; it was the hub, and these folders are in use, so they could not be set aside: " + strings.Join(left, ", ") + ". Close what uses them, and any gitsi command ends it"
+			parts = append(parts, "it was the hub, and these folders are in use, so they could not be set aside: "+strings.Join(left, ", ")+". Close what uses them, and any gitsi command ends it")
 		}
-		return text, all[self], nil
+		if len(parts) == 0 {
+			return "", nil, nil
+		}
+		return strings.Join(parts, "; "), all[self], nil
 	}
 	list, err := reg.Reserves("")
 	if err != nil || len(list)+len(kept) == 0 {
