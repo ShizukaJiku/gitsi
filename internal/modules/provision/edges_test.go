@@ -547,3 +547,23 @@ func TestSetupHubRemovesAnEdgeByItsAlias(t *testing.T) {
 		t.Fatalf("it is still registered: %+v %v", list, err)
 	}
 }
+
+// A reserve removed after it changed its key gets no more copies of the hub, although nobody knows which key it uses now.
+func TestARemovedReserveGetsNoMoreCopies(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.sys.files[h.keys] = keyB + "\n"
+	reg, m := machines.Of(h.env.Config), machines.Machine{ID: strings.Repeat("a", 32), Name: "ana@pc"}
+	if err := reg.SetReserve(m, machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.edges("rm", "ana@pc"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 1 || list[0].Reserve != (machines.Reserve{}) {
+		t.Errorf("registered: %+v %v", list, err)
+	}
+	if !strings.Contains(h.out.String(), "gets no more copies") {
+		t.Errorf("output:\n%s", h.out)
+	}
+}

@@ -388,12 +388,22 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	if err != nil {
 		return err
 	}
+	again := slices.ContainsFunc(rows, func(o edgeRow) bool { // admitted with another key too, maybe under an earlier name
+		return o.Key != row.Key && !o.Missing && strings.EqualFold(reg.Name(o.Name), reg.Name(row.Name))
+	})
 	if row.Missing { // the machine may go on with another key, so the register keeps it
 		fmt.Fprintf(env.Stdout, "%s removed, but its key was not in %s: it may have changed it with 'gitsi setup key'. Look for it in 'gitsi setup hub ls' and remove it by its fingerprint.\n", row.Name, file)
+		list, err := reg.List()
+		if err != nil {
+			return err
+		}
+		if m, ok := machines.Find(list, row.Name); ok && !again && m.Reserve != (machines.Reserve{}) {
+			if err := reg.SetReserve(m, machines.Reserve{}); err != nil {
+				return fmt.Errorf("%s still gets copies of what this hub holds, private values included; run this again: %w", row.Name, err)
+			}
+			fmt.Fprintf(env.Stdout, "%s was a reserve: it gets no more copies of this hub. To make it one again, there: gitsi setup hub -reserve\n", row.Name)
+		}
 	} else {
-		again := slices.ContainsFunc(rows, func(o edgeRow) bool { // admitted with another key too, maybe under an earlier name
-			return o.Key != row.Key && !o.Missing && strings.EqualFold(reg.Name(o.Name), reg.Name(row.Name))
-		})
 		if !again {
 			if err := reg.Forget(row.Name); err != nil {
 				fmt.Fprintf(env.Stderr, "Warning: its alias was not freed: %v\n", err)
