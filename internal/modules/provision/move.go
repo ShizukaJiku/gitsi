@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -74,7 +75,7 @@ func setupMoveCmd(ctx context.Context, env *module.Env, args []string) error {
 }
 
 // dialNewHub logs in to the new hub, pairing this machine with it first when needed, and learns its layout. With wait, it
-// waits for that hub to admit this machine. This hub's configuration is not touched.
+// waits for that hub to admit this machine; without it, that machine may be a reserve. This hub's configuration is not touched.
 func dialNewHub(ctx context.Context, env *module.Env, host, user string, port int, key string, wait bool) (*newHub, error) {
 	keyFile, err := ensureKey(ctx, env, key)
 	if err != nil {
@@ -106,16 +107,7 @@ func dialNewHub(ctx context.Context, env *module.Env, host, user string, port in
 	if hk, err := VerifyHostKey(ctx, hostScanner, host, port, "", ""); err == nil {
 		fmt.Fprintf(env.Stdout, "New hub: %s@%s, fingerprint %s\n", user, host, hk.Fingerprint)
 	}
-	tmp, err := os.MkdirTemp("", "gitsi-move-") // the layout's cache: the usual one belongs to this machine's own hub
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	r := &hubview.Resolver{Transport: t, Config: &config.Config{Hub: config.Hub{Host: host, User: user, Port: port}}, CachePath: filepath.Join(tmp, "layout.json"),
-		Dial: func(ctx context.Context, t transport.Transport, caps ...string) (*hubclient.Conn, error) {
-			return hubclient.Dial(ctx, t, append(caps, hubserver.ReserveCap)...)
-		}}
-	lay, a, err := r.Announce(ctx)
+	lay, a, err := announceNewHub(ctx, t, config.Hub{Host: host, User: user, Port: port}, !wait)
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +116,23 @@ func dialNewHub(ctx context.Context, env *module.Env, host, user string, port in
 	return &newHub{Transport: t, lay: lay, git: g, keyFile: keyFile, repos: lay.Repos, repoURL: func(repos, name string) string {
 		return user + "@" + transport.PathHost(host) + ":" + strings.TrimRight(repos, "/") + "/" + name + ".git"
 	}}, nil
+}
+
+// announceNewHub greets hub and returns its layout and what it announces. With reserve it may be one, which answers only to who asks
+// for that: 'setup move' does not, because what it sends there would replace the files of the hub's copy.
+func announceNewHub(ctx context.Context, t transport.Transport, hub config.Hub, reserve bool) (layout.Layout, hubview.Announced, error) {
+	tmp, err := os.MkdirTemp("", "gitsi-move-") // the layout's cache: the usual one belongs to this machine's own hub
+	if err != nil {
+		return layout.Layout{}, hubview.Announced{}, err
+	}
+	defer os.RemoveAll(tmp)
+	r := &hubview.Resolver{Transport: t, Config: &config.Config{Hub: hub}, CachePath: filepath.Join(tmp, "layout.json")}
+	if reserve {
+		r.Dial = func(ctx context.Context, t transport.Transport, caps ...string) (*hubclient.Conn, error) {
+			return hubclient.Dial(ctx, t, append(caps, hubserver.ReserveCap)...)
+		}
+	}
+	return r.Announce(ctx)
 }
 
 // moveTo copies to hub what it lacks and checks it there.

@@ -363,3 +363,17 @@ func TestMoveRefusesBeforeConnecting(t *testing.T) {
 		t.Error("a key was created")
 	}
 }
+
+// A reserve serves only the hub's copy: 'setup move' would replace the files of that copy with nothing set aside.
+func TestSetupMoveRefusesAReserve(t *testing.T) {
+	edgeEnv(t)
+	info := layout.Layout{Home: "C:/g", Binary: "C:/g/gitsi.exe", Mailbox: "C:/g/mailbox", Jobs: "C:/g/jobs", Repos: "C:/g/repos"}.Info()
+	info["version"], info["os"], info["hub-ops"], info["id"] = "5.0.0", "windows", "1", idPC
+	reserve := servedHub{cfg: hub.Config{Agent: "t", Info: info, Reserve: true, Moved: &proto.ErrorPayload{Message: "this machine is not a hub"}}}
+	if _, _, err := announceNewHub(t.Context(), reserve, config.Hub{Host: "192.0.2.1", User: "ana"}, false); err == nil || !strings.Contains(err.Error(), "not a hub") {
+		t.Errorf("setup move takes a reserve for a hub: %v", err)
+	}
+	if lay, _, err := announceNewHub(t.Context(), reserve, config.Hub{Host: "192.0.2.1", User: "ana"}, true); err != nil || lay.Repos != "C:/g/repos" {
+		t.Errorf("the hub cannot copy to its reserve: %+v %v", lay, err)
+	}
+}
