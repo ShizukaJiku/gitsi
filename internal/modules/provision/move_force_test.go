@@ -3,9 +3,9 @@ package provision
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -125,8 +125,12 @@ func TestForceAndTheHubThatComesBack(t *testing.T) {
 	}
 }
 
-// Whatever is cut while the old hub stands down, what only it has is still there, and the next try ends it.
-func TestStandDownCutAtEveryStep(t *testing.T) {
+func TestStandDownCutAtEveryStep(t *testing.T)   { cutStandDown(t, false) }
+func TestStandDownLosesEveryAnswer(t *testing.T) { cutStandDown(t, true) }
+
+// Whatever is cut while the old hub stands down (with after, only the answer), what only it has is still there, and the next try
+// ends it.
+func cutStandDown(t *testing.T, after bool) {
 	h := newLost(t)
 	before := len(h.calls)
 	if err := h.copies(h.pc); err != nil {
@@ -141,22 +145,21 @@ func TestStandDownCutAtEveryStep(t *testing.T) {
 	}
 	t.Logf("operations: %v", steps)
 	for i, step := range steps {
-		for _, after := range []bool{false, true} {
-			if after && strings.HasSuffix(step, moveStateOp) {
-				continue
-			}
-			t.Run(fmt.Sprintf("%d %s lost=%v", i+1, step, after), func(t *testing.T) {
-				h := newLost(t)
-				n := len(h.calls) + i + 1
-				h.fail = func(c int, _ string) (bool, bool) { return c == n && !after, c == n && after }
-				_ = h.copies(h.pc)
-				h.fail = nil
-				if err := h.copies(h.pc); err != nil {
-					t.Fatal(err)
-				}
-				h.stoodDown()
-			})
+		if after && strings.HasSuffix(step, moveStateOp) {
+			continue
 		}
+		t.Run(strconv.Itoa(i+1), func(t *testing.T) {
+			t.Log(step)
+			h := newLost(t)
+			n := len(h.calls) + i + 1
+			h.fail = func(c int, _ string) (bool, bool) { return c == n && !after, c == n && after }
+			_ = h.copies(h.pc)
+			h.fail = nil
+			if err := h.copies(h.pc); err != nil {
+				t.Fatal(err)
+			}
+			h.stoodDown()
+		})
 	}
 }
 

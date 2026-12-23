@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -474,8 +475,12 @@ func TestMoveHereAndBack(t *testing.T) {
 	goes(h.pc, "edge", "gitsi-hub:"+h.laptop.lay().Repos+"/api.git")
 }
 
-// The move is cut at every operation between the two machines, before it is done and after, when only the answer is lost.
-func TestMoveHereCutAtEveryStep(t *testing.T) {
+func TestMoveHereCutAtEveryStep(t *testing.T)   { cutMoveHere(t, false) }
+func TestMoveHereLosesEveryAnswer(t *testing.T) { cutMoveHere(t, true) }
+
+// cutMoveHere cuts the move at every operation between the two machines: before it is done or, with lost, after it, when only the
+// answer is lost.
+func cutMoveHere(t *testing.T, lost bool) {
 	h := newHereTest(t)
 	h.stack()
 	if err := h.pc.moveHere(); err != nil {
@@ -484,40 +489,40 @@ func TestMoveHereCutAtEveryStep(t *testing.T) {
 	total := len(h.calls)
 	t.Logf("operations: %v", h.calls)
 	for n := 1; n <= total; n++ {
-		for _, lost := range []bool{false, true} {
-			if op := h.calls[n-1]; lost && (strings.HasSuffix(op, moveStateOp) || strings.HasSuffix(op, reserveAdmittedOp)) {
-				continue // it only reads: losing the answer is the same as not asking
-			}
-			t.Run(fmt.Sprintf("%d %s lost=%v", n, h.calls[n-1], lost), func(t *testing.T) {
-				h := newHereTest(t)
-				d := h.stack()
-				want := h.develop(h.laptop)
-				h.fail = func(i int, _ string) (bool, bool) { return i == n && !lost, i == n && lost }
-				err := h.pc.moveHere()
-				h.fail = nil
-				if !h.laptop.sys.running || h.twoHubs {
-					t.Fatalf("ssh of the laptop %v, two hubs %v", h.laptop.sys.running, h.twoHubs)
-				}
-				if h.pc.env.Config.Role != config.RoleHub {
-					if h.laptop.env.Config.Role != config.RoleHub || err == nil {
-						t.Fatalf("no hub, or no error: %v", err)
-					}
-					if h.develop(h.laptop) != want {
-						t.Fatal("the hub is not as it was")
-					}
-					if len(d.running[h.laptop.home]) == 0 {
-						t.Fatal("the stack of the hub was stopped")
-					}
-					if err := h.pc.moveHere(); err != nil {
-						t.Fatalf("running it again: %v\n%s", err, h.laptop.out)
-					}
-				}
-				h.isHub(h.pc, 1, want)
-				if len(d.running[h.laptop.home]) != 0 || len(d.ups) != 1 && !strings.Contains(h.pc.out.String(), "start its devstack: gitsi devstack up --project shop") {
-					t.Errorf("the stack: %v, %v\n%s", d.running, d.ups, h.pc.out)
-				}
-			})
+		op := h.calls[n-1]
+		if lost && (strings.HasSuffix(op, moveStateOp) || strings.HasSuffix(op, reserveAdmittedOp)) {
+			continue // it only reads: losing the answer is the same as not asking
 		}
+		t.Run(strconv.Itoa(n), func(t *testing.T) { // without op in the name: it would be in the paths of the test
+			t.Log(op)
+			h := newHereTest(t)
+			d := h.stack()
+			want := h.develop(h.laptop)
+			h.fail = func(i int, _ string) (bool, bool) { return i == n && !lost, i == n && lost }
+			err := h.pc.moveHere()
+			h.fail = nil
+			if !h.laptop.sys.running || h.twoHubs {
+				t.Fatalf("ssh of the laptop %v, two hubs %v", h.laptop.sys.running, h.twoHubs)
+			}
+			if h.pc.env.Config.Role != config.RoleHub {
+				if h.laptop.env.Config.Role != config.RoleHub || err == nil {
+					t.Fatalf("no hub, or no error: %v", err)
+				}
+				if h.develop(h.laptop) != want {
+					t.Fatal("the hub is not as it was")
+				}
+				if len(d.running[h.laptop.home]) == 0 {
+					t.Fatal("the stack of the hub was stopped")
+				}
+				if err := h.pc.moveHere(); err != nil {
+					t.Fatalf("running it again: %v\n%s", err, h.laptop.out)
+				}
+			}
+			h.isHub(h.pc, 1, want)
+			if len(d.running[h.laptop.home]) != 0 || len(d.ups) != 1 && !strings.Contains(h.pc.out.String(), "start its devstack: gitsi devstack up --project shop") {
+				t.Errorf("the stack: %v, %v\n%s", d.running, d.ups, h.pc.out)
+			}
+		})
 	}
 }
 
