@@ -195,16 +195,6 @@ Stop-Service sshd
 Set-Service -Name sshd -StartupType Manual`)
 		return err
 	}})
-	bak := cfgPath + ".gitsi.bak"
-	if original, err := u.sys.ReadFile(bak); err == nil {
-		list = append(list, step{"restore sshd_config as it was before gitsi (" + bak + ")", func(context.Context) error {
-			if err := u.sys.WriteFile(cfgPath, original); err != nil {
-				return err
-			}
-			// left behind, the next setup would keep it and a later uninstall would undo every change made in between
-			return removeIfThere(bak)
-		}})
-	}
 	list = append(list,
 		step{"remove the gitsi-ssh firewall rule", func(ctx context.Context) error {
 			_, err := u.sys.PowerShell(ctx, `Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue | Remove-NetFirewallRule`)
@@ -240,6 +230,17 @@ Set-Service -Name sshd -StartupType Manual`)
 				return err
 			}
 			return restrictKeys(ctx, u.sys, p, f.user, f.user == "")
+		}})
+	}
+	// the last one: gitsi's block in it is how the next run knows that there is something left to undo
+	bak := cfgPath + ".gitsi.bak"
+	if original, err := u.sys.ReadFile(bak); err == nil {
+		list = append(list, step{"restore sshd_config as it was before gitsi (" + bak + ")", func(context.Context) error {
+			if err := u.sys.WriteFile(cfgPath, original); err != nil {
+				return err
+			}
+			// left behind, the next setup would keep it and a later uninstall would undo every change made in between
+			return removeIfThere(bak)
 		}})
 	}
 	return list, true

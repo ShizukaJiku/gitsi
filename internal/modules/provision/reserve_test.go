@@ -253,3 +253,58 @@ func TestSetupHubRmNamesTheReserves(t *testing.T) {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
 }
+
+// The user's own key and the hub's other data stay; what gitsi opened does not.
+func TestAReserveStopsBeingOne(t *testing.T) {
+	r := newReserveTest(t)
+	const own = "ssh-ed25519 AAAAC3NzUSER me@phone"
+	r.sys.files[r.keys] = own + "\n"
+	r.mustReserve()
+	off := func(args ...string) error {
+		r.out.Reset()
+		return setupHubForOSWith(t.Context(), r.env, append([]string{"-reserve", "-off"}, args...), "windows", func() bool { return true }, r.sys)
+	}
+	if err := off("-dry-run"); err != nil || r.env.Config.Reserve.Host == "" || len(r.sys.admitted) == 0 {
+		t.Fatalf("the plan changed something: %v", err)
+	}
+	if err := off("-port", "22"); err == nil {
+		t.Error("-port was accepted")
+	}
+	hub := r.env.Transport
+	r.env.Transport = nil // the hub is off: it closes anyway
+	r.sys.scripts = nil
+	if err := off(); err == nil || !strings.Contains(err.Error(), "run this again") {
+		t.Fatalf("%v", err)
+	}
+	if got := r.sys.files[r.keys]; got != own+"\n" {
+		t.Errorf("keys = %q", got)
+	}
+	if c := r.env.Config; len(r.sys.admitted) != 0 || c.Reserve != (config.Reserve{}) || len(c.Edges) != 0 || c.Role != config.RoleEdge || c.Hub.Host != "192.0.2.5" {
+		t.Errorf("admitted = %v, configuration = %+v", r.sys.admitted, c)
+	}
+	if ran := strings.Join(r.sys.scripts, "\n"); !strings.Contains(ran, "Stop-Service sshd") || !strings.Contains(ran, "-StartupType Manual") {
+		t.Errorf("ran: %s", ran)
+	}
+	if cfg := r.sys.files[filepath.Join(os.Getenv("ProgramData"), "ssh", "sshd_config")]; cfg != stockSSHD {
+		t.Errorf("sshd_config = %q", cfg)
+	}
+	if len(r.introduced()) != 1 {
+		t.Fatal("the hub was told")
+	}
+	r.env.Transport = hub
+	if err := off(); err != nil || len(r.introduced()) != 0 {
+		t.Fatalf("%v, %v", err, r.introduced())
+	}
+}
+
+// A step that fails leaves it a reserve still, and the next run finishes.
+func TestEndingAReserveIsRunAgainAfterAFailure(t *testing.T) {
+	r := newReserveTest(t)
+	r.mustReserve()
+	if err := endReserve(t.Context(), r.env, &failingSystem{fakeSystem: &r.sys.fakeSystem, failPS: "Remove-NetFirewallRule"}, false); err == nil || r.env.Config.Reserve.Host == "" {
+		t.Fatalf("%v", err)
+	}
+	if err := endReserve(t.Context(), r.env, r.sys, false); err != nil || len(r.sys.admitted) != 0 || strings.TrimSpace(r.sys.files[r.keys]) != "" {
+		t.Fatalf("%v, admitted %v, keys %q", err, r.sys.admitted, r.sys.files[r.keys])
+	}
+}

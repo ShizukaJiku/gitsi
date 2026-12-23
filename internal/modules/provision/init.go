@@ -129,8 +129,10 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 3. gitsi's configuration
 	var hub config.Hub
+	another := false
 	err = cfg.Update(func(c *config.Config) error {
 		now := paired
+		another = c.Reserve.Host != "" && c.Hub.Host != "" && c.Hub.Host != now.Host && !sameHub(knownHosts, c.Hub, now, hk.Fingerprint)
 		now.Addresses = keepAddresses(knownHosts, c.Hub, now, hk.Fingerprint)
 		if !now.Tunneled() && sameHub(knownHosts, c.Hub, now, hk.Fingerprint) { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
@@ -154,6 +156,10 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	p, _ := config.Path()
 	fmt.Fprintf(env.Stdout, "Configuration saved in %s\n", p)
+	if another {
+		fmt.Fprintln(env.Stdout, "Warning: this machine was a reserve of its previous hub, and the machines of that one still log in here. As Administrator, "+
+			"'gitsi setup hub -reserve' follows the new hub and 'gitsi setup hub -reserve -off' lets nobody in.")
+	}
 
 	// 4. Test the connection, through the tunnel when the hub's address does not answer. Until the hub admits this machine, its
 	// firewall ignores it or sshd rejects its key.

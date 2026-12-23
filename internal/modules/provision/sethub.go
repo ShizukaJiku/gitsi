@@ -341,11 +341,15 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	dry := fs.Bool("dry-run", false, "show what it would do without changing anything")
 	reserve := fs.Bool("reserve", false, "on an edge: prepare it to become the hub, and to be entered from the other machines, without changing hubs")
 	tunnel := fs.String("tunnel", "", "with -reserve: the host of a tunnel to this machine, for the edges on other networks")
+	off := fs.Bool("off", false, "with -reserve: undo it. The SSH server closes and the hub stops copying here")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return errors.New("unexpected setup hub arguments")
+	}
+	if *off && !*reserve {
+		return errors.New("-off goes with -reserve")
 	}
 	if *tunnel != "" && !*reserve {
 		return errors.New("-tunnel goes with -reserve")
@@ -365,14 +369,30 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		return setupUserHub(env, *homeDir, *reposDir, *dry)
 	}
 	if *reserve {
+		takes := []string{"reserve", "tunnel", "host", "user", "port", "dry-run"}
+		if *off {
+			takes = []string{"reserve", "off", "dry-run"}
+		}
 		var wrong []string
 		fs.Visit(func(f *flag.Flag) {
-			if !slices.Contains([]string{"reserve", "tunnel", "host", "user", "port", "dry-run"}, f.Name) {
+			if !slices.Contains(takes, f.Name) {
 				wrong = append(wrong, "-"+f.Name)
 			}
 		})
+		if len(wrong) > 0 && *off {
+			return fmt.Errorf("%s does not go with -reserve -off", strings.Join(wrong, ", "))
+		}
 		if len(wrong) > 0 {
 			return fmt.Errorf("%s does not go with -reserve: the hub says which machines to admit", strings.Join(wrong, ", "))
+		}
+		if *off && !*dry && !isAdmin() {
+			return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
+		}
+		if machine == nil {
+			machine = realSystem{out: env.Stdout}
+		}
+		if *off {
+			return endReserve(ctx, env, machine, *dry)
 		}
 		if *host == "" {
 			*host = localIPToward(env.Config.Hub.Host, env.Config.Hub.Port)
@@ -381,9 +401,6 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		}
 		if !*dry && !isAdmin() {
 			return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
-		}
-		if machine == nil {
-			machine = realSystem{out: env.Stdout}
 		}
 		opts := hubUserOptions(*user)
 		opts.Port, opts.SSHDBinary = *port, sshdBinary()

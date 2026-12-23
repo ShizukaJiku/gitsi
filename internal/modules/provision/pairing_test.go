@@ -117,7 +117,13 @@ func TestSetupEdgeWithoutHostKeyOnlyShowsFingerprint(t *testing.T) {
 	env, out, home := edgeEnv(t)
 	line := "127.0.0.1 " + strings.Fields(edPub)[0] + " " + strings.Fields(edPub)[1]
 	withScanner(t, scanner(line, nil))
+	// a reserve of another hub: it is told who still gets in
+	env.Config.Hub, env.Config.Reserve = config.Hub{Host: "192.0.2.5", User: "ana", Port: 22}, config.Reserve{Host: "192.0.2.1", Port: 22}
+	persist(t, env.Config)
 	_ = initCmd(context.Background(), env, []string{"-host", "127.0.0.1", "-port", "1", "-user", "u"})
+	if !strings.Contains(out.String(), "-reserve -off") {
+		t.Errorf("nothing about its previous hub:\n%s", out)
+	}
 	if !strings.Contains(out.String(), "Hub fingerprint: "+edFP) || !strings.Contains(out.String(), "-hostkey") {
 		t.Fatalf("it must show the fingerprint and how to pin it:\n%s", out)
 	}

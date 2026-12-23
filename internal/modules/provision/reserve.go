@@ -17,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -50,7 +51,7 @@ type reserveAdmitted struct {
 	Skipped  []string       `json:"skipped,omitempty"` // keys whose line has options gitsi does not copy
 }
 
-// reserveLogin is the reserve as it introduces itself; the hub keeps it only once it logged in.
+// reserveLogin is the reserve as it introduces itself; the hub keeps it only once it logged in. Without How, it is one no longer.
 type reserveLogin struct {
 	Me  machines.Machine `json:"me"`
 	How machines.Reserve `json:"how"`
@@ -116,6 +117,12 @@ func hubReserveLogin(ctx context.Context, env *module.Env, raw json.RawMessage, 
 	var a reserveLogin
 	if err := hubop.Args(raw, &a); err != nil {
 		return nil, err
+	}
+	if a.How == (machines.Reserve{}) { // setup hub -reserve -off
+		if err := a.Me.Valid(); err != nil {
+			return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: "invalid machine: " + err.Error()}
+		}
+		return struct{}{}, machines.Of(env.Config).SetReserve(a.Me, a.How)
 	}
 	if err := errors.Join(a.Me.Valid(), a.How.Valid()); err != nil {
 		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: "invalid reserve: " + err.Error()}
@@ -315,6 +322,78 @@ func setupReserve(ctx context.Context, env *module.Env, sys System, opts HubOpti
 	}
 	fmt.Fprintf(out, "  the tunnel %s leads here: OK\n", tunnel)
 	return env.Config.Update(func(c *config.Config) error { c.Reserve.TunnelHost = tunnel; return nil })
+}
+
+// endReserve is `setup hub -reserve -off`: the SSH server this machine opened as a reserve closes, and the hub forgets it as one.
+// Running it again finishes what failed.
+func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) error {
+	if env.Config.Role == config.RoleHub {
+		return errors.New("this machine is the hub: move the hub first, with 'gitsi move here' on another machine")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	programData := hubUserOptions("").ProgramData
+	list, _ := uninstaller{home: home, programData: programData, sys: sys}.hubSteps()
+	if len(list) > 0 && len(env.Config.Edges) > 0 {
+		user, err := admittedUser(sys, programData)
+		if err != nil {
+			return fmt.Errorf("could not read which user sshd admits: %w", err)
+		}
+		opts := hubUserOptions(user)
+		keys := step{"remove the keys of the machines it admitted", func(ctx context.Context) error {
+			file, text, isAdmin, err := reserveKeys(ctx, sys, opts)
+			if err != nil {
+				return err
+			}
+			kept := text
+			for _, e := range env.Config.Edges {
+				kept = withoutKey(kept, e.Key)
+			}
+			if kept == text {
+				return nil
+			}
+			if err := sys.WriteFile(file, []byte(kept)); err != nil {
+				return err
+			}
+			return restrictKeys(ctx, sys, file, user, isAdmin)
+		}}
+		list = slices.Insert(list, 1, keys) // once sshd is stopped
+	}
+	fmt.Fprintln(env.Stdout, "This machine stays an edge and stops being a reserve:")
+	for _, s := range list {
+		fmt.Fprintln(env.Stdout, "  - "+s.what)
+	}
+	fmt.Fprintln(env.Stdout, "  - tell the hub, which stops copying here")
+	if dry {
+		fmt.Fprintln(env.Stdout, "\nNothing was changed (-dry-run).")
+		return nil
+	}
+	for _, s := range list {
+		if err := s.do(ctx); err != nil {
+			return fmt.Errorf("%s: %w. Run this again to finish", s.what, err)
+		}
+	}
+	err = env.Config.Update(func(c *config.Config) error {
+		c.Reserve, c.Edges = config.Reserve{}, nil
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	_ = policy.Audit(env.Config.Policy, "setup.reserve-off", "")
+	fmt.Fprintf(env.Stdout, "No other machine logs in here now. What the hub copied, private values included, stays in %s\n", layout.ForHub(env.Config, home).Home)
+	id, err := machines.LocalID()
+	if err != nil {
+		return err
+	}
+	me := machines.Machine{ID: id, Name: localName(), Version: version.Version}
+	if err := env.CallHub(ctx, reserveLoginOp, reserveLogin{Me: me}, &struct{}{}, nil); err != nil {
+		return fmt.Errorf("the hub was not told, and it still counts on this machine: run this again when it answers: %w", err)
+	}
+	fmt.Fprintln(env.Stdout, "The hub no longer counts on it: OK")
+	return nil
 }
 
 // tunnelLeadsHere reads the host key behind the tunnel: it must be this machine's own.

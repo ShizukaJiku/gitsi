@@ -56,7 +56,7 @@ func ValidReserves(list []Machine) bool {
 
 // SetReserve records that the hub logged in to m as r says.
 func (r Register) SetReserve(m Machine, how Reserve) error {
-	if err := how.Valid(); err != nil {
+	if err := how.Valid(); how != (Reserve{}) && err != nil {
 		return err
 	}
 	if err := r.See(m); err != nil {
