@@ -328,7 +328,7 @@ func (w *hubMove) plan(ctx context.Context) (movePlan, error) {
 		return movePlan{}, err
 	}
 	todo := h.missingIn(st)
-	if err := h.fits(todo); err != nil {
+	if err := errors.Join(h.fits(todo), w.mailFits()); err != nil {
 		return movePlan{}, err
 	}
 	plan := movePlan{Repos: len(todo.repos), Projects: len(todo.projects), Files: len(todo.files), Missing: st.Missing}
@@ -580,6 +580,9 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 		return err
 	}
 	if err := w.ready(ctx); err != nil { // it may have taken a while
+		return err
+	}
+	if err := w.mailFits(); err != nil { // more may have arrived
 		return err
 	}
 	if err := w.step("closing the hub for the last copy"); err != nil {

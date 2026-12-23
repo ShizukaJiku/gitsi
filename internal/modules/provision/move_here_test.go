@@ -779,3 +779,22 @@ func TestMoveHereKeepsMailboxNumbersUnique(t *testing.T) {
 		t.Fatalf("the new item has number %d (%v), and the moved one 41", it.N, err)
 	}
 }
+
+// What waits in the mailbox goes in the last copy, with the hub closed: that it does not fit is known before.
+func TestMoveHereRefusesAMailboxThatDoesNotFitBeforeClosing(t *testing.T) {
+	h := newHereTest(t)
+	limit := moveLimit
+	t.Cleanup(func() { moveLimit = limit })
+	moveLimit = 64 << 10
+	if _, err := (&mailbox.Store{Root: filepath.FromSlash(h.laptop.lay().Mailbox)}).Add(mailbox.Inbox, mailbox.Text, "big", strings.NewReader(strings.Repeat("x", 65<<10))); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"-dry-run"}, {}} {
+		if err := h.pc.moveHere(args...); err == nil || !strings.Contains(err.Error(), "mailbox") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if h.laptop.env.Config.Role != config.RoleHub || slices.ContainsFunc(h.laptop.sys.scripts, func(s string) bool { return strings.Contains(s, "Stop-Service") }) {
+		t.Error("the hub was closed")
+	}
+}

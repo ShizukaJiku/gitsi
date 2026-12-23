@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"slices"
 
+	"fmt"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 // movedMail is an item for the new hub: with the box and the addressing it has there, and the box its content is in here.
@@ -74,18 +76,44 @@ func readdressMail(items []mailbox.Item, old, now string, shared, others bool) [
 	return out
 }
 
-// addMail adds to h what waits in the mailbox, as the new hub has to hold it. Nothing changes here: this hub may go on.
-func (w *hubMove) addMail(h *holdings) error {
-	root := filepath.FromSlash(h.lay.Mailbox)
-	var items []mailbox.Item
+func mailToMove(root string) (items []mailbox.Item, err error) {
 	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
 		list, err := (&mailbox.Store{Root: root}).List(box)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		items = append(items, list...)
 	}
-	items = slices.DeleteFunc(items, func(it mailbox.Item) bool { return it.Name == moveItem }) // left by a copy to this hub that was cut
+	return slices.DeleteFunc(items, func(it mailbox.Item) bool { return it.Name == moveItem }), nil // left by a copy to this hub that was cut
+}
+
+// mailFits refuses, before the hub is closed, a mailbox that the last copy could not take.
+func (w *hubMove) mailFits() error {
+	lay, _, err := ownPlaces(w.env.Config)
+	if err != nil {
+		return err
+	}
+	items, err := mailToMove(filepath.FromSlash(lay.Mailbox))
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, it := range items {
+		total += it.Size
+	}
+	if total > moveLimit {
+		return fmt.Errorf("what waits in the hub's mailbox takes %s, over the limit of %s of a move: take it or delete it first (gitsi take)", progress.Bytes(total), progress.Bytes(moveLimit))
+	}
+	return nil
+}
+
+// addMail adds to h what waits in the mailbox, as the new hub has to hold it. Nothing changes here: this hub may go on.
+func (w *hubMove) addMail(h *holdings) error {
+	root := filepath.FromSlash(h.lay.Mailbox)
+	items, err := mailToMove(root)
+	if err != nil {
+		return err
+	}
 	reg := machines.Of(w.env.Config)
 	others := slices.ContainsFunc(w.env.Config.Edges, func(e config.Edge) bool { return !mailbox.SameMachine(reg.Name(e.Name), w.p.To.Name) })
 	for _, m := range readdressMail(items, localName(), w.p.To.Name, w.env.Config.Mailbox.Shared, others) {
