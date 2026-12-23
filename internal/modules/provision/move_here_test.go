@@ -567,6 +567,14 @@ func TestMoveHereRefusesWithoutChangingAnything(t *testing.T) {
 				})
 			})
 		}},
+		{"an old edge beside a key without its machine's name", "follow the hub: carl@OLD.", func(h *hereTest) {
+			h.laptop.as(func() {
+				_ = h.laptop.env.Config.Update(func(c *config.Config) error {
+					c.Edges = append(c.Edges, config.Edge{Name: "gitsi", Key: "SHA256:y"}, config.Edge{Name: "carl@OLD", Key: "SHA256:x"})
+					return nil
+				})
+			})
+		}},
 		{"a command in progress", "mvn install", func(h *hereTest) { h.laptop.sessions = "powershell.exe -c mvn install\r\n" }},
 		{"the stack is up and there is no Docker here", "Start Docker there", func(h *hereTest) { h.stack().off[h.pc.home] = true }},
 		{"without administrator rights", "not an administrator", func(*hereTest) { moveIsAdmin = func() bool { return false } }},

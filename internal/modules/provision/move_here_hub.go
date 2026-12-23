@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -258,6 +259,9 @@ func (w *hubMove) ready(ctx context.Context) error {
 	}
 	var old []string
 	for _, e := range w.env.Config.Edges {
+		if !ident.Valid(e.Name) {
+			continue // a key without its machine's name, as `gitsi setup key` leaves: whose it is, nobody knows
+		}
 		if _, seen := machines.Find(list, e.Name); !seen {
 			old = append(old, e.Name)
 		}

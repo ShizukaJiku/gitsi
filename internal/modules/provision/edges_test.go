@@ -244,8 +244,15 @@ func TestSetupHubSaysWhenTheRemovedKeyWasNotThere(t *testing.T) {
 	if err := h.edges("ls"); err != nil || !strings.Contains(h.out.String(), "no longer authorized") {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
+	reg := machines.Of(h.env.Config) // that machine goes on with another key
+	if err := reg.See(machines.Machine{ID: strings.Repeat("a", 32), Name: "ana@pc"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.edges("rm", "ana@pc"); err != nil {
 		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 1 {
+		t.Errorf("the register forgot it: %v %v", list, err)
 	}
 	if h.sys.files[h.keys] != keyB+"\n" || strings.Contains(h.out.String(), "no longer logs in") || !strings.Contains(h.out.String(), "by its fingerprint") {
 		t.Fatalf("%s", h.out)
