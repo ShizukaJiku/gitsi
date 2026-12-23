@@ -567,3 +567,38 @@ func TestARemovedReserveGetsNoMoreCopies(t *testing.T) {
 		t.Errorf("output:\n%s", h.out)
 	}
 }
+
+// Removed while the register cannot be written, a reserve would go on receiving copies: that is an error, and the command can be repeated.
+func TestARemovedReserveIsTakenOutOfTheRegisterOnRetry(t *testing.T) {
+	for name, key := range map[string]string{"with its key": keyA, "with another key": keyB} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestHub(t)
+			h.admit(t, "ana@pc", "192.0.2.8", keyA)
+			h.sys.files[h.keys] = key + "\n"
+			reg, m := machines.Of(h.env.Config), machines.Machine{ID: strings.Repeat("a", 32), Name: "ana@pc"}
+			if err := reg.SetReserve(m, machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(reg.Dir, "machines.json")
+			good, err := os.ReadFile(file)
+			if err = errors.Join(err, os.WriteFile(file, []byte("{"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.edges("rm", "ana@pc"); err == nil || !strings.Contains(err.Error(), "run this again") {
+				t.Fatalf("%v\n%s", err, h.out)
+			}
+			if strings.Contains(h.sys.files[h.keys], keyA) {
+				t.Error("its key still logs in")
+			}
+			if err := os.WriteFile(file, good, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.edges("rm", "ana@pc"); err != nil {
+				t.Fatalf("again: %v\n%s", err, h.out)
+			}
+			if left, err := reg.Reserves(""); err != nil || len(left) != 0 {
+				t.Errorf("it still gets copies: %+v %v", left, err)
+			}
+		})
+	}
+}
