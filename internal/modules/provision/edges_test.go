@@ -493,6 +493,35 @@ func TestSetupHubAdmitsAnIPv6Edge(t *testing.T) {
 	}
 }
 
+// A machine admitted again with another key is still the same one when its old key goes, also under the name it has now.
+func TestRemovingAnOldKeyKeepsTheMachineRegistered(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.admit(t, "a.perez@pc", "192.0.2.8", keyB)
+	if err := h.env.Config.Update(func(c *config.Config) error { c.Home = filepath.ToSlash(t.TempDir()); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	reg, id := machines.Of(h.env.Config), strings.Repeat("a", 32)
+	how := machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}
+	err := errors.Join(reg.See(machines.Machine{ID: id, Name: "ana@pc"}), reg.SetReserve(machines.Machine{ID: id, Name: "a.perez@pc"}, how))
+	if _, rerr := reg.Rename("a.perez@pc", "corp"); err != nil || rerr != nil {
+		t.Fatal(err, rerr)
+	}
+	old, _ := Fingerprint(keyA)
+	if err := h.edges("rm", old); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 1 || list[0].Alias != "corp" || list[0].Reserve != how {
+		t.Fatalf("registered: %+v %v", list, err)
+	}
+	if err := h.edges("rm", "corp"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := reg.List(); err != nil || len(list) != 0 {
+		t.Fatalf("its last key went, and it is still registered: %+v %v", list, err)
+	}
+}
+
 // An edge is removed by its alias, also when Windows gave its user another name after it was admitted, and its alias is free again.
 func TestSetupHubRemovesAnEdgeByItsAlias(t *testing.T) {
 	h := newTestHub(t)

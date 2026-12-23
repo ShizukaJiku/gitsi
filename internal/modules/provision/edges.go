@@ -391,8 +391,13 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	if row.Missing { // the machine may go on with another key, so the register keeps it
 		fmt.Fprintf(env.Stdout, "%s removed, but its key was not in %s: it may have changed it with 'gitsi setup key'. Look for it in 'gitsi setup hub ls' and remove it by its fingerprint.\n", row.Name, file)
 	} else {
-		if err := reg.Forget(row.Name); err != nil {
-			fmt.Fprintf(env.Stderr, "Warning: its alias was not freed: %v\n", err)
+		again := slices.ContainsFunc(rows, func(o edgeRow) bool { // admitted with another key too, maybe under an earlier name
+			return o.Key != row.Key && !o.Missing && strings.EqualFold(reg.Name(o.Name), reg.Name(row.Name))
+		})
+		if !again {
+			if err := reg.Forget(row.Name); err != nil {
+				fmt.Fprintf(env.Stderr, "Warning: its alias was not freed: %v\n", err)
+			}
 		}
 		fmt.Fprintf(env.Stdout, "%s removed: its key no longer logs in. A session it has open lasts until it closes.\n", row.Name)
 	}
