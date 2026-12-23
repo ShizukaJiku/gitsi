@@ -170,9 +170,15 @@ func changeHub(c *config.Config, hub config.Hub, fingerprint string) {
 }
 
 // sameHub says whether now is the hub before was: same user and port, and the key pinned for before's address is the one now
-// presents.
+// presents. When it presents none (fingerprint is ""), because it does not answer, the address decides.
 func sameHub(knownHosts string, before, now config.Hub, fingerprint string) bool {
-	return before.Host != "" && before.User == now.User && before.Port == now.Port && fingerprint != "" && knownFingerprint(knownHosts, before.Host, before.Port) == fingerprint
+	if before.Host == "" || before.User != now.User || before.Port != now.Port {
+		return false
+	}
+	if fingerprint == "" {
+		return before.Host == now.Host || slices.Contains(before.Addresses, now.Host)
+	}
+	return knownFingerprint(knownHosts, before.Host, before.Port) == fingerprint
 }
 
 // keepAddresses are the addresses of now, a hub just paired: those of before too when it is the same hub on another network,

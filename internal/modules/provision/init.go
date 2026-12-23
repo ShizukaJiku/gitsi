@@ -148,9 +148,13 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	forget := machines.ForgetHub()
-	if self, err := machines.LocalID(); err == nil {
-		forget = errors.Join(forget, machines.Of(cfg).KeepCopy(self, func(c *machines.Copy) {
+	var forget error
+	if same && hk.Fingerprint == "" {
+		// the same hub, which does not answer: what this machine knows of it is what may replace it
+	} else if self, err := machines.LocalID(); err != nil {
+		forget = errors.Join(machines.ForgetHub(), err)
+	} else {
+		forget = errors.Join(machines.ForgetHub(), machines.Of(cfg).KeepCopy(self, func(c *machines.Copy) {
 			if c.Term = 0; !same { // a copy of another hub cannot take the place of this one
 				*c = machines.Copy{Kept: c.Kept}
 			}

@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 func TestPairingGuidanceGivesTheExactEdgeCommand(t *testing.T) {
@@ -200,4 +201,43 @@ func TestSSHConfigDoesNotTakeTheFoldersPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+// The hub died, and pairing with it again is the first thing its user tries: what is needed to replace it stays.
+func TestPairingAgainWithASilentHubForgetsNothing(t *testing.T) {
+	for host, kept := range map[string]bool{"192.0.2.5": true, "198.51.100.5": true, "192.0.2.77": false} {
+		t.Run(host, func(t *testing.T) {
+			env, out, home := edgeEnv(t)
+			withScanner(t, scanner("", errors.New("timed out")))
+			previous := initConnectionCheck
+			t.Cleanup(func() { initConnectionCheck = previous })
+			initConnectionCheck = func(context.Context, *transport.SSHExec) (transport.Result, error) {
+				return transport.Result{}, errSilent
+			}
+			self, err := machines.LocalID()
+			err = errors.Join(err, env.Config.Update(func(c *config.Config) error {
+				c.Hub = config.Hub{Host: "192.0.2.5", User: "owner", KeyFile: writeTestKey(t, home, keyOwn), Addresses: []string{"192.0.2.5", "198.51.100.5"}}
+				return nil
+			}), machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) { c.At, c.Term = time.Now(), 2 }))
+			_, rerr := machines.KeepReserves([]machines.Machine{pcAt("192.0.2.1")})
+			_, merr := machines.KeepMandate(machines.Mandate{Term: 2, Hub: machines.Machine{ID: idOld}})
+			if err = errors.Join(err, rerr, merr); err != nil {
+				t.Fatal(err)
+			}
+			_ = initCmd(t.Context(), env, []string{"-host", host, "-user", "owner"})
+			copies, cerr := machines.Of(env.Config).Copies()
+			reserves, rerr := machines.KnownReserves()
+			known, merr := machines.KnownMandate()
+			if err := errors.Join(cerr, rerr, merr); err != nil {
+				t.Fatal(err)
+			}
+			c := copies[self]
+			if !c.At.IsZero() != kept || (c.Term == 2) != kept || (len(reserves) == 1) != kept || (known.Term == 2) != kept {
+				t.Errorf("kept = %v, want %v: %+v %+v %+v\n%s", !kept, kept, c, reserves, known, out)
+			}
+			if kept && len(env.Config.Hub.Addresses) != 2 {
+				t.Errorf("addresses = %v", env.Config.Hub.Addresses)
+			}
+		})
+	}
 }
