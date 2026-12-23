@@ -1,0 +1,115 @@
+package provision
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
+)
+
+// A folder in use while the hub hands over: the machine that was the hub says so, and closes it as soon as it can.
+func TestAFolderInUseIsPutAwayLater(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("elsewhere an open file does not stop a rename")
+	}
+	h := newHereTest(t)
+	want, repos := h.develop(h.laptop), filepath.FromSlash(h.laptop.lay().Repos)
+	inUse, err := os.Open(filepath.Join(repos, "api.git", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inUse.Close()
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	if s := h.status(h.laptop); !strings.Contains(s, "never copied") || !strings.Contains(s, "in use") || !strings.Contains(s, repos) {
+		t.Errorf("status: %s", s)
+	}
+	if err := h.copies(h.pc); err == nil {
+		t.Error("it took a copy with the folder of the hub still open")
+	}
+	var late string // pushed by an edge that still used it
+	h.laptop.as(func() { late = h.commit(h.laptop.lay().Repos, "api", "refs/heads/late", "late") })
+	inUse.Close()
+	if err := h.copies(h.pc); err != nil {
+		t.Fatal(err)
+	}
+	h.putAway(late)
+	if got := h.git("--git-dir", filepath.Join(repos+reserveSuffix, "api.git"), "for-each-ref", "--format=%(objectname) %(refname)"); got != want+" refs/heads/develop" {
+		t.Errorf("the copy holds %s, want %s", got, want)
+	}
+}
+
+// putAway checks that nothing of the laptop is under the hub's names, and that the commit it alone has is where status says.
+func (h *hereTest) putAway(commit string) {
+	h.Helper()
+	lay := h.laptop.lay()
+	if n, err := waitingMail(filepath.FromSlash(lay.Mailbox)); n != 0 || err != nil || exists(filepath.FromSlash(lay.Repos)) {
+		h.Errorf("a push or a delivery would still be taken: %d items, %v", n, err)
+	}
+	found, _ := filepath.Glob(filepath.FromSlash(lay.Repos) + ".before-*")
+	for _, dir := range found {
+		if strings.Contains(h.git("--git-dir", filepath.Join(dir, "api.git"), "for-each-ref", "--format=%(objectname)"), commit) {
+			if s := h.status(h.laptop); !strings.Contains(s, dir) {
+				h.Errorf("status does not name %s: %s", dir, s)
+			}
+			return
+		}
+	}
+	h.Errorf("%s is in none of %v", commit, found)
+}
+
+// The process that hands over dies after ceding: the next command of that machine ends its work.
+func TestWhatFollowsCedingIsEndedLater(t *testing.T) {
+	move := func(from, to string) func(places) error {
+		return func(at places) error { return os.Rename(at.devstack+from, at.devstack+to) }
+	}
+	for name, cut := range map[string]func(places) error{
+		"nothing done":           func(places) error { return nil },
+		"a folder put away":      move("", reserveSuffix),
+		"the edge's not renamed": func(at places) error { return errors.Join(os.Mkdir(at.devstack+edgeSuffix, 0o700), move("", ".x")(at)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHereTest(t)
+			want := h.develop(h.laptop)
+			var at places
+			h.laptop.as(func() {
+				list, err := machines.Of(h.laptop.env.Config).Reserves("")
+				if err != nil {
+					t.Fatal(err)
+				}
+				w := &hubMove{env: h.laptop.env, sys: h.laptop, p: moveProgress{To: list[0], You: machines.Reserve{Reserve: config.Reserve{Host: h.laptop.addr, Port: 22}}}}
+				me, merr := thisMachine()
+				if err := errors.Join(merr, w.dial(t.Context())); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.cede(me); err != nil {
+					t.Fatal(err)
+				}
+				if _, at, err = ownPlaces(h.laptop.env.Config); err != nil {
+					t.Fatal(err)
+				}
+				if err := cut(at); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 { // and once more does nothing
+					if err := finishLeaving(t.Context(), h.laptop.env); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			h.putAway(want)
+			if exists(at.devstack+edgeSuffix) || strings.HasPrefix(name, "the edge") != exists(at.devstack) {
+				t.Error("devstack is not the edge's")
+			}
+			if b, err := os.ReadFile(filepath.Join(h.laptop.home, ".ssh", "config")); err != nil || !strings.Contains(string(b), "HostName "+h.pc.addr) {
+				t.Errorf("ssh config: %s %v", b, err)
+			}
+		})
+	}
+}

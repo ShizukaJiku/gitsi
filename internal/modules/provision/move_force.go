@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
@@ -191,57 +192,40 @@ func (w *hubMove) standDown(ctx context.Context) error {
 			projects[name] = true
 		}
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
 	lay, at, err := ownPlaces(w.env.Config)
 	if err != nil {
 		return err
 	}
-	mail, mailErr := waitingMail(filepath.FromSlash(lay.Mailbox))
+	only := map[string][]string{at.devstack: slices.Sorted(maps.Keys(projects))}
+	for _, name := range todo.repos {
+		only[at.repos] = append(only[at.repos], name+".git")
+	}
+	file, err := moveRecord()
+	if err != nil {
+		return err
+	}
+	release, err := fsx.Lock(file+".lock", 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer release()
+	w.p.Term = st.Term
+	if err := w.beginLeaving(); err != nil {
+		return err
+	}
+	if mail, err := waitingMail(filepath.FromSlash(lay.Mailbox)); mail > 0 || err != nil {
+		if err := w.kept(filepath.FromSlash(lay.Mailbox) + w.p.Aside); err != nil {
+			return err
+		}
+	}
 	if err := w.demote(st.You); err != nil {
 		return err
 	}
-	// it is an edge from here on
+	// it is an edge from here on, and finishLeaving does what a cut leaves undone
 	_, err = machines.KeepMandate(machines.Mandate{Term: st.Term, Hub: w.p.To})
 	w.tell("the mandate", err)
 	_ = policy.Audit(w.env.Config.Policy, "hub.stand-down", fmt.Sprintf("%s@%s term %d", w.p.To.Reserve.User, w.p.To.Reserve.Host, st.Term))
-	w.tell("the devstack containers could not be stopped", w.stopStacks(ctx, at.devstack))
-	w.tell("some folders of the hub could not be renamed", at.becomeEdge())
-
-	var kept []string
-	keep := func(live, to, name string) {
-		from := filepath.Join(live+reserveSuffix, name)
-		if !exists(from) {
-			return // still in its place, because the folder is in use: no copy arrives there
-		}
-		if err := moveIfThere(from, filepath.Join(to, name)); err != nil {
-			w.tell("what the new hub lacks could not be set aside: "+from, err)
-		} else if !slices.Contains(kept, to) {
-			kept = append(kept, to)
-		}
-	}
-	repos, stacks := asideOf(at.repos), asideOf(at.devstack)
-	for _, name := range todo.repos {
-		keep(at.repos, repos, name+".git")
-	}
-	for _, name := range slices.Sorted(maps.Keys(projects)) {
-		keep(at.devstack, stacks, name)
-	}
-	to := asideOf(filepath.FromSlash(lay.Mailbox))
-	if err := moveIfThere(filepath.FromSlash(lay.Mailbox), to); err != nil {
-		w.tell("the mailbox could not be set aside", err)
-	} else if mail > 0 || mailErr != nil {
-		kept = append(kept, to)
-	}
-	self, err := machines.LocalID()
-	if err == nil {
-		// without a date: until the new hub copies here, what this machine holds is not its copy
-		err = machines.Of(w.env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{Kept: append(c.Kept, kept...)} })
-	}
-	w.tell("the list of what was set aside: "+strings.Join(kept, ", "), err)
-	w.useHub(ctx, home, lay)
+	_ = w.endLeaving(ctx, only)
 	return nil
 }
 

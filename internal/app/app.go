@@ -160,6 +160,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if cmd.WithoutHub != nil && cmd.WithoutHub(res.rest) {
 		cmd.NeedsHub, cmd.DirectSSH = false, false
 	}
+	provision.FinishLeaving(ctx, cfg)
 	env := newEnv(cfg, stdin, stdout, stderr, mode)
 	op := newOpID()
 	ctx = proto.WithOp(ctx, op, env.Verbose) // the hub sessions this command opens carry it (docs/ARCHITECTURE.md, 3.2)

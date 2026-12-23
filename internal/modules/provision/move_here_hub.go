@@ -36,6 +36,7 @@ const (
 
 	moveRunning = "running"
 	moveFailed  = "failed"
+	moveLeaving = "leaving" // it ceded, or is about to: leave.go
 )
 
 type moveStart struct {
@@ -64,7 +65,12 @@ type moveProgress struct {
 	Error string           `json:"error,omitempty"`
 	To    machines.Machine `json:"to"`
 	You   machines.Reserve `json:"you"`
-	Term  int              `json:"term,omitempty"` // moveStart.Term
+	Term  int              `json:"term,omitempty"` // moveStart.Term; once this machine cedes, the other one's
+	// From just before this machine cedes: the folders that still have the hub's names, how what is set aside of them ends, and where
+	// the other one has its repos (leave.go).
+	Left  []string `json:"left,omitempty"`
+	Aside string   `json:"aside,omitempty"`
+	Repos string   `json:"repos,omitempty"`
 }
 
 func moveRecord() (string, error) {
@@ -95,14 +101,19 @@ func readMove() (p moveProgress, running bool, err error) {
 	} else if !running {
 		return p, false, err
 	}
+	p, err = readMoveFile(file)
+	return p, running, err
+}
+
+func readMoveFile(file string) (p moveProgress, err error) {
 	b, err := fsx.ReadFileRetry(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return p, running, nil
+		return p, nil
 	}
 	if err != nil {
-		return p, running, err
+		return p, err
 	}
-	return p, running, json.Unmarshal(b, &p)
+	return p, json.Unmarshal(b, &p)
 }
 
 func hubMoveProgress(context.Context, *module.Env, json.RawMessage, func(hubop.Event)) (any, error) {
@@ -110,7 +121,7 @@ func hubMoveProgress(context.Context, *module.Env, json.RawMessage, func(hubop.E
 	if err != nil {
 		return nil, err
 	}
-	if !running && p.State == moveRunning {
+	if !running && (p.State == moveRunning || p.State == moveLeaving) {
 		p.State, p.Error = moveFailed, "the process that was moving it ended before handing over ("+p.Step+")"
 	}
 	return p, nil
@@ -284,6 +295,7 @@ func (w *hubMove) dial(ctx context.Context) error {
 	}
 	hub.reserve = true
 	w.hub = hub
+	w.p.Repos = hub.lay.Repos
 	return nil
 }
 
@@ -574,6 +586,10 @@ func (w *hubMove) cede(me machines.Machine) (term int, err error) {
 		return 0, err
 	}
 	term = max(known.Term, w.p.Term) + 1
+	w.p.Term = term
+	if err := w.beginLeaving(); err != nil {
+		return 0, err
+	}
 	if _, err := machines.KeepMandate(machines.Mandate{Term: term, Hub: w.p.To}); err != nil {
 		return 0, err
 	}
@@ -601,7 +617,7 @@ func (w *hubMove) demote(you config.Reserve) error {
 // tell notes what failed once this machine is no longer the hub: there is nothing to go back to.
 func (w *hubMove) tell(what string, err error) {
 	if err != nil {
-		fmt.Fprintf(w.env.Stdout, "%s: %v\n", what, err)
+		fmt.Fprintf(w.env.Stderr, "%s: %v\n", what, err) // stdout may carry the answer of an operation
 		_ = policy.Audit(w.env.Config.Policy, "hub.move", what+": "+err.Error())
 	}
 }
@@ -610,7 +626,7 @@ func (w *hubMove) tell(what string, err error) {
 func (w *hubMove) useHub(ctx context.Context, home string, lay layout.Layout) {
 	dir, alias := filepath.Join(home, ".ssh"), w.env.Config.Hub.HostAlias()
 	w.tell("~/.ssh/config", errors.Join(os.MkdirAll(dir, 0o700), writeSSHConfig(dir, w.env.Config)))
-	w.tell("the remotes of this machine's clones", redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, localBase(lay.Repos), remoteBase(alias, w.hub.lay.Repos)))
+	w.tell("the remotes of this machine's clones", redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, localBase(lay.Repos), remoteBase(alias, w.p.Repos)))
 }
 
 // after leaves the other machine as the hub and this one as its edge and reserve.
@@ -627,21 +643,14 @@ func (w *hubMove) after(ctx context.Context, term int) {
 		}
 	}
 	w.tell("the other machine did not confirm that it is the hub; its next command finishes it", err)
-	lay, at, err := ownPlaces(w.env.Config)
-	if err == nil {
-		w.tell("the devstack containers could not be stopped", w.stopStacks(ctx, at.devstack))
-		err = errors.Join(at.becomeEdge(), setAside(filepath.FromSlash(lay.Mailbox)))
+	if w.endLeaving(ctx, nil) != nil {
+		return // what this machine held may have changed since, so it is no copy
 	}
-	w.tell("some folders of the hub could not be renamed", err)
-	if self, serr := machines.LocalID(); err == nil && serr == nil { // what it held is the copy now
+	self, err := machines.LocalID()
+	if err == nil { // what it held is the copy now
 		err = machines.Of(w.env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now(), From: to, Kept: c.Kept} })
-		w.tell("the date of the copy", err)
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		w.useHub(ctx, home, lay)
-	}
-	w.p.State = "done"
-	w.tell("move.json", w.step("done"))
+	w.tell("the date of the copy", err)
 }
 
 // Variables for tests: the pause between attempts, and how long a move waits for a copy in progress.

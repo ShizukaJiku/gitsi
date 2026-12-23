@@ -112,6 +112,9 @@ func Copied(_ context.Context, env *module.Env) (string, any, error) {
 		if len(kept) > 0 {
 			text += "; it was the hub, and only here are: " + strings.Join(kept, ", ")
 		}
+		if left := stillLeft(env.Config); len(left) > 0 {
+			text += "; it was the hub, and these folders are in use, so they could not be set aside: " + strings.Join(left, ", ") + ". Close what uses them, and any gitsi command ends it"
+		}
 		return text, all[self], err
 	}
 	list, err := reg.Reserves("")

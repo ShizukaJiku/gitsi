@@ -70,7 +70,9 @@ func ownPlaces(cfg *config.Config) (layout.Layout, places, error) {
 }
 
 // asideOf names, next to dir, where what is set aside of it goes; nothing is deleted.
-func asideOf(dir string) string { return dir + ".before-" + time.Now().Format("20060102-150405.000") }
+func asideOf(dir string) string { return dir + asideSuffix() }
+
+func asideSuffix() string { return ".before-" + time.Now().Format("20060102-150405.000") }
 
 // setAside renames dir out of the way.
 func setAside(dir string) error { return moveIfThere(dir, asideOf(dir)) }
@@ -107,26 +109,6 @@ func (p places) becomeHub() error {
 	return nil
 }
 
-// becomeEdge leaves what this hub held as the copy of a reserve, already up to date. It goes on after a failure: the hub is another
-// machine by now.
-func (p places) becomeEdge() error {
-	var errs []error
-	for _, dir := range []string{p.repos, p.devstack, p.gateway} {
-		if !exists(dir) {
-			continue
-		}
-		err := setAside(dir + reserveSuffix)
-		if err == nil {
-			err = fsx.RenameRetry(dir, dir+reserveSuffix)
-		}
-		if err == nil && dir != p.repos {
-			err = moveIfThere(dir+edgeSuffix, dir)
-		}
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
-}
-
 const (
 	moveReadyOp    = "setup.move-ready"
 	moveActivateOp = "setup.move-activate"
@@ -149,6 +131,9 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	}
 	if env.Config.Role == config.RoleHub {
 		return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this machine is the hub: it takes no copy of another one"}
+	}
+	if err := finishLeaving(ctx, env); err != nil { // a push would still land in the folders of the hub it was
+		return nil, err
 	}
 	var bad []error
 	for name, branch := range a.Create {
