@@ -21,7 +21,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
-	"github.com/ShizukaJiku/gitsi/internal/hubview"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -331,7 +330,7 @@ func takeOver(ctx context.Context, cfg *config.Config, term int) error {
 	if err != nil {
 		return err
 	}
-	was, knew := (&hubview.Resolver{Config: fresh}).Cached()
+	was, knew := lastLayout(fresh.Hub)
 	if err := at.becomeHub(); err != nil {
 		return err
 	}
@@ -352,6 +351,8 @@ func takeOver(ctx context.Context, cfg *config.Config, term int) error {
 	alias := before.HostAlias()
 	if knew {
 		err = redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, remoteBase(alias, was.Repos), localBase(lay.Repos))
+	} else {
+		err = errors.New("the folder of the previous hub is not known, so the clones still name it")
 	}
 	home, herr := os.UserHomeDir()
 	if file := filepath.Join(home, ".ssh", "config"); herr == nil {

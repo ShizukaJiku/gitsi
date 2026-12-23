@@ -230,7 +230,7 @@ func (f *follower) to(m machines.Mandate, hops int) (string, error) {
 // adopt leaves m's machine as this edge's hub.
 func (f *follower) adopt(m machines.Mandate) (string, error) {
 	before, after := f.cfg.Hub, f.asHub(m.Hub)
-	was, knew := (&hubview.Resolver{Config: &config.Config{Hub: before}}).Cached()
+	was, knew := lastLayout(before)
 	if self, err := machines.LocalID(); err != nil || self == m.Hub.ID {
 		return "", err // this very machine: becoming the hub is not something an edge follows
 	}
@@ -260,13 +260,29 @@ func (f *follower) adopt(m machines.Mandate) (string, error) {
 	if err := writeSSHConfig(filepath.Join(home, ".ssh"), f.cfg); err != nil {
 		return m.Hub.Label(), fmt.Errorf("git still goes to the previous hub: %w", err)
 	}
+	alias, to := after.HostAlias(), remoteBase(after.HostAlias(), f.lay.Repos)
+	from := to // not known: only the clones that already followed another change
 	if knew {
-		alias := after.HostAlias()
-		if err := redirectRemotes(f.ctx, gitx.New(""), alias, layout.ForHub(f.cfg, home).Repos, remoteBase(alias, was.Repos), remoteBase(alias, f.lay.Repos)); err != nil {
-			return m.Hub.Label(), fmt.Errorf("the git remotes of the clones could not be redirected (in each one: gitsi share): %w", err)
-		}
+		from = remoteBase(alias, was.Repos)
+	}
+	if err := redirectRemotes(f.ctx, gitx.New(""), alias, layout.ForHub(f.cfg, home).Repos, from, to); err != nil {
+		return m.Hub.Label(), fmt.Errorf("the git remotes of the clones could not be redirected (in each one: gitsi share): %w", err)
+	}
+	if !knew {
+		return m.Hub.Label(), errors.New("the folder of the previous hub is not known here, so a clone made with it still names it; in each one: gitsi share")
 	}
 	return m.Hub.Label(), nil
+}
+
+// lastLayout is what hub announced when it was last asked, on whichever of its addresses that was.
+func lastLayout(hub config.Hub) (layout.Layout, bool) {
+	for _, a := range union([]string{hub.Host}, hub.Addresses...) {
+		hub.Host = a
+		if lay, ok := (&hubview.Resolver{Config: &config.Config{Hub: hub}}).Cached(); ok {
+			return lay, true
+		}
+	}
+	return layout.Layout{}, false
 }
 
 // remoteBase is what the remotes of the repos in repos start with, on an edge whose git reaches the hub as alias.

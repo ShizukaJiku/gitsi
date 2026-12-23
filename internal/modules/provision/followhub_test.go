@@ -233,6 +233,7 @@ func TestTheAddressesOfAHubComeBackWithIt(t *testing.T) {
 	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pc})
 	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
 	f.follows("pc")
+	f.used()
 	if h := f.cfg.Hub; len(h.Addresses) != 0 {
 		t.Fatalf("the new hub has the addresses of the other: %+v", h)
 	}
@@ -463,4 +464,43 @@ func TestTheClonesGoToTheHubPairedByHand(t *testing.T) {
 	}
 	goes("gitsi-hub:C:/old/repos/api.git", "gitsi-hub:C:/old/repos/api.git")
 	goes("https://example.com/x", "https://mirror.example.com/x") // the user's own
+}
+
+// The hub was last asked on another network, and the clones follow it all the same.
+func TestTheClonesFollowAHubThatChangedItsAddress(t *testing.T) {
+	f := newFollowTest(t)
+	f.hosts["198.51.100.5"] = f.hosts["192.0.2.5"]
+	if err := f.cfg.Update(func(c *config.Config) error {
+		c.Hub.Host, c.Hub.Addresses = "198.51.100.5", []string{"192.0.2.5", "198.51.100.5"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.ceded("198.51.100.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	f.follows("pc")
+	if got, _ := gitx.New("").Out(t.Context(), "ls-remote", "--get-url", "gitsi-hub:C:/old/repos/api.git"); strings.TrimSpace(got) != "gitsi-hub:C:/new/repos/api.git" {
+		t.Errorf("a clone goes to %s", got)
+	}
+}
+
+// Without the folder the hub had, the clones cannot be redirected, and that is said.
+func TestFollowingSaysThatTheClonesDoNot(t *testing.T) {
+	f := newFollowTest(t)
+	if err := os.Remove(filepath.Join(f.home, ".gitsi", "hub-layout.json")); err != nil {
+		t.Fatal(err)
+	}
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	g := gitx.New("")
+	if _, err := g.Out(t.Context(), "config", "--global", "url.gitsi-hub:C:/old/repos/.insteadOf", "gitsi-hub:C:/older/repos/"); err != nil {
+		t.Fatal(err)
+	}
+	if hub, err := f.ask(); hub != "pc" || err == nil || !strings.Contains(err.Error(), "gitsi share") {
+		t.Errorf("followed %q: %v", hub, err)
+	}
+	// one that already followed another change does follow
+	if got, _ := g.Out(t.Context(), "ls-remote", "--get-url", "gitsi-hub:C:/older/repos/api.git"); strings.TrimSpace(got) != "gitsi-hub:C:/new/repos/api.git" {
+		t.Errorf("a clone goes to %s", got)
+	}
 }
