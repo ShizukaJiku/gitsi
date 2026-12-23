@@ -2,6 +2,7 @@ package provision
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -69,7 +70,8 @@ type hereTest struct {
 	calls      []string // operations served, "<machine> <op>"
 	fail       func(n int, call string) (before, after bool)
 	twoHubs    bool
-	docker     *fakeDocker // nil: no machine has it
+	dialed     map[string]string // address the hub logged in to -> the key it used
+	docker     *fakeDocker       // nil: no machine has it
 }
 
 func (m *herePC) as(fn func()) {
@@ -221,7 +223,7 @@ func (h *hereTest) peer(m *herePC) *herePC {
 func newHereTest(t *testing.T) *hereTest {
 	t.Helper()
 	base := newMoveTest(t)
-	h := &hereTest{moveTest: base}
+	h := &hereTest{moveTest: base, dialed: map[string]string{}}
 	ops := module.IndexHubOps(mod{}.HubOps())
 	build := func(name, home, addr, pub string, env *module.Env, out *bytes.Buffer) *herePC {
 		m := &herePC{hereTest: h, name: name, home: home, addr: addr, key: pub, env: env, out: out}
@@ -259,12 +261,13 @@ func newHereTest(t *testing.T) *hereTest {
 	runDocker = func(context.Context, io.Reader, io.Writer, ...string) error { return errors.New("no Docker") }
 	runSelf = func(context.Context, *module.Env, []string) error { return errors.New("not expected") }
 	publishHubSelf = func(string, string) (string, error) { return "", nil }
-	moveDial = func(_ context.Context, _ *module.Env, host, _ string, _ int, _ string, _ bool) (*newHub, error) {
+	moveDial = func(_ context.Context, _ *module.Env, host, _ string, _ int, key string, _ bool) (*newHub, error) {
+		h.dialed[host] = key
 		m := h.pc
 		if host == h.laptop.addr {
 			m = h.laptop
 		}
-		return &newHub{Transport: link{m}, lay: m.lay(), git: gitx.New(""), keyFile: "/keys/gitsi", repoURL: func(repos, name string) string { return repos + "/" + name + ".git" }}, nil
+		return &newHub{Transport: link{m}, lay: m.lay(), git: gitx.New(""), keyFile: cmp.Or(key, "/keys/gitsi"), repoURL: func(repos, name string) string { return repos + "/" + name + ".git" }}, nil
 	}
 	startMoveWork = func() error { // in this process, and whole before the answer: the real one goes on by itself
 		hub := h.laptop
@@ -476,6 +479,35 @@ func TestMoveHereAndBack(t *testing.T) {
 	}
 	goes(h.laptop, "folder", h.laptop.lay().Repos+"/api.git")
 	goes(h.pc, "edge", "gitsi-hub:"+h.laptop.lay().Repos+"/api.git")
+}
+
+// An edge paired with a key of its own keeps it as the hub: it is the one the machine that was the hub admits.
+func TestTheNewHubKeepsItsKey(t *testing.T) {
+	h := newHereTest(t)
+	key := filepath.Join(h.pc.home, "keys", "work")
+	h.write(key, "private")
+	h.write(key+".pub", keyOwn+"\n")
+	writeTestKey(t, h.pc.home, keyA) // the usual one is another, which nobody admits
+	h.pc.as(func() {
+		if err := h.pc.env.Config.Update(func(c *config.Config) error { c.Hub.KeyFile = key; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h.greet(h.pc)
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	h.greet(h.laptop)
+	if err := h.laptop.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.pc.out)
+	}
+	h.isHub(h.laptop, 2, h.develop(h.laptop))
+	if got := h.dialed[h.laptop.addr]; got != key {
+		t.Errorf("the new hub logged in with %q, want %q", got, key)
+	}
+	if got := h.pc.env.Config.Hub.KeyFile; got != key {
+		t.Errorf("an edge again, it uses %q, want %q", got, key)
+	}
 }
 
 func TestMoveHereCutAtEveryStep(t *testing.T)   { cutMoveHere(t, false) }

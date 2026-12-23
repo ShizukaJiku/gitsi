@@ -305,7 +305,7 @@ func (w *hubMove) dial(ctx context.Context) error {
 		}
 		return fmt.Errorf("%s was not reached at %s: %w", w.p.To.Label(), r.Host, err)
 	}
-	hub, err := moveDial(ctx, &quiet, r.Host, r.User, r.Port, "", false)
+	hub, err := moveDial(ctx, &quiet, r.Host, r.User, r.Port, w.env.Config.Hub.KeyFile, false)
 	if err != nil {
 		return fmt.Errorf("the hub cannot log in to %s at %s: %w", w.p.To.Label(), r.Host, err)
 	}

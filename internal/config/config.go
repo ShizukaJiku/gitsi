@@ -30,9 +30,10 @@ const (
 
 // Hub describes how to reach the hub from the edge.
 type Hub struct {
-	Host    string `json:"host"`
-	User    string `json:"user"`
-	Port    int    `json:"port,omitempty"`
+	Host string `json:"host"`
+	User string `json:"user"`
+	Port int    `json:"port,omitempty"`
+	// KeyFile is the private key this machine logs in with; also on the hub, to the reserves (empty: ~/.ssh/gitsi_ed25519).
 	KeyFile string `json:"key_file,omitempty"`
 	// PrevKeyFile is the key used before 'setup key': it stays registered on the hub until 'setup key -retire-old'.
 	PrevKeyFile string `json:"prev_key_file,omitempty"`

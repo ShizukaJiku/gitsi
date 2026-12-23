@@ -158,7 +158,7 @@ func recognize(ctx context.Context, hub config.Hub, hostKey string) (tunnel bool
 // Reach is the ssh transport to m, a machine that can become the hub, whether or not it is the hub now. Before anything is sent to
 // it, it must present the host key the hub introduced it with (D52).
 func Reach(ctx context.Context, cfg *config.Config, m machines.Machine) (transport.Sheller, error) {
-	before := config.Hub{}
+	before := config.Hub{KeyFile: cfg.Hub.KeyFile}
 	if cfg.Role == config.RoleEdge {
 		before = cfg.Hub
 	}

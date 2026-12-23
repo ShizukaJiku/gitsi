@@ -105,7 +105,7 @@ func hubReserveAdmitted(ctx context.Context, env *module.Env, _ json.RawMessage,
 	}
 	quiet := *env
 	quiet.Stdout = io.Discard // the real one carries the answer
-	key, err := ensureKey(ctx, &quiet, "")
+	key, err := ensureKey(ctx, &quiet, env.Config.Hub.KeyFile)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func hubReserveLogin(ctx context.Context, env *module.Env, raw json.RawMessage, 
 		}
 		return nil, err
 	}
-	key, err := keyPath("")
+	key, err := keyPath(env.Config.Hub.KeyFile)
 	if err != nil {
 		return nil, err
 	}

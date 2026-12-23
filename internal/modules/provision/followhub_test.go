@@ -308,6 +308,9 @@ func TestReachChecksTheMachineBeforeUsingIt(t *testing.T) {
 	if s := reach(&config.Config{Role: config.RoleHub}); s.Host != "192.0.2.1" || filepath.Base(s.KeyFile) != "gitsi_ed25519" {
 		t.Errorf("from the hub: %+v", s)
 	}
+	if s := reach(&config.Config{Role: config.RoleHub, Hub: config.Hub{KeyFile: f.cfg.Hub.KeyFile + "_work"}}); filepath.Base(s.KeyFile) != "gitsi_ed25519_work" {
+		t.Errorf("from a hub that was an edge with a key of its own: %+v", s)
+	}
 
 	// on another network that address is another machine: only its tunnel leads to it
 	var asked []string
