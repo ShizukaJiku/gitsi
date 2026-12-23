@@ -8,11 +8,21 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 )
 
 // CopyEvery is how often the hub brings the copy of each reserve up to date.
 const CopyEvery = 15 * time.Minute
+
+// LockCopies is held by whoever copies to a reserve: the periodic copy, or a move, never both.
+func LockCopies(wait time.Duration) (release func(), err error) {
+	path, err := config.Path()
+	if err != nil {
+		return nil, err
+	}
+	return fsx.Lock(filepath.Join(filepath.Dir(path), "reserve-copy.lock"), wait)
+}
 
 // Copy is how the copy of what the hub holds goes on one reserve. The hub keeps one per reserve, and each reserve its own.
 type Copy struct {

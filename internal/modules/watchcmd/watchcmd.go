@@ -103,9 +103,15 @@ var startCopies = func() {
 }
 
 func copyIfDue(cfg *config.Config) {
-	if due, err := machines.Of(cfg).CopiesDue(time.Now()); err == nil && len(due) > 0 {
-		startCopies()
+	if due, err := machines.Of(cfg).CopiesDue(time.Now()); err != nil || len(due) == 0 {
+		return
 	}
+	release, err := machines.LockCopies(0)
+	if err != nil { // one is being made, and it may last longer than the time between two
+		return
+	}
+	release()
+	startCopies()
 }
 
 // loadConfig reads the configuration again (a variable in tests).

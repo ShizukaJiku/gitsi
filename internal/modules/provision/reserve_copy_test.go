@@ -241,7 +241,7 @@ func TestTheCopyOfAReserveWaitsItsTurn(t *testing.T) {
 	var release func()
 	h.laptop.as(func() {
 		var err error
-		if release, err = lockCopies(0); err != nil {
+		if release, err = machines.LockCopies(0); err != nil {
 			t.Fatal(err)
 		}
 	})

@@ -158,7 +158,7 @@ func hubMoveYield(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if i < 0 {
 		return nil, &hubop.Error{Code: hubop.CodeForbidden, Message: "this hub does not know that machine as a possible hub"}
 	}
-	release, err := lockCopies(yieldWait)
+	release, err := machines.LockCopies(yieldWait)
 	if err != nil {
 		return nil, err
 	}

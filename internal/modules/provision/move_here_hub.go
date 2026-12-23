@@ -555,7 +555,7 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	if err := w.step("copying, with the hub working"); err != nil {
 		return err
 	}
-	release, err := lockCopies(copyWait)
+	release, err := machines.LockCopies(copyWait)
 	if err != nil {
 		return fmt.Errorf("the periodic copy to a reserve is in progress: try again in a few minutes: %w", err)
 	}

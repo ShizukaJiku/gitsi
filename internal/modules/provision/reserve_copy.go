@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,21 +23,12 @@ import (
 // copyLimit ends a copy that hangs. The next one goes on from what it left.
 const copyLimit = 2 * time.Hour
 
-// lockCopies is held by whoever copies to a reserve: the periodic copy, or a move, never both.
-func lockCopies(wait time.Duration) (release func(), err error) {
-	path, err := config.Path()
-	if err != nil {
-		return nil, err
-	}
-	return fsx.Lock(filepath.Join(filepath.Dir(path), "reserve-copy.lock"), wait)
-}
-
 // copyToReserves is `gitsi __copy-reserves`: it brings up to date the copies that are due.
 func copyToReserves(ctx context.Context, env *module.Env, args []string) error {
 	if len(args) != 0 {
 		return errors.New("gitsi __copy-reserves takes no arguments")
 	}
-	release, err := lockCopies(0)
+	release, err := machines.LockCopies(0)
 	if errors.Is(err, fsx.ErrLocked) {
 		return nil // one is being made
 	}

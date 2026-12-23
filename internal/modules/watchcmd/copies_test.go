@@ -39,4 +39,13 @@ func TestTheSessionOfAnEdgeStartsTheCopiesThatAreDue(t *testing.T) {
 			t.Errorf("tried %s from now: started %d, want %d", tried, started, want)
 		}
 	}
+	release, err := machines.LockCopies(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	started = 0
+	if beat(); started != 0 {
+		t.Error("another was started while one is being made")
+	}
 }
