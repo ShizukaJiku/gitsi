@@ -691,7 +691,7 @@ func (w *hubMove) demote(ctx context.Context, you config.Reserve) error {
 	w.tell("whom this machine lets in; before it is the hub again, run there gitsi setup hub -reserve", err)
 	return w.env.Config.Update(func(c *config.Config) error {
 		c.Role = config.RoleEdge
-		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, PrevKeyFile: c.Hub.PrevKeyFile, Alias: "gitsi-hub"}), w.p.To.Reserve.HostKey)
+		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, PrevKeyFile: c.Hub.PrevKeyFile, Alias: c.Hub.HostAlias()}), w.p.To.Reserve.HostKey)
 		if you.Host != "" {
 			c.Reserve = you
 			for _, e := range edges {

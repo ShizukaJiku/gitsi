@@ -848,3 +848,35 @@ func TestMoveHereSaysThatTheNewHubDoesNotSendEveryCopy(t *testing.T) {
 		}
 	}
 }
+
+// The clones of an edge paired with an alias of its own name it: it is the same after being the hub.
+func TestTheNewHubKeepsItsAlias(t *testing.T) {
+	h := newHereTest(t)
+	h.pc.as(func() {
+		if err := h.pc.env.Config.Update(func(c *config.Config) error { c.Hub.Alias = "work-hub"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	url := "work-hub:" + h.laptop.lay().Repos + "/api.git"
+	goes := func(want string) {
+		t.Helper()
+		h.pc.as(func() {
+			if got, err := gitx.New("").Out(t.Context(), "ls-remote", "--get-url", url); err != nil || got != want {
+				t.Errorf("a clone goes to %q, want %q (%v)", got, want, err)
+			}
+		})
+	}
+	for _, m := range []*herePC{h.pc, h.laptop} {
+		h.greet(m)
+		if err := m.moveHere(); err != nil {
+			t.Fatalf("%v\n%s", err, h.peer(m).out)
+		}
+		if m == h.pc {
+			goes(h.pc.lay().Repos + "/api.git")
+		}
+	}
+	goes(url)
+	if b, _ := os.ReadFile(filepath.Join(h.pc.home, ".ssh", "config")); !strings.Contains(string(b), "Host work-hub") {
+		t.Errorf("ssh config: %s", b)
+	}
+}

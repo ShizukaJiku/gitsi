@@ -364,7 +364,7 @@ func takeOver(ctx context.Context, cfg *config.Config, term int) error {
 	before := fresh.Hub
 	err = cfg.Update(func(c *config.Config) error {
 		leaveHub(c)
-		c.Role, c.Hub = config.RoleHub, config.Hub{KeyFile: before.KeyFile, PrevKeyFile: before.PrevKeyFile} // the reserves admit this key, not another
+		c.Role, c.Hub = config.RoleHub, config.Hub{KeyFile: before.KeyFile, PrevKeyFile: before.PrevKeyFile, Alias: before.Alias} // the reserves admit this key, not another, and its clones name the alias
 		return nil
 	})
 	if err != nil {
