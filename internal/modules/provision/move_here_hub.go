@@ -402,6 +402,9 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	if err != nil {
 		return err
 	}
+	if len(st.Repos) > 0 && !exists(filepath.FromSlash(h.lay.Repos)) { // a disk that is not there is not a hub without repos
+		return fmt.Errorf("the folder of the repos is missing (%s), so the copy was left as it was. If the hub has none, create the folder empty", h.lay.Repos)
+	}
 	if err := w.askReady(ctx, h.extra(st, false)); err != nil {
 		return err
 	}

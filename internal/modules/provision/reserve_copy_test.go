@@ -134,6 +134,27 @@ func TestTheCopyOfAReserveFollowsTheHub(t *testing.T) {
 	}
 }
 
+// The hub's disk of repos is not there: the copy, which would be the only one, stays.
+func TestTheCopyOfAReserveOutlivesTheHubsFolder(t *testing.T) {
+	h := newHereTest(t)
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	want, repos := h.develop(h.laptop), filepath.FromSlash(h.laptop.lay().Repos)
+	if err := os.Rename(repos, repos+"-unplugged"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.copies(h.laptop); err == nil || !strings.Contains(err.Error(), "is missing") {
+		t.Errorf("%v", err)
+	}
+	if got := h.git("--git-dir", filepath.Join(h.pc.lay().Repos+reserveSuffix, "api.git"), "for-each-ref", "--format=%(objectname)", "refs/heads/develop"); got != want {
+		t.Errorf("the copy holds %q, want %s", got, want)
+	}
+	if s := h.status(h.laptop); !strings.Contains(s, "the last attempt failed") {
+		t.Errorf("status: %s", s)
+	}
+}
+
 func TestTheCopyOfAReserveWaitsItsTurn(t *testing.T) {
 	h := newHereTest(t)
 	h.pc.sys.running = false
