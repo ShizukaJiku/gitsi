@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -346,6 +347,9 @@ func unregister(reg machines.Register, row edgeRow, rows []edgeRow, again bool) 
 		return false, false, err
 	}
 	m, found := machines.Find(list, row.Name)
+	if !found && ident.Valid(row.Name) { // its own name: whoever else had its address is another machine
+		return false, false, nil
+	}
 	if !found { // registered without a name: a reserve is also known by its address
 		i := slices.IndexFunc(list, func(m machines.Machine) bool {
 			return slices.Contains(row.Addresses, m.Reserve.Host) && !slices.ContainsFunc(rows, func(o edgeRow) bool {

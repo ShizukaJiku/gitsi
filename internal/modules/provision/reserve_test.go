@@ -427,3 +427,26 @@ func TestRemovingTheKeyOfAReserveEndsItsCopies(t *testing.T) {
 		ended(t, h, reg)
 	})
 }
+
+// An address may be another machine's by now: a key with a name of its own does not take a reserve out for being at the same one.
+func TestRemovingAnEdgeAtTheAddressOfAReserveKeepsIt(t *testing.T) {
+	h := newTestHub(t)
+	if err := h.env.Config.Update(func(c *config.Config) error {
+		c.Role, c.Home = config.RoleHub, filepath.ToSlash(t.TempDir())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reg := machines.Of(h.env.Config)
+	how := machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.8", Port: 22}, User: "ana", HostKey: edFP}
+	if err := reg.SetReserve(machines.Machine{ID: strings.Repeat("b", 32), Name: "ana@pc"}, how); err != nil {
+		t.Fatal(err)
+	}
+	h.admit(t, "bob@pc2", "192.0.2.8", keyA)
+	if err := h.edges("rm", "bob@pc2"); err != nil || strings.Contains(h.out.String(), "no more copies") {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	if list, err := reg.Reserves(""); err != nil || len(list) != 1 {
+		t.Errorf("reserves: %+v %v", list, err)
+	}
+}
