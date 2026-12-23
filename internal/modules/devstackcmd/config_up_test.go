@@ -40,6 +40,11 @@ func TestPinnedVersions(t *testing.T) {
 		"followed": {devstack.State{Applied: edit(func(p *devstack.Plan) {
 			p.Services = map[string]devstack.ServiceVersion{"api": {Commit: "a3"}, "web": {Commit: "w-debug", Hold: true}}
 		})}, updateMode{}, map[string]string{"api": "a3", "web": "w1"}},
+		"brought from another hub": {devstack.State{Applied: base(), Pending: deployed(map[string]string{"web": "w0"}), BroughtPlan: deployed(map[string]string{"api": "a5"})}, updateMode{},
+			map[string]string{"api": "a5"}},
+		"brought, and a failed attempt": {devstack.State{Applied: base(), Pending: deployed(map[string]string{"web": "w6"}), BroughtPlan: deployed(map[string]string{"api": "a5", "web": "w5"}), BroughtTried: true}, updateMode{},
+			map[string]string{"api": "a5", "web": "w6"}},
+		"brought, and updated": {devstack.State{BroughtPlan: deployed(map[string]string{"api": "a5"})}, updateMode{all: true}, map[string]string{}},
 	} {
 		got, err := pinnedVersions(next, c.state, c.update)
 		if err != nil || !maps.Equal(got, c.want) {

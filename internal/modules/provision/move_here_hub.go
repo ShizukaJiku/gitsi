@@ -474,7 +474,21 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	if err != nil {
 		return err
 	}
-	return w.askReady(ctx, readyArgs{Done: &me})
+	return w.askReady(ctx, readyArgs{Done: &me, Deployed: w.deployed(h)})
+}
+
+// deployed is what runs, or ran last, of each project, whose commits the other machine keeps when it is the hub.
+func (w *hubMove) deployed(h holdings) map[string]*devstack.Plan {
+	all := map[string]*devstack.Plan{}
+	for _, p := range h.projects {
+		plan, err := devstack.AppliedPlan(filepath.Join(devstack.Root(h.lay.Home), p.Name))
+		if err != nil { // the copy is worth more than this
+			w.tell("the commits deployed of "+p.Name, err)
+		} else if plan != nil {
+			all[p.Name] = plan
+		}
+	}
+	return all
 }
 
 // sshSessions leaves in $in every process an ssh session started, and in $servers the server's own.

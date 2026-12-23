@@ -1,6 +1,8 @@
 package devstack
 
 import (
+	"bytes"
+	"encoding/json"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -56,6 +58,44 @@ func BringBuilds(work string, builds map[string]BuildRecord) error {
 	return e.save(&s)
 }
 
+// AppliedPlan is what a project's folder has deployed, with only what says which commits that is; nil when nothing is.
+func AppliedPlan(work string) (*Plan, error) {
+	s, err := Engine{Work: work}.Status()
+	if err != nil || s.Applied == nil {
+		return nil, err
+	}
+	p := &Plan{Project: s.Applied.Project, Environment: s.Applied.Environment, Revisions: s.Applied.Revisions, Worktrees: s.Applied.Worktrees, Services: s.Applied.Services}
+	for _, item := range s.Applied.Components {
+		p.Components = append(p.Components, Planned{Name: item.Name, Kind: item.Kind, Repo: item.Repo, Branch: item.Branch})
+	}
+	return p, nil
+}
+
+// BringPlan records in a project's folder what another hub had deployed, so that the next up keeps those commits and not the ones
+// this machine deployed before. Nothing is written when it is the same.
+func BringPlan(work string, p *Plan) error {
+	release, err := lock(work)
+	if err != nil {
+		return err
+	}
+	defer release()
+	e := Engine{Work: work}
+	s, err := e.Status()
+	if err != nil {
+		return err
+	}
+	was, err := json.Marshal(s.BroughtPlan)
+	if err != nil {
+		return err
+	}
+	now, err := json.Marshal(p)
+	if err != nil || !s.BroughtTried && bytes.Equal(was, now) {
+		return err
+	}
+	s.BroughtPlan, s.BroughtTried = p, false
+	return e.save(&s)
+}
+
 // sameSources says whether two builds only differ in the machine that makes them. What the recipe itself asks for (Env) counts.
 func sameSources(b *Build, old, now map[string]string) bool {
 	rest := func(parts map[string]string) map[string]string {
@@ -76,6 +116,8 @@ type Stack struct {
 	Services    []string `json:"services"`
 	// Edge says that it uses destinations an edge reaches: only that edge can start it.
 	Edge bool `json:"edge,omitempty"`
+	// Own are the services with a version of their own, from devstack debug or a worktree: it is only on the hub that ran it.
+	Own []string `json:"own,omitempty"`
 }
 
 // Deployed is what was last applied in a project's folder; false when nothing is.
@@ -84,7 +126,13 @@ func Deployed(work string) (Stack, bool, error) {
 	if err != nil || s.Applied == nil {
 		return Stack{}, false, err
 	}
-	return Stack{Project: filepath.Base(work), Environment: s.Applied.Environment, Services: s.Applied.Requested,
+	var own []string
+	for _, item := range s.Applied.Components {
+		if v := s.Applied.ServiceSource(item); v.Hold || v.Worktree != nil {
+			own = append(own, item.Name)
+		}
+	}
+	return Stack{Project: filepath.Base(work), Environment: s.Applied.Environment, Services: s.Applied.Requested, Own: own,
 		Edge: slices.ContainsFunc(s.Applied.Components, func(item Planned) bool { return item.Kind == "remote" })}, true, nil
 }
 

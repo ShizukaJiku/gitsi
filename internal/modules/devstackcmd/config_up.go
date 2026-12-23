@@ -43,7 +43,13 @@ func pinnedVersions(p devstack.Plan, s devstack.State, update updateMode) (map[s
 		return pins, nil
 	}
 	branches := repoBranches(p)
-	for _, previous := range []*devstack.Plan{s.Applied, s.Pending} { // the failed attempt, when there is one, has the last word
+	last := []*devstack.Plan{s.Applied, s.Pending} // the failed attempt, when there is one, has the last word
+	if s.BroughtPlan != nil {                      // another hub deployed after this one did
+		if last = []*devstack.Plan{s.BroughtPlan}; s.BroughtTried {
+			last = append(last, s.Pending)
+		}
+	}
+	for _, previous := range last {
 		if previous == nil || previous.Environment != p.Environment {
 			continue
 		}

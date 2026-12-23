@@ -48,3 +48,27 @@ func TestABroughtImageIsNotBuiltAgainWhileItsSourcesAreTheSame(t *testing.T) {
 		t.Error("what this machine built is compared with its own tools")
 	}
 }
+
+// Once something is deployed here, the commits of the other hub are of no use.
+func TestWhatIsDeployedReplacesTheBroughtCommits(t *testing.T) {
+	e := fixture(t)
+	if err := os.MkdirAll(e.Work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+		return nil, nil
+	}
+	if err := BringPlan(e.Work, &Plan{Environment: "dev", Revisions: map[string]string{"api": "one"}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := e.Status()
+	if err != nil || s.BroughtPlan == nil {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if err := e.recordSelection(t.Context(), &s, &Plan{Environment: "dev"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.BroughtPlan != nil {
+		t.Errorf("%+v", s.BroughtPlan)
+	}
+}

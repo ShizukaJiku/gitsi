@@ -138,6 +138,8 @@ type readyArgs struct {
 	Replace map[string]map[string]string `json:"replace,omitempty"`
 	Done    *machines.Machine            `json:"done,omitempty"` // the copy is complete, and this is the hub that made it
 	Term    int                          `json:"term,omitempty"` // of the hub that copies
+	// Project -> what the hub has deployed of it, with Done.
+	Deployed map[string]*devstack.Plan `json:"deployed,omitempty"`
 }
 
 // staleHub refuses the hub with that term when a later one is known here: it was replaced, and would undo the copy of the other.
@@ -183,6 +185,9 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 		bad = append(bad, safe.Name("repo name", name))
 	}
 	for _, name := range a.Projects {
+		bad = append(bad, safe.FileName(name), safe.Name("project", name))
+	}
+	for name := range a.Deployed {
 		bad = append(bad, safe.FileName(name), safe.Name("project", name))
 	}
 	for _, name := range a.Files {
@@ -282,6 +287,13 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if a.Done != nil {
 		if err := a.Done.Valid(); err != nil {
 			return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
+		}
+		for name, plan := range a.Deployed {
+			if work := filepath.Join(at.devstack, name); exists(work) {
+				if err := devstack.BringPlan(work, plan); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return struct{}{}, machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) {
 			*c = machines.Copy{At: time.Now(), From: *a.Done, Term: c.Term, Kept: c.Kept}

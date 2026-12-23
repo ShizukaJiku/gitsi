@@ -248,3 +248,59 @@ func TestMoveHereDoesNotWaitForeverForTheFirstCopy(t *testing.T) {
 		t.Error("the hub does not go on")
 	}
 }
+
+// The commits the hub deployed go with each copy, so that the stack starts with them and not with older ones of this machine.
+func TestTheCopyTakesTheDeployedCommits(t *testing.T) {
+	h := newHereTest(t)
+	state := func(m *herePC, folder string) string {
+		return filepath.Join(m.home, ".gitsi", folder, "shop", "state.json")
+	}
+	deploy := func(commit string) {
+		h.write(state(h.laptop, "devstack"), `{"applied":{"project":"shop","environment":"dev","components":[{"name":"app","kind":"service","repository":"api","branch":"main"}],"revisions":{"api":"`+commit+`"}}}`)
+	}
+	theirs := func() devstack.State {
+		s, err := devstack.Engine{Work: filepath.Dir(state(h.pc, "devstack"+reserveSuffix))}.Status()
+		if err != nil || s.BroughtPlan == nil {
+			t.Fatalf("%+v %v", s, err)
+		}
+		return s
+	}
+	deploy("one")
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	if s := theirs(); s.BroughtPlan.Revisions["api"] != "one" || s.BroughtPlan.Environment != "dev" || s.BroughtPlan.Components[0].Branch != "main" || s.Applied != nil {
+		t.Errorf("%+v", s.BroughtPlan)
+	}
+	// it was the hub for a while, with an older commit
+	h.write(state(h.pc, "devstack"+reserveSuffix), `{"applied":{"environment":"dev","revisions":{"api":"zero"}},"brought_plan":{"environment":"dev","revisions":{"api":"one"}},"brought_tried":true}`)
+	deploy("two")
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	if s := theirs(); s.BroughtPlan.Revisions["api"] != "two" || s.BroughtTried || s.Applied.Revisions["api"] != "zero" {
+		t.Errorf("%+v tried %v", s.BroughtPlan, s.BroughtTried)
+	}
+}
+
+func TestStartingAStackSaysWhatDoesNotComeAlong(t *testing.T) {
+	work := filepath.Join(t.TempDir(), "shop")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "state.json"), []byte(`{"applied":{"environment":"dev","components":[{"name":"app","kind":"service"},{"name":"web","kind":"service"}],"service_versions":{"app":{"commit":"x","hold":true}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := devstack.Deployed(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := runSelf
+	t.Cleanup(func() { runSelf = old })
+	runSelf = func(context.Context, *module.Env, []string) error { return nil }
+	var out bytes.Buffer
+	startStacks(t.Context(), &module.Env{Stdout: &out}, []devstack.Stack{s})
+	if !strings.Contains(out.String(), "app ran a version of its own") {
+		t.Errorf("%s", out.String())
+	}
+}

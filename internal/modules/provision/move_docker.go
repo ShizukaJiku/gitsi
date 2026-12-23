@@ -405,6 +405,9 @@ func startStacks(ctx context.Context, env *module.Env, stacks []devstack.Stack) 
 			continue
 		}
 		fmt.Fprintf(env.Stdout, "\nStarting %s here\n", watch.Printable(s.Project, 100))
+		if len(s.Own) > 0 {
+			fmt.Fprintf(env.Stdout, "  %s ran a version of its own (devstack debug or a worktree), which stays on the other machine: it starts with the commit of its repository\n", watch.Printable(strings.Join(s.Own, ", "), 500))
+		}
 		if err := runSelf(ctx, env, args); err != nil {
 			fmt.Fprintf(env.Stdout, "  %s did not start (%v). To try again:\n    %s\n", watch.Printable(s.Project, 100), err, command)
 		}
