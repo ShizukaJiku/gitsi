@@ -78,7 +78,7 @@ type installResult struct {
 func (mod) HubOps() []module.HubOp {
 	return []module.HubOp{{Name: moveStateOp, OnReserve: true, Run: hubMoveState}, {Name: moveInstallOp, OnReserve: true, Run: hubMoveInstall},
 		{Name: moveReadyOp, OnReserve: true, Run: hubMoveReady}, {Name: moveActivateOp, OnReserve: true, Run: hubMoveActivate},
-		{Name: moveYieldOp, Run: hubMoveYield}, {Name: moveStartOp, Run: hubMoveStart}, {Name: moveProgressOp, Run: hubMoveProgress},
+		{Name: moveImagesOp, OnReserve: true, Run: hubMoveImages}, {Name: moveYieldOp, Run: hubMoveYield}, {Name: moveStartOp, Run: hubMoveStart}, {Name: moveProgressOp, Run: hubMoveProgress},
 		{Name: reserveAdmittedOp, Run: hubReserveAdmitted}, {Name: reserveLoginOp, Run: hubReserveLogin}}
 }
 

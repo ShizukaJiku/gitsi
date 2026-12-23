@@ -25,6 +25,7 @@ func (m mod) Commands() []module.Command {
 		{Group: "setup", Name: "move", Summary: "Copy what this hub holds to another one, which is not a reserve", Roles: module.Both, Run: setupMoveCmd, Flags: []string{"-dry-run", "-host", "-key", "-port", "-user", "-yes"}},
 		{Group: "move", Name: "here", Summary: "Make this machine the hub, and the hub one of its edges", Roles: module.Edge, NeedsHub: true, Run: moveHereCmd, Flags: []string{"-dry-run", "-force", "-yes"}},
 		{Name: "__copy-reserves", Summary: "(hub) bring the copies of its reserves up to date", Roles: module.Both, Hidden: true, Run: copyToReserves},
+		{Name: loadImagesName, Summary: "(reserve) take the Docker images the hub sends", Roles: module.Both, Hidden: true, Run: loadImages},
 		{Name: "__move", Summary: "(hub) hand over to the machine that asked for it", Roles: module.Both, Hidden: true, Run: moveWorker},
 		{Group: "setup", Name: "tunnel-token", Summary: "Save the service token of the hub's tunnel (read from stdin)", Roles: module.Edge, Run: tunnelTokenCmd, Flags: []string{"-remove"}},
 		{Group: "setup", Name: "key", Summary: "Change the edge's SSH key without losing access", Roles: module.Edge, NeedsHub: true, Run: setupKeyCmd, Flags: []string{"-key", "-old", "-retire-old"}},

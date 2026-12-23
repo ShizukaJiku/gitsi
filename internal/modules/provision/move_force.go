@@ -108,6 +108,7 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 		fmt.Fprintf(out, "  %s will not be told: when it is back, make it an edge there with gitsi setup edge (%s)\n", name, watch.Printable(err.Error(), 300))
 	}
 	fmt.Fprintln(out, "  To publish gitsi for edges of other systems: gitsi update")
+	fmt.Fprintln(out, "  Its devstack is not running here: gitsi devstack up builds the images this machine lacks")
 	return nil
 }
 
@@ -206,6 +207,7 @@ func (w *hubMove) standDown(ctx context.Context) error {
 	_, err = machines.KeepMandate(machines.Mandate{Term: st.Term, Hub: w.p.To})
 	w.tell("the mandate", err)
 	_ = policy.Audit(w.env.Config.Policy, "hub.stand-down", fmt.Sprintf("%s@%s term %d", w.p.To.Reserve.User, w.p.To.Reserve.Host, st.Term))
+	w.tell("the devstack containers could not be stopped", w.stopStacks(ctx, at.devstack))
 	w.tell("some folders of the hub could not be renamed", at.becomeEdge())
 
 	var kept []string

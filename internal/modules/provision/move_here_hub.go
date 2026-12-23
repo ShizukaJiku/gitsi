@@ -50,6 +50,11 @@ type movePlan struct {
 	Projects int      `json:"projects"`
 	Files    int      `json:"files"`
 	Missing  []string `json:"missing,omitempty"` // what the projects need to build and that machine lacks
+	Images   int      `json:"images,omitempty"`  // of the stacks, to copy
+	// Stacks run on the hub: they stop there and start on the other machine, with the memory its Docker has.
+	Stacks    []devstack.Stack `json:"stacks,omitempty"`
+	Memory    int64            `json:"memory,omitempty"`
+	HubMemory int64            `json:"hub_memory,omitempty"`
 }
 
 // moveProgress is ~/.gitsi/move.json on the hub: the last move, and how it goes.
@@ -115,7 +120,6 @@ func hubMoveProgress(context.Context, *module.Env, json.RawMessage, func(hubop.E
 var (
 	moveIsAdmin   = IsAdmin
 	moveDial      = dialNewHub
-	moveDocker    = composeContainers
 	startMoveWork = func() error {
 		self, err := os.Executable()
 		if err != nil {
@@ -185,12 +189,11 @@ func hubMoveStart(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 
 // hubMove is one move, on the hub.
 type hubMove struct {
-	env    *module.Env
-	hub    *newHub
-	sys    System // only to close the SSH server
-	lay    layout.Layout
-	docker func(context.Context) (string, error)
-	p      moveProgress
+	env *module.Env
+	hub *newHub
+	sys System // only to close the SSH server
+	lay layout.Layout
+	p   moveProgress
 }
 
 func newMove(env *module.Env, p moveProgress) (*hubMove, error) {
@@ -199,13 +202,7 @@ func newMove(env *module.Env, p moveProgress) (*hubMove, error) {
 		return nil, err
 	}
 	sys, err := hubMachine()
-	return &hubMove{env: env, sys: sys, lay: layout.ForHub(env.Config, home), docker: moveDocker, p: p}, err
-}
-
-// composeContainers prints the running containers Compose started and the folder of each one's file.
-func composeContainers(ctx context.Context) (string, error) {
-	out, err := procx.Background(exec.CommandContext(ctx, "docker", "ps", "--format", `{{.Names}}`+"\t"+`{{.Label "cow.docker.compose.project.working_dir"}}`)).Output()
-	return string(out), err
+	return &hubMove{env: env, sys: sys, lay: layout.ForHub(env.Config, home), p: p}, err
 }
 
 // busy says what still runs on this hub and would lose its files.
@@ -231,19 +228,6 @@ func (w *hubMove) busy(ctx context.Context) error {
 			problems = append(problems, "job "+filepath.Base(filepath.Dir(file))+" is still running")
 		} else if err == nil {
 			release()
-		}
-	}
-	if list, err := w.docker(ctx); err == nil { // without Docker, or with its engine stopped, nothing runs
-		var names []string
-		for line := range strings.Lines(list) {
-			name, dir, _ := strings.Cut(strings.TrimSpace(line), "\t")
-			if rel, err := filepath.Rel(root, dir); dir != "" && err == nil && filepath.IsLocal(rel) {
-				names = append(names, name)
-			}
-		}
-		if len(names) > 0 {
-			slices.Sort(names)
-			problems = append(problems, fmt.Sprintf("%d devstack containers are running. Stop them with 'gitsi devstack stop'; the ones it leaves: docker stop %s", len(names), strings.Join(names, " ")))
 		}
 	}
 	if len(problems) > 0 {
@@ -315,7 +299,21 @@ func (w *hubMove) plan(ctx context.Context) (movePlan, error) {
 	if err := h.fits(todo); err != nil {
 		return movePlan{}, err
 	}
-	return movePlan{Repos: len(todo.repos), Projects: len(todo.projects), Files: len(todo.files), Missing: st.Missing}, nil
+	plan := movePlan{Repos: len(todo.repos), Projects: len(todo.projects), Files: len(todo.files), Missing: st.Missing}
+	stacks, names, err := w.stacks(ctx)
+	if err != nil || len(stacks)+len(names) == 0 {
+		return plan, err
+	}
+	lack, _, there, err := w.lackingImages(ctx, names)
+	if err != nil {
+		return movePlan{}, err
+	}
+	if !there.Engine {
+		return movePlan{}, errNoDocker
+	}
+	plan.Images, plan.Stacks, plan.Memory = len(lack), stacks, there.Memory
+	plan.HubMemory, _ = engineMemory(ctx)
+	return plan, nil
 }
 
 // compare reads what this hub holds and what the other machine has of it. The last copy also takes the mailbox.
@@ -523,6 +521,9 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	if err := w.copy(ctx, false); err != nil {
 		return err
 	}
+	if err := w.copyImages(ctx); err != nil {
+		return err
+	}
 	if err := w.ready(ctx); err != nil { // it may have taken a while
 		return err
 	}
@@ -628,6 +629,7 @@ func (w *hubMove) after(ctx context.Context, term int) {
 	w.tell("the other machine did not confirm that it is the hub; its next command finishes it", err)
 	lay, at, err := ownPlaces(w.env.Config)
 	if err == nil {
+		w.tell("the devstack containers could not be stopped", w.stopStacks(ctx, at.devstack))
 		err = errors.Join(at.becomeEdge(), setAside(filepath.FromSlash(lay.Mailbox)))
 	}
 	w.tell("some folders of the hub could not be renamed", err)

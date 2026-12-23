@@ -26,6 +26,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
@@ -365,7 +366,15 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	fmt.Fprintf(out, "This machine becomes the hub, and %s one of its edges.\n", cfg.Hub.Host)
 	fmt.Fprintf(out, "  To copy: %d repos, %d projects, %d files. The hub works meanwhile; then it closes for the last copy, and the edges wait.\n", plan.Repos, plan.Projects, plan.Files)
-	fmt.Fprintln(out, "  Containers, images and volumes stay where they are.")
+	for _, s := range plan.Stacks {
+		fmt.Fprintln(out, watch.Printable(fmt.Sprintf("  The devstack %s (%s) stops there and starts here, with empty volumes.", s.Project, s.Environment), 300))
+	}
+	if plan.Images > 0 {
+		fmt.Fprintf(out, "  %d Docker images to copy.\n", plan.Images)
+	}
+	if len(plan.Stacks) > 0 && plan.Memory < plan.HubMemory {
+		fmt.Fprintf(out, "  Warning: Docker has less memory here (%s) than on the hub (%s)\n", progress.Bytes(plan.Memory), progress.Bytes(plan.HubMemory))
+	}
 	for _, m := range plan.Missing {
 		fmt.Fprintln(out, watch.Printable("  This machine lacks, to build the projects: "+m, 300))
 	}
@@ -385,15 +394,19 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	req.Check = false
-	if err := env.CallHub(ctx, moveStartOp, req, &plan, nil); err != nil && !silent(err) { // without an answer it may have started: waitMove asks
+	if err := env.CallHub(ctx, moveStartOp, req, nil, nil); err != nil && !silent(err) { // without an answer it may have started: waitMove asks
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	if err := waitMove(ctx, env); err != nil {
+		for _, s := range plan.Stacks {
+			fmt.Fprintf(out, "  If this machine ends up as the hub, start its devstack: %s\n", watch.Printable("gitsi "+strings.Join(upCommand(s), " "), 2000))
+		}
 		return err
 	}
 	fmt.Fprintln(out, "\nDone. This machine is the hub, and the other edges follow it by themselves.")
 	fmt.Fprintln(out, "  To publish gitsi for edges of other systems: gitsi update")
 	fmt.Fprintln(out, "  What the machine that was the hub may do as an edge is off until it says so, there: gitsi policy show")
+	startStacks(ctx, env, plan.Stacks)
 	return nil
 }
 

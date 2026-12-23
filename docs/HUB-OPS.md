@@ -99,7 +99,7 @@ in a session of their own with the capability `session/1` (D35).
 
 ## Operations on a reserve
 A machine prepared with `gitsi setup hub -reserve` is an edge, and also serves `setup.move-state`, `setup.move-install`,
-`setup.move-ready` and `setup.move-activate`, so that the hub can copy to it. In the greeting the hub asks for `reserve/1`: with it
+`setup.move-ready`, `setup.move-images` and `setup.move-activate`, so that the hub can copy to it. In the greeting the hub asks for `reserve/1`: with it
 that machine answers as itself, and not with where the hub is.
 
 ## When the hub is another machine now
@@ -128,6 +128,7 @@ it). The edge checks that machine and uses it from then on (docs/DECISIONS.md, D
 | `setup.move-yield` | `id` (the machine that took its place) | for a hub that was replaced while it was off. It logs in to that machine, which must be a reserve it knows and the hub with a later term, sets aside what that one lacks and becomes its edge | none |
 | `setup.move-progress` | - | `state` (`running`, `failed`, `done`), `step`, `error` of the last move. Once the hub handed over, the answer is the one of a machine that is not the hub | none |
 | `setup.move-ready` | `create` (repo -> branch), `drop` (repos), `projects`, `unref` (repo -> ref -> commit), `done` | only on a reserve: prepares its copy. The repos and projects it drops are renamed, not deleted; a ref is deleted only at that commit, which goes to the audit. `done` (the hub that made it) records that the copy is complete | none |
+| `setup.move-images` | `names`, `builds` (project -> component -> `key`, `image`, `parts`) | only on a reserve: `engine` (whether Docker runs), `memory` (bytes its containers can use) and `images` (the ones of `names` it has: `id`, `sum`). `builds` records there the builds of images that were copied. The images themselves go to the standard input of `gitsi __load-images` | none |
 | `setup.move-activate` | `term` | only on a reserve: it becomes the hub with that term, which must be later than the one it knows. Repeating it changes nothing | none |
 | `setup.move-install` | `item` (a mailbox upload), `projects` (revision of each one in it), `hosts` | `set_aside`: the folder where files that were different went. The item always leaves the mailbox: it carries private values. Only `devstack/<project>/...`, `proxy-ca/<name>` and `mailbox/<box>/<id>/` `data` and `meta.json` are accepted | none |
 | `update.binary` | `os`, `arch` (Go's names) | `path` on the hub, `sha256`, `size` of the gitsi published for that platform (an arm64 Windows or macOS edge also gets amd64) | none |

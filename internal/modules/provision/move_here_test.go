@@ -66,6 +66,7 @@ type hereTest struct {
 	calls      []string // operations served, "<machine> <op>"
 	fail       func(n int, call string) (before, after bool)
 	twoHubs    bool
+	docker     *fakeDocker // nil: no machine has it
 }
 
 func (m *herePC) as(fn func()) {
@@ -123,16 +124,20 @@ func (link) Forward(context.Context, []transport.Forward) (transport.Tunnel, err
 
 var errCut = &fault.Error{Kind: fault.Unreachable, Msg: "the connection was cut"}
 
-func (l link) Call(ctx context.Context, _ string, in io.Reader, out, stderr io.Writer) (int, error) {
+func (l link) Call(ctx context.Context, command string, in io.Reader, out, stderr io.Writer) (int, error) {
 	if !l.sys.running {
 		return 0, errCut
 	}
-	l.reload()
-	raw, err := io.ReadAll(in)
+	raw, err := io.ReadAll(in) // before looking at l: whoever writes it runs at once, and which machine this is depends on the environment
 	if err != nil {
 		return 0, err
 	}
+	l.reload()
 	call := l.name + " ?"
+	images := strings.Contains(command, loadImagesName)
+	if images {
+		call = l.name + " " + loadImagesName
+	}
 	for op := range l.env.HubOps {
 		if bytes.Contains(raw, []byte(`"`+op+`"`)) {
 			call = l.name + " " + op
@@ -149,6 +154,21 @@ func (l link) Call(ctx context.Context, _ string, in io.Reader, out, stderr io.W
 	answer := out
 	if after {
 		answer = io.Discard
+	}
+	if images {
+		l.as(func() {
+			env := *l.env
+			env.Stdin = bytes.NewReader(raw)
+			err = loadImages(ctx, &env, nil)
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1, nil
+		}
+		if after {
+			return 0, errCut
+		}
+		return 0, nil
 	}
 	l.as(func() {
 		err = hubop.Serve(ctx, bytes.NewReader(raw), answer, stderr, module.HubLookup(l.env, l.env.HubOps))
@@ -226,13 +246,14 @@ func newHereTest(t *testing.T) *hereTest {
 		m.env.LayoutFn = func(context.Context) (layout.Layout, error) { return o.lay(), nil }
 	}
 
-	oldWork, oldDial, oldAdmin, oldDocker, oldPublish, oldPoll, oldRetry := startMoveWork, moveDial, moveIsAdmin, moveDocker, publishHubSelf, movePoll, activateRetry
+	oldWork, oldDial, oldAdmin, oldDocker, oldSelf, oldPublish, oldPoll, oldRetry := startMoveWork, moveDial, moveIsAdmin, runDocker, runSelf, publishHubSelf, movePoll, activateRetry
 	t.Cleanup(func() {
-		startMoveWork, moveDial, moveIsAdmin, moveDocker, publishHubSelf, movePoll, activateRetry = oldWork, oldDial, oldAdmin, oldDocker, oldPublish, oldPoll, oldRetry
+		startMoveWork, moveDial, moveIsAdmin, runDocker, runSelf, publishHubSelf, movePoll, activateRetry = oldWork, oldDial, oldAdmin, oldDocker, oldSelf, oldPublish, oldPoll, oldRetry
 	})
 	movePoll, activateRetry = time.Millisecond, 0
 	moveIsAdmin = func() bool { return true }
-	moveDocker = func(context.Context) (string, error) { return "", errors.New("no Docker") }
+	runDocker = func(context.Context, io.Reader, io.Writer, ...string) error { return errors.New("no Docker") }
+	runSelf = func(context.Context, *module.Env, []string) error { return errors.New("not expected") }
 	publishHubSelf = func(string, string) (string, error) { return "", nil }
 	moveDial = func(_ context.Context, _ *module.Env, host, _ string, _ int, _ string, _ bool) (*newHub, error) {
 		m := h.pc
@@ -456,6 +477,7 @@ func TestMoveHereAndBack(t *testing.T) {
 // The move is cut at every operation between the two machines, before it is done and after, when only the answer is lost.
 func TestMoveHereCutAtEveryStep(t *testing.T) {
 	h := newHereTest(t)
+	h.stack()
 	if err := h.pc.moveHere(); err != nil {
 		t.Fatalf("%v\n%s\n%s", err, h.pc.out, h.laptop.out)
 	}
@@ -468,6 +490,7 @@ func TestMoveHereCutAtEveryStep(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%d %s lost=%v", n, h.calls[n-1], lost), func(t *testing.T) {
 				h := newHereTest(t)
+				d := h.stack()
 				want := h.develop(h.laptop)
 				h.fail = func(i int, _ string) (bool, bool) { return i == n && !lost, i == n && lost }
 				err := h.pc.moveHere()
@@ -482,11 +505,17 @@ func TestMoveHereCutAtEveryStep(t *testing.T) {
 					if h.develop(h.laptop) != want {
 						t.Fatal("the hub is not as it was")
 					}
+					if len(d.running[h.laptop.home]) == 0 {
+						t.Fatal("the stack of the hub was stopped")
+					}
 					if err := h.pc.moveHere(); err != nil {
 						t.Fatalf("running it again: %v\n%s", err, h.laptop.out)
 					}
 				}
 				h.isHub(h.pc, 1, want)
+				if len(d.running[h.laptop.home]) != 0 || len(d.ups) != 1 && !strings.Contains(h.pc.out.String(), "start its devstack: gitsi devstack up --project shop") {
+					t.Errorf("the stack: %v, %v\n%s", d.running, d.ups, h.pc.out)
+				}
 			})
 		}
 	}
@@ -525,11 +554,7 @@ func TestMoveHereRefusesWithoutChangingAnything(t *testing.T) {
 			})
 		}},
 		{"a command in progress", "mvn install", func(h *hereTest) { h.laptop.sessions = "powershell.exe -c mvn install\r\n" }},
-		{"the stack is up", "devstack containers are running", func(h *hereTest) {
-			moveDocker = func(context.Context) (string, error) {
-				return "api\t" + filepath.Join(h.laptop.lay().Home, "devstack", "shop"), nil
-			}
-		}},
+		{"the stack is up and there is no Docker here", "Start Docker there", func(h *hereTest) { h.stack().off[h.pc.home] = true }},
 		{"without administrator rights", "not an administrator", func(*hereTest) { moveIsAdmin = func() bool { return false } }},
 		{"a machine the hub does not know", "does not know that machine", func(h *hereTest) {
 			h.laptop.as(func() { _ = machines.Of(h.laptop.env.Config).Forget("pc") })

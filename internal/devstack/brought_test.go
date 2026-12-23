@@ -1,0 +1,50 @@
+package devstack
+
+import (
+	"context"
+	"io"
+	"maps"
+	"os"
+	"testing"
+)
+
+func TestABroughtImageIsNotBuiltAgainWhileItsSourcesAreTheSame(t *testing.T) {
+	e := fixture(t)
+	if err := os.MkdirAll(e.Work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+		return []byte("sha256:here"), nil
+	}
+	parts := map[string]string{"recipe": "r", "inputs": "i", "tool PATH": "there", "tool FLAVOR": "x"}
+	if err := BringBuilds(e.Work, map[string]BuildRecord{"api": {Key: "there", Image: "sha256:here", Parts: parts}}); err != nil {
+		t.Fatal(err)
+	}
+	reason := func(change func(parts map[string]string)) string {
+		t.Helper()
+		s, err := e.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := maps.Clone(parts)
+		now["tool PATH"], now["tool jdk_release"] = "here", "other"
+		change(now)
+		return e.jobReason(t.Context(), &s, buildJob{item: Planned{Name: "api"}, c: Component{Image: "api:local", Build: &Build{Env: []string{"FLAVOR"}}}, key: "here", parts: now}, true)
+	}
+	if got := reason(func(map[string]string) {}); got != "" {
+		t.Errorf("built again: %s", got)
+	}
+	if reason(func(p map[string]string) { p["inputs"] = "other" }) == "" {
+		t.Error("other sources did not build")
+	}
+	if reason(func(p map[string]string) { p["tool FLAVOR"] = "y" }) == "" {
+		t.Error("another value of a variable the recipe names did not build")
+	}
+	s, _ := e.Status()
+	if err := e.recordBuild(&s, "api", "api:local", "own", "sha256:here"); err != nil {
+		t.Fatal(err)
+	}
+	if reason(func(map[string]string) {}) == "" {
+		t.Error("what this machine built is compared with its own tools")
+	}
+}

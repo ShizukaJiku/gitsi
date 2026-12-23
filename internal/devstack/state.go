@@ -32,6 +32,7 @@ type State struct {
 	PendingSource    string                       `json:"-"`
 	Builds           map[string]string            `json:"-"`
 	BuildParts       map[string]map[string]string `json:"build_parts,omitempty"` // what each recorded build key was made of, to say what changed
+	Brought          map[string]bool              `json:"brought,omitempty"`     // builds another hub made: see BringBuilds
 	Jobs             map[string]string            `json:"-"`
 	restoredTags     map[string]string
 	effective        string

@@ -131,8 +131,10 @@ gitsi move here [-dry-run]   # this machine becomes the hub, and the hub one of 
 ```
 
 It copies the repos, the projects with their private values, the mailbox and the aliases while the hub works, closes the hub for the
-last copy and hands over. If something fails before that, the hub stays as it was. To go back, run it on the other machine. Stop the
-devstack first: containers, images and volumes are not moved.
+last copy and hands over. If something fails before that, the hub stays as it was. To go back, run it on the other machine.
+
+A devstack that is running goes along: its Docker images are copied, its containers stop on the old hub and start on the new one,
+with empty volumes. If it uses destinations of an edge, the command says what to run on that edge to start it.
 
 While any edge runs `gitsi watch`, the hub also brings the copy on each prepared machine up to date every 15 minutes, private values
 included, so that there is little left to copy. `gitsi status` says how old it is, on the hub and on that machine. The waiting mailbox
