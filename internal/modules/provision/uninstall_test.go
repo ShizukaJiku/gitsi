@@ -193,6 +193,49 @@ func TestUninstallKeepsTheReposOfAReserve(t *testing.T) {
 	}
 }
 
+// The hub's folders of a reserve are in the home it chose, with the private values of the projects, whatever its role is now.
+func TestUninstallRemovesTheHubsFoldersOfAReserve(t *testing.T) {
+	root := t.TempDir()
+	place := filepath.Join(root, "place")
+	const aside = ".before-20260101-000000.000"
+	write := func(rel string) string {
+		p := filepath.Join(place, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil || os.WriteFile(p, []byte("x"), 0o600) != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	var gone, kept []string
+	for _, rel := range []string{"devstack.reserve/shop/private/shop.json", "devstack" + aside + "/shop/private/shop.json", "devstack.reserve" + aside + "/shop/private/shop.json",
+		"mailbox" + aside + "/inbox/x/data", "before-move/20260101-000000/devstack/shop/private/shop.json", "machines/machines.json", "gitsi.exe"} {
+		gone = append(gone, write(rel))
+	}
+	for _, rel := range []string{"mine.txt", "repos.reserve/app.git/HEAD", "repos" + aside + "/app.git/HEAD", "devstack" + aside + "/shop/worktrees/app/mine.txt"} {
+		kept = append(kept, write(rel))
+	}
+	cfg := config.Default()
+	cfg.Home = filepath.ToSlash(place)
+	u := uninstaller{
+		cfg: cfg, home: filepath.Join(root, "home"), cache: filepath.Join(root, "cache"), self: filepath.Join(root, "gitsi.exe"), sys: &uninstallSystem{}, admin: true,
+		removeLogon: func() error { return nil }, removeCompletion: func(context.Context) error { return nil },
+	}
+	var out bytes.Buffer
+	env := &module.Env{Stdin: strings.NewReader("y\n"), Stdout: &out, Stderr: &out, Config: cfg}
+	if err := u.run(context.Background(), env, false, false); err != nil {
+		t.Fatalf("%v\n%s", err, &out)
+	}
+	for _, p := range gone {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s must go: %v", p, err)
+		}
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s must stay: %v", p, err)
+		}
+	}
+}
+
 // setup hub -user may have admitted another user: uninstall removes the keys of that one too.
 func TestUninstallHubRemovesTheKeysOfTheAdmittedUser(t *testing.T) {
 	t.Setenv("USERNAME", "builder")

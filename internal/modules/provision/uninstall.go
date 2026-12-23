@@ -45,21 +45,14 @@ type step struct {
 func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	add := func(what string, do func(context.Context) error) { list = append(list, step{what, do}) }
 	own := filepath.Join(u.home, ".gitsi")
-	var hubHome string
-	var keep []string
-	if u.cfg.Role == config.RoleHub {
-		lay := layout.ForHub(u.cfg, u.home)
-		hubHome = filepath.FromSlash(lay.Home)
-	}
-	// an edge may hold them too: a copy of the hub's, or what was set aside when it stopped being the hub
-	repos, _ := filepath.Glob(filepath.FromSlash(layout.ForHub(u.cfg, u.home).Repos) + "*")
-	keep = append(keep, repos...)
+	// an edge may have a hub's folders too: a copy of the hub's, or what was set aside when it stopped being the hub
+	lay := layout.ForHub(u.cfg, u.home)
+	hubHome := filepath.FromSlash(lay.Home)
+	keep, _ := filepath.Glob(filepath.FromSlash(lay.Repos) + "*")
 	for _, root := range []string{own, hubHome} {
-		if root != "" {
-			copies, _ := filepath.Glob(filepath.Join(root, "devstack*", "*", "worktrees"))
-			aside, _ := filepath.Glob(filepath.Join(root, "*", "devstack", "*", "worktrees")) // set aside by setup move
-			keep = append(append(keep, copies...), aside...)
-		}
+		copies, _ := filepath.Glob(filepath.Join(root, "devstack*", "*", "worktrees"))
+		aside, _ := filepath.Glob(filepath.Join(root, "*", "devstack", "*", "worktrees")) // set aside by setup move
+		keep = append(append(keep, copies...), aside...)
 	}
 	within := func(dir, p string) bool {
 		rel, err := filepath.Rel(dir, p)
@@ -95,7 +88,7 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 
 		clientDir := filepath.Join(u.cache, "gitsi", "docker", dockercli.Dir)
 		dirs := []string{filepath.Join(u.cache, "gitsi", "bin"), filepath.Join(u.home, ".gitsi", "bin"), clientDir}
-		if hubHome != "" {
+		if hubHome != own || u.cfg.Role == config.RoleHub {
 			dirs = append(dirs, hubHome)
 		}
 		add("remove from the account's PATH: "+strings.Join(dirs, ", "), func(ctx context.Context) error {
@@ -152,13 +145,15 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 		list = append(list, hub...)
 	}
 
-	if hubHome != "" && hubHome != own { // a folder the user chose: only what gitsi creates there
-		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "devstack.reserve", "devstack.edge", machines.Folder, "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
+	if hubHome != own { // a folder the user chose: only what gitsi creates there
+		for _, n := range []string{"mailbox", "jobs", "work", "mirror", "clip", "watch", "devstack", "devstack.reserve", "devstack.edge", "before-move", machines.Folder, "docker-ssh", dockercli.Dir, ".cleanup", layout.BinaryName} {
 			remove(filepath.Join(hubHome, n))
 		}
-		old, _ := filepath.Glob(filepath.Join(hubHome, layout.BinaryName+".old-*"))
-		for _, p := range old {
-			remove(p)
+		for _, pattern := range []string{layout.BinaryName + ".old-*", "devstack.before-*", "devstack.reserve.before-*", "mailbox.before-*"} {
+			old, _ := filepath.Glob(filepath.Join(hubHome, pattern))
+			for _, p := range old {
+				remove(p)
+			}
 		}
 		// bin may be a folder of the user's: only the per-platform gitsi update -publish put there, then what is left empty
 		bin := filepath.Join(hubHome, "bin")
