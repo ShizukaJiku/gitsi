@@ -64,6 +64,36 @@ func (h *hereTest) putAway(commit string) {
 	h.Errorf("%s is in none of %v", commit, found)
 }
 
+// cede hands over from the laptop, in its place, without what follows.
+func (h *hereTest) cede() {
+	h.Helper()
+	list, err := machines.Of(h.laptop.env.Config).Reserves("")
+	if err != nil {
+		h.Fatal(err)
+	}
+	w := &hubMove{env: h.laptop.env, sys: h.laptop, p: moveProgress{To: list[0], You: machines.Reserve{Reserve: config.Reserve{Host: h.laptop.addr, Port: 22}}}}
+	me, merr := thisMachine()
+	if err := errors.Join(merr, w.dial(h.Context())); err != nil {
+		h.Fatal(err)
+	}
+	if _, err := w.cede(me); err != nil {
+		h.Fatal(err)
+	}
+}
+
+// It is paired with another hub before it ends that: what it knows of the earlier one does not come back.
+func TestWhatFollowsCedingForgetsTheEarlierHub(t *testing.T) {
+	h := newHereTest(t)
+	h.laptop.as(func() {
+		h.cede()
+		err := errors.Join(h.laptop.env.Config.Update(func(c *config.Config) error { c.Hub.Host = "192.0.2.77"; return nil }), machines.ForgetHub(),
+			finishLeaving(t.Context(), h.laptop.env))
+		if known, kerr := machines.KnownMandate(); err != nil || kerr != nil || known.Term != 0 {
+			t.Errorf("%+v %v %v", known, err, kerr)
+		}
+	})
+}
+
 // The process that hands over dies after ceding: the next command of that machine ends its work.
 func TestWhatFollowsCedingIsEndedLater(t *testing.T) {
 	move := func(from, to string) func(places) error {
@@ -79,18 +109,8 @@ func TestWhatFollowsCedingIsEndedLater(t *testing.T) {
 			want := h.develop(h.laptop)
 			var at places
 			h.laptop.as(func() {
-				list, err := machines.Of(h.laptop.env.Config).Reserves("")
-				if err != nil {
-					t.Fatal(err)
-				}
-				w := &hubMove{env: h.laptop.env, sys: h.laptop, p: moveProgress{To: list[0], You: machines.Reserve{Reserve: config.Reserve{Host: h.laptop.addr, Port: 22}}}}
-				me, merr := thisMachine()
-				if err := errors.Join(merr, w.dial(t.Context())); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := w.cede(me); err != nil {
-					t.Fatal(err)
-				}
+				h.cede()
+				var err error
 				if _, at, err = ownPlaces(h.laptop.env.Config); err != nil {
 					t.Fatal(err)
 				}

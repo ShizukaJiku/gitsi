@@ -156,8 +156,10 @@ func finishLeaving(ctx context.Context, env *module.Env) error {
 	if p, err = readMoveFile(file); err != nil || p.State != moveLeaving { // another command just did it
 		return err
 	}
-	if _, err := machines.KeepMandate(machines.Mandate{Term: p.Term, Hub: p.To}); err != nil {
-		return err
+	if env.Config.Hub.Host == p.To.Reserve.Host { // otherwise it was paired with another hub since
+		if _, err := machines.KeepMandate(machines.Mandate{Term: p.Term, Hub: p.To}); err != nil {
+			return err
+		}
 	}
 	w := &hubMove{env: env, p: p}
 	err = w.leave(ctx, func(dir string) error {
