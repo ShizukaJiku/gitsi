@@ -64,6 +64,7 @@ func TestSharedMailboxBetweenTwoEdgesAndTheHub(t *testing.T) {
 	if got := list(edge); strings.Contains(got, "report.txt") {
 		t.Fatalf("B took it and still lists it:\n%s", got)
 	}
+	as(t, "HUB")
 	if got := list(hub); !strings.Contains(got, "report.txt") {
 		t.Fatalf("the hub does not see what A sent:\n%s", got)
 	}

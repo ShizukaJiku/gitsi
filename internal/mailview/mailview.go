@@ -46,7 +46,7 @@ func Recipient(cfg *config.Config, who string) string {
 		return who
 	}
 	name := machines.Of(cfg).Name(who)
-	if name != who && mailbox.SameMachine(name, Me()) { // the alias of this hub
+	if mailbox.SameMachine(name, Me()) { // this hub, by its name or its alias
 		return mailbox.Hub
 	}
 	return name

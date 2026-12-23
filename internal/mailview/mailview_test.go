@@ -84,3 +84,17 @@ func TestASharedItemStaysWhileAnEdgeIsUnknown(t *testing.T) {
 		}
 	}
 }
+
+// The hub's own name is the hub too, as its alias is: an item for that name would wait for an edge that does not exist.
+func TestTheNameOfTheHubIsTheHub(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	cfg := config.Default()
+	cfg.Role = config.RoleHub
+	for who, want := range map[string]string{Me(): mailbox.Hub, strings.ToUpper(Me()): mailbox.Hub, mailbox.Hub: mailbox.Hub, "me@A": "me@A"} {
+		if got := Recipient(cfg, who); got != want {
+			t.Errorf("%s: %q, want %q", who, got, want)
+		}
+	}
+}
