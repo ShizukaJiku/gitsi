@@ -174,6 +174,10 @@ func finishLeaving(ctx context.Context, env *module.Env) error {
 // FinishLeaving is finishLeaving at the start of a command: it says nothing, because `gitsi status` does, and a folder in use is not
 // tried again for a minute.
 func FinishLeaving(ctx context.Context, cfg *config.Config) {
+	if cfg.Role == config.RoleHub {
+		_ = stayHub() // the next command tries again
+		return
+	}
 	file, err := moveRecord()
 	if err != nil || cfg.Role != config.RoleEdge {
 		return
@@ -182,4 +186,43 @@ func FinishLeaving(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	_ = finishLeaving(ctx, &module.Env{Config: cfg, Stdout: io.Discard, Stderr: io.Discard})
+}
+
+// stayHub ends what a machine that is still the hub began to cede, when that was cut before it did: it had already written down that
+// the hub is the other one, so it would announce no term, and an edge that knows an earlier change would not take it for the hub.
+func stayHub() error {
+	file, err := moveRecord()
+	if err != nil {
+		return err
+	}
+	if p, err := readMoveFile(file); err != nil || p.State != moveLeaving {
+		return err
+	}
+	release, err := fsx.Lock(file+".lock", 0) // whoever is ceding holds it
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := readMoveFile(file)
+	if err != nil || p.State != moveLeaving {
+		return err
+	}
+	if cfg, err := config.Load(); err != nil || cfg.Role != config.RoleHub { // it ceded meanwhile
+		return err
+	}
+	known, err := machines.KnownMandate()
+	if err != nil {
+		return err
+	}
+	if known.Term == p.Term && known.Hub.ID == p.To.ID {
+		self, err := machines.LocalID()
+		if err != nil {
+			return err
+		}
+		if _, err := machines.KeepMandate(machines.Mandate{Term: p.Term + 1, Hub: machines.Machine{ID: self}}); err != nil {
+			return err
+		}
+	}
+	p.State, p.Error = moveFailed, endedBefore(p.Step)
+	return p.save()
 }

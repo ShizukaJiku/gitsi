@@ -133,3 +133,33 @@ func TestWhatFollowsCedingIsEndedLater(t *testing.T) {
 		})
 	}
 }
+
+// The machine loses power between writing down who the next hub is and ceding: it is still the hub, and says so with a later term.
+func TestAHubThatDidNotGetToCedeKeepsATerm(t *testing.T) {
+	h := newHereTest(t)
+	h.laptop.as(func() {
+		list, err := machines.Of(h.laptop.env.Config).Reserves("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &hubMove{env: h.laptop.env, p: moveProgress{To: list[0], Term: 4}}
+		err = w.beginLeaving()
+		_, merr := machines.KeepMandate(machines.Mandate{Term: 4, Hub: list[0]})
+		if err = errors.Join(err, merr); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // only once
+			FinishLeaving(t.Context(), h.laptop.env.Config)
+			if known, err := machines.KnownMandate(); err != nil || known.Term != 5 || known.Hub.ID != h.laptop.id() {
+				t.Errorf("mandate = %+v %v", known, err)
+			}
+		}
+		if p, _, err := readMove(); err != nil || p.State != moveFailed || p.Error == "" {
+			t.Errorf("move = %+v %v", p, err)
+		}
+	})
+	if err := h.pc.moveHere(); err != nil { // and it can be tried again
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	h.isHub(h.pc, 6, h.develop(h.pc))
+}
