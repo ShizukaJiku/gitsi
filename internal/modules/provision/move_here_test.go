@@ -828,3 +828,23 @@ func TestAHubWithoutItsEdgesOnRecordCanComeBack(t *testing.T) {
 	}
 	h.isHub(h.laptop, 2, h.develop(h.laptop))
 }
+
+// clip.auto belongs to each machine: who copied on the hub and pasted on the edges is told that the new hub does not send by itself.
+func TestMoveHereSaysThatTheNewHubDoesNotSendEveryCopy(t *testing.T) {
+	for _, tc := range []struct{ hub, here, told bool }{{true, false, true}, {true, true, false}, {false, false, false}} {
+		h := newHereTest(t)
+		for m, on := range map[*herePC]bool{h.laptop: tc.hub, h.pc: tc.here} {
+			m.as(func() {
+				if err := m.env.Config.Update(func(c *config.Config) error { c.Clip.Auto = on; return nil }); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+		if err := h.pc.moveHere(); err != nil {
+			t.Fatalf("%v\n%s", err, h.laptop.out)
+		}
+		if got := strings.Contains(h.pc.out.String(), "Send every copy"); got != tc.told {
+			t.Errorf("%+v: told %v\n%s", tc, got, h.pc.out)
+		}
+	}
+}

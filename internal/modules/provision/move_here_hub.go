@@ -58,6 +58,7 @@ type movePlan struct {
 	Stacks    []devstack.Stack `json:"stacks,omitempty"`
 	Memory    int64            `json:"memory,omitempty"`
 	HubMemory int64            `json:"hub_memory,omitempty"`
+	ClipAuto  bool             `json:"clip_auto,omitempty"` // the hub sends every copy
 }
 
 // moveProgress is ~/.gitsi/move.json on the hub: the last move, and how it goes.
@@ -331,7 +332,7 @@ func (w *hubMove) plan(ctx context.Context) (movePlan, error) {
 	if err := errors.Join(h.fits(todo), w.mailFits()); err != nil {
 		return movePlan{}, err
 	}
-	plan := movePlan{Repos: len(todo.repos), Projects: len(todo.projects), Files: len(todo.files), Missing: st.Missing}
+	plan := movePlan{Repos: len(todo.repos), Projects: len(todo.projects), Files: len(todo.files), Missing: st.Missing, ClipAuto: w.env.Config.Clip.Auto}
 	stacks, names, err := w.stacks(ctx)
 	if err != nil || len(stacks)+len(names) == 0 {
 		return plan, err

@@ -481,6 +481,9 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	fmt.Fprintln(out, "\nDone. This machine is the hub, and the other edges follow it by themselves.")
 	fmt.Fprintln(out, "  To publish gitsi for edges of other systems: gitsi update")
 	fmt.Fprintln(out, "  What the machine that was the hub may do as an edge is off until it says so, there: gitsi policy")
+	if plan.ClipAuto && !env.Config.Clip.Auto {
+		fmt.Fprintln(out, "  The other machine sent every copy of its clipboard; this one, only with the hotkey. To send every copy: \"Send every copy\" in the tray menu")
+	}
 	startStacks(ctx, env, plan.Stacks)
 	return nil
 }
