@@ -187,6 +187,13 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 		} else {
 			fmt.Fprintln(d.Out, "Updated gitsi's configuration")
 		}
+		reserves, err := machines.KnownReserves()
+		if err != nil {
+			fmt.Fprintf(d.Out, "Warning: the machines that may become the hub could not be read, and they may not admit the new key: %v\n", err)
+		}
+		for _, m := range reserves {
+			fmt.Fprintf(d.Out, "%s, which may become the hub, does not admit the new key yet, so this machine could not use it. On that machine, as Administrator: gitsi setup hub -reserve\n", m.Label())
+		}
 	}
 
 	if !o.Retire {
