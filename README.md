@@ -138,23 +138,28 @@ While any edge runs `gitsi watch`, the hub also brings the copy on each prepared
 included, so that there is little left to copy. `gitsi status` says how old it is, on the hub and on that machine. The waiting mailbox
 items are only copied when the hub moves.
 
+When the hub is lost and does not answer, a prepared machine takes its place with that copy:
+
+```powershell
+gitsi move here -force [-dry-run]
+```
+
+It says how old the copy is and asks; what was done on the hub since then is not in it. The other edges follow it. When the machine
+that was the hub is back, it becomes an edge by itself the first time either one sees the other (at a heartbeat of `gitsi watch`):
+the repos and projects it holds different, and its waiting mailbox items, are set aside in `~/.gitsi/repos.before-<date>`,
+`devstack.before-<date>` and `mailbox.before-<date>`, and `gitsi status` there names them until you delete them. Until that moment an
+edge that reaches it still uses it.
+
 To copy the hub to a machine that is not prepared as a reserve, set it up with `setup hub` and run `gitsi setup move` on the current one:
 
 ```powershell
 gitsi setup move -host <new-hub-ip> -user <user-on-it> -dry-run   # what would be copied, and what the new hub lacks to build
 gitsi setup move -host <new-hub-ip> -user <user-on-it>            # copies it and checks the copy; run it again to copy what changed
-gitsi setup move -finish                                          # as Administrator: this machine becomes an edge of the new hub
-gitsi setup move -undo                                            # as Administrator: it becomes the hub again, with what it held
 ```
 
 It copies the bridge repos with every branch and mirror, the registered devstack projects with their private values, the folders of
 this machine those values name, the proxy's CAs and the agents' hosts. The current hub keeps working. On the new one no branch is
 overwritten, and a file that was different goes to `~/.gitsi/before-move`.
-
-`-finish` closes this machine's SSH server, copies what changed since and the waiting mailbox items, and sets the hub's state aside
-in `~/.gitsi/hub-<date>`; the bridge repos stay where they are and nothing is deleted. It refuses while a job, a deployment or a
-devstack's containers are running, and if a step fails everything goes back as it was. Then each other edge runs `setup edge` with the
-new hub. `-undo` lists first what was done on the new hub, which it does not bring. Both accept `-dry-run`.
 
 With `-hostkey SHA256:...`, `setup edge` compares the fingerprint itself, pins it, and a different one aborts before the configuration
 is saved. `gitsi` with no arguments says whether the machine is an **EDGE** or a **HUB** and shows only what applies to
@@ -185,8 +190,8 @@ the machine where it runs, and ends by naming the program file to delete.
 ## Commands at a glance
 | Group | Purpose | Commands |
 |---|---|---|
-| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy the hub to another machine and hand over), `tunnel-token` (the token of the hub's tunnel), `completion` (Tab in PowerShell) |
-| `move` | change which machine is the hub | `here` (this one becomes the hub, and the hub one of its edges) |
+| `setup` | prepare the machine and set its role | `edge`, `hub` (`hub ls`, `hub rm`: its edges), `key` (change the edge's key without cutting access), `move` (copy what the hub holds to another one), `tunnel-token` (the token of the hub's tunnel), `completion` (Tab in PowerShell) |
+| `move` | change which machine is the hub | `here` (this one becomes the hub, and the hub one of its edges; `-force` when the hub is lost) |
 | `repo` | Git repos through the bridge | `share` `get` `list` `sync` `status` `publish` |
 | `mirror` | origin branches the edge keeps mirrored on the bridge | `add` `ls` `rm` `sync` |
 | `provider` | commands the edge serves to a devstack target (`provider: <name>`), opt-in with the `gateway` policy | `add` `ls` `rm` |

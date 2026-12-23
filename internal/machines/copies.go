@@ -19,6 +19,8 @@ type Copy struct {
 	At    time.Time `json:"at,omitzero"`    // the last complete one
 	Tried time.Time `json:"tried,omitzero"` // the last time it was started
 	Error string    `json:"error,omitempty"`
+	From  Machine   `json:"from,omitzero"`  // on a reserve: the hub that made it
+	Kept  []string  `json:"kept,omitempty"` // on a machine that was replaced as the hub: folders with what the new one lacks
 }
 
 // Due reports whether it is time to make it again. A date in the future is a clock that was set back.

@@ -50,11 +50,10 @@ func (u uninstaller) steps() (list []step, needsAdmin bool) {
 	if u.cfg.Role == config.RoleHub {
 		lay := layout.ForHub(u.cfg, u.home)
 		hubHome = filepath.FromSlash(lay.Home)
-		keep = append(keep, filepath.FromSlash(lay.Repos))
 	}
-	if u.cfg.Move.Aside != "" { // a hub that handed over: its repos stayed
-		keep = append(keep, filepath.FromSlash(layout.ForHub(u.cfg, u.home).Repos))
-	}
+	// an edge may hold them too: a copy of the hub's, or what was set aside when it stopped being the hub
+	repos, _ := filepath.Glob(filepath.FromSlash(layout.ForHub(u.cfg, u.home).Repos) + "*")
+	keep = append(keep, repos...)
 	for _, root := range []string{own, hubHome} {
 		if root != "" {
 			copies, _ := filepath.Glob(filepath.Join(root, "devstack*", "*", "worktrees"))

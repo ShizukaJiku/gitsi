@@ -166,7 +166,6 @@ type Config struct {
 	Agent     Agent               `json:"agent,omitzero"`
 	// Edges are, on the hub, the machines `setup hub` admitted.
 	Edges []Edge `json:"edges,omitempty"`
-	Move  Move   `json:"move,omitzero"`
 	// Reserve is set on an edge that `setup hub -reserve` left ready to become the hub.
 	Reserve Reserve `json:"reserve,omitzero"`
 	// Mailbox is, on the hub, how it serves the mailbox to every machine.
@@ -177,15 +176,6 @@ type Config struct {
 type Mailbox struct {
 	// Shared: what any machine sends reaches every other one (or those given with -to), and each takes it for itself.
 	Shared bool `json:"shared,omitempty"`
-}
-
-// Move is the hub this one was copied to (gitsi setup move). Once -finish hands over to it, the rest is what -undo needs.
-type Move struct {
-	Hub      Hub      `json:"hub"`
-	Aside    string   `json:"aside,omitempty"` // folder, in this hub's home, that holds its state
-	PrevHub  Hub      `json:"prev_hub,omitzero"`
-	Admitted []string `json:"admitted,omitempty"` // what the firewall admitted
-	SSHPort  int      `json:"ssh_port,omitempty"`
 }
 
 // Reserve is how the other machines reach this one, as `setup hub -reserve` checked it.

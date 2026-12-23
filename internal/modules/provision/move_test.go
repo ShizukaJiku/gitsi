@@ -204,7 +204,7 @@ func (m *moveTest) project() string {
 
 func (m *moveTest) move(dry, yes bool) error {
 	m.out.Reset()
-	return moveTo(context.Background(), m.env, m.hub, dry, yes, false)
+	return moveTo(context.Background(), m.env, m.hub, dry, yes)
 }
 
 func (m *moveTest) theirs(rel string) string {

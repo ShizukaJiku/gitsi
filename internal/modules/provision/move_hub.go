@@ -25,6 +25,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -45,6 +46,7 @@ type stateArgs struct {
 	Files []string `json:"files,omitempty"` // names (movedPath) whose hash is wanted
 	Tools []string `json:"tools,omitempty"`
 	Java  []string `json:"java,omitempty"`
+	Me    string   `json:"me,omitempty"` // the machine that asks
 }
 
 type hubState struct {
@@ -54,8 +56,11 @@ type hubState struct {
 	Files    map[string]string            `json:"files"` // name -> SHA256; a missing file is absent
 	Hosts    []string                     `json:"hosts"`
 	Missing  []string                     `json:"missing"` // what the projects need to build and the hub lacks
-	Mail     int                          `json:"mail"`    // items waiting in its mailbox
 	Mailbox  config.Mailbox               `json:"mailbox,omitzero"`
+	// Hub says that this machine is a hub too, with that term, and You how it reaches the one that asks.
+	Hub  bool           `json:"hub,omitempty"`
+	Term int            `json:"term,omitempty"`
+	You  config.Reserve `json:"you,omitzero"`
 }
 
 type installArgs struct {
@@ -73,7 +78,7 @@ type installResult struct {
 func (mod) HubOps() []module.HubOp {
 	return []module.HubOp{{Name: moveStateOp, OnReserve: true, Run: hubMoveState}, {Name: moveInstallOp, OnReserve: true, Run: hubMoveInstall},
 		{Name: moveReadyOp, OnReserve: true, Run: hubMoveReady}, {Name: moveActivateOp, OnReserve: true, Run: hubMoveActivate},
-		{Name: moveStartOp, Run: hubMoveStart}, {Name: moveProgressOp, Run: hubMoveProgress},
+		{Name: moveYieldOp, Run: hubMoveYield}, {Name: moveStartOp, Run: hubMoveStart}, {Name: moveProgressOp, Run: hubMoveProgress},
 		{Name: reserveAdmittedOp, Run: hubReserveAdmitted}, {Name: reserveLoginOp, Run: hubReserveLogin}}
 }
 
@@ -121,12 +126,19 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if st.Projects, err = devstack.Registered(at.devstack); err != nil {
 		return nil, err
 	}
-	for _, box := range []mailbox.Box{mailbox.Inbox, mailbox.Outbox} {
-		items, err := (&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}).List(box)
+	if st.Hub = env.Config.Role == config.RoleHub; st.Hub {
+		known, err := machines.KnownMandate()
 		if err != nil {
 			return nil, err
 		}
-		st.Mail += len(items)
+		list, err := machines.Of(env.Config).List()
+		if err != nil {
+			return nil, err
+		}
+		st.Term = known.Term
+		if i := slices.IndexFunc(list, func(m machines.Machine) bool { return m.ID == a.Me }); i >= 0 {
+			st.You = list[i].Reserve.Reserve
+		}
 	}
 	for _, name := range a.Files {
 		p, err := movedPath(lay, at, name)

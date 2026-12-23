@@ -1,0 +1,204 @@
+package provision
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+)
+
+// lost is a hub that copied to its reserve, worked on alone and went off; and the reserve took its place and worked too.
+type lost struct {
+	*hereTest
+	own, theirs, alone string // commits: only the old hub's develop, the new hub's, and a repo only the old hub has
+}
+
+func newLost(t *testing.T) lost {
+	t.Helper()
+	h := lost{hereTest: newHereTest(t)}
+	h.laptop.as(func() { h.commit(h.laptop.lay().Repos, "same", "refs/heads/main", "same") })
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	h.laptop.as(func() {
+		h.own = h.commit(h.laptop.lay().Repos, "api", "refs/heads/develop", "only on the laptop")
+		h.alone = h.commit(h.laptop.lay().Repos, "alone", "refs/heads/main", "only on the laptop")
+		private := filepath.Join(h.laptop.lay().Home, "devstack", "shop", "private", "shop.json")
+		var values map[string]string
+		b, err := os.ReadFile(private)
+		if err = errors.Join(err, json.Unmarshal(b, &values)); err != nil {
+			t.Fatal(err)
+		}
+		values["TOKEN"] = "only on the laptop"
+		b, _ = json.Marshal(values)
+		h.write(private, string(b))
+	})
+	h.laptop.sys.running = false
+	if err := h.pc.moveHere("-force"); err != nil {
+		t.Fatalf("%v\n%s", err, h.pc.out)
+	}
+	if h.pc.env.Config.Role != config.RoleHub || !strings.Contains(h.pc.out.String(), "copy, of ") {
+		t.Fatalf("%+v\n%s", h.pc.env.Config, h.pc.out)
+	}
+	h.pc.as(func() { h.theirs = h.commit(h.pc.lay().Repos, "api", "refs/heads/develop", "on the pc") })
+	h.laptop.sys.running = true
+	return h
+}
+
+// stoodDown checks that the machine that was the hub is an edge, and that nothing of its own was lost.
+func (h lost) stoodDown() {
+	h.Helper()
+	if c := h.laptop.env.Config; c.Role != config.RoleEdge || c.Hub.Host != h.pc.addr || c.Reserve.Host != h.laptop.addr {
+		h.Fatalf("the laptop: %+v", c)
+	}
+	home := h.laptop.lay().Home
+	only := func(pattern string) string {
+		h.Helper()
+		found, _ := filepath.Glob(filepath.Join(filepath.FromSlash(home), pattern))
+		if len(found) != 1 {
+			h.Fatalf("%s: %v", pattern, found)
+		}
+		return found[0]
+	}
+	for name, commit := range map[string]string{"api": h.own, "alone": h.alone} {
+		if got := h.git("--git-dir", only("repos.before-*/"+name+".git"), "for-each-ref", "--format=%(objectname)"); !strings.Contains(got, commit) {
+			h.Errorf("%s set aside holds %s, want %s", name, got, commit)
+		}
+	}
+	if same, _ := filepath.Glob(filepath.Join(filepath.FromSlash(home), "repos.before-*", "same.git")); len(same) != 0 {
+		h.Errorf("a repo that is the same on both was set aside: %v", same)
+	}
+	if b, _ := os.ReadFile(only("devstack.before-*/shop/private/shop.json")); !strings.Contains(string(b), "only on the laptop") {
+		h.Errorf("private values: %s", b)
+	}
+	if items, err := (&mailbox.Store{Root: only("mailbox.before-*")}).List(mailbox.Inbox); err != nil || len(items) != 1 {
+		h.Errorf("mailbox: %v %v", items, err)
+	}
+	if s := h.status(h.laptop); strings.Count(s, ".before-") != 3 {
+		h.Errorf("status does not say where it is: %s", s)
+	}
+	if got := h.develop(h.pc); got != h.theirs {
+		h.Errorf("develop on the hub is %s, want %s", got, h.theirs)
+	}
+	h.laptop.as(func() {
+		if m, ok := machines.Elsewhere(h.laptop.env.Config); !ok || m.Hub.ID != h.pc.id() || m.Term != 1 {
+			h.Errorf("the laptop does not say who is the hub: %+v", m)
+		}
+	})
+}
+
+func TestForceAndTheHubThatComesBack(t *testing.T) {
+	for _, first := range []string{"laptop", "pc"} { // which of the two sees the other
+		t.Run(first, func(t *testing.T) {
+			h := newLost(t)
+			sees := h.laptop
+			if first == "pc" {
+				sees = h.pc
+			}
+			if err := h.copies(sees); err != nil {
+				t.Fatal(err)
+			}
+			h.stoodDown()
+
+			// the new hub copies to it, and then it can be the hub again
+			if err := h.copies(h.pc); err != nil {
+				t.Fatal(err)
+			}
+			h.stoodDown()
+			h.twoHubs = false
+			h.greet(h.laptop)
+			if err := h.laptop.moveHere(); err != nil {
+				t.Fatalf("%v\n%s", err, h.pc.out)
+			}
+			if h.laptop.env.Config.Role != config.RoleHub || h.pc.env.Config.Role != config.RoleEdge || h.twoHubs || h.develop(h.laptop) != h.theirs {
+				t.Errorf("going back: %+v, develop %s", h.laptop.env.Config, h.develop(h.laptop))
+			}
+		})
+	}
+}
+
+// Whatever is cut while the old hub stands down, what only it has is still there, and the next try ends it.
+func TestStandDownCutAtEveryStep(t *testing.T) {
+	h := newLost(t)
+	before := len(h.calls)
+	if err := h.copies(h.pc); err != nil {
+		t.Fatal(err)
+	}
+	steps := h.calls[before:]
+	for i, step := range steps { // from the first change on its copy, it is a copy like any other (TestMoveHereCutAtEveryStep)
+		if strings.HasSuffix(step, moveReadyOp) {
+			steps = steps[:i+1]
+			break
+		}
+	}
+	t.Logf("operations: %v", steps)
+	for i, step := range steps {
+		for _, after := range []bool{false, true} {
+			if after && strings.HasSuffix(step, moveStateOp) {
+				continue
+			}
+			t.Run(fmt.Sprintf("%d %s lost=%v", i+1, step, after), func(t *testing.T) {
+				h := newLost(t)
+				n := len(h.calls) + i + 1
+				h.fail = func(c int, _ string) (bool, bool) { return c == n && !after, c == n && after }
+				_ = h.copies(h.pc)
+				h.fail = nil
+				if err := h.copies(h.pc); err != nil {
+					t.Fatal(err)
+				}
+				h.stoodDown()
+			})
+		}
+	}
+}
+
+func TestForceRefuses(t *testing.T) {
+	h := newHereTest(t)
+	refused := func(want string) {
+		t.Helper()
+		err := h.pc.moveHere("-force")
+		refuses(t, want, err, want)
+		if h.pc.env.Config.Role != config.RoleEdge {
+			t.Fatal("it became the hub")
+		}
+	}
+	refused("the hub answers")
+	h.laptop.sys.running = false
+	refused("no complete copy")
+	h.laptop.sys.running = true
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	h.laptop.sys.running = false
+	if err := h.pc.moveHere("-force", "-dry-run"); err != nil || h.pc.env.Config.Role != config.RoleEdge || !strings.Contains(h.pc.out.String(), "Nothing was changed") {
+		t.Errorf("%v\n%s", err, h.pc.out)
+	}
+	cut := errCut
+	errCut = &fault.Error{Kind: fault.Auth, Msg: "permission denied"}
+	t.Cleanup(func() { errCut = cut })
+	refused("Turn it off first")
+}
+
+// A machine cannot make a hub stand down by asking: it must be the hub, with a later term.
+func TestYieldChecksWhoAsks(t *testing.T) {
+	h := newHereTest(t)
+	h.laptop.as(func() {
+		_, err := hubMoveYield(t.Context(), h.laptop.env, []byte(`{"id":"0123456789abcdef0123456789abcdef"}`), nil)
+		refuses(t, "unknown machine", err, "does not know that machine")
+		_, err = hubMoveYield(t.Context(), h.laptop.env, []byte(`{"id":"`+h.pc.id()+`"}`), nil)
+		if err == nil {
+			t.Error("an edge made the hub stand down")
+		}
+	})
+	if h.laptop.reload(); h.laptop.env.Config.Role != config.RoleHub {
+		t.Error("it is not the hub any more")
+	}
+}

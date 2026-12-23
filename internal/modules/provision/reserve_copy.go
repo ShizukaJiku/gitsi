@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,6 +62,9 @@ func copyToReserves(ctx context.Context, env *module.Env, args []string) error {
 			return err
 		}
 		err := copyTo(ctx, env, m)
+		if env.Config.Role != config.RoleHub { // that one took its place
+			return err
+		}
 		errs = append(errs, err, reg.KeepCopy(m.ID, func(c *machines.Copy) {
 			if c.Error = ""; err != nil {
 				c.Error = watch.Printable(err.Error(), 500)
@@ -75,8 +79,11 @@ func copyToReserves(ctx context.Context, env *module.Env, args []string) error {
 func copyTo(ctx context.Context, env *module.Env, m machines.Machine) error {
 	ctx, cancel := context.WithTimeout(ctx, copyLimit)
 	defer cancel()
-	w := &hubMove{handover: &handover{env: env}, p: moveProgress{To: m}}
+	w := &hubMove{env: env, p: moveProgress{To: m}}
 	if err := w.dial(ctx); err != nil {
+		return err
+	}
+	if done, err := w.settle(ctx); done || err != nil {
 		return err
 	}
 	return w.copy(ctx, false)
@@ -100,7 +107,12 @@ func Copied(_ context.Context, env *module.Env) (string, any, error) {
 			return "", nil, nil
 		}
 		self, err := machines.LocalID()
-		return "what the hub holds: " + age(all[self]), all[self], err
+		text := "what the hub holds: " + age(all[self])
+		kept := slices.DeleteFunc(slices.Clone(all[self].Kept), func(dir string) bool { return !exists(dir) }) // until the user deletes them
+		if len(kept) > 0 {
+			text += "; it was the hub, and only here are: " + strings.Join(kept, ", ")
+		}
+		return text, all[self], err
 	}
 	list, err := reg.Reserves("")
 	if err != nil || len(list) == 0 {

@@ -170,16 +170,15 @@ func TestUninstallHubKeepsTheUsersBinFolder(t *testing.T) {
 	}
 }
 
-// A hub that handed over is an edge, but its bridge repos stayed on it.
-func TestUninstallKeepsTheReposOfAHubThatHandedOver(t *testing.T) {
+// An edge that was the hub, or may be it, holds repos too: the copy, and what was set aside because no other machine has it.
+func TestUninstallKeepsTheReposOfAReserve(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	head := filepath.Join(home, ".gitsi", "repos", "app.git", "HEAD")
+	head := filepath.Join(home, ".gitsi", "repos.before-20260101-000000.000", "app.git", "HEAD")
 	if err := os.MkdirAll(filepath.Dir(head), 0o755); err != nil || os.WriteFile(head, []byte("ref"), 0o600) != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Default()
-	cfg.Move.Aside = "hub-1"
 	u := uninstaller{
 		cfg: cfg, home: home, cache: filepath.Join(root, "cache"), self: filepath.Join(root, "gitsi.exe"), sys: &uninstallSystem{}, admin: true,
 		removeLogon: func() error { return nil }, removeCompletion: func(context.Context) error { return nil },

@@ -17,6 +17,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
@@ -28,6 +29,25 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
+
+// sshSystem keeps whether sshd runs, besides the firewall rule.
+type sshSystem struct {
+	firewallSystem
+	running  bool
+	startErr error // Start-Service sshd fails with it
+}
+
+func (s *sshSystem) PowerShell(ctx context.Context, script string) (string, error) {
+	out, err := s.firewallSystem.PowerShell(ctx, script)
+	if strings.Contains(script, "Stop-Service sshd") {
+		s.running, s.admitted = false, nil
+	}
+	if strings.Contains(script, "Start-Service sshd") {
+		s.running = true
+		err = errors.Join(err, s.startErr)
+	}
+	return out, err
+}
 
 // herePC is a whole machine: its home, its configuration and its (fake) SSH server.
 type herePC struct {
@@ -219,7 +239,7 @@ func newHereTest(t *testing.T) *hereTest {
 		if host == h.laptop.addr {
 			m = h.laptop
 		}
-		return &newHub{Transport: link{m}, lay: m.lay(), git: gitx.New(""), keyFile: "/keys/gitsi", os: "windows", repoURL: func(repos, name string) string { return repos + "/" + name + ".git" }}, nil
+		return &newHub{Transport: link{m}, lay: m.lay(), git: gitx.New(""), keyFile: "/keys/gitsi", repoURL: func(repos, name string) string { return repos + "/" + name + ".git" }}, nil
 	}
 	startMoveWork = func() error { // in this process, and whole before the answer: the real one goes on by itself
 		hub := h.laptop
@@ -540,5 +560,43 @@ func TestSSHSessionScriptsAreValidPowerShell(t *testing.T) {
 		if out, err := sys.PowerShell(t.Context(), "$ErrorActionPreference = 'Stop'; $null = [scriptblock]::Create('"+strings.ReplaceAll(s, "'", "''")+"')"); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
+	}
+}
+
+func TestMoveHereRefusesWhileTheHubWorks(t *testing.T) {
+	h := newHereTest(t)
+	job := filepath.Join(filepath.FromSlash(h.laptop.lay().Jobs), "0a0b0c0d", "running")
+	h.write(job, "")
+	for want, hold := range map[string]func() (func(), error){
+		"job 0a0b0c0d is still running": func() (func(), error) { return fsx.Lock(job, 0) },
+		"another operation is deploying shop": func() (func(), error) {
+			return devstack.LockProject(filepath.Join(h.laptop.lay().Home, "devstack", "shop"))
+		},
+	} {
+		release, err := hold()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = h.pc.moveHere()
+		release()
+		if err == nil || !strings.Contains(err.Error(), want) || h.laptop.env.Config.Role != config.RoleHub {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+}
+
+// The items keep their numbers, so the new hub must not give those numbers again.
+func TestMoveHereKeepsMailboxNumbersUnique(t *testing.T) {
+	h := newHereTest(t)
+	h.write(filepath.Join(filepath.FromSlash(h.laptop.lay().Mailbox), ".seq"), "40\n")
+	if _, err := (&mailbox.Store{Root: filepath.FromSlash(h.laptop.lay().Mailbox)}).Add(mailbox.Inbox, mailbox.Text, "numbered", strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatal(err)
+	}
+	it, err := (&mailbox.Store{Root: filepath.FromSlash(h.pc.lay().Mailbox)}).Add(mailbox.Inbox, mailbox.Text, "new", strings.NewReader("y"))
+	if err != nil || it.N <= 41 {
+		t.Fatalf("the new item has number %d (%v), and the moved one 41", it.N, err)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -157,7 +158,7 @@ func hubMoveStart(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if i < 0 {
 		return nil, errors.New("the hub does not know that machine as a possible hub. There, as Administrator: gitsi setup hub -reserve")
 	}
-	w, err := newMove(ctx, env, moveProgress{State: moveRunning, Step: "starting", To: list[i], You: a.You, Term: a.Term})
+	w, err := newMove(env, moveProgress{State: moveRunning, Step: "starting", To: list[i], You: a.You, Term: a.Term})
 	if err != nil {
 		return nil, err
 	}
@@ -184,21 +185,71 @@ func hubMoveStart(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 
 // hubMove is one move, on the hub.
 type hubMove struct {
-	*handover
-	p moveProgress
+	env    *module.Env
+	hub    *newHub
+	sys    System // only to close the SSH server
+	lay    layout.Layout
+	docker func(context.Context) (string, error)
+	p      moveProgress
 }
 
-func newMove(_ context.Context, env *module.Env, p moveProgress) (*hubMove, error) {
+func newMove(env *module.Env, p moveProgress) (*hubMove, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
 	sys, err := hubMachine()
-	if err != nil {
-		return nil, err
+	return &hubMove{env: env, sys: sys, lay: layout.ForHub(env.Config, home), docker: moveDocker, p: p}, err
+}
+
+// composeContainers prints the running containers Compose started and the folder of each one's file.
+func composeContainers(ctx context.Context) (string, error) {
+	out, err := procx.Background(exec.CommandContext(ctx, "docker", "ps", "--format", `{{.Names}}`+"\t"+`{{.Label "cow.docker.compose.project.working_dir"}}`)).Output()
+	return string(out), err
+}
+
+// busy says what still runs on this hub and would lose its files.
+func (w *hubMove) busy(ctx context.Context) error {
+	var problems []string
+	root := devstack.Root(w.lay.Home)
+	projects, _ := os.ReadDir(root)
+	for _, p := range projects {
+		if !p.IsDir() {
+			continue
+		}
+		release, err := devstack.LockProject(filepath.Join(root, p.Name()))
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		release()
 	}
-	h, err := newHandover(env, nil, sys)
-	if err != nil {
-		return nil, err
+	running, _ := filepath.Glob(filepath.Join(filepath.FromSlash(w.lay.Jobs), "*", "running"))
+	for _, file := range running { // a job holds this lock while it runs
+		release, err := fsx.Lock(file, 0)
+		if errors.Is(err, fsx.ErrLocked) {
+			problems = append(problems, "job "+filepath.Base(filepath.Dir(file))+" is still running")
+		} else if err == nil {
+			release()
+		}
 	}
-	h.docker = moveDocker
-	return &hubMove{handover: h, p: p}, nil
+	if list, err := w.docker(ctx); err == nil { // without Docker, or with its engine stopped, nothing runs
+		var names []string
+		for line := range strings.Lines(list) {
+			name, dir, _ := strings.Cut(strings.TrimSpace(line), "\t")
+			if rel, err := filepath.Rel(root, dir); dir != "" && err == nil && filepath.IsLocal(rel) {
+				names = append(names, name)
+			}
+		}
+		if len(names) > 0 {
+			slices.Sort(names)
+			problems = append(problems, fmt.Sprintf("%d devstack containers are running. Stop them with 'gitsi devstack stop'; the ones it leaves: docker stop %s", len(names), strings.Join(names, " ")))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("this hub is in use, so nothing was changed:\n  %s", strings.Join(problems, "\n  "))
+	}
+	return nil
 }
 
 // ready says why the hub cannot move now.
@@ -283,7 +334,11 @@ func (w *hubMove) compare(ctx context.Context, last bool) (h holdings, st hubSta
 }
 
 func (w *hubMove) theirs(ctx context.Context, h holdings) (st hubState, err error) {
-	if err = w.hub.call(ctx, w.env, moveStateOp, h.query(), &st); err == nil {
+	q := h.query()
+	if q.Me, err = machines.LocalID(); err != nil {
+		return st, err
+	}
+	if err = w.hub.call(ctx, w.env, moveStateOp, q, &st); err == nil {
 		w.hub.repos = st.ReposDir
 	}
 	return st, err
@@ -361,7 +416,11 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	if problems := left.problems(failed, after); len(problems) > 0 {
 		return fmt.Errorf("the copy is not complete:\n  %s", strings.Join(problems, "\n  "))
 	}
-	return w.hub.call(ctx, w.env, moveReadyOp, readyArgs{Done: true}, nil)
+	me, err := thisMachine()
+	if err != nil {
+		return err
+	}
+	return w.hub.call(ctx, w.env, moveReadyOp, readyArgs{Done: &me}, nil)
 }
 
 // sshSessions leaves in $in every process an ssh session started, and in $servers the server's own.
@@ -423,7 +482,7 @@ func moveWorker(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	defer release()
-	w, err := newMove(ctx, env, p)
+	w, err := newMove(env, p)
 	if err == nil {
 		err = w.run(ctx)
 	}
@@ -481,11 +540,10 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	if err := w.busy(ctx); err != nil { // nothing else can start now
 		return err
 	}
-	id, err := machines.LocalID()
+	me, err := thisMachine()
 	if err != nil {
 		return err
 	}
-	me := machines.Machine{ID: id, Name: localName(), Version: version.Version}
 	if err := machines.Of(w.env.Config).SetReserve(me, w.p.You); err != nil { // the register goes there: this machine is a reserve from now on
 		return err
 	}
@@ -502,6 +560,11 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	return nil
 }
 
+func thisMachine() (machines.Machine, error) {
+	id, err := machines.LocalID()
+	return machines.Machine{ID: id, Name: localName(), Version: version.Version}, err
+}
+
 // cede is the moment this machine stops being the hub. It is saved here before the other machine knows, so a cut leaves no hub for
 // a while, and never two: asked by the other machine, this one says that it is the hub.
 func (w *hubMove) cede(me machines.Machine) (term int, err error) {
@@ -513,29 +576,44 @@ func (w *hubMove) cede(me machines.Machine) (term int, err error) {
 	if _, err := machines.KeepMandate(machines.Mandate{Term: term, Hub: w.p.To}); err != nil {
 		return 0, err
 	}
-	err = w.env.Config.Update(func(c *config.Config) error {
-		c.Role, c.Hub = config.RoleEdge, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, Alias: "gitsi-hub"})
-		c.Reserve, c.Move = w.p.You.Reserve, config.Move{}
-		if c.RemoteName == "" {
-			c.RemoteName = "hub"
-		}
-		return nil
-	})
-	if err != nil { // still the hub: with a term of its own again
+	if err := w.demote(w.p.You.Reserve); err != nil { // still the hub: with a term of its own again
 		_, merr := machines.KeepMandate(machines.Mandate{Term: term + 1, Hub: me})
 		return 0, errors.Join(err, merr)
 	}
 	return term, nil
 }
 
+// demote saves that this machine is an edge of the other one, and how the others reach it.
+func (w *hubMove) demote(you config.Reserve) error {
+	return w.env.Config.Update(func(c *config.Config) error {
+		c.Role, c.Hub = config.RoleEdge, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, Alias: "gitsi-hub"})
+		if you.Host != "" {
+			c.Reserve = you
+		}
+		if c.RemoteName == "" {
+			c.RemoteName = "hub"
+		}
+		return nil
+	})
+}
+
+// tell notes what failed once this machine is no longer the hub: there is nothing to go back to.
+func (w *hubMove) tell(what string, err error) {
+	if err != nil {
+		fmt.Fprintf(w.env.Stdout, "%s: %v\n", what, err)
+		_ = policy.Audit(w.env.Config.Policy, "hub.move", what+": "+err.Error())
+	}
+}
+
+// useHub makes ssh, git and the clones of this machine go to the other one.
+func (w *hubMove) useHub(ctx context.Context, home string, lay layout.Layout) {
+	dir, alias := filepath.Join(home, ".ssh"), w.env.Config.Hub.HostAlias()
+	w.tell("~/.ssh/config", errors.Join(os.MkdirAll(dir, 0o700), writeSSHConfig(dir, w.env.Config)))
+	w.tell("the remotes of this machine's clones", redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, localBase(lay.Repos), remoteBase(alias, w.hub.lay.Repos)))
+}
+
 // after leaves the other machine as the hub and this one as its edge and reserve.
 func (w *hubMove) after(ctx context.Context, term int) {
-	tell := func(what string, err error) {
-		if err != nil {
-			fmt.Fprintf(w.env.Stdout, "%s: %v\n", what, err)
-			_ = policy.Audit(w.env.Config.Policy, "hub.move", what+": "+err.Error())
-		}
-	}
 	to := w.p.To
 	_ = policy.Audit(w.env.Config.Policy, "hub.move", fmt.Sprintf("%s@%s term %d", to.Reserve.User, to.Reserve.Host, term))
 	var err error
@@ -547,22 +625,21 @@ func (w *hubMove) after(ctx context.Context, term int) {
 			break
 		}
 	}
-	tell("the other machine did not confirm that it is the hub; its next command finishes it", err)
+	w.tell("the other machine did not confirm that it is the hub; its next command finishes it", err)
 	lay, at, err := ownPlaces(w.env.Config)
 	if err == nil {
 		err = errors.Join(at.becomeEdge(), setAside(filepath.FromSlash(lay.Mailbox)))
 	}
-	tell("some folders of the hub could not be renamed", err)
+	w.tell("some folders of the hub could not be renamed", err)
 	if self, serr := machines.LocalID(); err == nil && serr == nil { // what it held is the copy now
-		err = machines.Of(w.env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now()} })
-		tell("the date of the copy", err)
+		err = machines.Of(w.env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now(), From: to, Kept: c.Kept} })
+		w.tell("the date of the copy", err)
 	}
-	hub := w.env.Config.Hub
-	tell("~/.ssh/config", w.sshBlock(hub))
-	alias := hub.HostAlias()
-	tell("the remotes of this machine's clones", redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, localBase(lay.Repos), remoteBase(alias, w.hub.lay.Repos)))
+	if home, err := os.UserHomeDir(); err == nil {
+		w.useHub(ctx, home, lay)
+	}
 	w.p.State = "done"
-	tell("move.json", w.step("done"))
+	w.tell("move.json", w.step("done"))
 }
 
 // Variables for tests: the pause between attempts, and how long a move waits for a copy in progress.

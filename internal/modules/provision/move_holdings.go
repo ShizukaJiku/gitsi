@@ -31,7 +31,6 @@ type newHub struct {
 	repos   string // where it takes the repos (hubState.ReposDir)
 	reserve bool   // it is prepared to be the hub, and still an edge (move_here.go)
 	keyFile string
-	os      string
 }
 
 func (h *newHub) call(ctx context.Context, env *module.Env, op string, args, result any) error {

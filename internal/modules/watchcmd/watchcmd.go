@@ -84,11 +84,7 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 				_ = machines.Of(env.Config).See(machines.Machine{ID: req.ID, Name: req.User + "@" + req.Edge, Version: req.Version})
 			}
 		},
-		Beat: func() {
-			if due, err := machines.Of(env.Config).CopiesDue(time.Now()); err == nil && len(due) > 0 {
-				startCopies()
-			}
-		},
+		Beat:        func() { copyIfDue(env.Config) },
 		Reserves:    machines.Of(env.Config).Reserves,
 		Clip:        hubSlot(env.Config),
 		ClipAllowed: livePolicy(env.Config.Policy.AllowClip, time.Now),
@@ -103,6 +99,12 @@ var startCopies = func() {
 		if cmd := procx.Outlive(exec.Command(self, "__copy-reserves")); cmd.Start() == nil {
 			_ = cmd.Process.Release()
 		}
+	}
+}
+
+func copyIfDue(cfg *config.Config) {
+	if due, err := machines.Of(cfg).CopiesDue(time.Now()); err == nil && len(due) > 0 {
+		startCopies()
 	}
 }
 
@@ -364,9 +366,16 @@ func (s *session) watchHub(ctx context.Context, every time.Duration) {
 			return
 		case <-tick.C:
 		}
-		if cfg, err := loadConfig(); err == nil && (cfg.Role != s.env.Config.Role || !cfg.Hub.SameHub(s.env.Config.Hub)) {
+		cfg, err := loadConfig()
+		if err != nil {
+			continue
+		}
+		if cfg.Role != s.env.Config.Role || !cfg.Hub.SameHub(s.env.Config.Hub) {
 			s.restart("this machine's hub changed")
 			return
+		}
+		if cfg.Role == config.RoleHub { // also how a hub that was off finds out that another machine took its place
+			copyIfDue(cfg)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,12 +68,20 @@ func ownPlaces(cfg *config.Config) (layout.Layout, places, error) {
 	return lay, p, err
 }
 
-// setAside renames dir out of the way, next to where it was; nothing is deleted.
-func setAside(dir string) error {
-	if !exists(dir) {
+// asideOf names, next to dir, where what is set aside of it goes; nothing is deleted.
+func asideOf(dir string) string { return dir + ".before-" + time.Now().Format("20060102-150405.000") }
+
+// setAside renames dir out of the way.
+func setAside(dir string) error { return moveIfThere(dir, asideOf(dir)) }
+
+func moveIfThere(from, to string) error {
+	if !exists(from) {
 		return nil
 	}
-	return fsx.RenameRetry(dir, dir+".before-"+time.Now().Format("20060102-150405.000"))
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
+	}
+	return fsx.RenameRetry(from, to)
 }
 
 // becomeHub puts the copy in its place. Cut at any point, running it again goes on.
@@ -129,7 +138,7 @@ type readyArgs struct {
 	Projects []string          `json:"projects,omitempty"` // projects the hub no longer has
 	// Unref is repo -> ref -> commit it holds: refs the hub deleted, or rewrote and is about to send again.
 	Unref map[string]map[string]string `json:"unref,omitempty"`
-	Done  bool                         `json:"done,omitempty"` // the copy is complete
+	Done  *machines.Machine            `json:"done,omitempty"` // the copy is complete, and this is the hub that made it
 }
 
 func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
@@ -183,11 +192,7 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 		if !exists(filepath.Join(at.devstack, name)) {
 			continue
 		}
-		aside := at.devstack + ".before-" + time.Now().Format("20060102-150405.000") // out of the folder: in it, it would still be a project
-		if err := os.MkdirAll(aside, 0o700); err != nil {
-			return nil, err
-		}
-		if err := fsx.RenameRetry(filepath.Join(at.devstack, name), filepath.Join(aside, name)); err != nil {
+		if err := moveIfThere(filepath.Join(at.devstack, name), filepath.Join(asideOf(at.devstack), name)); err != nil { // in the folder it would still be a project
 			return nil, err
 		}
 	}
@@ -207,12 +212,15 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 			}
 		}
 	}
-	if a.Done {
+	if a.Done != nil {
+		if err := a.Done.Valid(); err != nil {
+			return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
+		}
 		self, err := machines.LocalID()
 		if err != nil {
 			return nil, err
 		}
-		return struct{}{}, machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now()} })
+		return struct{}{}, machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now(), From: *a.Done, Kept: c.Kept} })
 	}
 	return struct{}{}, nil
 }
@@ -278,7 +286,7 @@ func takeOver(ctx context.Context, cfg *config.Config, term int) error {
 	}
 	before := fresh.Hub
 	err = cfg.Update(func(c *config.Config) error {
-		c.Role, c.Hub, c.Move = config.RoleHub, config.Hub{}, config.Move{} // Move is of an older handover: its undo would bring old state back
+		c.Role, c.Hub = config.RoleHub, config.Hub{}
 		return nil
 	})
 	if err != nil {
@@ -311,6 +319,7 @@ var (
 func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("move here", env.Stderr)
 	dry := fs.Bool("dry-run", false, "check everything and say what would be done, without doing it")
+	force := fs.Bool("force", false, "the hub is lost: take its place with the last copy of what it held")
 	yes := fs.Bool("yes", false, "do not ask")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -318,7 +327,7 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	cfg, out := env.Config, env.Stdout
 	switch {
 	case fs.NArg() != 0:
-		return errors.New("usage: gitsi move here [-dry-run] [-yes]")
+		return errors.New("usage: gitsi move here [-dry-run] [-force] [-yes]")
 	case cfg.Role == config.RoleHub:
 		return errors.New("this machine is already the hub")
 	case cfg.Reserve.Host == "":
@@ -327,6 +336,9 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
+	}
+	if *force {
+		return forceHere(ctx, env, home, *dry, *yes)
 	}
 	lay, _, err := ownPlaces(cfg)
 	if err != nil {
@@ -409,18 +421,18 @@ func moveRequest(ctx context.Context, env *module.Env, home string) (moveStart, 
 	if err != nil {
 		return moveStart{}, err
 	}
-	h := cfg.Hub
-	port := h.Port
-	if port == 0 {
-		port = 22
-	}
-	you := machines.Reserve{Reserve: config.Reserve{Host: h.Host, Port: port, TunnelHost: h.TunnelHost}, User: h.User,
-		HostKey: knownFingerprint(filepath.Join(home, ".ssh", "known_hosts"), h.Host, h.Port)}
+	h, you := cfg.Hub, hubAsReserve(cfg.Hub, home)
 	if you.HostKey == "" {
 		return moveStart{}, fmt.Errorf("the host key of %s is not in ~/.ssh/known_hosts, so the edges could not recognize it later: gitsi setup edge -host %s -user %s", h.Host, h.Host, h.User)
 	}
 	known, err := machines.KnownMandate()
 	return moveStart{ID: id, You: you, Term: known.Term}, err
+}
+
+// hubAsReserve is how this edge reaches its hub, for when that one is an edge.
+func hubAsReserve(h config.Hub, home string) machines.Reserve {
+	return machines.Reserve{Reserve: config.Reserve{Host: h.Host, Port: cmp.Or(h.Port, 22), TunnelHost: h.TunnelHost}, User: h.User,
+		HostKey: knownFingerprint(filepath.Join(home, ".ssh", "known_hosts"), h.Host, h.Port)}
 }
 
 // waitMove follows the move until this machine is the hub or the hub says that it stays. While the hub's SSH server is closed

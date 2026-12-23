@@ -22,8 +22,8 @@ func (m mod) Commands() []module.Command {
 	return []module.Command{
 		{Group: "setup", Name: "hub", JSON: true, Summary: "Set this machine up as the hub or admit an edge; ls, rm: its edges", Roles: module.Both, Run: setupHubCmd, Flags: []string{"-dry-run", "-edge", "-edge-ip", "-home", "-host", "-port", "-public-key", "-public-key-file", "-repos-dir", "-reserve", "-tunnel", "-user"}},
 		{Group: "setup", Name: "edge", Summary: "Set this machine up as an edge (-host, -user)", Roles: module.Both, Run: initCmd, Flags: []string{"-alias", "-host", "-hostkey", "-key", "-port", "-tunnel", "-tunnel-command", "-user", "-yes"}},
-		{Group: "setup", Name: "move", Summary: "Copy this hub to another one; -finish hands over to it, -undo", Roles: module.Both, Run: setupMoveCmd, Flags: []string{"-dry-run", "-finish", "-host", "-key", "-port", "-undo", "-user", "-yes"}},
-		{Group: "move", Name: "here", Summary: "Make this machine the hub, and the hub one of its edges", Roles: module.Edge, NeedsHub: true, Run: moveHereCmd, Flags: []string{"-dry-run", "-yes"}},
+		{Group: "setup", Name: "move", Summary: "Copy what this hub holds to another one, which is not a reserve", Roles: module.Both, Run: setupMoveCmd, Flags: []string{"-dry-run", "-host", "-key", "-port", "-user", "-yes"}},
+		{Group: "move", Name: "here", Summary: "Make this machine the hub, and the hub one of its edges", Roles: module.Edge, NeedsHub: true, Run: moveHereCmd, Flags: []string{"-dry-run", "-force", "-yes"}},
 		{Name: "__copy-reserves", Summary: "(hub) bring the copies of its reserves up to date", Roles: module.Both, Hidden: true, Run: copyToReserves},
 		{Name: "__move", Summary: "(hub) hand over to the machine that asked for it", Roles: module.Both, Hidden: true, Run: moveWorker},
 		{Group: "setup", Name: "tunnel-token", Summary: "Save the service token of the hub's tunnel (read from stdin)", Roles: module.Edge, Run: tunnelTokenCmd, Flags: []string{"-remove"}},
