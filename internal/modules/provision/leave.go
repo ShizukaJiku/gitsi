@@ -105,7 +105,7 @@ func (w *hubMove) leave(ctx context.Context, put func(dir string) error) error {
 	}
 	err = errors.Join(errs...)
 	w.tell("some folders of the hub could not be renamed", err)
-	if home, herr := os.UserHomeDir(); herr == nil && w.env.Config.Hub.Host == w.p.To.Reserve.Host { // otherwise it follows a later hub already
+	if home, herr := os.UserHomeDir(); herr == nil && usesAddress(w.env.Config.Hub, w.p.To.Reserve.Host) { // otherwise it follows a later hub already
 		w.useHub(ctx, home, lay)
 	}
 	if err == nil {
@@ -156,7 +156,7 @@ func finishLeaving(ctx context.Context, env *module.Env) error {
 	if p, err = readMoveFile(file); err != nil || p.State != moveLeaving { // another command just did it
 		return err
 	}
-	if env.Config.Hub.Host == p.To.Reserve.Host { // otherwise it was paired with another hub since
+	if usesAddress(env.Config.Hub, p.To.Reserve.Host) { // otherwise it was paired with another hub since
 		if _, err := machines.KeepMandate(machines.Mandate{Term: p.Term, Hub: p.To}); err != nil {
 			return err
 		}

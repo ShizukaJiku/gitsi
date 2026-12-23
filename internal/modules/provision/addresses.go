@@ -169,6 +169,11 @@ func changeHub(c *config.Config, hub config.Hub, fingerprint string) {
 	c.Hub = hub
 }
 
+// usesAddress says whether host is an address of hub, the one it uses now or another it had.
+func usesAddress(hub config.Hub, host string) bool {
+	return hub.Host == host || slices.Contains(hub.Addresses, host)
+}
+
 // sameHub says whether now is the hub before was: same user and port, and the key pinned for before's address is the one now
 // presents. When it presents none (fingerprint is ""), because it does not answer, the address decides.
 func sameHub(knownHosts string, before, now config.Hub, fingerprint string) bool {
@@ -176,7 +181,7 @@ func sameHub(knownHosts string, before, now config.Hub, fingerprint string) bool
 		return false
 	}
 	if fingerprint == "" {
-		return before.Host == now.Host || slices.Contains(before.Addresses, now.Host)
+		return usesAddress(before, now.Host)
 	}
 	return knownFingerprint(knownHosts, before.Host, before.Port) == fingerprint
 }

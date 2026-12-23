@@ -163,3 +163,21 @@ func TestAHubThatDidNotGetToCedeKeepsATerm(t *testing.T) {
 	}
 	h.isHub(h.pc, 6, h.develop(h.pc))
 }
+
+// The new hub changed its address before this machine finished handing over: it is the same hub.
+func TestWhatFollowsCedingKnowsTheHubAtAnotherAddress(t *testing.T) {
+	h := newHereTest(t)
+	h.laptop.as(func() {
+		h.cede()
+		err := errors.Join(machines.ForgetHub(), h.laptop.env.Config.Update(func(c *config.Config) error {
+			c.Hub.Addresses, c.Hub.Host = []string{h.pc.addr, "198.51.100.1"}, "198.51.100.1" // as saveAddress does
+			return nil
+		}), finishLeaving(t.Context(), h.laptop.env))
+		if known, kerr := machines.KnownMandate(); err != nil || kerr != nil || known.Term != 1 || known.Hub.ID != h.pc.id() {
+			t.Errorf("%+v %v %v", known, err, kerr)
+		}
+		if b, err := os.ReadFile(filepath.Join(h.laptop.home, ".ssh", "config")); err != nil || !strings.Contains(string(b), "HostName 198.51.100.1") {
+			t.Errorf("git does not go to it: %s %v", b, err)
+		}
+	})
+}
