@@ -155,6 +155,36 @@ func TestTheCopyOfAReserveOutlivesTheHubsFolder(t *testing.T) {
 	}
 }
 
+// A branch the hub rewrote is on the reserve at any moment: as it was, or as it is.
+func TestARewrittenBranchIsNeverMissingOnTheReserve(t *testing.T) {
+	h := newHereTest(t)
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	before, bare := h.develop(h.laptop), filepath.Join(h.pc.lay().Repos+reserveSuffix, "api.git")
+	h.laptop.as(func() {
+		h.git("--git-dir", filepath.Join(h.laptop.lay().Repos, "api.git"), "update-ref", "-d", "refs/heads/develop")
+		h.commit(h.laptop.lay().Repos, "api", "refs/heads/develop", "rewritten")
+	})
+	after := h.develop(h.laptop)
+	h.fail = func(int, string) (bool, bool) {
+		if got := h.git("--git-dir", bare, "for-each-ref", "--format=%(objectname)", "refs/heads/develop"); got != before && got != after {
+			t.Errorf("the reserve holds %q", got)
+		}
+		return false, false
+	}
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	h.fail = nil
+	if got := h.git("--git-dir", bare, "for-each-ref", "--format=%(objectname)", "refs/heads/develop"); got != after {
+		t.Errorf("the reserve holds %s, want %s", got, after)
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.pc.home, ".gitsi", "audit.log")); !strings.Contains(string(b), "api refs/heads/develop "+before) {
+		t.Errorf("the audit does not name the commit it replaced: %s", b)
+	}
+}
+
 func TestTheCopyOfAReserveWaitsItsTurn(t *testing.T) {
 	h := newHereTest(t)
 	h.pc.sys.running = false

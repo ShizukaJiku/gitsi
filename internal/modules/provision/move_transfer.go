@@ -24,8 +24,8 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
-// pushRepos pushes each repo's refs without forcing any: a branch that moved on at the new hub stays as it is there. It returns
-// the failures by repo; the check that follows decides whether they matter.
+// pushRepos pushes each repo's refs. A branch that moved on at the new hub stays as it is there, but a reserve only holds a copy: there
+// the hub's replaces it. It returns the failures by repo; the check that follows decides whether they matter.
 func pushRepos(ctx context.Context, env *module.Env, hub *newHub, h holdings, names []string) map[string]error {
 	failed := map[string]error{}
 	if len(names) == 0 {
@@ -33,7 +33,10 @@ func pushRepos(ctx context.Context, env *module.Env, hub *newHub, h holdings, na
 	}
 	update, stop := env.Progress().Track("Copying repos")
 	defer stop()
-	local := gitx.New("")
+	local, refs := gitx.New(""), "refs/*:refs/*"
+	if hub.reserve {
+		refs = "+" + refs
+	}
 	for i, name := range names {
 		if ctx.Err() != nil {
 			return failed
@@ -55,7 +58,7 @@ func pushRepos(ctx context.Context, env *module.Env, hub *newHub, h holdings, na
 		if len(h.repos[name]) == 0 {
 			continue
 		}
-		if _, err := hub.git.Out(ctx, "-c", "safe.directory=*", "--git-dir", bare, "push", "--quiet", hub.repoURL(hub.repos, name), "refs/*:refs/*"); err != nil {
+		if _, err := hub.git.Out(ctx, "-c", "safe.directory=*", "--git-dir", bare, "push", "--quiet", hub.repoURL(hub.repos, name), refs); err != nil {
 			failed[name] = err
 		}
 	}

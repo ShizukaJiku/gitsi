@@ -359,21 +359,25 @@ func (w *hubMove) theirs(ctx context.Context, h holdings) (st hubState, err erro
 	return st, err
 }
 
-// extra is what the copy holds and this hub no longer does: it would come back to life there. With rewritten, also the refs that
-// are at another commit: what a push could not move forward.
-func (h holdings) extra(st hubState, rewritten bool) (a readyArgs) {
-	a.Unref = map[string]map[string]string{}
+// extra is what the copy holds and this hub no longer does, which would come back to life there, and the refs a push will replace.
+func (h holdings) extra(st hubState) (a readyArgs) {
+	a.Unref, a.Replace = map[string]map[string]string{}, map[string]map[string]string{}
 	for name, refs := range st.Repos {
 		ours, known := h.repos[name]
 		if !known {
 			a.Drop = append(a.Drop, name)
 			continue
 		}
-		stale := map[string]string{}
+		stale, old := map[string]string{}, map[string]string{}
 		for ref, commit := range refs {
-			if ours[ref] == "" || rewritten && ours[ref] != commit {
+			if ours[ref] == "" {
 				stale[ref] = commit
+			} else if ours[ref] != commit && !strings.HasPrefix(ref, "refs/gitsi/") { // mirrors of the origin: it has them
+				old[ref] = commit
 			}
+		}
+		if len(old) > 0 {
+			a.Replace[name] = old
 		}
 		if len(stale) > 0 {
 			a.Unref[name] = stale
@@ -405,7 +409,7 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	if len(st.Repos) > 0 && !exists(filepath.FromSlash(h.lay.Repos)) { // a disk that is not there is not a hub without repos
 		return fmt.Errorf("the folder of the repos is missing (%s), so the copy was left as it was. If the hub has none, create the folder empty", h.lay.Repos)
 	}
-	if err := w.askReady(ctx, h.extra(st, false)); err != nil {
+	if err := w.askReady(ctx, h.extra(st)); err != nil {
 		return err
 	}
 	if st, err = w.theirs(ctx, h); err != nil {
@@ -431,7 +435,7 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	}
 	left := h.missingIn(after)
 	if again := slices.Concat(left.repos, left.mirrors); len(again) > 0 {
-		if err := w.askReady(ctx, h.extra(after, true)); err != nil {
+		if err := w.askReady(ctx, h.extra(after)); err != nil {
 			return err
 		}
 		failed = pushRepos(ctx, w.env, w.hub, h, again)

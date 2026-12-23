@@ -119,10 +119,11 @@ type readyArgs struct {
 	Create   map[string]string `json:"create,omitempty"`   // repo -> branch of its HEAD
 	Drop     []string          `json:"drop,omitempty"`     // repos the hub no longer has
 	Projects []string          `json:"projects,omitempty"` // projects the hub no longer has
-	// Unref is repo -> ref -> commit it holds: refs the hub deleted, or rewrote and is about to send again.
-	Unref map[string]map[string]string `json:"unref,omitempty"`
-	Done  *machines.Machine            `json:"done,omitempty"` // the copy is complete, and this is the hub that made it
-	Term  int                          `json:"term,omitempty"` // of the hub that copies
+	// Repo -> ref -> commit it holds: refs the hub deleted, and those it is about to replace, which are only noted.
+	Unref   map[string]map[string]string `json:"unref,omitempty"`
+	Replace map[string]map[string]string `json:"replace,omitempty"`
+	Done    *machines.Machine            `json:"done,omitempty"` // the copy is complete, and this is the hub that made it
+	Term    int                          `json:"term,omitempty"` // of the hub that copies
 }
 
 // latestTerm is the latest change of hub this machine knows: what it follows, or that of a hub that already copied here, which it
@@ -161,11 +162,13 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	for _, name := range a.Projects {
 		bad = append(bad, safe.FileName(name), safe.Name("project", name))
 	}
-	for name, refs := range a.Unref {
-		bad = append(bad, safe.Name("repo name", name))
-		for ref, commit := range refs {
-			if !strings.HasPrefix(ref, "refs/") || !commitRe.MatchString(commit) {
-				bad = append(bad, fmt.Errorf("invalid ref %q", ref))
+	for _, all := range []map[string]map[string]string{a.Unref, a.Replace} {
+		for name, refs := range all {
+			bad = append(bad, safe.Name("repo name", name))
+			for ref, commit := range refs {
+				if !strings.HasPrefix(ref, "refs/") || !commitRe.MatchString(commit) {
+					bad = append(bad, fmt.Errorf("invalid ref %q", ref))
+				}
 			}
 		}
 	}
@@ -213,6 +216,11 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 				return nil, err
 			}
 			_ = policy.Audit(env.Config.Policy, "reserve.unref", name+" "+ref+" "+commit)
+		}
+	}
+	for name, refs := range a.Replace {
+		for ref, commit := range refs {
+			_ = policy.Audit(env.Config.Policy, "reserve.replace", name+" "+ref+" "+commit)
 		}
 	}
 	for name, branch := range a.Create {
