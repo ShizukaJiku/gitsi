@@ -43,6 +43,20 @@ func LearnMandate(a hubview.Announced) {
 	}
 }
 
+// learnPaired is LearnMandate for hub, just paired by hand. It notes also how to reach it: this machine may have been the hub, and the
+// edges that still use it ask it where the hub is.
+func learnPaired(hub config.Hub) func(hubview.Announced) {
+	return func(a hubview.Announced) {
+		home, err := os.UserHomeDir()
+		m := machines.Mandate{Term: a.Term, Hub: machines.Machine{ID: a.ID, Name: hub.User + "@" + hub.Host, Reserve: hubAsReserve(hub, home)}}
+		if err != nil || !m.Valid() {
+			LearnMandate(a)
+			return
+		}
+		_, _ = machines.KeepMandate(m)
+	}
+}
+
 // movedTo is the mandate err carries, when it is the answer of a machine that is no longer the hub.
 func movedTo(err error) (machines.Mandate, bool) {
 	var raw json.RawMessage

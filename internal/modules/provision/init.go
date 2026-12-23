@@ -310,7 +310,7 @@ func printHubCommand(env *module.Env, cause error, host string, port int, user, 
 
 // learnHub asks the hub for its folder layout, which the hub decides, and caches it (no foreign paths in this configuration).
 func learnHub(ctx context.Context, env *module.Env, t *transport.SSHExec) {
-	r := &hubview.Resolver{Transport: t, Config: env.Config, Greeted: LearnMandate}
+	r := &hubview.Resolver{Transport: t, Config: env.Config, Greeted: learnPaired(env.Config.Hub)}
 	lay, a, err := r.Announce(ctx)
 	if err != nil {
 		fmt.Fprintf(env.Stdout, "The hub's layout could not be learned yet: %s\n", fault.Line(err))

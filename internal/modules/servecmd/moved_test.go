@@ -80,3 +80,20 @@ func TestAMachineThatIsNoLongerTheHubSaysWhichOneIs(t *testing.T) {
 		t.Fatalf("an older mandate replaced a later one: %v", err)
 	}
 }
+
+// An edge paired by hand is no hub, also when it does not know the change of hub: what is left here nobody would read.
+func TestAPairedEdgeServesNobody(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	edge := config.Default()
+	edge.Role, edge.Hub = config.RoleEdge, config.Hub{Host: "192.0.2.1", User: "ana"}
+	var re *proto.RemoteError
+	if _, err := greet(t, edge); !errors.As(err, &re) || !strings.Contains(re.Message, "ana@192.0.2.1") {
+		t.Errorf("it served: %v", err)
+	}
+	edge.Reserve.Host = "192.0.2.5"
+	if _, err := greet(t, edge, server.ReserveCap); err != nil {
+		t.Errorf("a reserve must serve the hub: %v", err)
+	}
+}

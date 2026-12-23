@@ -504,3 +504,16 @@ func TestFollowingSaysThatTheClonesDoNot(t *testing.T) {
 		t.Errorf("a clone goes to %s", got)
 	}
 }
+
+// A machine that was the hub, paired by hand with the one of now, tells the edges that still use it where that one is.
+func TestAPairedEdgeKnowsWhereTheHubIs(t *testing.T) {
+	f := newFollowTest(t)
+	if err := errors.Join(os.MkdirAll(filepath.Join(f.home, ".ssh"), 0o700), os.WriteFile(filepath.Join(f.home, ".ssh", "known_hosts"), []byte("192.0.2.5 "+edPub+"\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	learnPaired(f.cfg.Hub)(hubview.Announced{ID: idOld, Term: 2})
+	m, ok := machines.Elsewhere(f.cfg)
+	if r := m.Hub.Reserve; !ok || m.Term != 2 || m.Hub.ID != idOld || r.Host != "192.0.2.5" || r.User != "owner" || r.HostKey != edFP {
+		t.Errorf("%+v %v", m, ok)
+	}
+}
