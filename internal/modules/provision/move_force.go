@@ -38,6 +38,10 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	}
 	_, moved := movedTo(cause)
 	hub, latest, err := followHub(ctx, cfg, cause, dry || moved)
+	if ctx.Err() != nil { // what was cut looks like a hub that does not answer
+		return ctx.Err()
+	}
+	unreached := err
 	switch {
 	case dry && hub != "":
 		fmt.Fprintf(out, "The hub is %s now, and any other command makes this machine use it: there is no hub to replace.\n\nNothing was changed (-dry-run).\n", watch.Printable(hub, 100))
@@ -81,6 +85,7 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	term := max(known.Term, last.Term, latest.Term)
 	if unknown {
 		lost = latest.Hub
+		fmt.Fprintf(out, "  How it was asked: %s\n", watch.Printable(unreached.Error(), 500)) // a tunnel whose access expired looks the same
 		fmt.Fprintln(out, "  Warning: the copy is from before the last change of hub")
 	} else if last.Term > known.Term { // the copy is of a later hub than the one this machine still used
 		all, err := machines.KnownReserves()
@@ -110,7 +115,7 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 		fmt.Fprintln(out, "\nNothing was changed (-dry-run).")
 		return nil
 	}
-	if !yes && !prompt.Confirm(env.Stdin, out, "Continue?") {
+	if !yes && !prompt.Confirm(env.Stdin, out, "Continue?") || ctx.Err() != nil {
 		return errors.New("cancelled: nothing was changed")
 	}
 	lay, _, err := ownPlaces(cfg)

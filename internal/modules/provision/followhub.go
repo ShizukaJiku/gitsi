@@ -82,9 +82,10 @@ func silent(err error) bool {
 	return ok && (fe.Kind == fault.Unreachable || fe.Kind == fault.Timeout)
 }
 
-// noAnswer is silent for a machine that greet tried: one that is off fails earlier, because it presents no host key.
+// noAnswer is silent for a machine that greet tried. One that is off presents no host key; one that presented it is on, whatever came
+// after. Without a way to ask for the key here, nothing is known of it.
 func noAnswer(err error) bool {
-	return silent(err) || errors.Is(err, ErrUnreadableKey) && !errors.Is(err, exec.ErrNotFound) && !unsupportedKEX(err)
+	return errors.Is(err, ErrUnreadableKey) && !errors.Is(err, exec.ErrNotFound) && !unsupportedKEX(err)
 }
 
 // FollowHub makes this edge use the hub's new machine when cause, a command's failure, says that it changed or that nobody answers.
@@ -202,11 +203,15 @@ func recognize(ctx context.Context, hub config.Hub, hostKey string) (tunnel bool
 		return false, err
 	}
 	known := filepath.Join(home, ".ssh", "known_hosts")
-	if _, err = VerifyHostKey(ctx, hostScanner, hub.Host, hub.Port, hostKey, known); err == nil || !hub.Tunneled() {
-		return false, err
+	_, near := VerifyHostKey(ctx, hostScanner, hub.Host, hub.Port, hostKey, known)
+	if near == nil || !hub.Tunneled() {
+		return false, near
 	}
 	// on another network its address may be somebody else's: the key decides, whichever way it is read
 	_, err = VerifyHostKey(ctx, tunnelScanner(hub.TunnelHost, hub.TunnelCommand, hub.User), hub.Host, hub.Port, hostKey, known)
+	if err != nil && errors.Is(near, ErrUnreadableKey) { // why it could not be read here either (noAnswer)
+		err = fmt.Errorf("%w; at its address: %w", err, near)
+	}
 	return true, err
 }
 

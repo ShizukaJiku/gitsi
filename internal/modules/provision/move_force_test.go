@@ -298,7 +298,9 @@ func TestForceReplacesALostHubItNeverUsed(t *testing.T) {
 	if err := h.copies(h.laptop); err != nil {
 		t.Fatal(err)
 	}
-	b := machines.Machine{ID: strings.Repeat("a", 32), Name: "carl@CARL", Reserve: machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.77", Port: 22}, User: "carl", HostKey: edFP}}
+	b := machines.Machine{ID: strings.Repeat("a", 32), Name: "carl@CARL", Reserve: machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.77", Port: 22, TunnelHost: "ssh.example.com"}, User: "carl", HostKey: edFP}}
+	var asked []string
+	withTunnelScanner(t, "", &asked)
 	h.laptop.as(func() {
 		_, err := machines.KeepMandate(machines.Mandate{Term: 3, Hub: b})
 		err = errors.Join(err, h.laptop.env.Config.Update(func(c *config.Config) error {
@@ -319,15 +321,30 @@ func TestForceReplacesALostHubItNeverUsed(t *testing.T) {
 		return layout.Layout{}, hubview.Announced{}, errSilent
 	}
 	scan := hostScanner // what a machine that is off looks like first: it presents no key
-	missing := false
+	missing, login := false, false
+	cancel := func() {}
 	withScanner(t, func(ctx context.Context, host string, port int) (string, error) {
 		switch {
 		case missing:
 			return "", fmt.Errorf("ssh-keyscan is required: %w", exec.ErrNotFound)
-		case host == "192.0.2.77" && !answers:
+		case host == "192.0.2.77" && !answers && !login:
+			cancel()
 			return "", errors.New("the hub presented no ed25519 key")
 		}
 		return scan(ctx, host, port)
+	})
+	login = true // it presents its key, and then closes the connection
+	if err := h.pc.moveHere("-force"); err == nil || h.pc.env.Config.Role != config.RoleEdge {
+		t.Fatalf("it took the place of a hub that is on: %v", err)
+	}
+	login = false
+	h.pc.as(func() { // Ctrl-C while it is asked
+		ctx, stop := context.WithCancel(t.Context())
+		cancel = stop
+		if err := forceHere(ctx, h.pc.env, h.pc.home, false, true); !errors.Is(err, context.Canceled) || h.pc.env.Config.Role != config.RoleEdge {
+			t.Fatalf("it went on after being cancelled: %v", err)
+		}
+		cancel = func() {}
 	})
 	missing = true
 	if err := h.pc.moveHere("-force"); err == nil || h.pc.env.Config.Role != config.RoleEdge {
