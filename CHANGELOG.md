@@ -48,6 +48,8 @@ a hub and an edge of 4.2.0 keep working with 5.0.0, but changing the hub's machi
 - A copy made while another program held the clipboard for longer than a moment was not sent.
 - `gitsi setup hub rm` ends the copies to a reserve whose key was registered under its address, and says it when it cannot tell which
   machine had the key it removes.
+- When a machine becomes the hub, or stops being it, and git's configuration is in use at that moment, a later command makes the clones of
+  that machine follow the hub.
 
 ## [4.2.0] - 2026-12-22
 

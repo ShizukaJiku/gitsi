@@ -880,3 +880,30 @@ func TestTheNewHubKeepsItsAlias(t *testing.T) {
 		t.Errorf("ssh config: %s", b)
 	}
 }
+
+// Git's configuration is in use when the hub changes machine: the clones of both follow it with a later command.
+func TestTheClonesOfBothMachinesFollowLater(t *testing.T) {
+	h := newHereTest(t)
+	old, now := h.laptop.lay().Repos, h.pc.lay().Repos
+	for _, m := range []*herePC{h.laptop, h.pc} {
+		h.write(filepath.Join(m.home, "gitconfig.lock"), "")
+	}
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	for m, url := range map[*herePC][2]string{h.laptop: {old + "/api.git", "gitsi-hub:" + now + "/api.git"}, h.pc: {"gitsi-hub:" + old + "/api.git", now + "/api.git"}} {
+		m.as(func() {
+			record, before := filepath.Join(m.home, ".gitsi", "follow.json"), time.Now().Add(-2*time.Minute)
+			if err := errors.Join(os.Remove(filepath.Join(m.home, "gitconfig.lock")), os.Chtimes(record, before, before)); err != nil {
+				t.Fatalf("%s has nothing to end: %v", m.name, err)
+			}
+			FinishFollowing(t.Context(), m.env.Config)
+			if got, err := gitx.New("").Out(t.Context(), "ls-remote", "--get-url", url[0]); err != nil || got != url[1] {
+				t.Errorf("on %s a clone goes to %q, want %q (%v)", m.name, got, url[1], err)
+			}
+			if exists(record) {
+				t.Errorf("on %s it stays as not done", m.name)
+			}
+		})
+	}
+}

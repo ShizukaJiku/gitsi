@@ -16,7 +16,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
-	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
@@ -714,11 +713,11 @@ func (w *hubMove) tell(what string, err error) {
 	}
 }
 
-// useHub makes ssh, git and the clones of this machine go to the other one.
-func (w *hubMove) useHub(ctx context.Context, home string, lay layout.Layout) {
-	dir, alias := filepath.Join(home, ".ssh"), w.env.Config.Hub.HostAlias()
-	w.tell("~/.ssh/config", errors.Join(os.MkdirAll(dir, 0o700), writeSSHConfig(dir, w.env.Config)))
-	w.tell("the remotes of this machine's clones", redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, localBase(lay.Repos), remoteBase(alias, w.p.Repos)))
+// useHub makes ssh, git and the clones of this machine go to the other one. A later command tries again what fails.
+func (w *hubMove) useHub(ctx context.Context, lay layout.Layout) {
+	hub := w.env.Config.Hub
+	todo := following{Host: hub.Host, From: union(readFollowing().From, localBase(lay.Repos)), To: remoteBase(hub.HostAlias(), w.p.Repos)}
+	w.tell("the clones of this machine still go to its own folder", errors.Join(todo.save(), todo.finish(ctx, w.env.Config)))
 }
 
 // after leaves the other machine as the hub and this one as its edge and reserve.

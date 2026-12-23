@@ -105,8 +105,8 @@ func (w *hubMove) leave(ctx context.Context, put func(dir string) error) error {
 	}
 	err = errors.Join(errs...)
 	w.tell("some folders of the hub could not be renamed", err)
-	if home, herr := os.UserHomeDir(); herr == nil && usesAddress(w.env.Config.Hub, w.p.To.Reserve.Host) { // otherwise it follows a later hub already
-		w.useHub(ctx, home, lay)
+	if usesAddress(w.env.Config.Hub, w.p.To.Reserve.Host) { // otherwise it follows a later hub already
+		w.useHub(ctx, lay)
 	}
 	if err == nil {
 		w.p.State, w.p.Step = "done", "done"

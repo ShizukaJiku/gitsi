@@ -288,10 +288,10 @@ func (f *follower) adopt(m machines.Mandate) (string, error) {
 	return m.Hub.Label(), nil
 }
 
-// following is what is left to do on this edge after the configuration names the hub it followed: git has to go there too. It is
-// on disk until it is done, so that a later command ends what a cut, or a file in use, left undone.
+// following is what is left to do after the configuration names the hub this edge followed, or the machine that took this hub's place,
+// or this one as the hub: git has to go there too. It is on disk until it is done, so that a later command ends what a cut, or a file in use, left undone.
 type following struct {
-	Host string   `json:"host"`
+	Host string   `json:"host"` // the hub followed; empty when it is this machine
 	From []string `json:"from"` // what the remotes of the clones start with
 	To   string   `json:"to"`
 }
@@ -328,7 +328,14 @@ func (p following) finish(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	err = writeSSHConfig(filepath.Join(home, ".ssh"), cfg)
+	dir := filepath.Join(home, ".ssh")
+	if cfg.Role == config.RoleHub {
+		if b, rerr := os.ReadFile(filepath.Join(dir, "config")); rerr == nil && strings.Contains(string(b), blockStart) {
+			err = removeSSHBlock(filepath.Join(dir, "config"))
+		}
+	} else {
+		err = errors.Join(os.MkdirAll(dir, 0o700), writeSSHConfig(dir, cfg))
+	}
 	for _, from := range p.From { // also without the SSH configuration: they do not depend on each other
 		err = errors.Join(err, redirectRemotes(ctx, gitx.New(""), cfg.Hub.HostAlias(), layout.ForHub(cfg, home).Repos, from, p.To))
 	}
@@ -346,14 +353,14 @@ func (p following) finish(ctx context.Context, cfg *config.Config) error {
 // minute.
 func FinishFollowing(ctx context.Context, cfg *config.Config) {
 	file, err := followingFile()
-	if err != nil || cfg.Role != config.RoleEdge {
+	if err != nil {
 		return
 	}
 	if info, err := os.Stat(file); err != nil || time.Since(info.ModTime()).Abs() < time.Minute {
 		return
 	}
 	p := readFollowing()
-	if !usesAddress(cfg.Hub, p.Host) { // it did not get to follow it, or was paired with another one since
+	if here := p.Host == ""; here != (cfg.Role == config.RoleHub) || !here && !usesAddress(cfg.Hub, p.Host) { // it did not get to follow it, or was paired with another one since
 		_ = os.Remove(file)
 		return
 	}

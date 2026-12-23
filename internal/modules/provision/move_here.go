@@ -373,17 +373,15 @@ func takeOver(ctx context.Context, cfg *config.Config, term int) error {
 	_ = policy.Audit(cfg.Policy, "hub.take-over", fmt.Sprintf("term %d, from %s@%s", term, before.User, before.Host))
 	// from here on this machine is the hub; what is left only makes its own clones go to the folder
 	alias := before.HostAlias()
+	to := localBase(lay.Repos)
+	from := to // not known: only the clones that already followed another change
 	if knew {
-		err = redirectRemotes(ctx, gitx.New(""), alias, lay.Repos, remoteBase(alias, was.Repos), localBase(lay.Repos))
+		from = remoteBase(alias, was.Repos)
 	} else {
 		err = errors.New("the folder of the previous hub is not known, so the clones still name it")
 	}
-	home, herr := os.UserHomeDir()
-	if file := filepath.Join(home, ".ssh", "config"); herr == nil {
-		if b, rerr := os.ReadFile(file); rerr == nil && strings.Contains(string(b), blockStart) {
-			err = errors.Join(err, removeSSHBlock(file))
-		}
-	}
+	todo := following{From: union(readFollowing().From, from), To: to}
+	err = errors.Join(err, todo.save(), todo.finish(ctx, cfg)) // a later command tries again what fails
 	if err != nil {
 		_ = policy.Audit(cfg.Policy, "hub.take-over", "remotes: "+err.Error())
 	}
