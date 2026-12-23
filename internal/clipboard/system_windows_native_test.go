@@ -413,3 +413,19 @@ func TestEncodeBitmapRejectsOversizedAndTruncatedImages(t *testing.T) {
 		t.Fatal("image with a valid header and truncated pixels was accepted")
 	}
 }
+
+// A program may hold the clipboard for longer than an instant, and in auto mode nobody tries again: the copy was lost.
+func TestWinClipboardWaitsForASlowProgram(t *testing.T) {
+	restoreWindowsClipboardCalls(t)
+	closeClipboard = func() {}
+	tries := 0
+	openClipboard = func(uintptr) (uintptr, error) {
+		if tries++; tries <= 60 {
+			return 0, errors.New("Access is denied.")
+		}
+		return 1, nil
+	}
+	if err := winClipboard(t.Context(), false, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
