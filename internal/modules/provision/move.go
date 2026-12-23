@@ -129,7 +129,7 @@ func dialNewHub(ctx context.Context, env *module.Env, host, user string, port in
 // moveTo copies to hub what it lacks and checks it there.
 func moveTo(ctx context.Context, env *module.Env, hub *newHub, dry, yes bool) error {
 	end := env.Progress().Phase("Comparing both hubs")
-	h, err := readHoldings(ctx, env, hub.lay.Home, false)
+	h, err := readHoldings(ctx, env, hub.lay.Home)
 	var st hubState
 	if err == nil {
 		err = hub.call(ctx, env, moveStateOp, h.query(), &st)

@@ -346,8 +346,13 @@ func (w *hubMove) plan(ctx context.Context) (movePlan, error) {
 
 // compare reads what this hub holds and what the other machine has of it. The last copy also takes the mailbox.
 func (w *hubMove) compare(ctx context.Context, last bool) (h holdings, st hubState, err error) {
-	if h, err = readHoldings(ctx, w.env, w.hub.lay.Home, last); err != nil {
+	if h, err = readHoldings(ctx, w.env, w.hub.lay.Home); err != nil {
 		return h, st, err
+	}
+	if last {
+		if err := w.addMail(&h); err != nil {
+			return h, st, err
+		}
 	}
 	from := filepath.Join(filepath.FromSlash(h.lay.Home), filepath.FromSlash(registerFile))
 	sum, size, err := fileSum(from)

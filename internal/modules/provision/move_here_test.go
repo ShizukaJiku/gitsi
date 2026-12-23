@@ -383,11 +383,9 @@ func (h *hereTest) isHub(m *herePC, term int, commit string) {
 	if b, _ := os.ReadFile(filepath.Join(lay.Home, "devstack", "shop", "private", "shop.json")); !strings.Contains(string(b), filepath.ToSlash(lay.Home)+"/devstack/shop/folders/CERTS") {
 		h.Errorf("private values: %s", b)
 	}
-	for box, want := range map[mailbox.Box]string{mailbox.Inbox: "for-the-hub", mailbox.Outbox: "for-an-edge"} {
-		items, err := (&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}).List(box)
-		if err != nil || len(items) != 1 || items[0].Name != want {
-			h.Errorf("%s: %+v %v", box, items, err)
-		}
+	// the laptop was the hub when they were left, whichever is now
+	if l, p := h.waits(h.laptop), h.waits(h.pc); !slices.Equal(l, []string{"for-the-hub"}) || !slices.Equal(p, []string{"for-an-edge"}) {
+		h.Errorf("the laptop finds %v in the mailbox, the pc %v", l, p)
 	}
 	if exists(filepath.FromSlash(old.Mailbox)) {
 		h.Error("the machine that was the hub would deliver its mailbox again")
