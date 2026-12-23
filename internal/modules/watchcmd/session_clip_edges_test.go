@@ -58,7 +58,11 @@ func TestSessionWriteUsesDesktopForPlainTextAndFallsBack(t *testing.T) {
 	if err := s.write(context.Background(), clipboard.Content{Kind: clipboard.Text, Text: "plain"}); err != nil || fallbackCalls != 0 {
 		t.Fatalf("desktop write err=%v, fallback calls=%d", err, fallbackCalls)
 	}
+	if err := s.write(context.Background(), clipboard.Content{Kind: clipboard.Text, Text: "secret", Private: true}); err != nil || fallbackCalls != 1 {
+		t.Fatalf("private write err=%v, fallback calls=%d", err, fallbackCalls)
+	}
 
+	fallbackCalls = 0
 	s.ui = &writingUI{err: errors.New("desktop cannot write")}
 	if err := s.write(context.Background(), clipboard.Content{Kind: clipboard.Text, Text: "plain"}); err != nil || fallbackCalls != 1 {
 		t.Fatalf("fallback write err=%v, fallback calls=%d", err, fallbackCalls)

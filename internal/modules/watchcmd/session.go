@@ -143,13 +143,13 @@ func (s *session) read(ctx context.Context) (clipboard.Content, error) {
 	return readClip(ctx)
 }
 
-// write writes the clipboard: a text directly through the desktop window, anything else (or a text the direct way refuses)
-// through PowerShell.
+// write writes the clipboard: a text directly through the desktop window, anything else (a text the direct way refuses, or a
+// private one, which that way cannot mark so that it stays out of the clipboard history) through PowerShell.
 func (s *session) write(ctx context.Context, c clipboard.Content) error {
 	s.mu.Lock()
 	u := s.ui
 	s.mu.Unlock()
-	if u != nil && c.Kind == clipboard.Text && len(c.PNG) == 0 && len(c.Files) == 0 {
+	if u != nil && c.Kind == clipboard.Text && !c.Private && len(c.PNG) == 0 && len(c.Files) == 0 {
 		if err := u.WriteText(c.Text); err == nil {
 			return nil
 		}
