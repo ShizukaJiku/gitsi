@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -207,7 +208,7 @@ func TestUninstallRemovesTheHubsFoldersOfAReserve(t *testing.T) {
 	}
 	var gone, kept []string
 	for _, rel := range []string{"devstack.reserve/shop/private/shop.json", "devstack" + aside + "/shop/private/shop.json", "devstack.reserve" + aside + "/shop/private/shop.json",
-		"mailbox" + aside + "/inbox/x/data", "before-move/20260101-000000/devstack/shop/private/shop.json", "machines/machines.json", "gitsi.exe"} {
+		"mailbox" + aside + "/inbox/x/data", "before-move/20260101-000000/devstack/shop/private/shop.json", "machines/machines.json", layout.BinaryName} {
 		gone = append(gone, write(rel))
 	}
 	for _, rel := range []string{"mine.txt", "repos.reserve/app.git/HEAD", "repos" + aside + "/app.git/HEAD", "devstack" + aside + "/shop/worktrees/app/mine.txt"} {
