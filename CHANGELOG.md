@@ -50,6 +50,8 @@ a hub and an edge of 4.2.0 keep working with 5.0.0, but changing the hub's machi
   machine had the key it removes.
 - When a machine becomes the hub, or stops being it, and git's configuration is in use at that moment, a later command makes the clones of
   that machine follow the hub.
+- The block of `~/.ssh/config` made an `ssh` older than 10.1, as the one of Windows, refuse to start for any host but the hub. On an edge
+  paired before, once: `gitsi config set hub.alias gitsi-hub` (or the alias it has) writes it again.
 
 ## [4.2.0] - 2026-12-22
 

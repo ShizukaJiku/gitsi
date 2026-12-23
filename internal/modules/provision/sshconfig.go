@@ -24,6 +24,8 @@ func quoteIfSpaces(p string) string {
 func HostBlock(alias, host, user string, port int, keyFile string) []string {
 	b := []string{
 		blockStart,
+		"Host *", // an older client reads the options of every host, and refuses them all for one it does not know
+		"    IgnoreUnknown WarnWeakCrypto,UseKeychain",
 		"Host " + alias,
 		"    HostName " + host,
 		"    User " + user,
@@ -38,7 +40,6 @@ func HostBlock(alias, host, user string, port int, keyFile string) []string {
 		"    ServerAliveInterval 30",
 		"    ForwardAgent no",
 		"    ForwardX11 no",
-		"    IgnoreUnknown WarnWeakCrypto,UseKeychain", // before the option older clients do not know
 		"    WarnWeakCrypto no",
 		blockEnd,
 	)

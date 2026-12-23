@@ -51,6 +51,7 @@ func TunnelScanner(tunnelHost, command, user string) Scanner {
 func tunnelScanArgs(known, name, command, target string, port int) []string {
 	args := []string{
 		"-o", "BatchMode=yes",
+		"-o", "IgnoreUnknown=WarnWeakCrypto,UseKeychain", // ~/.ssh/config may have them, and an older ssh would not start
 		"-o", "StrictHostKeyChecking=accept-new",
 		// quoted: the value is a list of files separated by spaces, and the temporary folder can have one (C:\Users\Jane Doe)
 		"-o", "UserKnownHostsFile=" + transport.QuoteOption(filepath.ToSlash(known)),

@@ -158,6 +158,9 @@ func TestSetupEdgeAgainKeepsTheTunnel(t *testing.T) {
 func TestTheTunnelScanPassesItsKnownHostsAsOneValue(t *testing.T) {
 	known := filepath.Join("C:", "Users", "Jane Doe", "AppData", "Local", "Temp", "gitsi-hostkey-1", "known_hosts")
 	args := tunnelScanArgs(known, "[192.0.2.1]:2222", "proxy %h", "ana@ssh.example.com", 2222)
+	if !slices.Contains(args, "IgnoreUnknown=WarnWeakCrypto,UseKeychain") {
+		t.Errorf("an ssh older than the options of ~/.ssh/config refuses to start: %q", args)
+	}
 	want := `UserKnownHostsFile="` + filepath.ToSlash(known) + `"`
 	if !slices.Contains(args, want) {
 		t.Fatalf("missing %q in %q", want, args)

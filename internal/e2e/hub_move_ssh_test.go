@@ -60,7 +60,13 @@ func TestHubLostAndBackThroughRealOpenSSH(t *testing.T) {
 	for name, as := range map[string]string{key: "gitsi_ed25519", key + ".pub": "gitsi_ed25519.pub"} {
 		data, err := os.ReadFile(name)
 		must(err)
-		must(os.WriteFile(filepath.Join(first, ".ssh", as), data, 0o600))
+		file := filepath.Join(first, ".ssh", as)
+		must(os.WriteFile(file, data, 0o600))
+		// the ssh of Windows refuses a key that others may read, and the temporary folder lets them
+		out, err := procx.Background(exec.Command("icacls", file, "/inheritance:r", "/grant:r", user+":F")).CombinedOutput()
+		if err != nil {
+			t.Fatalf("icacls: %v %s", err, out)
+		}
 	}
 	run := func(home, name string, args ...string) (string, error) {
 		cmd := exec.Command(name, args...)

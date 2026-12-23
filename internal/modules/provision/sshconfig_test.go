@@ -24,11 +24,13 @@ func TestMergeSSHConfigKeepsOthersAndReplacesAManualBlock(t *testing.T) {
 	}
 }
 
-// The block declares only the configured alias.
+// The block declares only the configured alias. What says to ignore the option older clients do not know is for every host: ssh reads
+// the whole file whichever host it goes to, and a client that finds an option it does not know refuses them all.
 func TestHostBlockDeclaresOnlyTheConfiguredAlias(t *testing.T) {
 	b := HostBlock("gitsi-hub", "h", "u", 0, "k")
-	if b[1] != "Host gitsi-hub" {
-		t.Fatalf("%q", b[1])
+	want := []string{blockStart, "Host *", "    IgnoreUnknown WarnWeakCrypto,UseKeychain", "Host gitsi-hub"}
+	if !slices.Equal(b[:4], want) || strings.Count(strings.Join(b, "\n"), "Host ") != 2 {
+		t.Fatalf("%q", b)
 	}
 }
 
