@@ -129,12 +129,13 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 3. gitsi's configuration
 	var hub config.Hub
-	another := false
+	another, same := false, false
 	err = cfg.Update(func(c *config.Config) error {
 		now := paired
-		another = c.Reserve.Host != "" && c.Hub.Host != "" && c.Hub.Host != now.Host && !sameHub(knownHosts, c.Hub, now, hk.Fingerprint)
+		same = sameHub(knownHosts, c.Hub, now, hk.Fingerprint)
+		another = c.Reserve.Host != "" && c.Hub.Host != "" && c.Hub.Host != now.Host && !same
 		now.Addresses = keepAddresses(knownHosts, c.Hub, now, hk.Fingerprint)
-		if !now.Tunneled() && sameHub(knownHosts, c.Hub, now, hk.Fingerprint) { // pairing again on its network keeps its tunnel
+		if !now.Tunneled() && same { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
 		}
 		hub = now
@@ -149,7 +150,11 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	forget := machines.ForgetHub()
 	if self, err := machines.LocalID(); err == nil {
-		forget = errors.Join(forget, machines.Of(cfg).KeepCopy(self, func(c *machines.Copy) { c.Term = 0 }))
+		forget = errors.Join(forget, machines.Of(cfg).KeepCopy(self, func(c *machines.Copy) {
+			if c.Term = 0; !same { // a copy of another hub cannot take the place of this one
+				*c = machines.Copy{Kept: c.Kept}
+			}
+		}))
 	}
 	if err := forget; err != nil { // what this hub says from now on is what counts
 		fmt.Fprintf(env.Stdout, "Warning: what was known of the previous hub could not be forgotten: %v\n", err)

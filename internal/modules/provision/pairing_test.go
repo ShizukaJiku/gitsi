@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -120,7 +122,15 @@ func TestSetupEdgeWithoutHostKeyOnlyShowsFingerprint(t *testing.T) {
 	// a reserve of another hub: it is told who still gets in
 	env.Config.Hub, env.Config.Reserve = config.Hub{Host: "192.0.2.5", User: "ana", Port: 22}, config.Reserve{Host: "192.0.2.1", Port: 22}
 	persist(t, env.Config)
+	self, err := machines.LocalID()
+	reg := machines.Of(env.Config)
+	if err = errors.Join(err, reg.KeepCopy(self, func(c *machines.Copy) { c.At, c.Kept = time.Now(), []string{"kept"} })); err != nil {
+		t.Fatal(err)
+	}
 	_ = initCmd(context.Background(), env, []string{"-host", "127.0.0.1", "-port", "1", "-user", "u"})
+	if copies, err := reg.Copies(); err != nil || !copies[self].At.IsZero() || len(copies[self].Kept) != 1 {
+		t.Errorf("the copy of its previous hub: %+v %v", copies[self], err)
+	}
 	if !strings.Contains(out.String(), "-reserve -off") {
 		t.Errorf("nothing about its previous hub:\n%s", out)
 	}
