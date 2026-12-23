@@ -384,3 +384,18 @@ func TestReachChecksTheMachineBeforeUsingIt(t *testing.T) {
 		t.Error("the way to the hub changed")
 	}
 }
+
+// The old key of an edge is on the new hub too, so the edge still has to know which one it is to retire it there.
+func TestAnEdgeThatFollowsKeepsTheKeyToRetire(t *testing.T) {
+	f := newFollowTest(t)
+	old := filepath.Join(f.home, ".ssh", "gitsi_ed25519.old")
+	if err := f.cfg.Update(func(c *config.Config) error { c.Hub.PrevKeyFile = old; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	f.follows("pc")
+	if got := f.cfg.Hub.PrevKeyFile; got != old {
+		t.Errorf("key to retire = %q, want %q", got, old)
+	}
+}

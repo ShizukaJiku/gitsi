@@ -487,7 +487,7 @@ func TestTheNewHubKeepsItsKey(t *testing.T) {
 	h.write(key+".pub", keyOwn+"\n")
 	writeTestKey(t, h.pc.home, keyA) // the usual one is another, which nobody admits
 	h.pc.as(func() {
-		if err := h.pc.env.Config.Update(func(c *config.Config) error { c.Hub.KeyFile = key; return nil }); err != nil {
+		if err := h.pc.env.Config.Update(func(c *config.Config) error { c.Hub.KeyFile, c.Hub.PrevKeyFile = key, key+".old"; return nil }); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -505,6 +505,9 @@ func TestTheNewHubKeepsItsKey(t *testing.T) {
 	}
 	if got := h.pc.env.Config.Hub.KeyFile; got != key {
 		t.Errorf("an edge again, it uses %q, want %q", got, key)
+	}
+	if got := h.pc.env.Config.Hub.PrevKeyFile; got != key+".old" {
+		t.Errorf("the key to retire = %q", got)
 	}
 }
 

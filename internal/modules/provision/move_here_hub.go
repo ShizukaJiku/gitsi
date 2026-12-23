@@ -649,7 +649,7 @@ func (w *hubMove) cede(me machines.Machine) (term int, err error) {
 func (w *hubMove) demote(you config.Reserve) error {
 	return w.env.Config.Update(func(c *config.Config) error {
 		c.Role = config.RoleEdge
-		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, Alias: "gitsi-hub"}), w.p.To.Reserve.HostKey)
+		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, PrevKeyFile: c.Hub.PrevKeyFile, Alias: "gitsi-hub"}), w.p.To.Reserve.HostKey)
 		if you.Host != "" {
 			c.Reserve = you
 		}

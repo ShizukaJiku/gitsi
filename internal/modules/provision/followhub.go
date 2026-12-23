@@ -136,7 +136,7 @@ func (f *follower) asHub(m machines.Machine) config.Hub { return asHub(m, f.cfg.
 // asHub is m as the hub of an edge that used before: the login key, the alias git uses and the way through a tunnel stay the edge's
 // own.
 func asHub(m machines.Machine, before config.Hub) config.Hub {
-	h := config.Hub{Host: m.Reserve.Host, User: m.Reserve.User, Port: m.Reserve.Port, KeyFile: before.KeyFile, Alias: before.Alias,
+	h := config.Hub{Host: m.Reserve.Host, User: m.Reserve.User, Port: m.Reserve.Port, KeyFile: before.KeyFile, PrevKeyFile: before.PrevKeyFile, Alias: before.Alias,
 		OS: "windows", TunnelHost: m.Reserve.TunnelHost, TunnelCommand: before.TunnelCommand} // only a Windows machine can be a reserve
 	if h.Port == 22 {
 		h.Port = 0
