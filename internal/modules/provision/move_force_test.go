@@ -345,6 +345,11 @@ func forceNeverUsed(t *testing.T, copying bool) {
 		}
 		return scan(ctx, host, port)
 	})
+	withTunnelScanner(t, keyA, &asked) // it is on, behind its tunnel, with another key than the one this machine was told
+	if err := h.pc.moveHere("-force"); err == nil || h.pc.env.Config.Role != config.RoleEdge {
+		t.Fatalf("it took the place of a hub that is on, with another key: %v", err)
+	}
+	withTunnelScanner(t, "", &asked)
 	login = true // it presents its key, and then closes the connection
 	if err := h.pc.moveHere("-force"); err == nil || h.pc.env.Config.Role != config.RoleEdge {
 		t.Fatalf("it took the place of a hub that is on: %v", err)

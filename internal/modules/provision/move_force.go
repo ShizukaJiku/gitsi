@@ -77,6 +77,9 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	name, how := before.User+"@"+before.Host, hubAsReserve(before, home)
 	// it replaced the one this machine uses, and does not answer either. With the term of the copy, it was cut while it made its first one
 	unknown := latest.Term > known.Term && (latest.Term > last.Term || latest.Term == last.Term && latest.Hub.ID != last.From.ID)
+	if unknown && unreached == nil { // another process changed this machine's hub while it was looked for
+		return errors.New("this machine uses another hub since a moment ago: nothing was changed. If that one is lost too, run it again")
+	}
 	if unknown {
 		name, how = latest.Hub.Label(), latest.Hub.Reserve
 	}

@@ -209,7 +209,7 @@ func recognize(ctx context.Context, hub config.Hub, hostKey string) (tunnel bool
 	}
 	// on another network its address may be somebody else's: the key decides, whichever way it is read
 	_, err = VerifyHostKey(ctx, tunnelScanner(hub.TunnelHost, hub.TunnelCommand, hub.User), hub.Host, hub.Port, hostKey, known)
-	if err != nil && errors.Is(near, ErrUnreadableKey) { // why it could not be read here either (noAnswer)
+	if errors.Is(err, ErrUnreadableKey) && errors.Is(near, ErrUnreadableKey) { // why it could not be read here either (noAnswer)
 		err = fmt.Errorf("%w; at its address: %w", err, near)
 	}
 	return true, err

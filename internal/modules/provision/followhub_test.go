@@ -634,3 +634,35 @@ func TestACutChangeOfHubKeepsTheEarlierRules(t *testing.T) {
 		}
 	}
 }
+
+// Another process pairs this machine with a third hub while -force looks for the one that was lost: it says so, and changes nothing.
+func TestForceStopsWhenTheHubChangesMeanwhile(t *testing.T) {
+	f := newFollowTest(t)
+	other, x := pcAt("192.0.2.7"), pcAt("192.0.2.9")
+	other.ID, other.Name, other.Alias = strings.Repeat("d", 32), "ana@Y", "y"
+	x.ID, x.Name, x.Alias = idX, "ana@X", "x"
+	self, err := machines.LocalID()
+	err = errors.Join(err, machines.Of(f.cfg).KeepCopy(self, func(c *machines.Copy) { c.At = time.Now() }))
+	if _, kerr := machines.KeepReserves([]machines.Machine{other, pcAt("192.0.2.1")}); err != nil || kerr != nil {
+		t.Fatal(err, kerr)
+	}
+	delete(f.hosts, "192.0.2.5")
+	f.ceded("192.0.2.7", machines.Mandate{Term: 2, Hub: x}) // and x does not answer
+	f.rules("192.0.2.1", idPC, 3, "C:/new/repos")
+	greet := greetHub
+	greetHub = func(ctx context.Context, h config.Hub) (layout.Layout, hubview.Announced, error) {
+		if h.Host == "192.0.2.1" {
+			fresh, err := config.Load()
+			if err = errors.Join(err, fresh.Update(func(c *config.Config) error { c.Hub.Host = "192.0.2.55"; return nil })); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return greet(ctx, h)
+	}
+	var out bytes.Buffer
+	env := &module.Env{Config: f.cfg, Transport: silentHub{}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out, HubOps: module.IndexHubOps(mod{}.HubOps()),
+		LayoutFn: func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "gitsi"}, nil }}
+	if err := forceHere(t.Context(), env, f.home, false, true); err == nil || !strings.Contains(err.Error(), "run it again") || f.cfg.Role != config.RoleEdge {
+		t.Errorf("%v\n%s", err, &out)
+	}
+}
