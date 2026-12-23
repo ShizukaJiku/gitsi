@@ -625,7 +625,7 @@ func (w *hubMove) run(ctx context.Context) (err error) {
 	if err := w.copy(final, true); err != nil {
 		return err
 	}
-	term, err := w.cede(me)
+	term, err := w.cede(ctx, me)
 	if err != nil {
 		return err
 	}
@@ -654,7 +654,7 @@ func thisMachine() (machines.Machine, error) {
 
 // cede is the moment this machine stops being the hub. It is saved here before the other machine knows, so a cut leaves no hub for
 // a while, and never two: asked by the other machine, this one says that it is the hub.
-func (w *hubMove) cede(me machines.Machine) (term int, err error) {
+func (w *hubMove) cede(ctx context.Context, me machines.Machine) (term int, err error) {
 	known, err := machines.KnownMandate()
 	if err != nil {
 		return 0, err
@@ -667,20 +667,36 @@ func (w *hubMove) cede(me machines.Machine) (term int, err error) {
 	if _, err := machines.KeepMandate(machines.Mandate{Term: term, Hub: w.p.To}); err != nil {
 		return 0, err
 	}
-	if err := w.demote(w.p.You.Reserve); err != nil { // still the hub: with a term of its own again
+	if err := w.demote(ctx, w.p.You.Reserve); err != nil { // still the hub: with a term of its own again
 		_, merr := machines.KeepMandate(machines.Mandate{Term: term + 1, Hub: me})
 		return 0, errors.Join(err, merr)
 	}
 	return term, nil
 }
 
-// demote saves that this machine is an edge of the other one, and how the others reach it.
-func (w *hubMove) demote(you config.Reserve) error {
+// letsIn is whom this machine lets in, for `move here` to find on record when it is to be the hub again: a hub that gitsi 4.x
+// prepared recorded nobody.
+func (w *hubMove) letsIn(ctx context.Context) ([]admittedEdge, error) {
+	res, err := hubReserveAdmitted(ctx, w.env, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	return toAdmit(res.(reserveAdmitted), w.env.Config.Hub, nil)
+}
+
+// demote saves that this machine is an edge of the other one, how the others reach it and whom it lets in.
+func (w *hubMove) demote(ctx context.Context, you config.Reserve) error {
+	edges, err := w.letsIn(ctx)
+	w.tell("whom this machine lets in; before it is the hub again, run there gitsi setup hub -reserve", err)
 	return w.env.Config.Update(func(c *config.Config) error {
 		c.Role = config.RoleEdge
 		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, PrevKeyFile: c.Hub.PrevKeyFile, Alias: "gitsi-hub"}), w.p.To.Reserve.HostKey)
 		if you.Host != "" {
 			c.Reserve = you
+			for _, e := range edges {
+				fp, _ := Fingerprint(e.PublicKey)
+				recordEdge(c, e.Name, fp, e.Addresses)
+			}
 		}
 		if c.RemoteName == "" {
 			c.RemoteName = "hub"

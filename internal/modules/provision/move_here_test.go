@@ -44,7 +44,7 @@ type sshSystem struct {
 func (s *sshSystem) PowerShell(ctx context.Context, script string) (string, error) {
 	out, err := s.firewallSystem.PowerShell(ctx, script)
 	if strings.Contains(script, "Stop-Service sshd") {
-		s.running, s.admitted = false, nil
+		s.running = false
 	}
 	if strings.Contains(script, "Start-Service sshd") {
 		s.running = true
@@ -797,4 +797,34 @@ func TestMoveHereRefusesAMailboxThatDoesNotFitBeforeClosing(t *testing.T) {
 	if h.laptop.env.Config.Role != config.RoleHub || slices.ContainsFunc(h.laptop.sys.scripts, func(s string) bool { return strings.Contains(s, "Stop-Service") }) {
 		t.Error("the hub was closed")
 	}
+}
+
+// A hub that gitsi 4.x prepared has no record of whom it lets in. It notes it as it hands over, so it can be the hub again.
+func TestAHubWithoutItsEdgesOnRecordCanComeBack(t *testing.T) {
+	h := newHereTest(t)
+	file := filepath.Join(h.laptop.home, ".ssh", "authorized_keys")
+	h.laptop.sys.files[file] += keyHub + "\n" + keyA + "\n" // its own key, from when it was an edge, and one nobody named
+	h.laptop.as(func() {
+		if err := h.laptop.env.Config.Update(func(c *config.Config) error { c.Edges = nil; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	fp, _ := Fingerprint(keyA)
+	h.pc.as(func() { // what setup hub -reserve leaves
+		h.pc.sys.files[filepath.Join(h.pc.home, ".ssh", "authorized_keys")] += keyA + "\n"
+		if err := h.pc.env.Config.Update(func(c *config.Config) error {
+			c.Edges = append(c.Edges, config.Edge{Name: "gitsi", Key: fp, Addresses: h.laptop.sys.admitted})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	h.greet(h.laptop)
+	if err := h.laptop.moveHere(); err != nil {
+		t.Fatalf("going back: %v\n%s", err, h.pc.out)
+	}
+	h.isHub(h.laptop, 2, h.develop(h.laptop))
 }

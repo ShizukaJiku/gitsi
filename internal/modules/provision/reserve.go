@@ -200,7 +200,8 @@ func toAdmit(a reserveAdmitted, hub config.Hub, hubAddresses []string) ([]admitt
 		if err != nil {
 			return nil, fmt.Errorf("the hub sent an invalid key for %q: %w", e.Name, err)
 		}
-		if skip[fp] || strings.EqualFold(e.Name, localName()) {
+		if own := strings.EqualFold(e.Name, localName()); skip[fp] || own {
+			skip[fp] = true
 			continue
 		}
 		skip[fp] = true // once is enough: the hub may admit its own key too

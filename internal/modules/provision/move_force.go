@@ -254,7 +254,7 @@ func (w *hubMove) standDown(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := w.demote(st.You); err != nil {
+	if err := w.demote(ctx, st.You); err != nil {
 		return err
 	}
 	// it is an edge from here on, and finishLeaving does what a cut leaves undone

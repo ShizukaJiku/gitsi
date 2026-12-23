@@ -76,7 +76,7 @@ func (h *hereTest) cede() {
 	if err := errors.Join(merr, w.dial(h.Context())); err != nil {
 		h.Fatal(err)
 	}
-	if _, err := w.cede(me); err != nil {
+	if _, err := w.cede(h.Context(), me); err != nil {
 		h.Fatal(err)
 	}
 }
