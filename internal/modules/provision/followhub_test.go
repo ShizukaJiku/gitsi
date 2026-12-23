@@ -24,6 +24,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"time"
 )
 
 const idOld, idPC, idX = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"
@@ -531,5 +532,60 @@ func TestALaterTermKeepsTheWayToTheHub(t *testing.T) {
 	LearnMandate(hubview.Announced{ID: idX, Term: 4})
 	if m, err := machines.KnownMandate(); err != nil || m.Term != 4 || m.Hub.ID != idX || m.Hub.Reserve.Host != "" {
 		t.Errorf("another hub at the address of the earlier one: %+v %v", m, err)
+	}
+}
+
+// ~/.ssh/config cannot be written: the clones follow the hub anyway.
+func TestTheClonesFollowWithoutTheSSHConfig(t *testing.T) {
+	f := newFollowTest(t)
+	file := filepath.Join(f.home, ".ssh", "config")
+	if err := os.MkdirAll(file, 0o700); err != nil { // a folder in its place
+		t.Fatal(err)
+	}
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	if hub, err := f.ask(); hub != "pc" || err == nil {
+		t.Fatalf("followed %q: %v", hub, err)
+	}
+	if got, _ := gitx.New("").Out(t.Context(), "ls-remote", "--get-url", "gitsi-hub:C:/old/repos/api.git"); strings.TrimSpace(got) != "gitsi-hub:C:/new/repos/api.git" {
+		t.Errorf("a clone goes to %s", got)
+	}
+}
+
+// What a cut, or a file in use, left undone after following the hub is ended by a later command.
+func TestFollowingTheHubIsEndedLater(t *testing.T) {
+	f := newFollowTest(t)
+	config := filepath.Join(f.home, ".ssh", "config")
+	if err := os.MkdirAll(config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	if hub, err := f.ask(); hub != "pc" || err == nil {
+		t.Fatalf("followed %q: %v", hub, err)
+	}
+	// as if it had been cut before git was told anything
+	err := errors.Join(os.Remove(config), os.WriteFile(filepath.Join(f.home, "gitconfig"), nil, 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(f.home, ".gitsi", "follow.json")
+	FinishFollowing(t.Context(), f.cfg)
+	if !exists(file) || exists(config) {
+		t.Fatal("it was tried again at once, or there is no record")
+	}
+	before := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(file, before, before); err != nil {
+		t.Fatal(err)
+	}
+	FinishFollowing(t.Context(), f.cfg)
+	if b, err := os.ReadFile(config); err != nil || !strings.Contains(string(b), "HostName 192.0.2.1") {
+		t.Errorf("ssh config: %s %v", b, err)
+	}
+	if got, _ := gitx.New("").Out(t.Context(), "ls-remote", "--get-url", "gitsi-hub:C:/old/repos/api.git"); strings.TrimSpace(got) != "gitsi-hub:C:/new/repos/api.git" {
+		t.Errorf("a clone goes to %s", got)
+	}
+	if exists(file) {
+		t.Error("it stays as not done")
 	}
 }

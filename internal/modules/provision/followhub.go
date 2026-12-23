@@ -11,6 +11,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
@@ -21,6 +22,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"time"
 )
 
 // An edge follows the hub when it changes machine (docs/DECISIONS.md, D53). The machine that was the hub says where it is now; when
@@ -251,6 +253,15 @@ func (f *follower) adopt(m machines.Mandate) (string, error) {
 	if f.dry {
 		return m.Hub.Label(), nil
 	}
+	alias, to := after.HostAlias(), remoteBase(after.HostAlias(), f.lay.Repos)
+	from := to // not known: only the clones that already followed another change
+	if knew {
+		from = remoteBase(alias, was.Repos)
+	}
+	todo := following{Host: after.Host, From: union(readFollowing().From, from), To: to}
+	if err := todo.save(); err != nil { // before the configuration, which would make this look finished
+		return "", err
+	}
 	err := f.cfg.Update(func(c *config.Config) error {
 		if c.Role == config.RoleEdge && c.Hub.SameHub(before) { // otherwise another gitsi process, or the user, changed it meanwhile
 			changeHub(c, after, m.Hub.Reserve.HostKey)
@@ -267,25 +278,87 @@ func (f *follower) adopt(m machines.Mandate) (string, error) {
 		return "", err
 	}
 	_ = policy.Audit(f.cfg.Policy, "hub.follow", fmt.Sprintf("%s@%s term %d", after.User, after.Host, m.Term))
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	if err := writeSSHConfig(filepath.Join(home, ".ssh"), f.cfg); err != nil {
-		return m.Hub.Label(), fmt.Errorf("git still goes to the previous hub: %w", err)
-	}
-	alias, to := after.HostAlias(), remoteBase(after.HostAlias(), f.lay.Repos)
-	from := to // not known: only the clones that already followed another change
-	if knew {
-		from = remoteBase(alias, was.Repos)
-	}
-	if err := redirectRemotes(f.ctx, gitx.New(""), alias, layout.ForHub(f.cfg, home).Repos, from, to); err != nil {
-		return m.Hub.Label(), fmt.Errorf("the git remotes of the clones could not be redirected (in each one: gitsi share): %w", err)
+	if err := todo.finish(f.ctx, f.cfg); err != nil {
+		return m.Hub.Label(), fmt.Errorf("git may still go to the previous hub (another command tries again in a minute): %w", err)
 	}
 	if !knew {
 		return m.Hub.Label(), errors.New("the folder of the previous hub is not known here, so a clone made with it still names it; in each one: gitsi share")
 	}
 	return m.Hub.Label(), nil
+}
+
+// following is what is left to do on this edge after the configuration names the hub it followed: git has to go there too. It is
+// on disk until it is done, so that a later command ends what a cut, or a file in use, left undone.
+type following struct {
+	Host string   `json:"host"`
+	From []string `json:"from"` // what the remotes of the clones start with
+	To   string   `json:"to"`
+}
+
+func followingFile() (string, error) {
+	cfg, err := config.Path()
+	return filepath.Join(filepath.Dir(cfg), "follow.json"), err
+}
+
+// readFollowing is the zero value when nothing is left, or when it cannot be read: it is written again whole.
+func readFollowing() (p following) {
+	if file, err := followingFile(); err == nil {
+		if b, err := fsx.ReadFileRetry(file); err == nil && json.Unmarshal(b, &p) != nil {
+			return following{}
+		}
+	}
+	return p
+}
+
+func (p following) save() error {
+	file, err := followingFile()
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(file, b, 0o600)
+}
+
+func (p following) finish(ctx context.Context, cfg *config.Config) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	err = writeSSHConfig(filepath.Join(home, ".ssh"), cfg)
+	for _, from := range p.From { // also without the SSH configuration: they do not depend on each other
+		err = errors.Join(err, redirectRemotes(ctx, gitx.New(""), cfg.Hub.HostAlias(), layout.ForHub(cfg, home).Repos, from, p.To))
+	}
+	if err != nil {
+		return err
+	}
+	file, err := followingFile()
+	if err != nil {
+		return err
+	}
+	return os.Remove(file)
+}
+
+// FinishFollowing ends, at the start of a command, what following the hub left undone. It says nothing, and is not tried again for a
+// minute.
+func FinishFollowing(ctx context.Context, cfg *config.Config) {
+	file, err := followingFile()
+	if err != nil || cfg.Role != config.RoleEdge {
+		return
+	}
+	if info, err := os.Stat(file); err != nil || time.Since(info.ModTime()).Abs() < time.Minute {
+		return
+	}
+	p := readFollowing()
+	if !usesAddress(cfg.Hub, p.Host) { // it did not get to follow it, or was paired with another one since
+		_ = os.Remove(file)
+		return
+	}
+	if p.finish(ctx, cfg) != nil {
+		_ = p.save()
+	}
 }
 
 // lastLayout is what hub announced when it was last asked, on whichever of its addresses that was.
