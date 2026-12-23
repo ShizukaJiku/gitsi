@@ -140,6 +140,15 @@ type readyArgs struct {
 	Term    int                          `json:"term,omitempty"` // of the hub that copies
 }
 
+// staleHub refuses the hub with that term when a later one is known here: it was replaced, and would undo the copy of the other.
+func staleHub(cfg *config.Config, term int) error {
+	latest, err := latestTerm(cfg)
+	if err == nil && term < latest {
+		err = &hubop.Error{Code: hubop.CodeForbidden, Message: fmt.Sprintf("this machine knows a later change of hub (number %d; yours is %d), so it takes no copy of an earlier one", latest, term)}
+	}
+	return err
+}
+
 // latestTerm is the latest change of hub this machine knows: what it follows, or that of a hub that already copied here, which it
 // may not follow yet.
 func latestTerm(cfg *config.Config) (int, error) {
@@ -196,6 +205,9 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	}
 	self, err := machines.LocalID()
 	if err != nil {
+		return nil, err
+	}
+	if err := staleHub(env.Config, a.Term); err != nil {
 		return nil, err
 	}
 	// noted before anything changes: from now on a hub this one replaced must not copy here, not even over an incomplete copy

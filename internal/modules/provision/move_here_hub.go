@@ -374,7 +374,8 @@ func (w *hubMove) theirs(ctx context.Context, h holdings) (st hubState, err erro
 	}
 	w.hub.repos = st.ReposDir
 	known, err := machines.KnownMandate()
-	if err == nil && !st.Hub && st.Term > max(known.Term, w.p.Term) {
+	w.hub.term = max(known.Term, w.p.Term) // it knows a later one when this hub was paired by hand, and it is the one that asked
+	if err == nil && !st.Hub && st.Term > w.hub.term {
 		err = fmt.Errorf("%s knows a later change of hub (number %d; this one knows %d), so nothing is copied over what it has. If this machine is the hub, there: gitsi setup edge", w.p.To.Label(), st.Term, known.Term)
 	}
 	return st, err
@@ -414,11 +415,7 @@ func (h holdings) extra(st hubState) (a readyArgs) {
 }
 
 func (w *hubMove) askReady(ctx context.Context, a readyArgs) error {
-	known, err := machines.KnownMandate()
-	if err != nil {
-		return err
-	}
-	a.Term = known.Term
+	a.Term = w.hub.term
 	return w.hub.call(ctx, w.env, moveReadyOp, a, nil)
 }
 

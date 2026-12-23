@@ -68,7 +68,7 @@ func pushRepos(ctx context.Context, env *module.Env, hub *newHub, h holdings, na
 // ensureRepo has the new hub create the repo where it takes the copy, when it lacks it.
 func (h *newHub) ensureRepo(ctx context.Context, env *module.Env, name, branch string) error {
 	if h.reserve {
-		return h.call(ctx, env, moveReadyOp, readyArgs{Create: map[string]string{name: branch}}, nil)
+		return h.call(ctx, env, moveReadyOp, readyArgs{Create: map[string]string{name: branch}, Term: h.term}, nil)
 	}
 	return h.call(ctx, env, bridge.EnsureOp, bridge.EnsureArgs{Name: name, Branch: branch}, nil)
 }
@@ -77,7 +77,7 @@ func (h *newHub) ensureRepo(ctx context.Context, env *module.Env, name, branch s
 func sendFiles(ctx context.Context, env *module.Env, hub *newHub, h holdings, todo pending) (installResult, error) {
 	args := installArgs{Hosts: todo.hosts, Projects: map[string]string{}}
 	if hub.reserve {
-		args.Hosts, args.Mailbox = h.hosts, &env.Config.Mailbox
+		args.Hosts, args.Mailbox, args.Term = h.hosts, &env.Config.Mailbox, hub.term
 	}
 	var res installResult
 	if len(todo.projects)+len(todo.files) > 0 {

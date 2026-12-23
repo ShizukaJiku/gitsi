@@ -70,6 +70,7 @@ type installArgs struct {
 	Projects map[string]string `json:"projects,omitempty"`
 	Hosts    []string          `json:"hosts,omitempty"`
 	Mailbox  *config.Mailbox   `json:"mailbox,omitempty"` // how the hub serves the mailbox; with it Hosts is the whole list, not what to add
+	Term     int               `json:"term,omitempty"`    // of the hub that copies, with Mailbox
 }
 
 type installResult struct {
@@ -223,6 +224,14 @@ func hubMoveInstall(ctx context.Context, env *module.Env, raw json.RawMessage, _
 	lay, err := env.HubLayout(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if a.Mailbox != nil {
+		if err := staleHub(env.Config, a.Term); err != nil {
+			if a.Item != "" { // it carries private values
+				err = errors.Join(err, (&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}).Remove(mailbox.Inbox, a.Item))
+			}
+			return nil, err
+		}
 	}
 	var res installResult
 	if a.Item != "" {

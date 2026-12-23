@@ -13,6 +13,8 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/hubop"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 )
 
@@ -334,5 +336,35 @@ func TestAFileTheHubRemovedIsNotOnTheReserve(t *testing.T) {
 		if aside, _ := filepath.Glob(pattern); len(aside) != 1 {
 			t.Errorf("set aside in %s: %v", pattern, aside)
 		}
+	}
+}
+
+// A hub that was replaced while it copied changes nothing more on a reserve the later one has copied to.
+func TestAReserveRefusesAHubThatWasReplaced(t *testing.T) {
+	h := newHereTest(t)
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(h.pc.lay().Repos+reserveSuffix, "api.git")
+	h.pc.as(func() {
+		if err := machines.Of(h.pc.env.Config).KeepCopy(h.pc.id(), func(c *machines.Copy) { c.Term = 3 }); err != nil {
+			t.Fatal(err)
+		}
+		own := *h.pc.env
+		own.LayoutFn = func(context.Context) (layout.Layout, error) { return h.pc.lay(), nil }
+		for op, args := range map[string]string{moveReadyOp: `{"term":2,"drop":["api"]}`, moveInstallOp: `{"term":2,"hosts":["old.example.com"],"mailbox":{}}`} {
+			run := hubMoveReady
+			if op == moveInstallOp {
+				run = hubMoveInstall
+			}
+			var oe *hubop.Error
+			if _, err := run(t.Context(), &own, []byte(args), nil); !errors.As(err, &oe) || oe.Code != hubop.CodeForbidden {
+				t.Errorf("%s: %v", op, err)
+			}
+		}
+	})
+	h.pc.reload()
+	if !exists(repo) || slices.Contains(h.pc.env.Config.Agent.Hosts, "old.example.com") {
+		t.Error("the hub of before changed the copy")
 	}
 }
