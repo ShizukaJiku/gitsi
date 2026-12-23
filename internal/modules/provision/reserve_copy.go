@@ -92,23 +92,26 @@ func Copied(_ context.Context, env *module.Env) (string, any, error) {
 		}
 		return "copied " + progress.Ago(time.Now(), c.At)
 	}
+	self, err := machines.LocalID()
+	if err != nil {
+		return "", nil, err
+	}
+	kept := slices.DeleteFunc(slices.Clone(all[self].Kept), func(dir string) bool { return !exists(dir) }) // until the user deletes them
 	if env.Config.Role != config.RoleHub {
 		if env.Config.Reserve.Host == "" {
 			return "", nil, nil
 		}
-		self, err := machines.LocalID()
 		text := "what the hub holds: " + age(all[self])
-		kept := slices.DeleteFunc(slices.Clone(all[self].Kept), func(dir string) bool { return !exists(dir) }) // until the user deletes them
 		if len(kept) > 0 {
 			text += "; it was the hub, and only here are: " + strings.Join(kept, ", ")
 		}
 		if left := stillLeft(env.Config); len(left) > 0 {
 			text += "; it was the hub, and these folders are in use, so they could not be set aside: " + strings.Join(left, ", ") + ". Close what uses them, and any gitsi command ends it"
 		}
-		return text, all[self], err
+		return text, all[self], nil
 	}
 	list, err := reg.Reserves("")
-	if err != nil || len(list) == 0 {
+	if err != nil || len(list)+len(kept) == 0 {
 		return "", nil, err
 	}
 	var lines []string
@@ -120,6 +123,9 @@ func Copied(_ context.Context, env *module.Env) (string, any, error) {
 			line += "; the last attempt failed: " + watch.Printable(c.Error, 200)
 		}
 		lines, data[m.Label()] = append(lines, line), c
+	}
+	if len(kept) > 0 {
+		lines = append(lines, "set aside, and only here: "+strings.Join(kept, ", "))
 	}
 	return strings.Join(lines, "; "), data, nil
 }

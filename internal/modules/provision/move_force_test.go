@@ -42,8 +42,15 @@ func newLost(t *testing.T) lost {
 		h.write(private, string(b))
 	})
 	h.laptop.sys.running = false
+	// what a move that was cut had already brought
+	if _, err := (&mailbox.Store{Root: filepath.FromSlash(h.pc.lay().Mailbox)}).Add(mailbox.Inbox, mailbox.Text, "arrived", strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.pc.moveHere("-force"); err != nil {
 		t.Fatalf("%v\n%s", err, h.pc.out)
+	}
+	if s := h.status(h.pc); !strings.Contains(s, "mailbox.before-") || !strings.Contains(h.pc.out.String(), "1 mailbox items") {
+		t.Errorf("what had arrived was set aside in silence: %s\n%s", s, h.pc.out)
 	}
 	if h.pc.env.Config.Role != config.RoleHub || !strings.Contains(h.pc.out.String(), "copy, of ") {
 		t.Fatalf("%+v\n%s", h.pc.env.Config, h.pc.out)

@@ -101,7 +101,16 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	if _, err := publishHubSelf(exe, filepath.FromSlash(lay.Binary)); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
-	if err := setAside(filepath.FromSlash(lay.Mailbox)); err != nil {
+	mail := filepath.FromSlash(lay.Mailbox)
+	aside := asideOf(mail)
+	// What a move that was cut left here may be on the lost hub too, so it is not handed out again. It may also be the only one.
+	arrived, cerr := waitingMail(mail)
+	if arrived > 0 || cerr != nil {
+		if err := machines.Of(cfg).KeepCopy(self, func(c *machines.Copy) { c.Kept = union(c.Kept, aside) }); err != nil {
+			return fmt.Errorf("nothing was changed: %w", err)
+		}
+	}
+	if err := moveIfThere(mail, aside); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	how := hubAsReserve(before, home)
@@ -110,6 +119,9 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	}
 	_ = policy.Audit(cfg.Policy, "hub.force", fmt.Sprintf("%s, copy of %s", name, last.At.Format(time.RFC3339)))
 	fmt.Fprintln(out, "\nDone. This machine is the hub, and the other edges follow it by themselves.")
+	if arrived > 0 || cerr != nil {
+		fmt.Fprintf(out, "  %d mailbox items that a move cut halfway had brought are set aside, in %s\n", arrived, aside)
+	}
 	if err := machines.Of(cfg).SetReserve(lost, how); err != nil {
 		fmt.Fprintf(out, "  %s will not be told: when it is back, make it an edge there with gitsi setup edge (%s)\n", name, watch.Printable(err.Error(), 300))
 	}
