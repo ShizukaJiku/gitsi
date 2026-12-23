@@ -81,6 +81,7 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 				_ = machines.Of(env.Config).See(machines.Machine{ID: req.ID, Name: req.User + "@" + req.Edge, Version: req.Version})
 			}
 		},
+		Reserves:    machines.Of(env.Config).Reserves,
 		Clip:        hubSlot(env.Config),
 		ClipAllowed: livePolicy(env.Config.Policy.AllowClip, time.Now),
 		ClipMax:     env.Config.Clip.MaxBytes(),
@@ -284,6 +285,7 @@ func (s *session) runEdge(ctx context.Context) error {
 		StatePath: filepath.Join(home, ".gitsi", "watch-state.json"),
 		Out:       s.out,
 		Audit:     s.audit,
+		Reserves:  machines.KeepReserves,
 		Quit:      s.quitHint(),
 		State:     s.setConnected,
 	}

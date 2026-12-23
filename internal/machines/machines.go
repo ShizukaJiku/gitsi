@@ -42,6 +42,7 @@ type Machine struct {
 	Name    string   `json:"name"`             // user@machine, as it declares itself now
 	Former  []string `json:"former,omitempty"` // the names it had before, the latest first
 	Version string   `json:"version,omitempty"`
+	Reserve Reserve  `json:"reserve,omitzero"` // set when it may become the hub
 }
 
 // Valid refuses what a machine must not declare about itself: it is kept on the hub and shown to the others.
@@ -130,6 +131,9 @@ func (r Register) See(m Machine) error {
 		if !strings.EqualFold(cur.Name, m.Name) {
 			former := slices.DeleteFunc(append([]string{cur.Name}, cur.Former...), func(n string) bool { return strings.EqualFold(n, m.Name) })
 			cur.Former = former[:min(len(former), maxFormer)]
+		}
+		if cur.ID != m.ID {
+			cur.Reserve = Reserve{} // installed again: whether it can still be the hub is to be checked again
 		}
 		cur.ID, cur.Name, cur.Version = m.ID, m.Name, m.Version
 		// it may have taken the name of another machine, which is then not that one any more

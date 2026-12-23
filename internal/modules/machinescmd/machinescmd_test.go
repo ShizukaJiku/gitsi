@@ -105,3 +105,16 @@ func TestAnEdgeRegistersWhenItAsks(t *testing.T) {
 		t.Fatal("an invalid identity was accepted")
 	}
 }
+
+// Without watch, `gitsi machines` is what tells an edge which machines may become the hub.
+func TestAnEdgeKeepsTheReservesItLists(t *testing.T) {
+	env, out := hubEnv(t)
+	how := machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.1", Port: 22}, User: "ana", HostKey: "SHA256:" + strings.Repeat("a", 43)}
+	pc := row{Machine: machines.Machine{ID: idA, Alias: "pc", Name: "ana@PC", Reserve: how}, Role: roleEdge}
+	hub := row{Machine: machines.Machine{ID: idB, Name: "ana@OLD", Reserve: how}, Role: roleHub}
+	keepReserves(env, []row{hub, pc})
+	known, err := machines.KnownReserves()
+	if err != nil || len(known) != 1 || known[0].ID != idA || !strings.Contains(out.String(), "pc can become the hub (") {
+		t.Fatalf("%+v %v %s", known, err, out)
+	}
+}

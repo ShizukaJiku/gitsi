@@ -13,6 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
@@ -103,6 +104,15 @@ func (r *reserveTest) reserve(args ...string) error {
 	return r.setup(append([]string{"-reserve", "-host", "192.0.2.1"}, args...)...)
 }
 
+// introduced are the reserves the hub tells the edges about.
+func (r *reserveTest) introduced() []machines.Machine {
+	list, err := machines.Register{Dir: filepath.Join(r.hubHome, ".gitsi", machines.Folder)}.Reserves("")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return list
+}
+
 func (r *reserveTest) mustReserve(args ...string) {
 	r.t.Helper()
 	if err := r.reserve(args...); err != nil {
@@ -128,6 +138,9 @@ func TestReserveAdmitsTheHubAndItsEdgesAndStaysAnEdge(t *testing.T) {
 	}
 	if known, _ := os.ReadFile(filepath.Join(r.hubHome, ".ssh", "known_hosts")); !strings.Contains(string(known), "192.0.2.1 ssh-ed25519") {
 		t.Errorf("the hub must pin its key: %q", known)
+	}
+	if list := r.introduced(); len(list) != 1 || list[0].Reserve.Host != "192.0.2.1" || list[0].Reserve.User != "builder" || list[0].Reserve.HostKey != edFP {
+		t.Errorf("the hub introduces %+v", list)
 	}
 	if !strings.Contains(r.out.String(), "limited is left out") || !strings.Contains(r.out.String(), "tunnel: none") {
 		t.Errorf("output:\n%s", r.out)
@@ -157,12 +170,18 @@ func TestReserveSavesOnlyATunnelThatLeadsHere(t *testing.T) {
 	var asked []string
 	withTunnelScanner(t, keyA, &asked)
 	refuses(t, "tunnel to another machine", r.reserve("-tunnel", "ssh2.example.com"), "another machine answers behind it")
+	if list := r.introduced(); len(list) != 1 || list[0].Reserve.TunnelHost != "" {
+		t.Errorf("it still serves its own network, without that tunnel: %+v", list)
+	}
 	if r.env.Config.Reserve.TunnelHost != "" {
 		t.Error("a tunnel that leads elsewhere was saved")
 	}
 	withTunnelScanner(t, edPub, &asked)
 	r.mustReserve("-tunnel", "ssh2.example.com")
 	r.mustReserve() // running it again keeps the tunnel
+	if list := r.introduced(); len(list) != 1 || list[0].Reserve.TunnelHost != "ssh2.example.com" {
+		t.Errorf("the hub introduces %+v", list)
+	}
 	if r.env.Config.Reserve.TunnelHost != "ssh2.example.com" || asked[len(asked)-1] != "ssh2.example.com gitsi tunnel-proxy %h builder" {
 		t.Errorf("reserve = %+v, asked %q", r.env.Config.Reserve, asked)
 	}
@@ -212,4 +231,20 @@ func TestReserveReportsThatTheHubCannotLogIn(t *testing.T) {
 	r := newReserveTest(t)
 	withScanner(t, func(context.Context, string, int) (string, error) { return "", errors.New("timed out") })
 	refuses(t, "login", r.reserve(), "the hub could not log in to it at 192.0.2.1")
+	if list := r.introduced(); len(list) != 0 {
+		t.Errorf("it is introduced without a login: %+v", list)
+	}
+}
+
+// Removing an edge on the hub does not reach a reserve: the user is told where else to do it.
+func TestSetupHubRmNamesTheReserves(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@laptop", "192.0.2.8", keyA)
+	how := machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.1", Port: 22}, User: "ana", HostKey: edFP}
+	if err := machines.Of(h.env.Config).SetReserve(machines.Machine{ID: strings.Repeat("b", 32), Name: "ana@pc"}, how); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.edges("rm", "ana@laptop"); err != nil || !strings.Contains(h.out.String(), "It still logs in to ana@pc") {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
 }

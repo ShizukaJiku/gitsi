@@ -13,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/clip"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
@@ -51,6 +52,9 @@ type Client struct {
 	// React runs the automatic reactions (new version, outbox item, changed branch) after showing the notice. It returns true when
 	// watch must restart. nil: notify only. A new version is tried only once, even if it fails.
 	React func(ctx context.Context, e Event) (restart bool)
+
+	// Reserves keeps the machines the hub says may become the hub, and returns what changed, to tell the user. Optional.
+	Reserves func([]machines.Machine) ([]string, error)
 
 	// Quit is how the user stops watch, shown when it connects ("Ctrl+C to quit." when empty).
 	Quit string
@@ -324,6 +328,19 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 		}
 		c.printf("listening to the hub (gitsi %s). %s", Printable(e.Version, 80), quit)
 		c.audit("watch.connect", e.Version)
+		return false
+	case EvReserves:
+		if c.Reserves == nil {
+			return false
+		}
+		news, err := c.Reserves(e.Reserves)
+		if err != nil {
+			c.printf("the machines that may become the hub could not be saved: %v", err)
+		}
+		for _, line := range news {
+			c.printf("%s", Printable(line, 300))
+			c.audit("hub.reserves", line)
+		}
 		return false
 	case EvBaseline:
 		st.Outbox, st.Jobs, st.Heads = e.Outbox, e.Jobs, e.Heads

@@ -396,6 +396,11 @@ func removeHubEdge(ctx context.Context, env *module.Env, sys System, rows []edge
 	} else {
 		fmt.Fprintf(env.Stdout, "%s removed: its key no longer logs in. A session it has open lasts until it closes.\n", row.Name)
 	}
+	if reserves, err := reg.Reserves(""); err == nil && env.Config.Role == config.RoleHub {
+		for _, m := range reserves {
+			fmt.Fprintf(env.Stdout, "It still logs in to %s, which may become the hub. To remove it there too, on that machine as Administrator: gitsi setup hub -reserve\n", m.Label())
+		}
+	}
 	if len(row.Addresses) == 0 {
 		fmt.Fprintf(env.Stdout, "Its address is not known, so the firewall still admits: %s\n", strings.Join(admitted, ", "))
 	} else if unnamed {

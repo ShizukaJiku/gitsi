@@ -117,7 +117,8 @@ other edges, which can already log in to it:
 gitsi setup hub -reserve [-tunnel <host>] [-dry-run]   # -tunnel: a tunnel to THIS machine, for the edges on other networks
 ```
 
-The hub says which machines to admit, and logs in to check it. Run it again after admitting or removing an edge on the hub: an edge
+The hub says which machines to admit, logs in to check it and introduces this machine to the other edges, which say so when they
+learn it (`gitsi watch`, or `gitsi machines`). Run it again after admitting or removing an edge on the hub: an edge
 removed there still enters the reserve until then.
 
 To use another machine as the hub, prepare it with `setup hub` and run `gitsi setup move` on the current one:

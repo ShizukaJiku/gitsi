@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/clip"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
@@ -50,6 +52,8 @@ type Handler struct {
 	Now        func() time.Time
 	// Seen is told who opened a session, once its identity is valid (nil: nobody).
 	Seen func(Request)
+	// Reserves are the machines that may become the hub, except the one with that identity (nil: this hub introduces none).
+	Reserves func(but string) ([]machines.Machine, error)
 
 	// Clip is the hub's clipboard slot; nil when this hub cannot share a clipboard at all.
 	Clip *clip.Slot
@@ -139,6 +143,7 @@ type session struct {
 	seenOutbox map[string]bool
 	seenJobs   map[string]bool
 	seenHeads  map[string]string
+	reserves   *[]machines.Machine // the last list sent; nil: none yet
 }
 
 func (h *Handler) newSession(req Request, w io.Writer) *session {
@@ -234,8 +239,24 @@ func (s *session) notices() []Event {
 	return noticesFor(filepath.Join(s.h.StateDir, "notices"), s.edgeID, s.seenNotice)
 }
 
+// checkReserves introduces the machines that may become the hub. An empty list is sent too: the edge may keep one from before.
+func (s *session) checkReserves() error {
+	if s.h.Reserves == nil {
+		return nil
+	}
+	list, err := s.h.Reserves(s.req.ID)
+	if err != nil || s.reserves != nil && reflect.DeepEqual(*s.reserves, list) {
+		return nil // one that cannot be read now is not "none"
+	}
+	s.reserves = &list
+	return s.send(Event{Type: EvReserves, Reserves: list})
+}
+
 // check tells the edge what changed since the last time.
 func (s *session) check() error {
+	if err := s.checkReserves(); err != nil {
+		return err
+	}
 	for _, e := range s.notices() {
 		if err := s.send(e); err != nil {
 			return err

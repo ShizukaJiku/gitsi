@@ -100,7 +100,7 @@ in a session of their own with the capability `session/1` (D35).
 | Operation | Args | Result | Feature |
 |---|---|---|---|
 | `repo.list` | none | names of the bridge's repos (`[]string`) | none |
-| `machines.list` | `me` (`id`, `name`, `version`: who asks, which registers it) | the hub and its edges: `id`, `alias`, `name`, `former`, `version`, `role`, `state`, `last_seen` | none |
+| `machines.list` | `me` (`id`, `name`, `version`: who asks, which registers it) | the hub and its edges: `id`, `alias`, `name`, `former`, `version`, `role`, `state`, `last_seen`, and `reserve` (how to reach it) when it may become the hub | none |
 | `machines.rename` | `me`, `who` (alias, name or id), `alias` | the renamed machine | none |
 | `watch.edges` | none | the edges that have listened with `watch`: `edge`, `user`, `version`, `connected`, `since`, `last_ping`, `reactions` | none |
 | `jobs.list` | none | the hub's jobs: `id`, `state` (running, exited, lost), `exit`, `started`, `exe`, `cwd` | exec |
@@ -112,7 +112,7 @@ in a session of their own with the capability `session/1` (D35).
 | `run.get` | `repo` (run -repo's working clone) or `job` (the folder that job ran in), `path` relative to it, and `for` (the edge asking: with `mailbox.shared` the item is for it only) | `id` of the outbox item, or `no_path` | take |
 | `setup.move-state` | `files` (names of what `setup move` copies), `tools`, `java` | what this hub holds: `repos` (each ref's commit), `projects` (registered revision), `files` (SHA256 of the named ones that exist), `hosts`, `mail` (how many items wait in its mailbox), and `missing`: the tools and JDKs it lacks | none |
 | `setup.reserve-admitted` | - | for `setup hub -reserve`: `hub` (its name and public key), `edges` (name, addresses and public key of each one it admits), `firewall` (every address it admits), `skipped` (keys whose line has options). Public keys only |
-| `setup.reserve-login` | `host`, `port`, `user`, `host_key` | the hub pins that fingerprint and logs in to the reserve: it fails unless its firewall, its SSH server and the hub's key all work |
+| `setup.reserve-login` | `me` (as in `machines.list`), `how` (`host`, `port`, `user`, `host_key`, `tunnel_host`) | the hub pins that fingerprint and logs in to the reserve: it fails unless its firewall, its SSH server and the hub's key all work. Then it keeps `how` and introduces the machine to the edges |
 | `setup.move-install` | `item` (a mailbox upload), `projects` (revision of each one in it), `hosts` | `set_aside`: the folder where files that were different went. The item always leaves the mailbox: it carries private values. Only `devstack/<project>/...`, `proxy-ca/<name>` and `mailbox/<box>/<id>/` `data` and `meta.json` are accepted | none |
 | `update.binary` | `os`, `arch` (Go's names) | `path` on the hub, `sha256`, `size` of the gitsi published for that platform (an arm64 Windows or macOS edge also gets amd64) | none |
 | `agent.binary` | `name` (`claude`), `os`, `arch` | `path` on the hub, `sha256`, `size` of the agent the hub's user has installed; any other program is refused | egress |

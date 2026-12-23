@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
@@ -187,6 +188,9 @@ func machinesCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if !onHub {
+		keepReserves(env, list)
+	}
 	if env.JSON {
 		return env.PrintJSON(list)
 	}
@@ -202,6 +206,9 @@ func machinesCmd(ctx context.Context, env *module.Env, args []string) error {
 			alias = "-"
 			unnamed = unnamed || r.ID != ""
 		}
+		if r.Reserve != (machines.Reserve{}) && r.Role == roleEdge {
+			state += ", can become the hub"
+		}
 		if r.ID == self.ID {
 			state = strings.TrimSpace(state + "  (this machine)")
 		}
@@ -211,4 +218,22 @@ func machinesCmd(ctx context.Context, env *module.Env, args []string) error {
 		fmt.Fprintln(env.Stdout, "\nGive one an alias: gitsi machines rename <name> <alias>")
 	}
 	return nil
+}
+
+// keepReserves brings up to date, on an edge, the machines that may become the hub: watch does it too, but not everyone runs it.
+func keepReserves(env *module.Env, list []row) {
+	reserves := []machines.Machine{}
+	for _, r := range list {
+		if r.Reserve != (machines.Reserve{}) && r.Role == roleEdge {
+			reserves = append(reserves, r.Machine)
+		}
+	}
+	news, err := machines.KeepReserves(reserves)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "Warning: the machines that may become the hub could not be saved: %v\n", err)
+	}
+	for _, line := range news {
+		fmt.Fprintln(env.Stderr, watch.Printable(line, 300))
+		_ = policy.Audit(env.Config.Policy, "hub.reserves", line)
+	}
 }

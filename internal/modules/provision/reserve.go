@@ -17,9 +17,11 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/hubssh"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/version"
 	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
@@ -48,11 +50,10 @@ type reserveAdmitted struct {
 	Skipped  []string       `json:"skipped,omitempty"` // keys whose line has options gitsi does not copy
 }
 
+// reserveLogin is the reserve as it introduces itself; the hub keeps it only once it logged in.
 type reserveLogin struct {
-	Host    string `json:"host"`
-	Port    int    `json:"port"`
-	User    string `json:"user"`
-	HostKey string `json:"host_key"` // fingerprint: the hub pins it before logging in
+	Me  machines.Machine `json:"me"`
+	How machines.Reserve `json:"how"`
 }
 
 // hubMachine is the hub's own system; a variable for tests.
@@ -111,30 +112,33 @@ func hubReserveAdmitted(ctx context.Context, env *module.Env, _ json.RawMessage,
 }
 
 // hubReserveLogin logs in to the reserve from the hub: the only proof that its firewall, its SSH server and the hub's key work.
-func hubReserveLogin(ctx context.Context, _ *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+func hubReserveLogin(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
 	var a reserveLogin
 	if err := hubop.Args(raw, &a); err != nil {
 		return nil, err
 	}
-	if err := errors.Join(safe.Host(a.Host), safe.Name("user", a.User)); err != nil || a.Port < 1 || a.Port > 65535 || a.HostKey == "" {
-		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: "invalid address, user, port or fingerprint of the reserve"}
+	if err := errors.Join(a.Me.Valid(), a.How.Valid()); err != nil {
+		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: "invalid reserve: " + err.Error()}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := VerifyHostKey(ctx, hostScanner, a.Host, a.Port, a.HostKey, filepath.Join(home, ".ssh", "known_hosts")); err != nil {
+	if _, err := VerifyHostKey(ctx, hostScanner, a.How.Host, a.How.Port, a.How.HostKey, filepath.Join(home, ".ssh", "known_hosts")); err != nil {
 		return nil, err
 	}
 	key, err := keyPath("")
 	if err != nil {
 		return nil, err
 	}
-	res, err := initConnectionCheck(ctx, hubssh.New(config.Hub{Host: a.Host, User: a.User, Port: a.Port, KeyFile: key}))
+	res, err := initConnectionCheck(ctx, hubssh.New(config.Hub{Host: a.How.Host, User: a.How.User, Port: a.How.Port, KeyFile: key}))
 	if err == nil && !loggedIn(res, nil) {
 		err = fmt.Errorf("unexpected answer: %s", lastLine(res.Stdout+"\n"+res.Stderr))
 	}
-	return struct{}{}, err
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, machines.Of(env.Config).SetReserve(a.Me, a.How)
 }
 
 // localName is this machine as the hub registers it.
@@ -285,28 +289,47 @@ func setupReserve(ctx context.Context, env *module.Env, sys System, opts HubOpti
 	if err != nil {
 		return fmt.Errorf("could not read this machine's host key: %w", err)
 	}
-	fmt.Fprintln(out, "\nChecking it from outside:")
-	if err := env.CallHub(ctx, reserveLoginOp, reserveLogin{Host: host, Port: opts.Port, User: opts.User, HostKey: hostKey}, &struct{}{}, nil); err != nil {
-		return fmt.Errorf("this machine is prepared, but the hub could not log in to it at %s: run this again on the hub's network, or with -host <the address the hub reaches>: %w", host, err)
+	id, err := machines.LocalID()
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(out, "  the hub logs in to %s: OK\n", host)
+	how := machines.Reserve{Reserve: config.Reserve{Host: host, Port: opts.Port}, User: opts.User, HostKey: hostKey}
+	fmt.Fprintln(out, "\nChecking it from outside:")
+	var terr error // the hub is asked anyway: without a tunnel this machine still serves the edges on its network
+	if tunnel != "" {
+		if terr = tunnelLeadsHere(ctx, hub.TunnelCommand, tunnel, how); terr == nil {
+			how.TunnelHost = tunnel
+		}
+	}
+	login := reserveLogin{Me: machines.Machine{ID: id, Name: localName(), Version: version.Version}, How: how}
+	if err := env.CallHub(ctx, reserveLoginOp, login, &struct{}{}, nil); err != nil {
+		return errors.Join(fmt.Errorf("this machine is prepared, but the hub could not log in to it at %s: run this again on the hub's network, or with -host <the address the hub reaches>: %w", host, err), terr)
+	}
+	fmt.Fprintf(out, "  the hub logs in to %s: OK. It introduces this machine to the other edges\n", host)
+	if terr != nil {
+		return terr
+	}
 	if tunnel == "" {
 		fmt.Fprintln(out, "  tunnel: none. An edge on another network cannot reach this machine; to give it one: docs/TUNNEL.md, then this command with -tunnel <host>")
 		return nil
 	}
-	command := hub.TunnelCommand
+	fmt.Fprintf(out, "  the tunnel %s leads here: OK\n", tunnel)
+	return env.Config.Update(func(c *config.Config) error { c.Reserve.TunnelHost = tunnel; return nil })
+}
+
+// tunnelLeadsHere reads the host key behind the tunnel: it must be this machine's own.
+func tunnelLeadsHere(ctx context.Context, command, tunnel string, own machines.Reserve) error {
 	if command == "" {
 		command = defaultTunnelCommand
 	}
-	res, err := VerifyHostKey(ctx, tunnelScanner(tunnel, command, opts.User), host, opts.Port, "", "")
-	if err == nil && res.Fingerprint != hostKey {
-		err = fmt.Errorf("another machine answers behind it (host key %s; this one's is %s)", res.Fingerprint, hostKey)
+	res, err := VerifyHostKey(ctx, tunnelScanner(tunnel, command, own.User), own.Host, own.Port, "", "")
+	if err == nil && res.Fingerprint != own.HostKey {
+		err = fmt.Errorf("another machine answers behind it (host key %s; this one's is %s)", res.Fingerprint, own.HostKey)
 	}
 	if err != nil {
 		return fmt.Errorf("this machine is prepared, but its tunnel %s does not work: %w", tunnel, err)
 	}
-	fmt.Fprintf(out, "  the tunnel %s leads here: OK\n", tunnel)
-	return env.Config.Update(func(c *config.Config) error { c.Reserve.TunnelHost = tunnel; return nil })
+	return nil
 }
 
 // reserveKeys reads the keys sshd admits on this machine.
