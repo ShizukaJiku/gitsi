@@ -78,3 +78,13 @@ func TestAddMavenProxiesKeepsTheInstallationSettings(t *testing.T) {
 		}
 	}
 }
+
+// A private value that holds another one must not show the rest of it, whatever the order they come in.
+func TestRedactHidesAValueThatHoldsAnother(t *testing.T) {
+	env := map[string]string{"USER_NAME": "orders", "PASSWORD": "orders-7Qx!", "URL": "db://orders:orders-7Qx!@db"}
+	for range 50 {
+		if got := redactLog([]byte("login orders-7Qx! to db://orders:orders-7Qx!@db failed"), env); got != "login *** to *** failed" {
+			t.Fatal(got)
+		}
+	}
+}
