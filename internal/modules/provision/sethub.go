@@ -109,12 +109,11 @@ func SetupHub(ctx context.Context, sys System, o HubOptions) error {
 	// 1. OpenSSH Server. A hub that already works keeps sshd running: stopping it would cut every session the other edges hold
 	// (watch, tunnels, agent sessions), and admitting one more edge changes nothing sshd reads at start. A fresh one is started
 	// once, so that it creates sshd_config and its host keys, and stopped until it is hardened: the stock configuration takes
-	// passwords.
+	// passwords. Until then it does not start with Windows either, or a restart after a failure would open it.
 	sys.Logf("Installing/verifying OpenSSH Server...")
 	state, err := sys.PowerShell(ctx, `$cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
 if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
-Set-Service -Name sshd -StartupType Automatic
-if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Start-Service sshd; Stop-Service sshd; 'stopped' }`)
+if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Set-Service -Name sshd -StartupType Manual; Start-Service sshd; Stop-Service sshd; 'stopped' }`)
 	if err != nil {
 		return fmt.Errorf("installing OpenSSH Server: %w", err)
 	}
@@ -201,7 +200,7 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	// 6. Validate and (re)start, only what needs it: a new key and the firewall take effect without a restart.
 	if running && !changed {
 		sys.Logf("sshd keeps running: its configuration did not change.")
-		return nil
+		return startWithWindows(ctx, sys)
 	}
 	restorePort := func() error {
 		if prevPort == 0 {
@@ -229,8 +228,10 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	if running {
 		start = `Restart-Service sshd`
 	}
-	_, err = sys.PowerShell(ctx, start)
-	if err == nil || !running { // a fresh hub stays stopped: its previous configuration takes passwords
+	if _, err = sys.PowerShell(ctx, start); err == nil {
+		return startWithWindows(ctx, sys)
+	}
+	if !running { // a fresh hub stays stopped: its previous configuration takes passwords
 		return err
 	}
 	// It worked before this run: sshd -t does not see, for instance, that another program has the new port.
@@ -242,6 +243,13 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("its previous configuration was restored, but no edge may be able to log in: %w", errors.Join(serr, back)))
 	}
 	return fmt.Errorf("sshd did not start with the new configuration; the previous one was restored and it is running again: %w", err)
+}
+
+func startWithWindows(ctx context.Context, sys System) error {
+	if _, err := sys.PowerShell(ctx, `Set-Service -Name sshd -StartupType Automatic`); err != nil {
+		return fmt.Errorf("sshd is running, but it will not start with Windows: %w", err)
+	}
+	return nil
 }
 
 // ---- System implementations ----

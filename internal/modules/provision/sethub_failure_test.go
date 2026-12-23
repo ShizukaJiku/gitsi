@@ -110,8 +110,8 @@ func TestSetupHubStopsBeforeStartingSSHDWhenProvisioningFails(t *testing.T) {
 				t.Fatalf("SetupHub returned %v, want %q wrapping the fixture error", err, tc.want)
 			}
 			for _, script := range sys.scripts {
-				if strings.TrimSpace(script) == "Start-Service sshd" {
-					t.Fatal("sshd started after an incomplete setup")
+				if strings.TrimSpace(script) == "Start-Service sshd" || strings.Contains(script, "Automatic") {
+					t.Fatal("sshd started, or would with Windows, after an incomplete setup")
 				}
 			}
 			if tc.originalConfig && sys.files[configPath] != stockSSHD {
