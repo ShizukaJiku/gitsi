@@ -421,6 +421,9 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	opts := hubUserOptions(*user)
 	opts.EdgeIP, opts.PublicKey, opts.Port = *edgeIP, *pub, *port
 	opts.SSHDBinary = sshdBinary()
+	if *edgeIP == "" && *pub == "" {
+		return fmt.Errorf("start on the edge, the machine you work on: gitsi setup edge -host <this machine's address> -user %s. It prints the whole command to run here", *user)
+	}
 	if err := opts.Validate(); err != nil {
 		return fmt.Errorf("%w\nusage: gitsi setup hub -edge-ip <ip> -public-key \"ssh-ed25519 ...\" [-user <user>] [-dry-run]", err)
 	}

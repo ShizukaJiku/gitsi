@@ -420,7 +420,7 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	fmt.Fprintln(out, "\nDone. This machine is the hub, and the other edges follow it by themselves.")
 	fmt.Fprintln(out, "  To publish gitsi for edges of other systems: gitsi update")
-	fmt.Fprintln(out, "  What the machine that was the hub may do as an edge is off until it says so, there: gitsi policy show")
+	fmt.Fprintln(out, "  What the machine that was the hub may do as an edge is off until it says so, there: gitsi policy")
 	startStacks(ctx, env, plan.Stacks)
 	return nil
 }

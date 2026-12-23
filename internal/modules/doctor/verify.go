@@ -59,9 +59,17 @@ func verify(ctx context.Context, env *module.Env, active bool, path string) erro
 		}
 	}
 	if !env.Quiet {
-		fmt.Fprintln(note, "Review the report before sharing it: it includes IPs, paths and tool names (no keys or content).")
+		fmt.Fprintln(note, reviewNotice)
 	}
 	return err
+}
+
+const reviewNotice = "Review the report before sharing it: it includes user and machine names, IPs, paths and tool names (no keys or content)."
+
+func header(w io.Writer) {
+	fmt.Fprintln(w, "=== gitsi check ===")
+	fmt.Fprintln(w, "gitsi "+version.String()+"  "+runtime.GOOS+"/"+runtime.GOARCH+"  "+time.Now().Format("2006-01-02 15:04:05"))
+	fmt.Fprintln(w)
 }
 
 // VerifyOptions are runVerify's options.
@@ -91,9 +99,7 @@ func publishedSum(ctx context.Context, env *module.Env) (string, error) {
 // runVerify writes the report to w and returns an error when any check failed.
 func runVerify(ctx context.Context, w io.Writer, cfg *config.Config, tr transport.Transport, d Deps, vo VerifyOptions) error {
 	if !vo.Mode.JSON {
-		fmt.Fprintln(w, "=== gitsi check ===")
-		fmt.Fprintln(w, "gitsi "+version.String()+"  "+runtime.GOOS+"/"+runtime.GOARCH+"  "+time.Now().Format("2006-01-02 15:04:05"))
-		fmt.Fprintln(w)
+		header(w)
 	}
 
 	rs := EdgeChecks(ctx, cfg, tr, d, Options{Tunnel: vo.Tunnel, Serve: true, Layout: vo.Layout, SSHConfig: vo.SSHConfig})

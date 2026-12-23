@@ -61,7 +61,8 @@ func TestCheckOnHub(t *testing.T) {
 	useDeps(t, hubDeps())
 	e, out := statusEnv(nil)
 	e.Config.Role = "hub"
-	if err := check(ctx, e, nil); err != nil || !strings.Contains(out.String(), "sshd service") {
+	if err := check(ctx, e, nil); err != nil || !strings.Contains(out.String(), "sshd service") ||
+		!strings.Contains(out.String(), "=== gitsi check ===") || !strings.Contains(out.String(), "user and machine names") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if err := check(ctx, e, []string{"-missing"}); err == nil {

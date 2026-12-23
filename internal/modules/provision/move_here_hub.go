@@ -122,7 +122,7 @@ func hubMoveProgress(context.Context, *module.Env, json.RawMessage, func(hubop.E
 		return nil, err
 	}
 	if !running && (p.State == moveRunning || p.State == moveLeaving) {
-		p.State, p.Error = moveFailed, "the process that was moving it ended before handing over ("+p.Step+")"
+		p.State, p.Error = moveFailed, "the process that was moving it ended before handing over ("+p.Step+"). What it printed is on the hub, in .gitsi/move.log, until the next try"
 	}
 	return p, nil
 }

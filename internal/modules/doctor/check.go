@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -24,7 +25,14 @@ func check(ctx context.Context, env *module.Env, args []string) error {
 		if *active || *out != "" {
 			return errors.New("-active and -out only apply on an edge: here, run gitsi check without them")
 		}
-		return report(env.Stdout, HubChecks(ctx, env.Config, systemDeps()), Mode{Quiet: env.Quiet, JSON: env.JSON})
+		if !env.JSON {
+			header(env.Stdout)
+		}
+		err := report(env.Stdout, HubChecks(ctx, env.Config, systemDeps()), Mode{Quiet: env.Quiet, JSON: env.JSON})
+		if !env.JSON && !env.Quiet {
+			fmt.Fprintln(env.Stdout, reviewNotice)
+		}
+		return err
 	}
 	return verify(ctx, env, *active, *out)
 }
