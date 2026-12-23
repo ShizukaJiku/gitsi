@@ -3,6 +3,7 @@ package drop
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -200,5 +201,56 @@ func TestSendingAgainReplacesWhatWaited(t *testing.T) {
 	}
 	if err != nil || len(items) != 1 || strings.Join(items[0].To, " ") != "bob@pc" {
 		t.Fatalf("%v %+v", err, items)
+	}
+}
+
+// Neither a copy damaged here nor one the hub refuses halfway, which spends the session, stops the ones behind.
+func TestABadItemDoesNotStopTheOnesBehind(t *testing.T) {
+	for name, spoil := range map[string]func(*testing.T, *rig, *mailbox.Store, mailbox.Item){
+		"gone": func(t *testing.T, _ *rig, st *mailbox.Store, it mailbox.Item) {
+			if err := os.Remove(filepath.Join(st.Root, "outbox", it.ID, "data")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"cut short": func(t *testing.T, _ *rig, st *mailbox.Store, it mailbox.Item) {
+			if err := os.Truncate(filepath.Join(st.Root, "outbox", it.ID, "data"), 1); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"refused halfway": func(t *testing.T, r *rig, _ *mailbox.Store, it mailbox.Item) {
+			if os.Getuid() == 0 {
+				t.Skip("root writes to a read-only file")
+			}
+			hub := store(r.hubEnv.Config)
+			if _, _, err := hub.Begin(mailbox.Inbox, it); err != nil {
+				t.Fatal(err)
+			}
+			part := filepath.Join(hub.Root, "inbox", ".part-"+it.ID, "data")
+			if err := os.Chmod(part, 0o400); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(part, 0o600) })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			for _, n := range []string{"bad.txt", "good.txt"} {
+				if _, err := r.send(r.off(errOff), "-text", "this is "+n, "-name", n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st, _ := mailview.Unsent()
+			items, err := st.List(mailbox.Outbox)
+			if err != nil || len(items) != 2 || items[0].Name != "bad.txt" {
+				t.Fatalf("%v %+v", err, items)
+			}
+			spoil(t, r, st, items[0])
+			if out, err := r.send(r.m, "-queued"); err == nil || !strings.Contains(err.Error(), "bad.txt") || !strings.Contains(out, "Sent: good.txt") {
+				t.Errorf("%v\n%s", err, out)
+			}
+			if r.waiting() != "bad.txt" {
+				t.Errorf("waiting: %q", r.waiting())
+			}
+		})
 	}
 }

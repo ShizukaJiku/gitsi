@@ -99,7 +99,7 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 			fmt.Fprintf(env.Stderr, "Warning: %s may be sent again to whom it was for before: %v\n", it.Name, err)
 		}
 	}
-	if err := sendUnsent(ctx, env, c); err != nil && !errors.Is(err, errSending) { // what was asked for is done
+	if err := m.sendUnsent(ctx, env, c); err != nil && !errors.Is(err, errSending) { // what was asked for is done
 		fmt.Fprintf(env.Stderr, "Some of what was waiting to be sent is still here: %v\n", err)
 	}
 	return nil

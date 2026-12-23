@@ -87,22 +87,22 @@ func (m mod) queued(ctx context.Context, env *module.Env, o sendOptions) error {
 		printItems(env, items)
 		return nil
 	case env.Config.Role == config.RoleHub: // it became the hub meanwhile
-		return sendUnsent(ctx, env, nil)
+		return m.sendUnsent(ctx, env, nil)
 	}
 	c, closeSession, err := m.dial(ctx, env)
 	if err != nil {
 		return err
 	}
 	defer closeSession()
-	return sendUnsent(ctx, env, c)
+	return m.sendUnsent(ctx, env, c)
 }
 
 // errSending: another gitsi of this machine (watch, another terminal) is at it.
 var errSending = errors.New("another gitsi is sending what waits here")
 
 // sendUnsent sends what waits here, oldest first, through c; on the hub (nil) it leaves it for the edges. What the hub refuses stays,
-// and does not stop the rest.
-func sendUnsent(ctx context.Context, env *module.Env, c *mailbox.Client) error {
+// and does not stop the rest, nor does what is damaged here.
+func (m mod) sendUnsent(ctx context.Context, env *module.Env, c *mailbox.Client) error {
 	st, err := mailview.Unsent()
 	if err != nil {
 		return err
@@ -121,10 +121,20 @@ func sendUnsent(ctx context.Context, env *module.Env, c *mailbox.Client) error {
 	}
 	var refused []error
 	for _, it := range items {
-		if err := sendOne(ctx, env, st, c, it); err != nil {
+		err := sendOne(ctx, env, st, c, it)
+		if errors.Is(err, mailbox.ErrBroken) { // the hub refused the one before halfway: this one needs another session
+			again, closeSession, derr := m.dial(ctx, env)
+			if derr != nil {
+				return errors.Join(append(refused, derr)...)
+			}
+			defer closeSession()
+			c = again
+			err = sendOne(ctx, env, st, c, it)
+		}
+		if err != nil {
 			err = fmt.Errorf("%s: %w", it.Name, err)
 			var re *proto.RemoteError
-			if c != nil && !errors.As(err, &re) {
+			if c != nil && !errors.As(err, &re) && !errors.Is(err, errDamaged) {
 				return errors.Join(append(refused, err)...) // the connection: the rest would fail too
 			}
 			refused = append(refused, err)
@@ -142,12 +152,17 @@ func sendUnsent(ctx context.Context, env *module.Env, c *mailbox.Client) error {
 	return nil
 }
 
+var errDamaged = errors.New("the copy kept here is damaged")
+
 func sendOne(ctx context.Context, env *module.Env, st *mailbox.Store, c *mailbox.Client, it mailbox.Item) error {
 	f, _, err := st.Open(mailbox.Outbox, it.ID)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errDamaged, err)
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil || info.Size() != it.Size {
+		return errDamaged
+	}
 	if c == nil {
 		to, err := recipients(env.Config, it.To)
 		if err != nil {
