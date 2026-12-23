@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -182,6 +183,18 @@ func TestARewrittenBranchIsNeverMissingOnTheReserve(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(h.pc.home, ".gitsi", "audit.log")); !strings.Contains(string(b), "api refs/heads/develop "+before) {
 		t.Errorf("the audit does not name the commit it replaced: %s", b)
+	}
+}
+
+// Another machine has the address of the reserve now.
+func TestNothingIsCopiedToAnotherHostKey(t *testing.T) {
+	h := newHereTest(t)
+	withScanner(t, func(_ context.Context, host string, _ int) (string, error) { return host + " " + keyHub, nil })
+	if err := h.copies(h.laptop); err == nil || !strings.Contains(err.Error(), "setup hub -reserve") {
+		t.Errorf("%v", err)
+	}
+	if len(h.calls) != 0 {
+		t.Errorf("it was asked: %v", h.calls)
 	}
 }
 

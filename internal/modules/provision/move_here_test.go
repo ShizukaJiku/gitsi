@@ -252,6 +252,7 @@ func newHereTest(t *testing.T) *hereTest {
 		startMoveWork, moveDial, moveIsAdmin, runDocker, runSelf, publishHubSelf, movePoll, activateRetry = oldWork, oldDial, oldAdmin, oldDocker, oldSelf, oldPublish, oldPoll, oldRetry
 	})
 	movePoll, activateRetry = time.Millisecond, 0
+	withScanner(t, func(_ context.Context, host string, _ int) (string, error) { return host + " " + edPub, nil })
 	moveIsAdmin = func() bool { return true }
 	runDocker = func(context.Context, io.Reader, io.Writer, ...string) error { return errors.New("no Docker") }
 	runSelf = func(context.Context, *module.Env, []string) error { return errors.New("not expected") }

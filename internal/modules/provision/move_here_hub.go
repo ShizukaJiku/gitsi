@@ -289,6 +289,17 @@ func (w *hubMove) dial(ctx context.Context) error {
 	quiet := *w.env
 	quiet.Stdout = quiet.Stderr // stdout carries the answer of an operation
 	r := w.p.To.Reserve
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	// its address may be another machine's by now, and what is copied has private values
+	if _, err := VerifyHostKey(ctx, hostScanner, r.Host, r.Port, r.HostKey, filepath.Join(home, ".ssh", "known_hosts")); err != nil {
+		if fe, ok := fault.As(err); ok && fe.Kind == fault.HostKey {
+			err = fmt.Errorf("%s. If that machine was reinstalled, there, as Administrator: gitsi setup hub -reserve", fe.Msg)
+		}
+		return fmt.Errorf("%s was not reached at %s: %w", w.p.To.Label(), r.Host, err)
+	}
 	hub, err := moveDial(ctx, &quiet, r.Host, r.User, r.Port, "", false)
 	if err != nil {
 		return fmt.Errorf("the hub cannot log in to %s at %s: %w", w.p.To.Label(), r.Host, err)
