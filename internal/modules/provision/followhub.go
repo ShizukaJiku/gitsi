@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -81,46 +82,55 @@ func silent(err error) bool {
 	return ok && (fe.Kind == fault.Unreachable || fe.Kind == fault.Timeout)
 }
 
+// noAnswer is silent for a machine that greet tried: one that is off fails earlier, because it presents no host key.
+func noAnswer(err error) bool {
+	return silent(err) || errors.Is(err, ErrUnreadableKey) && !errors.Is(err, exec.ErrNotFound) && !unsupportedKEX(err)
+}
+
 // FollowHub makes this edge use the hub's new machine when cause, a command's failure, says that it changed or that nobody answers.
 // It returns the new hub's label, or "" when there is nothing to follow. cfg is brought up to date.
 func FollowHub(ctx context.Context, cfg *config.Config, cause error) (string, error) {
-	return followHub(ctx, cfg, cause, false)
+	hub, _, err := followHub(ctx, cfg, cause, false)
+	return hub, err
 }
 
-// followHub is FollowHub; with dry it only says which machine it would use.
-func followHub(ctx context.Context, cfg *config.Config, cause error, dry bool) (string, error) {
+// followHub is FollowHub; with dry it only says which machine it would use. It also returns the latest hub it heard of, for when that
+// one cannot be used.
+func followHub(ctx context.Context, cfg *config.Config, cause error, dry bool) (string, machines.Mandate, error) {
 	if cfg.Role != config.RoleEdge || cfg.Hub.Host == "" {
-		return "", nil
+		return "", machines.Mandate{}, nil
 	}
 	known, err := machines.KnownMandate()
 	if err != nil {
-		return "", err
+		return "", known, err
 	}
 	f := &follower{ctx: ctx, cfg: cfg, known: known, dry: dry}
 	if m, ok := movedTo(cause); ok {
 		// the hub handed over to this machine, and something was cut before it knew
 		if self, err := machines.LocalID(); err == nil && m.Hub.ID == self && m.Term >= known.Term && cfg.Reserve.Host != "" {
 			if dry {
-				return "this machine", nil
+				return "this machine", m, nil
 			}
 			if err := takeOver(ctx, cfg, m.Term); err != nil {
-				return "", fmt.Errorf("this machine is the hub now, but it could not finish becoming it: %w", err)
+				return "", m, fmt.Errorf("this machine is the hub now, but it could not finish becoming it: %w", err)
 			}
-			return "this machine", nil
+			return "this machine", m, nil
 		}
 		if m.Term < known.Term || m.Term == known.Term && m.Hub.ID != known.Hub.ID {
-			return "", fmt.Errorf("%s says that the hub is %s now, but that is older than what this machine knows: ignored", cfg.Hub.Host, m.Hub.Label())
+			return "", known, fmt.Errorf("%s says that the hub is %s now, but that is older than what this machine knows: ignored", cfg.Hub.Host, m.Hub.Label())
 		}
 		hub, err := f.to(m, maxHops)
 		if hub != "" || err == nil {
-			return hub, err
+			return hub, f.known, err
 		}
-		return f.askReserves(err) // that machine may be lost too, and another one in its place
+		hub, err = f.askReserves(err) // that machine may be lost too, and another one in its place
+		return hub, f.known, err
 	}
 	if !silent(cause) {
-		return "", nil
+		return "", known, nil
 	}
-	return f.askReserves(nil)
+	hub, err := f.askReserves(nil)
+	return hub, f.known, err
 }
 
 // askReserves looks for a hub later than the known one among the machines the hub introduced. Without one it returns why the machine

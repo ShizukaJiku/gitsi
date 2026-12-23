@@ -91,9 +91,10 @@ func SystemScanner(ctx context.Context, host string, port int) (string, error) {
 		if !filepath.IsAbs(base) {
 			return "", fmt.Errorf("windows ssh-keyscan cannot negotiate with this hub: %w", err)
 		}
+		kex := err
 		out, err = procx.Background(exec.CommandContext(cctx, alt, args...)).Output()
 		if err != nil && len(out) == 0 {
-			return "", fmt.Errorf("windows ssh-keyscan could not negotiate with the hub and git for windows ssh-keyscan failed: %w", err)
+			return "", fmt.Errorf("windows ssh-keyscan could not negotiate with the hub and git for windows ssh-keyscan failed: %w", errors.Join(kex, err))
 		}
 	}
 	if err != nil && len(out) == 0 {

@@ -1,9 +1,12 @@
 package provision
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -12,6 +15,8 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/hubview"
+	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 )
@@ -282,6 +287,70 @@ func TestForceFollowsTheTermOfItsCopy(t *testing.T) {
 		}
 		if list, err := machines.Of(h.pc.env.Config).Reserves(""); err != nil || slices.ContainsFunc(list, func(m machines.Machine) bool { return m.ID == later }) {
 			t.Errorf("reserves: %+v %v", list, err)
+		}
+	})
+}
+
+// The hub went to another machine while this one was off, and that one is lost: the machine that was the hub before only says where it
+// went, and that is no reason to refuse.
+func TestForceReplacesALostHubItNeverUsed(t *testing.T) {
+	h := newHereTest(t)
+	if err := h.copies(h.laptop); err != nil {
+		t.Fatal(err)
+	}
+	b := machines.Machine{ID: strings.Repeat("a", 32), Name: "carl@CARL", Reserve: machines.Reserve{Reserve: config.Reserve{Host: "192.0.2.77", Port: 22}, User: "carl", HostKey: edFP}}
+	h.laptop.as(func() {
+		_, err := machines.KeepMandate(machines.Mandate{Term: 3, Hub: b})
+		err = errors.Join(err, h.laptop.env.Config.Update(func(c *config.Config) error {
+			c.Role, c.Hub = config.RoleEdge, config.Hub{Host: "192.0.2.77", User: "carl"}
+			return nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	answers := false
+	oldGreet := greetHub
+	t.Cleanup(func() { greetHub = oldGreet })
+	greetHub = func(_ context.Context, hub config.Hub) (layout.Layout, hubview.Announced, error) {
+		if answers && hub.Host == "192.0.2.77" {
+			return layout.Layout{Repos: "C:/b/repos"}, hubview.Announced{ID: b.ID, Term: 3}, nil
+		}
+		return layout.Layout{}, hubview.Announced{}, errSilent
+	}
+	scan := hostScanner // what a machine that is off looks like first: it presents no key
+	missing := false
+	withScanner(t, func(ctx context.Context, host string, port int) (string, error) {
+		switch {
+		case missing:
+			return "", fmt.Errorf("ssh-keyscan is required: %w", exec.ErrNotFound)
+		case host == "192.0.2.77" && !answers:
+			return "", errors.New("the hub presented no ed25519 key")
+		}
+		return scan(ctx, host, port)
+	})
+	missing = true
+	if err := h.pc.moveHere("-force"); err == nil || h.pc.env.Config.Role != config.RoleEdge {
+		t.Fatalf("nothing here can tell whether that hub answers, and it took its place: %v", err)
+	}
+	missing, answers = false, true
+	if err := h.pc.moveHere("-force"); err == nil || h.pc.env.Config.Role != config.RoleEdge {
+		t.Fatalf("it took the place of a hub that answers: %v", err)
+	}
+	answers = false
+	if err := h.pc.moveHere("-force", "-dry-run"); err != nil || h.pc.env.Config.Role != config.RoleEdge || !strings.Contains(h.pc.out.String(), "The hub (carl@CARL) does not answer") ||
+		!strings.Contains(h.pc.out.String(), "before the last change of hub") {
+		t.Fatalf("%v\n%s", err, h.pc.out)
+	}
+	if err := h.pc.moveHere("-force"); err != nil || h.pc.env.Config.Role != config.RoleHub {
+		t.Fatalf("%v\n%s", err, h.pc.out)
+	}
+	h.pc.as(func() {
+		if known, err := machines.KnownMandate(); err != nil || known.Term != 4 {
+			t.Errorf("mandate: %+v %v", known, err)
+		}
+		if list, err := machines.Of(h.pc.env.Config).Reserves(""); err != nil || !slices.ContainsFunc(list, func(m machines.Machine) bool { return m.ID == b.ID }) {
+			t.Errorf("the hub it replaced would not be told: %+v %v", list, err)
 		}
 	})
 }

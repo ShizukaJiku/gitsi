@@ -33,30 +33,25 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	end := env.Progress().Phase("Looking for the hub")
 	cause := env.CallHub(ctx, moveProgressOp, nil, &moveProgress{}, nil)
 	end()
-	if dry && cause != nil {
-		hub, err := followHub(ctx, cfg, cause, true)
-		if hub != "" {
-			fmt.Fprintf(out, "The hub is %s now, and any other command makes this machine use it: there is no hub to replace.\n\nNothing was changed (-dry-run).\n", watch.Printable(hub, 100))
-			return nil
-		}
-		if err != nil {
-			return errors.New(err.Error()) // only its text: the caller follows the hub an error names
-		}
-	}
-	if _, moved := movedTo(cause); moved {
-		return cause // the hub is another machine, or this one already: following it settles it
-	}
-	switch {
-	case cause == nil:
+	if cause == nil {
 		return errors.New("the hub answers. Without -force nothing is lost: gitsi move here")
-	case !silent(cause):
-		return fmt.Errorf("%s answers, although not as a hub should. Turn it off first, so that there are not two hubs: %w", cfg.Hub.Host, cause)
 	}
-	if hub, err := FollowHub(ctx, cfg, cause); hub != "" || err != nil {
-		if hub == "" {
-			return err
-		}
+	_, moved := movedTo(cause)
+	hub, latest, err := followHub(ctx, cfg, cause, dry || moved)
+	switch {
+	case dry && hub != "":
+		fmt.Fprintf(out, "The hub is %s now, and any other command makes this machine use it: there is no hub to replace.\n\nNothing was changed (-dry-run).\n", watch.Printable(hub, 100))
+		return nil
+	case dry && err != nil && !noAnswer(err):
+		return errors.New(err.Error()) // only its text: the caller follows the hub an error names
+	case moved && !noAnswer(err):
+		return cause // the hub is another machine, or this one already: following it settles it
+	case hub != "":
 		return errors.Join(fmt.Errorf("the hub is %s now, and this machine already uses it: nothing else was changed", watch.Printable(hub, 100)), err)
+	case err != nil && !noAnswer(err):
+		return err
+	case !moved && !silent(cause):
+		return fmt.Errorf("%s answers, although not as a hub should. Turn it off first, so that there are not two hubs: %w", cfg.Hub.Host, cause)
 	}
 	self, err := machines.LocalID()
 	if err != nil {
@@ -76,11 +71,18 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	}
 	lost, before := last.From, cfg.Hub
 	name, how := before.User+"@"+before.Host, hubAsReserve(before, home)
+	unknown := latest.Term > max(known.Term, last.Term) // it replaced the one this machine uses, and does not answer either
+	if unknown {
+		name, how = latest.Hub.Label(), latest.Hub.Reserve
+	}
 	fmt.Fprintf(out, "The hub (%s) does not answer. This machine can take its place with its last copy, of %s (%s).\n", name, last.At.Local().Format("2006-01-02 15:04"), progress.Ago(time.Now(), last.At))
 	fmt.Fprintln(out, "  Not in the copy: what was done on the hub since then, its waiting mailbox items, containers, images and volumes.")
 	fmt.Fprintln(out, "  When that machine is back it becomes an edge by itself, and sets aside what only it has.")
-	term := max(known.Term, last.Term)
-	if last.Term > known.Term { // the copy is of a later hub than the one this machine still used
+	term := max(known.Term, last.Term, latest.Term)
+	if unknown {
+		lost = latest.Hub
+		fmt.Fprintln(out, "  Warning: the copy is from before the last change of hub")
+	} else if last.Term > known.Term { // the copy is of a later hub than the one this machine still used
 		all, err := machines.KnownReserves()
 		if err != nil {
 			return err
