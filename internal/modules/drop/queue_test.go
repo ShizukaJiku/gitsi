@@ -183,3 +183,22 @@ func TestOnlyOneGitsiSendsWhatWaits(t *testing.T) {
 		t.Errorf("%v %q", err, r.waiting())
 	}
 }
+
+// The same content sent again: whom it is for now is what counts, not whom it was for when it was left waiting.
+func TestSendingAgainReplacesWhatWaited(t *testing.T) {
+	r := newRig(t)
+	r.hubEnv.Config.Mailbox.Shared = true
+	if _, err := r.send(r.off(errOff), "-to", "ana@pc", "-text", "a", "-name", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := r.send(r.m, "-to", "bob@pc", "-text", "a", "-name", "a.txt"); err != nil || strings.Count(out, "Sent: ") != 1 || !strings.Contains(out, "replaces it") || r.waiting() != "" {
+		t.Fatalf("%v %q\n%s", err, r.waiting(), out)
+	}
+	items, err := store(r.hubEnv.Config).List(mailbox.Inbox)
+	if shared, _ := store(r.hubEnv.Config).List(mailbox.Outbox); len(shared) > 0 {
+		items = append(items, shared...)
+	}
+	if err != nil || len(items) != 1 || strings.Join(items[0].To, " ") != "bob@pc" {
+		t.Fatalf("%v %+v", err, items)
+	}
+}

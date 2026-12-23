@@ -95,6 +95,9 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 		}
 		_ = policy.Audit(env.Config.Policy, "send", fmt.Sprintf("kind=%s name=%s size=%d id=%s", it.Kind, it.Name, it.Size, it.ID))
 		fmt.Fprintf(env.Stdout, "Sent: %s (%s, %s)  id %s%s\n", it.Name, it.Kind, human(it.Size), it.ID, forWhom(o.to))
+		if err := replaceUnsent(env, it.ID); err != nil {
+			fmt.Fprintf(env.Stderr, "Warning: %s may be sent again to whom it was for before: %v\n", it.Name, err)
+		}
 	}
 	if err := sendUnsent(ctx, env, c); err != nil && !errors.Is(err, errSending) { // what was asked for is done
 		fmt.Fprintf(env.Stderr, "Some of what was waiting to be sent is still here: %v\n", err)

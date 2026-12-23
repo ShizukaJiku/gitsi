@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"time"
 
@@ -158,6 +159,28 @@ func sendOne(ctx context.Context, env *module.Env, st *mailbox.Store, c *mailbox
 	c.To = it.To
 	_, err = c.Put(ctx, mailbox.Item{ID: it.ID, Kind: it.Kind, Name: it.Name, Size: it.Size, SHA256: it.SHA256, Enc: it.Enc}, f, transfer(env, it.Name, it.Size, "verifying on the hub"))
 	return err
+}
+
+// replaceUnsent forgets what waited here and was just sent again: later it would change on the hub who it is for.
+func replaceUnsent(env *module.Env, id string) error {
+	st, err := mailview.Unsent()
+	if err != nil {
+		return err
+	}
+	items, err := st.List(mailbox.Outbox)
+	if err != nil {
+		return err
+	}
+	for _, it := range items {
+		if it.ID != id {
+			continue
+		}
+		if err := st.Remove(mailbox.Outbox, id); err != nil && !errors.Is(err, fs.ErrNotExist) { // watch may have sent it
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "  it was also waiting here%s: this one replaces it\n", forWhom(it.To))
+	}
+	return nil
 }
 
 // Unsent says, for `gitsi status`, what waits here for the hub to answer; nothing when there is nothing.
