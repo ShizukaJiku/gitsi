@@ -75,8 +75,13 @@ func hubOps(mods []module.Module) []module.HubOp {
 	return ops
 }
 
+// sshdState is what the sshd of Windows leaves in the environment of its sessions, about its own files. An ssh.exe started there, as
+// the hub does to copy to a reserve, takes it for its own: it answers and never ends, or never reads its input.
+const sshdState = "c28fc6f98a2c44abbbd89d6a3037d0d9_POSIX_FD_STATE"
+
 // Run runs gitsi and returns the process exit code.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	os.Unsetenv(sshdState)
 	if len(args) == 1 && args[0] == "__job_worker" && stdin == os.Stdin && stdout == os.Stdout {
 		return remote.JobWorker()
 	}
