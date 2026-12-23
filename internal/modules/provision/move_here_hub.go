@@ -647,7 +647,8 @@ func (w *hubMove) cede(me machines.Machine) (term int, err error) {
 // demote saves that this machine is an edge of the other one, and how the others reach it.
 func (w *hubMove) demote(you config.Reserve) error {
 	return w.env.Config.Update(func(c *config.Config) error {
-		c.Role, c.Hub = config.RoleEdge, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, Alias: "gitsi-hub"})
+		c.Role = config.RoleEdge
+		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, Alias: "gitsi-hub"}), w.p.To.Reserve.HostKey)
 		if you.Host != "" {
 			c.Reserve = you
 		}

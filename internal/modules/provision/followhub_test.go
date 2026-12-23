@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -211,6 +212,34 @@ func TestAnEdgeSentToALostHubAsksTheReserves(t *testing.T) {
 			f.rules("192.0.2.1", idPC, 3, "C:/new/repos")
 			f.follows("pc")
 		})
+	}
+}
+
+// A hub that changes network has an address on each. They are this edge's own knowledge, so they are kept while another machine is the hub.
+func TestTheAddressesOfAHubComeBackWithIt(t *testing.T) {
+	f := newFollowTest(t)
+	addresses := []string{"192.0.2.5", "198.51.100.5"}
+	err := errors.Join(os.MkdirAll(filepath.Join(f.home, ".ssh"), 0o700), os.WriteFile(filepath.Join(f.home, ".ssh", "known_hosts"), []byte("198.51.100.5 "+edPub+"\n"), 0o600), // the address it was paired on
+		f.cfg.Update(func(c *config.Config) error { c.Hub.Addresses = addresses; return nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := pcAt("192.0.2.1")
+	pc.Reserve.HostKey, _ = Fingerprint(keyOwn)
+	f.keys["192.0.2.1"] = keyOwn
+	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pc})
+	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
+	f.follows("pc")
+	if h := f.cfg.Hub; len(h.Addresses) != 0 {
+		t.Fatalf("the new hub has the addresses of the other: %+v", h)
+	}
+	old := pcAt("192.0.2.77") // how the new hub reaches it
+	old.ID, old.Alias = idOld, "laptop"
+	f.ceded("192.0.2.1", machines.Mandate{Term: 2, Hub: old})
+	f.rules("192.0.2.77", idOld, 2, "C:/old/repos")
+	f.follows("laptop")
+	if h := f.cfg.Hub; h.Host != "192.0.2.77" || !slices.Equal(h.Addresses, append(addresses, "192.0.2.77")) {
+		t.Fatalf("hub = %+v", h)
 	}
 }
 

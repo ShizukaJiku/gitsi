@@ -508,6 +508,26 @@ func TestTheNewHubKeepsItsKey(t *testing.T) {
 	}
 }
 
+// The machine that becomes the hub knows the addresses of the one that was, for when that one is the hub again.
+func TestTheNewHubKeepsTheAddressesOfTheOther(t *testing.T) {
+	h := newHereTest(t)
+	want := []string{h.laptop.addr, "198.51.100.5"}
+	h.pc.as(func() {
+		if err := h.pc.env.Config.Update(func(c *config.Config) error { c.Hub.Addresses = want; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, m := range []*herePC{h.pc, h.laptop} {
+		h.greet(m)
+		if err := m.moveHere(); err != nil {
+			t.Fatalf("%v\n%s", err, h.peer(m).out)
+		}
+	}
+	if got := h.pc.env.Config.Hub.Addresses; !slices.Equal(got, want) {
+		t.Fatalf("addresses = %v, want %v", got, want)
+	}
+}
+
 func TestMoveHereCutAtEveryStep(t *testing.T)   { cutMoveHere(t, false) }
 func TestMoveHereLosesEveryAnswer(t *testing.T) { cutMoveHere(t, true) }
 

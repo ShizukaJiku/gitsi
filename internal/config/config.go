@@ -152,6 +152,9 @@ type Config struct {
 	Version int  `json:"version"`
 	Role    Role `json:"role"`
 	Hub     Hub  `json:"hub"`
+	// HubAddresses are the addresses of the hubs this machine used before (Hub.Addresses), by host key: a hub that comes back is looked
+	// for on all of them.
+	HubAddresses map[string][]string `json:"hub_addresses,omitempty"`
 	// Home and ReposDir are decided by the HUB (in its own configuration) and announced to the edge in the protocol greeting;
 	// the edge never configures them. Empty = defaults (see internal/layout). Unused on an edge.
 	Home     string `json:"home,omitempty"`

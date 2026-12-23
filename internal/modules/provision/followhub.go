@@ -226,7 +226,7 @@ func (f *follower) adopt(m machines.Mandate) (string, error) {
 	}
 	err := f.cfg.Update(func(c *config.Config) error {
 		if c.Role == config.RoleEdge && c.Hub.SameHub(before) { // otherwise another gitsi process, or the user, changed it meanwhile
-			c.Hub = after
+			changeHub(c, after, m.Hub.Reserve.HostKey)
 		}
 		return nil
 	})
