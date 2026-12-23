@@ -589,3 +589,48 @@ func TestFollowingTheHubIsEndedLater(t *testing.T) {
 		t.Error("it stays as not done")
 	}
 }
+
+// A change of hub that is cut leaves the rules of the earlier ones: only they say where the clones of a hub of long ago go.
+func TestACutChangeOfHubKeepsTheEarlierRules(t *testing.T) {
+	const a, b, c = "gitsi-hub:C:/a/", "gitsi-hub:C:/b/", "gitsi-hub:C:/c/"
+	goes := func(want string) {
+		t.Helper()
+		if got, err := gitx.New("").Out(t.Context(), "ls-remote", "--get-url", a+"x.git"); err != nil || got != want+"x.git" {
+			t.Errorf("git goes to %q, want %q (%v)", got, want, err)
+		}
+	}
+	followed := func() { // from a to b, as it was before the change that is cut
+		t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+		if err := redirectRemotes(t.Context(), gitx.New(""), "gitsi-hub", "C:/own", a, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := 0 // changes to the configuration before it is cut
+	g := &gitx.Git{Run: func(ctx context.Context, dir string, args ...string) (string, string, error) {
+		if slices.Contains(args, "--add") || slices.Contains(args, "--unset-all") {
+			if left--; left < 0 {
+				return "", "could not lock config file", errors.New("exit status 255")
+			}
+		}
+		return gitx.ExecRunner(ctx, dir, args...)
+	}}
+	for n := range 3 {
+		followed()
+		left = n
+		if err := redirectRemotes(t.Context(), g, "gitsi-hub", "C:/own", b, c); err == nil {
+			t.Fatalf("cut after %d changes, and no error", n)
+		}
+		if out, _ := gitx.New("").Out(t.Context(), "config", "--global", "--get-regexp", "insteadof"); !strings.Contains(out, " "+a) {
+			t.Fatalf("cut after %d changes, the rule of the first hub is gone: %s", n, out)
+		}
+	}
+	for range 2 { // again, it changes nothing
+		if err := redirectRemotes(t.Context(), gitx.New(""), "gitsi-hub", "C:/own", b, c); err != nil {
+			t.Fatal(err)
+		}
+		goes(c)
+		if out, _ := gitx.New("").Out(t.Context(), "config", "--global", "--get-regexp", "insteadof"); strings.Count(out, "insteadof") != 2 {
+			t.Errorf("rules:\n%s", out)
+		}
+	}
+}

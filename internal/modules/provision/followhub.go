@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -382,23 +383,25 @@ func localBase(repos string) string { return strings.TrimRight(filepath.ToSlash(
 // is a rule of git's own (url.<base>.insteadOf) in the user's configuration, one for each folder the hub had before. own is the
 // bridge folder of this machine, which its clones name when it is, or was, the hub.
 func redirectRemotes(ctx context.Context, g *gitx.Git, alias, own, from, to string) error {
-	olds, err := takeRules(ctx, g, alias, own) // those of earlier changes must lead to the hub of now, not to a hub that was
-	if err != nil {
-		return err
+	key, rules := "url."+to+".insteadof", cloneRules(ctx, g, alias, own)
+	olds, done := []string{from}, map[string]bool{}
+	for _, r := range rules { // those of earlier changes must lead to the hub of now, not to a hub that was
+		olds = union(olds, r.old)
+		done[r.old] = done[r.old] || r.key == key
 	}
-	olds = union(olds, from)
 	if from == localBase(own) {
 		olds = union(olds, filepath.FromSlash(from)) // how a clone made on the hub names it
 	}
 	for _, old := range olds {
-		if filepath.ToSlash(old) == to {
+		if filepath.ToSlash(old) == to || done[old] {
 			continue
 		}
 		if _, err := g.Out(ctx, "config", "--global", "--add", "url."+to+".insteadOf", old); err != nil {
 			return err
 		}
 	}
-	return nil
+	// only now: a cut before leaves both, and the next change finds what the earlier ones redirected
+	return dropRules(ctx, g, slices.DeleteFunc(rules, func(r cloneRule) bool { return r.key == key }))
 }
 
 // pointClones makes the clones that followed the hub to other machines go to repos, the folder of the hub this edge was just paired
@@ -417,22 +420,30 @@ func pointClones(ctx context.Context, env *module.Env, repos string) {
 
 // dropCloneRules removes from the user's git configuration every rule gitsi left there.
 func dropCloneRules(ctx context.Context, cfg *config.Config, home string) error {
-	_, err := takeRules(ctx, gitx.New(""), cfg.Hub.HostAlias(), layout.ForHub(cfg, home).Repos)
-	return err
+	g := gitx.New("")
+	return dropRules(ctx, g, cloneRules(ctx, g, cfg.Hub.HostAlias(), layout.ForHub(cfg, home).Repos))
 }
 
-// takeRules removes the rules redirectRemotes left, and returns what they redirected.
-func takeRules(ctx context.Context, g *gitx.Git, alias, own string) (olds []string, err error) {
+// cloneRule is one of the rules redirectRemotes left: its key in git's configuration, and what it redirects.
+type cloneRule struct{ key, old string }
+
+func cloneRules(ctx context.Context, g *gitx.Git, alias, own string) (rules []cloneRule) {
 	out, _ := g.Out(ctx, "config", "--global", "--get-regexp", `^url\..*\.insteadof$`) // it fails when there is none
 	for line := range strings.Lines(out) {
 		key, old, ok := strings.Cut(strings.TrimSpace(line), ".insteadof ")
 		if !ok || !strings.HasPrefix(old, alias+":") && localBase(old) != localBase(own) {
 			continue // the user's own
 		}
-		olds = union(olds, old)
-		if _, err := g.Out(ctx, "config", "--global", "--unset-all", key+".insteadof"); err != nil && !strings.Contains(err.Error(), "exit status 5") {
-			return nil, err // 5: already gone, this base had several rules
+		rules = append(rules, cloneRule{key + ".insteadof", old})
+	}
+	return rules
+}
+
+func dropRules(ctx context.Context, g *gitx.Git, rules []cloneRule) error {
+	for _, r := range rules {
+		if _, err := g.Out(ctx, "config", "--global", "--unset-all", r.key); err != nil && !strings.Contains(err.Error(), "exit status 5") {
+			return err // 5: already gone, this base had several rules
 		}
 	}
-	return olds, nil
+	return nil
 }
