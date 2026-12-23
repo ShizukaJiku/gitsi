@@ -57,7 +57,7 @@ type hubState struct {
 	Hosts    []string                     `json:"hosts"`
 	Missing  []string                     `json:"missing"` // what the projects need to build and the hub lacks
 	Mailbox  config.Mailbox               `json:"mailbox,omitzero"`
-	// Hub says that this machine is a hub too, with that term, and You how it reaches the one that asks.
+	// Hub says that this machine is a hub too, and You how it reaches the one that asks. Term is the latest change of hub it knows.
 	Hub  bool           `json:"hub,omitempty"`
 	Term int            `json:"term,omitempty"`
 	You  config.Reserve `json:"you,omitzero"`
@@ -126,16 +126,14 @@ func hubMoveState(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	if st.Projects, err = devstack.Registered(at.devstack); err != nil {
 		return nil, err
 	}
+	if st.Term, err = latestTerm(env.Config); err != nil {
+		return nil, err
+	}
 	if st.Hub = env.Config.Role == config.RoleHub; st.Hub {
-		known, err := machines.KnownMandate()
-		if err != nil {
-			return nil, err
-		}
 		list, err := machines.Of(env.Config).List()
 		if err != nil {
 			return nil, err
 		}
-		st.Term = known.Term
 		if i := slices.IndexFunc(list, func(m machines.Machine) bool { return m.ID == a.Me }); i >= 0 {
 			st.You = list[i].Reserve.Reserve
 		}

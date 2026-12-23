@@ -163,6 +163,40 @@ func cutStandDown(t *testing.T, after bool) {
 	}
 }
 
+// The hub that was replaced comes back and sees a reserve before the machine that took its place.
+func TestAReserveTakesNoCopyOfAnEarlierHub(t *testing.T) {
+	for name, learn := range map[string]func(h *hereTest) error{
+		"it follows the later hub": func(h *hereTest) error {
+			_, err := machines.KeepMandate(machines.Mandate{Term: 1, Hub: machines.Machine{ID: strings.Repeat("a", 32)}})
+			return err
+		},
+		"the later hub only copied to it": func(h *hereTest) error {
+			_, err := hubMoveReady(t.Context(), h.pc.env, []byte(`{"term":1}`), nil)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHereTest(t)
+			if err := h.copies(h.laptop); err != nil {
+				t.Fatal(err)
+			}
+			var later string
+			h.pc.as(func() {
+				if err := learn(h); err != nil {
+					t.Fatal(err)
+				}
+				later = h.commit(h.pc.lay().Repos+reserveSuffix, "api", "refs/heads/develop", "of the later hub")
+			})
+			if err := h.copies(h.laptop); err == nil || !strings.Contains(err.Error(), "later change of hub") {
+				t.Errorf("%v", err)
+			}
+			if got := h.git("--git-dir", filepath.Join(h.pc.lay().Repos+reserveSuffix, "api.git"), "for-each-ref", "--format=%(objectname)", "refs/heads/develop"); got != later {
+				t.Errorf("develop went back to %s, want %s", got, later)
+			}
+		})
+	}
+}
+
 func TestForceRefuses(t *testing.T) {
 	h := newHereTest(t)
 	refused := func(want string) {

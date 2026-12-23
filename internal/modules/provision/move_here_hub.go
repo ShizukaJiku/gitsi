@@ -348,8 +348,13 @@ func (w *hubMove) theirs(ctx context.Context, h holdings) (st hubState, err erro
 	if q.Me, err = machines.LocalID(); err != nil {
 		return st, err
 	}
-	if err = w.hub.call(ctx, w.env, moveStateOp, q, &st); err == nil {
-		w.hub.repos = st.ReposDir
+	if err = w.hub.call(ctx, w.env, moveStateOp, q, &st); err != nil {
+		return st, err
+	}
+	w.hub.repos = st.ReposDir
+	known, err := machines.KnownMandate()
+	if err == nil && !st.Hub && st.Term > max(known.Term, w.p.Term) {
+		err = fmt.Errorf("%s knows a later change of hub (number %d; this one knows %d), so nothing is copied over what it has. If this machine is the hub, there: gitsi setup edge", w.p.To.Label(), st.Term, known.Term)
 	}
 	return st, err
 }
@@ -382,13 +387,22 @@ func (h holdings) extra(st hubState, rewritten bool) (a readyArgs) {
 	return a
 }
 
+func (w *hubMove) askReady(ctx context.Context, a readyArgs) error {
+	known, err := machines.KnownMandate()
+	if err != nil {
+		return err
+	}
+	a.Term = known.Term
+	return w.hub.call(ctx, w.env, moveReadyOp, a, nil)
+}
+
 // copy leaves on the other machine the same this hub holds: also without the branches, hosts and projects it no longer has.
 func (w *hubMove) copy(ctx context.Context, last bool) error {
 	h, st, err := w.compare(ctx, last)
 	if err != nil {
 		return err
 	}
-	if err := w.hub.call(ctx, w.env, moveReadyOp, h.extra(st, false), nil); err != nil {
+	if err := w.askReady(ctx, h.extra(st, false)); err != nil {
 		return err
 	}
 	if st, err = w.theirs(ctx, h); err != nil {
@@ -414,7 +428,7 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	}
 	left := h.missingIn(after)
 	if again := slices.Concat(left.repos, left.mirrors); len(again) > 0 {
-		if err := w.hub.call(ctx, w.env, moveReadyOp, h.extra(after, true), nil); err != nil {
+		if err := w.askReady(ctx, h.extra(after, true)); err != nil {
 			return err
 		}
 		failed = pushRepos(ctx, w.env, w.hub, h, again)
@@ -430,7 +444,7 @@ func (w *hubMove) copy(ctx context.Context, last bool) error {
 	if err != nil {
 		return err
 	}
-	return w.hub.call(ctx, w.env, moveReadyOp, readyArgs{Done: &me}, nil)
+	return w.askReady(ctx, readyArgs{Done: &me})
 }
 
 // sshSessions leaves in $in every process an ssh session started, and in $servers the server's own.

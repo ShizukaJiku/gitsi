@@ -122,6 +122,22 @@ type readyArgs struct {
 	// Unref is repo -> ref -> commit it holds: refs the hub deleted, or rewrote and is about to send again.
 	Unref map[string]map[string]string `json:"unref,omitempty"`
 	Done  *machines.Machine            `json:"done,omitempty"` // the copy is complete, and this is the hub that made it
+	Term  int                          `json:"term,omitempty"` // of the hub that copies
+}
+
+// latestTerm is the latest change of hub this machine knows: what it follows, or that of a hub that already copied here, which it
+// may not follow yet.
+func latestTerm(cfg *config.Config) (int, error) {
+	known, err := machines.KnownMandate()
+	if err != nil {
+		return 0, err
+	}
+	self, err := machines.LocalID()
+	if err != nil || cfg.Role == config.RoleHub {
+		return known.Term, err
+	}
+	copies, err := machines.Of(cfg).Copies()
+	return max(known.Term, copies[self].Term), err
 }
 
 func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
@@ -155,6 +171,14 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 	}
 	if err := errors.Join(bad...); err != nil {
 		return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
+	}
+	self, err := machines.LocalID()
+	if err != nil {
+		return nil, err
+	}
+	// noted before anything changes: from now on a hub this one replaced must not copy here, not even over an incomplete copy
+	if err := machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) { c.Term = max(c.Term, a.Term) }); err != nil {
+		return nil, err
 	}
 	lay, err := env.HubLayout(ctx)
 	if err != nil {
@@ -202,11 +226,9 @@ func hubMoveReady(ctx context.Context, env *module.Env, raw json.RawMessage, _ f
 		if err := a.Done.Valid(); err != nil {
 			return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
 		}
-		self, err := machines.LocalID()
-		if err != nil {
-			return nil, err
-		}
-		return struct{}{}, machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) { *c = machines.Copy{At: time.Now(), From: *a.Done, Kept: c.Kept} })
+		return struct{}{}, machines.Of(env.Config).KeepCopy(self, func(c *machines.Copy) {
+			*c = machines.Copy{At: time.Now(), From: *a.Done, Term: c.Term, Kept: c.Kept}
+		})
 	}
 	return struct{}{}, nil
 }

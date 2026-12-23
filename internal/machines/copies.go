@@ -20,6 +20,7 @@ type Copy struct {
 	Tried time.Time `json:"tried,omitzero"` // the last time it was started
 	Error string    `json:"error,omitempty"`
 	From  Machine   `json:"from,omitzero"`  // on a reserve: the hub that made it
+	Term  int       `json:"term,omitempty"` // on a reserve: the term of the latest hub that copied here (Mandate.Term)
 	Kept  []string  `json:"kept,omitempty"` // on a machine that was replaced as the hub: folders with what the new one lacks
 }
 

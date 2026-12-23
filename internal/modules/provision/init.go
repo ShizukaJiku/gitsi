@@ -145,7 +145,11 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := machines.ForgetHub(); err != nil { // what this hub says from now on is what counts
+	forget := machines.ForgetHub()
+	if self, err := machines.LocalID(); err == nil {
+		forget = errors.Join(forget, machines.Of(cfg).KeepCopy(self, func(c *machines.Copy) { c.Term = 0 }))
+	}
+	if err := forget; err != nil { // what this hub says from now on is what counts
 		fmt.Fprintf(env.Stdout, "Warning: what was known of the previous hub could not be forgotten: %v\n", err)
 	}
 	p, _ := config.Path()
