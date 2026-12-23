@@ -469,8 +469,9 @@ function Get-Session {
 Get-Session
 `
 
-// listCommands prints what the sessions run, one per line. What gitsi itself asks for answers at once or tries again.
-const listCommands = `$script:in | Where-Object { $_.Name -in 'powershell.exe','pwsh.exe','cmd.exe' -and $_.CommandLine -notlike '*gitsi*' } |
+// listCommands prints what the sessions run, one per line. What gitsi itself asks for (gitsi.exe serve --stdio, gitsi.exe __...)
+// answers at once or tries again; a command of the user's may name gitsi too, as every `gitsi run -repo` does.
+const listCommands = `$script:in | Where-Object { $_.Name -in 'powershell.exe','pwsh.exe','cmd.exe' -and $_.CommandLine -notmatch 'gitsi(\.exe)?[''")]*\s+(serve --stdio|__\w)' } |
   ForEach-Object { ([string]$_.CommandLine) -replace '\s+', ' ' }`
 
 // closeForMove stops the SSH server and ends the sessions it has, with what they run. Its start with Windows is not changed, so a

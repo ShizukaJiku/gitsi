@@ -593,6 +593,28 @@ func TestSSHSessionScriptsAreValidPowerShell(t *testing.T) {
 	}
 }
 
+// What the hub sees running in its sessions: what the user asked for, and not what gitsi asks for by itself.
+func TestListCommandsTellsTheUsersFromGitsis(t *testing.T) {
+	onlyWindows(t)
+	const exe = "C:/Users/ana/.gitsi/gitsi.exe"
+	lines := []string{
+		`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -c "try { $gitsiRun = [IO.File]::Open('C:/Users/ana/.gitsi/work/x.lock', 'OpenOrCreate') } catch { exit 1 }; mvn verify"`,
+		`powershell.exe -c "gitsi devstack up"`,
+		`powershell.exe -c "` + transport.Invoke("windows", exe, "serve --stdio") + `"`,
+		`powershell.exe -c "` + transport.Invoke("windows", exe, "__hub") + `"`,
+		`powershell.exe -c "$h = 'C:/Users/ana/.gitsi'; & (Join-Path $h 'gitsi.exe') serve --stdio"`,
+		`powershell.exe -c "& gitsi serve --stdio"`,
+	}
+	script := "$script:in = @(\n"
+	for _, line := range lines {
+		script += "[pscustomobject]@{Name='powershell.exe'; CommandLine='" + strings.ReplaceAll(line, "'", "''") + "'}\n"
+	}
+	out, err := realSystem{out: io.Discard}.PowerShell(t.Context(), script+")\n"+listCommands)
+	if got := strings.Count(strings.TrimSpace(out), "\n") + 1; err != nil || got != 2 || !strings.Contains(out, "mvn verify") || !strings.Contains(out, "devstack up") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
 func TestMoveHereRefusesWhileTheHubWorks(t *testing.T) {
 	h := newHereTest(t)
 	job := filepath.Join(filepath.FromSlash(h.laptop.lay().Jobs), "0a0b0c0d", "running")
