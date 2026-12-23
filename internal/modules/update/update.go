@@ -169,7 +169,10 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 	}
 	if cur == want {
 		fmt.Fprintln(env.Stdout, "gitsi is up to date.")
-		return nil
+		if checkOnly {
+			return nil
+		}
+		return publishReserve(env, self)
 	}
 	// one update at a time: two would cross their renames (one moving the executable aside while the other has just done so)
 	release, err := lockUpdate()
@@ -246,6 +249,22 @@ func apply(ctx context.Context, env *module.Env, f transport.Fetcher, self strin
 		}
 	}
 	fmt.Fprintf(env.Stdout, "Updated. SHA256 %s\n", progress.ShortDigest(want))
+	return publishReserve(env, self)
+}
+
+// publishReserve leaves self, on a machine that may become the hub, where the hub runs it to copy there.
+func publishReserve(env *module.Env, self string) error {
+	if env.Config.Reserve.Host == "" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dst := filepath.FromSlash(layout.ForHub(env.Config, home).Binary)
+	if _, err := install.PublishSelf(self, dst); err != nil {
+		return fmt.Errorf("the hub copies to this machine with %s, which could not be updated (run gitsi update again): %w", dst, err)
+	}
 	return nil
 }
 

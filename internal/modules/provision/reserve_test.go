@@ -26,7 +26,8 @@ const (
 
 // reserveTest is an edge that becomes a reserve and its hub, which runs the real operations on its own home and fake system.
 type reserveTest struct {
-	*testHub // the edge
+	published []string // where gitsi was left
+	*testHub           // the edge
 	transport.Transport
 	t       *testing.T
 	hub     *firewallSystem
@@ -87,6 +88,9 @@ func newReserveTest(t *testing.T) *reserveTest {
 	r.env.Transport, r.env.HubOps = r, module.IndexHubOps(mod{}.HubOps())
 	r.env.LayoutFn = func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "gitsi"}, nil }
 
+	oldPublish := publishHubSelf
+	publishHubSelf = func(_, dst string) (string, error) { r.published = append(r.published, dst); return "", nil }
+	t.Cleanup(func() { publishHubSelf = oldPublish })
 	oldMachine, oldCheck := hubMachine, initConnectionCheck
 	hubMachine = func() (System, error) { return r.hub, nil }
 	initConnectionCheck = func(_ context.Context, tr *transport.SSHExec) (transport.Result, error) {
@@ -98,6 +102,19 @@ func newReserveTest(t *testing.T) *reserveTest {
 		return transport.HostKeyName(host, port) + " " + edPub, nil
 	})
 	return r
+}
+
+// The hub runs gitsi from this machine's gitsi folder to copy here, wherever gitsi was installed.
+func TestReserveLeavesGitsiWhereTheHubRunsIt(t *testing.T) {
+	r := newReserveTest(t)
+	r.mustReserve("-dry-run")
+	if len(r.published) != 0 {
+		t.Errorf("-dry-run published %v", r.published)
+	}
+	r.mustReserve()
+	if want := filepath.FromSlash(layout.ForHub(r.env.Config, os.Getenv("HOME")).Binary); !slices.Equal(r.published, []string{want}) {
+		t.Errorf("published = %v, want %s", r.published, want)
+	}
 }
 
 func (r *reserveTest) reserve(args ...string) error {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,11 +105,7 @@ func forceHere(ctx context.Context, env *module.Env, home string, dry, yes bool)
 	if err != nil {
 		return err
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if _, err := publishHubSelf(exe, filepath.FromSlash(lay.Binary)); err != nil {
+	if err := publishOwn(cfg); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	mail := filepath.FromSlash(lay.Mailbox)

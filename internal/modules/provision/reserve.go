@@ -306,6 +306,9 @@ func setupReserve(ctx context.Context, env *module.Env, sys System, opts HubOpti
 		return err
 	}
 	how := machines.Reserve{Reserve: config.Reserve{Host: host, Port: opts.Port}, User: opts.User, HostKey: hostKey}
+	if err := publishOwn(env.Config); err != nil {
+		return fmt.Errorf("this machine lets the others in, but gitsi could not be left where the hub runs it to copy here; run this again: %w", err)
+	}
 	fmt.Fprintln(out, "\nChecking it from outside:")
 	var terr error // the hub is asked anyway: without a tunnel this machine still serves the edges on its network
 	if tunnel != "" {

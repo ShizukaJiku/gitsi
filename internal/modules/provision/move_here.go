@@ -69,6 +69,20 @@ func ownPlaces(cfg *config.Config) (layout.Layout, places, error) {
 	return lay, p, err
 }
 
+// publishOwn leaves this gitsi in this machine's gitsi folder, where the hub runs it to look at this machine and to copy here.
+func publishOwn(cfg *config.Config) error {
+	lay, _, err := ownPlaces(cfg)
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	_, err = publishHubSelf(exe, filepath.FromSlash(lay.Binary))
+	return err
+}
+
 // asideOf names, next to dir, where what is set aside of it goes; nothing is deleted.
 func asideOf(dir string) string { return dir + asideSuffix() }
 
@@ -361,11 +375,7 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if _, err := publishHubSelf(exe, filepath.FromSlash(lay.Binary)); err != nil { // the hub runs it to look at this machine
+	if err := publishOwn(cfg); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	req, err := moveRequest(ctx, env, home)
