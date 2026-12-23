@@ -16,6 +16,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
@@ -24,6 +25,7 @@ import (
 // fakeDocker is the Docker of each machine, by its home. An image is its content; each engine gives it an ID of its own.
 type fakeDocker struct {
 	off     map[string]bool
+	remote  map[string]bool              // the hub's context is selected
 	images  map[string]map[string]string // home -> name -> content
 	running map[string]map[string]string // home -> container -> image
 	sent    []string                     // images that travelled
@@ -36,6 +38,14 @@ func imageIDOf(home, content string) string {
 
 func (d *fakeDocker) run(_ context.Context, in io.Reader, out io.Writer, args ...string) error {
 	home := os.Getenv("HOME")
+	if args[0] == "context" {
+		name := "default"
+		if d.remote[home] {
+			name = dockercli.ContextName
+		}
+		fmt.Fprintln(out, name)
+		return nil
+	}
 	if d.off[home] {
 		return errors.New("docker: the engine does not run")
 	}

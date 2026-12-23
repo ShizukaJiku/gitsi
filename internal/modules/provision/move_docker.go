@@ -23,6 +23,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/par"
@@ -56,6 +57,14 @@ func dockerOut(ctx context.Context, args ...string) (string, error) {
 	var out bytes.Buffer
 	err := runDocker(ctx, nil, &out, args...)
 	return strings.TrimSpace(out.String()), err
+}
+
+// ownDocker fails when the docker of this machine is another one's: `gitsi docker` leaves the hub's selected.
+func ownDocker(ctx context.Context) error {
+	if name, err := dockerOut(ctx, "context", "show"); err == nil && name == dockercli.ContextName {
+		return errors.New("its docker commands go to the hub, not to its own Docker. Choose its own there: docker context ls, and docker context use <name>")
+	}
+	return nil
 }
 
 // stackContainer is a running container of a devstack.
@@ -166,6 +175,9 @@ func hubMoveImages(ctx context.Context, env *module.Env, raw json.RawMessage, _ 
 			return nil, &hubop.Error{Code: hubop.CodeInvalid, Message: err.Error()}
 		}
 	}
+	if err := ownDocker(ctx); err != nil {
+		return nil, &hubop.Error{Code: hubop.CodeFailed, Message: "the machine that would be the hub: " + err.Error()}
+	}
 	var st imagesState
 	var err error
 	if st.Memory, err = engineMemory(ctx); err != nil {
@@ -257,6 +269,9 @@ func (w *hubMove) sendImages(ctx context.Context, names []string) error {
 
 // stacks are the projects with containers running here, and the images those use.
 func (w *hubMove) stacks(ctx context.Context) (stacks []devstack.Stack, images []string, err error) {
+	if err := ownDocker(ctx); err != nil {
+		return nil, nil, fmt.Errorf("the hub: %w", err)
+	}
 	root := devstack.Root(w.lay.Home)
 	list := stackContainers(ctx, root)
 	seen := map[string]bool{}
@@ -345,6 +360,9 @@ func (w *hubMove) copyImages(ctx context.Context) error {
 // stopStacks stops the containers of this machine's devstacks once it is not the hub: before that, a move that fails would leave the
 // hub without them. They are not removed, and their volumes stay.
 func (w *hubMove) stopStacks(ctx context.Context, root string) error {
+	if err := ownDocker(ctx); err != nil {
+		return err
+	}
 	var names []string
 	for _, c := range stackContainers(ctx, root) {
 		names = append(names, c.name)

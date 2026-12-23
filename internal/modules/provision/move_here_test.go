@@ -577,6 +577,8 @@ func TestMoveHereRefusesWithoutChangingAnything(t *testing.T) {
 		}},
 		{"a command in progress", "mvn install", func(h *hereTest) { h.laptop.sessions = "powershell.exe -c mvn install\r\n" }},
 		{"the stack is up and there is no Docker here", "Start Docker there", func(h *hereTest) { h.stack().off[h.pc.home] = true }},
+		{"its docker is the hub's", "docker context use", func(h *hereTest) { h.stack().remote = map[string]bool{h.pc.home: true} }},
+		{"the hub's docker is another one's", "docker context use", func(h *hereTest) { h.stack().remote = map[string]bool{h.laptop.home: true} }},
 		{"without administrator rights", "not an administrator", func(*hereTest) { moveIsAdmin = func() bool { return false } }},
 		{"a machine the hub does not know", "does not know that machine", func(h *hereTest) {
 			h.laptop.as(func() { _ = machines.Of(h.laptop.env.Config).Forget("pc") })
