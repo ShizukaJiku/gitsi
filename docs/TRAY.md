@@ -43,13 +43,13 @@ Quit
 
 **Keys.** Ctrl+Shift+Alt+G (`watch.menu_hotkey`) opens the menu at the pointer from any program, and closes it. In the menu, the arrows,
 Enter and Esc, and the first letter of an entry, which runs it or opens its submenu; when several share the letter, each press goes to
-the next one and Enter chooses. Windows underlines the letters when the menu is used with the keyboard.
+the next one and Enter chooses. The letters are underlined when Ctrl+Shift+Alt+G opened the menu.
 
 The icon is gitsi's mark with a dot for the state: green connected, amber retrying, blue on the hub. The menu is a native popup
 menu (keyboard, submenus, closing on a click elsewhere, Windows 11's rounded border and shadow) whose entries gitsi draws itself
 (owner-draw), because a native entry is one line of one color: the title's two lines (the state in bold, the last item or who
 listens in grey), the grey right-hand column, the mailbox's count as a badge, the hover and the glyphs, in the dark or light
-theme Windows uses. The mark and the glyphs are drawn in code (`internal/desktop`).
+theme Windows uses, at the scale of the monitor where it opens. The mark and the glyphs are drawn in code (`internal/desktop`).
 The executable carries the same mark as its icon (`cmd/gitsi/rsrc_windows_<arch>.syso`, made by `go generate ./cmd/gitsi`).
 
 ## 3. Where each list comes from

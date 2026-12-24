@@ -48,6 +48,9 @@ var (
 	procGetMenuState                  = user32.NewProc("GetMenuState")
 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
+	procMonitorFromPoint              = user32.NewProc("MonitorFromPoint")
+	procSetThreadDpiAwarenessContext  = user32.NewProc("SetThreadDpiAwarenessContext")
+	procGetDpiForMonitor              = syscall.NewLazyDLL("shcore.dll").NewProc("GetDpiForMonitor")
 	procLoadIconW                     = user32.NewProc("LoadIconW")
 	procGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
 	procCreateIconIndirect            = user32.NewProc("CreateIconIndirect")
@@ -295,6 +298,7 @@ func (d *Desktop) loop(ready chan<- error) {
 		currentMu.Unlock()
 	}()
 
+	defer sharpThread()()
 	allowDarkMenus()
 	inst, _, _ := procGetModuleHandleW.Call(0)
 	cls, _ := syscall.UTF16PtrFromString("gitsiDesktopWindow")
@@ -388,7 +392,7 @@ func dispatchWindowMessage(d *Desktop, message, wParam, lParam uintptr, defaultP
 		case wParam == menuHotkeyID && d.drawing != nil: // the open menu runs its own message loop, which brings this one here
 			endMenu()
 		case wParam == menuHotkeyID:
-			d.popup()
+			d.popup(true)
 		}
 		return 0
 	case wmMenuChar:
@@ -403,7 +407,7 @@ func dispatchWindowMessage(d *Desktop, message, wParam, lParam uintptr, defaultP
 	case wmTray:
 		switch uint32(lParam) {
 		case wmRButtonUp, wmLButtonUp:
-			d.popup()
+			d.popup(false)
 		}
 		return 0
 	case wmUpdate:
@@ -513,7 +517,8 @@ func (d *Desktop) applyTray(tip string, notes [][2]string, st IconState, emit fu
 	}
 }
 
-func (d *Desktop) popup() {
+// popup shows the menu and runs what the user chooses. letters underlines the letter that chooses each entry.
+func (d *Desktop) popup(letters bool) {
 	d.mu.Lock()
 	items := append([]MenuItem(nil), d.menu...)
 	d.mu.Unlock()
@@ -528,7 +533,8 @@ func (d *Desktop) popup() {
 	st := d.iconState
 	d.mu.Unlock()
 	b, menu := buildPopupMenu(st, items) // ids start at 1: 0 is "nothing chosen"
-	defer b.free()                       // fonts, brushes and bitmaps outlive the menu's window, not the menu
+	b.letters = letters
+	defer b.free() // fonts, brushes and bitmaps outlive the menu's window, not the menu
 	d.drawing = b
 	defer func() { d.drawing = nil }()
 	if menu == 0 {
@@ -544,7 +550,7 @@ func (d *Desktop) popup() {
 // These seams keep popup decisions testable without showing a native menu in the user's desktop session.
 var (
 	buildPopupMenu = func(st IconState, items []MenuItem) (*menuBuild, uintptr) {
-		b := newMenuBuild(st, lightTheme())
+		b := newMenuBuild(st, lightTheme(), pointerDPI())
 		return b, b.build(items)
 	}
 	destroyPopupMenu = func(menu uintptr) { procDestroyMenu.Call(menu) }
@@ -559,6 +565,38 @@ var (
 		return id
 	}
 )
+
+// sharpThread makes this thread's windows draw in the monitor's own pixels: without it, on a scaled display, Windows stretches what
+// gitsi draws and it looks blurred. The caller holds the OS thread and runs the function returned to leave it as it was. Before Windows
+// 10 1703 it changes nothing.
+func sharpThread() func() {
+	if procSetThreadDpiAwarenessContext.Find() != nil {
+		return func() {}
+	}
+	const perMonitorV2 = ^uintptr(3) // -4
+	old, _, _ := procSetThreadDpiAwarenessContext.Call(perMonitorV2)
+	return func() {
+		if old != 0 {
+			procSetThreadDpiAwarenessContext.Call(old)
+		}
+	}
+}
+
+// pointerDPI is the scale of the monitor under the pointer, where the menu opens (96 = 100%).
+func pointerDPI() int32 {
+	var p point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	const nearest = 2
+	mon, _, _ := procMonitorFromPoint.Call(uintptr(uint32(p.x))|uintptr(uint32(p.y))<<32, nearest) // a POINT travels in one register
+	var x, y uint32
+	if procGetDpiForMonitor.Find() != nil {
+		return 96
+	}
+	if r, _, _ := procGetDpiForMonitor.Call(mon, 0, uintptr(unsafe.Pointer(&x)), uintptr(unsafe.Pointer(&y))); r != 0 || x == 0 {
+		return 96
+	}
+	return int32(x)
+}
 
 func popupAction(id uintptr, actions []func()) func() {
 	if id > 0 && int(id) < len(actions) {

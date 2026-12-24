@@ -27,24 +27,24 @@ func utf16z(s string) []uint16 {
 var (
 	msimg32 = syscall.NewLazyDLL("msimg32.dll")
 
-	procAlphaBlend            = msimg32.NewProc("AlphaBlend")
-	procCreateSolidBrush      = gdi32.NewProc("CreateSolidBrush")
-	procCreateFontIndirectW   = gdi32.NewProc("CreateFontIndirectW")
-	procSelectObject          = gdi32.NewProc("SelectObject")
-	procSetTextColor          = gdi32.NewProc("SetTextColor")
-	procSetBkMode             = gdi32.NewProc("SetBkMode")
-	procCreateCompatibleDC    = gdi32.NewProc("CreateCompatibleDC")
-	procDeleteDC              = gdi32.NewProc("DeleteDC")
-	procGetTextExtentPoint32W = gdi32.NewProc("GetTextExtentPoint32W")
-	procRoundRect             = gdi32.NewProc("RoundRect")
-	procGetStockObject        = gdi32.NewProc("GetStockObject")
-	procExcludeClipRect       = gdi32.NewProc("ExcludeClipRect")
-	procFillRect              = user32.NewProc("FillRect")
-	procDrawTextW             = user32.NewProc("DrawTextW")
-	procGetDC                 = user32.NewProc("GetDC")
-	procReleaseDC             = user32.NewProc("ReleaseDC")
-	procSystemParametersInfoW = user32.NewProc("SystemParametersInfoW")
-	procSetMenuInfo           = user32.NewProc("SetMenuInfo")
+	procAlphaBlend                 = msimg32.NewProc("AlphaBlend")
+	procCreateSolidBrush           = gdi32.NewProc("CreateSolidBrush")
+	procCreateFontIndirectW        = gdi32.NewProc("CreateFontIndirectW")
+	procSelectObject               = gdi32.NewProc("SelectObject")
+	procSetTextColor               = gdi32.NewProc("SetTextColor")
+	procSetBkMode                  = gdi32.NewProc("SetBkMode")
+	procCreateCompatibleDC         = gdi32.NewProc("CreateCompatibleDC")
+	procDeleteDC                   = gdi32.NewProc("DeleteDC")
+	procGetTextExtentPoint32W      = gdi32.NewProc("GetTextExtentPoint32W")
+	procRoundRect                  = gdi32.NewProc("RoundRect")
+	procGetStockObject             = gdi32.NewProc("GetStockObject")
+	procExcludeClipRect            = gdi32.NewProc("ExcludeClipRect")
+	procFillRect                   = user32.NewProc("FillRect")
+	procDrawTextW                  = user32.NewProc("DrawTextW")
+	procGetDC                      = user32.NewProc("GetDC")
+	procReleaseDC                  = user32.NewProc("ReleaseDC")
+	procSystemParametersInfoForDpi = user32.NewProc("SystemParametersInfoForDpi")
+	procSetMenuInfo                = user32.NewProc("SetMenuInfo")
 )
 
 const (
@@ -71,7 +71,7 @@ const (
 	dtEllipsis   = 0x8000
 	dtHidePrefix = 0x100000
 
-	// Layout at 100% (the process is not DPI-aware: Windows scales it like the rest of the menu).
+	// Layout at 100%: px gives each one at the scale of the monitor the menu opens on.
 	rowHeight   = 32
 	titleHeight = 48
 	sepHeight   = 9
@@ -168,28 +168,33 @@ type menuBuild struct {
 	bitmaps []uintptr
 	state   IconState
 	pal     palette
-	size    int // glyph size
+	dpi     int32 // of the monitor the menu opens on; 0 = 96 (100%)
+	size    int   // glyph size
 	font    uintptr
 	bold    uintptr
 	small   uintptr
 	brushes map[uint32]uintptr
 	check   uintptr
 	chevron uintptr
+	letters bool // underline the letters even when Windows is set to hide them
 	drawn   bool // set up for drawing (fonts and brushes); the tests' buildMenu is not
 }
 
 // newMenuBuild prepares the fonts and colors of one opening.
-func newMenuBuild(st IconState, light bool) *menuBuild {
-	b := &menuBuild{actions: []func(){nil}, state: st, pal: darkPalette, size: 16, brushes: map[uint32]uintptr{}, drawn: true}
+func newMenuBuild(st IconState, light bool, dpi int32) *menuBuild {
+	b := &menuBuild{actions: []func(){nil}, state: st, pal: darkPalette, dpi: dpi, brushes: map[uint32]uintptr{}, drawn: true}
+	b.size = int(b.px(16))
 	if light {
 		b.pal = lightPalette
 	}
 	ncm := nonClientMetrics{}
 	ncm.size = uint32(unsafe.Sizeof(ncm))
-	lf := logFont{height: -12, weight: 400}
+	lf := logFont{height: -b.px(12), weight: 400}
 	copy(lf.faceName[:], utf16z("Segoe UI"))
-	if r, _, _ := procSystemParametersInfoW.Call(spiGetNCM, uintptr(ncm.size), uintptr(unsafe.Pointer(&ncm)), 0); r != 0 {
-		lf = ncm.menuFont
+	if procSystemParametersInfoForDpi.Find() == nil {
+		if r, _, _ := procSystemParametersInfoForDpi.Call(spiGetNCM, uintptr(ncm.size), uintptr(unsafe.Pointer(&ncm)), 0, uintptr(b.px(96))); r != 0 {
+			lf = ncm.menuFont
+		}
 	}
 	b.font, _, _ = procCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&lf)))
 	bold := lf
@@ -199,8 +204,16 @@ func newMenuBuild(st IconState, light bool) *menuBuild {
 	small.height = lf.height * 11 / 12
 	b.small, _, _ = procCreateFontIndirectW.Call(uintptr(unsafe.Pointer(&small)))
 	b.check = b.glyphBitmap(glyphCheck, b.size, b.pal.glyph)
-	b.chevron = b.glyphBitmap(glyphChevron, chevronSize, b.pal.glyphDim)
+	b.chevron = b.glyphBitmap(glyphChevron, int(b.px(chevronSize)), b.pal.glyphDim)
 	return b
+}
+
+// px is a length of the layout at the menu's scale.
+func (b *menuBuild) px(n int32) int32 {
+	if b.dpi == 0 {
+		return n
+	}
+	return (n*b.dpi + 48) / 96
 }
 
 // buildMenu creates a plain menu (the tests' entry point, without drawing); popup uses newMenuBuild.
@@ -284,7 +297,7 @@ func (b *menuBuild) glyphBitmap(g Glyph, px int, c [3]uint8) uintptr {
 // glyphSize: the title's mark is a little larger than the entries' glyphs.
 func (b *menuBuild) glyphSize(it MenuItem) int {
 	if it.Icon == GlyphLogo && it.Note != "" {
-		return 20
+		return int(b.px(20))
 	}
 	return b.size
 }
@@ -383,11 +396,7 @@ func textSize(hdc, font uintptr, s string) winSize {
 
 // badgeWidth is a badge's pill: at least round, wider for longer counts.
 func (b *menuBuild) badgeWidth(hdc uintptr, s string) int32 {
-	w := textWidth(hdc, b.small, s) + 12
-	if w < badgeHeight {
-		w = badgeHeight
-	}
-	return w
+	return max(textWidth(hdc, b.small, s)+b.px(12), b.px(badgeHeight))
 }
 
 // measure answers WM_MEASUREITEM.
@@ -397,7 +406,7 @@ func (b *menuBuild) measure(m *measureItem) {
 		return
 	}
 	if e.it.Label == "" {
-		m.itemWidth, m.itemHeight = 40, sepHeight
+		m.itemWidth, m.itemHeight = uint32(b.px(40)), uint32(b.px(sepHeight))
 		return
 	}
 	hdc, _, _ := procGetDC.Call(0)
@@ -414,18 +423,18 @@ func (b *menuBuild) measure(m *measureItem) {
 	}
 	right := int32(0)
 	if e.detail != "" {
-		right += columnGap + textWidth(hdc, b.font, e.detail)
+		right += b.px(columnGap) + textWidth(hdc, b.font, e.detail)
 	}
 	if e.it.Badge != "" {
-		right += columnGap + b.badgeWidth(hdc, e.it.Badge)
+		right += b.px(columnGap) + b.badgeWidth(hdc, e.it.Badge)
 	}
 	if e.sub {
-		right += 8 + chevronSize
+		right += b.px(8 + chevronSize)
 	}
-	m.itemWidth = uint32(padLeft + int32(b.size) + iconGap + w + right + padRight)
-	m.itemHeight = rowHeight
+	m.itemWidth = uint32(b.px(padLeft) + int32(b.size) + b.px(iconGap) + w + right + b.px(padRight))
+	m.itemHeight = uint32(b.px(rowHeight))
 	if e.it.Note != "" {
-		m.itemHeight = titleHeight
+		m.itemHeight = uint32(b.px(titleHeight))
 	}
 }
 
@@ -436,20 +445,20 @@ func (b *menuBuild) draw(d *drawItem) {
 	if !ok {
 		return
 	}
-	hdc, rc := d.hdc, d.rc
+	hdc, rc, inset := d.hdc, d.rc, b.px(hoverInset)
 	procFillRect.Call(hdc, uintptr(unsafe.Pointer(&rc)), b.brush(b.pal.back))
 	// The system draws its own submenu arrow after this message unless the item's area is excluded from the clip.
 	defer procExcludeClipRect.Call(hdc, uintptr(rc.left), uintptr(rc.top), uintptr(rc.right), uintptr(rc.bottom))
 	if e.it.Label == "" {
-		line := winRect{rc.left + hoverInset, (rc.top + rc.bottom) / 2, rc.right - hoverInset, (rc.top+rc.bottom)/2 + 1}
+		line := winRect{rc.left + inset, (rc.top + rc.bottom) / 2, rc.right - inset, (rc.top+rc.bottom)/2 + b.px(1)}
 		procFillRect.Call(hdc, uintptr(unsafe.Pointer(&line)), b.brush(b.pal.line))
 		return
 	}
 	if d.itemState&odsSelected != 0 && !e.it.Disabled && !e.it.Default { // the title is not a choice
-		b.roundRect(hdc, winRect{rc.left + hoverInset, rc.top + 1, rc.right - hoverInset, rc.bottom - 1}, hoverRadius, b.pal.hover)
+		b.roundRect(hdc, winRect{rc.left + inset, rc.top + 1, rc.right - inset, rc.bottom - 1}, b.px(hoverRadius), b.pal.hover)
 	}
 	procSetBkMode.Call(hdc, transparentBk)
-	x := rc.left + padLeft
+	x := rc.left + b.px(padLeft)
 	mid := (rc.top + rc.bottom) / 2
 	switch {
 	case e.it.Checked:
@@ -458,23 +467,24 @@ func (b *menuBuild) draw(d *drawItem) {
 		gs := int32(b.glyphSize(e.it))
 		b.blit(hdc, e.glyph, x, mid-gs/2, gs)
 	}
-	x += int32(b.size) + iconGap
+	x += int32(b.size) + b.px(iconGap)
 
-	right := rc.right - padRight
+	right := rc.right - b.px(padRight)
 	if e.sub {
-		b.blit(hdc, b.chevron, right-chevronSize, mid-chevronSize/2, chevronSize)
-		right -= chevronSize + 8
+		cs := b.px(chevronSize)
+		b.blit(hdc, b.chevron, right-cs, mid-cs/2, cs)
+		right -= cs + b.px(8)
 	}
 	if e.it.Badge != "" {
-		w := b.badgeWidth(hdc, e.it.Badge)
-		pill := winRect{right - w, mid - badgeHeight/2, right, mid + badgeHeight/2}
-		b.roundRect(hdc, pill, badgeHeight, b.pal.badge)
+		w, h := b.badgeWidth(hdc, e.it.Badge), b.px(badgeHeight)
+		pill := winRect{right - w, mid - h/2, right, mid - h/2 + h}
+		b.roundRect(hdc, pill, h, b.pal.badge)
 		b.text(hdc, b.small, b.pal.badgeText, e.it.Badge, pill, dtCenter)
-		right -= w + 8
+		right -= w + b.px(8)
 	}
 	if e.detail != "" {
 		b.text(hdc, b.font, b.pal.detail, e.detail, winRect{x, rc.top, right, rc.bottom}, dtRight)
-		right -= textWidth(hdc, b.font, e.detail) + columnGap
+		right -= textWidth(hdc, b.font, e.detail) + b.px(columnGap)
 	}
 	color := b.pal.text
 	if e.it.Disabled {
@@ -485,15 +495,15 @@ func (b *menuBuild) draw(d *drawItem) {
 		font = b.bold
 	}
 	if e.it.Note != "" {
-		b.text(hdc, font, color, e.label, winRect{x, rc.top + 6, right, mid + 1}, 0)
-		b.text(hdc, b.font, b.pal.detail, e.it.Note, winRect{x, mid + 1, right, rc.bottom - 6}, 0)
+		b.text(hdc, font, color, e.label, winRect{x, rc.top + b.px(6), right, mid + 1}, 0)
+		b.text(hdc, b.font, b.pal.detail, e.it.Note, winRect{x, mid + 1, right, rc.bottom - b.px(6)}, 0)
 		return
 	}
 	b.text(hdc, font, color, e.label, winRect{x, rc.top, right, rc.bottom}, 0)
-	if d.itemState&odsNoAccel == 0 && e.choice() { // the letter that chooses it, when the menu is used with the keyboard
+	if (b.letters || d.itemState&odsNoAccel == 0) && e.choice() { // the letter that chooses it
 		_, n := utf8.DecodeRuneInString(e.label)
-		y := mid + textHeight(hdc, font)/2 - 1
-		line := winRect{x, y, x + textWidth(hdc, font, e.label[:n]), y + 1}
+		y := mid + textHeight(hdc, font)/2 - b.px(1)
+		line := winRect{x, y, x + textWidth(hdc, font, e.label[:n]), y + b.px(1)}
 		procFillRect.Call(hdc, uintptr(unsafe.Pointer(&line)), b.brush(color))
 	}
 }

@@ -85,7 +85,7 @@ func TestPopupUsesInjectedNativeMenuOperations(t *testing.T) {
 		hwnd: 11, iconState: IconConnected, menu: []MenuItem{{Label: "Run"}},
 		opt: Options{OnOpen: func() { opened <- struct{}{} }},
 	}
-	d.popup()
+	d.popup(false)
 	for name, ch := range map[string]<-chan struct{}{"open callback": opened, "selected action": selected} {
 		select {
 		case <-ch:
@@ -113,7 +113,7 @@ func TestPopupHandlesMenuBuildFailureAndInvalidSelection(t *testing.T) {
 	trackPopupMenu = func(uintptr, uintptr, []func()) uintptr { trackCalls++; return 1 }
 	destroyPopupMenu = func(uintptr) { destroyCalls++ }
 	d := &Desktop{menu: []MenuItem{{Label: "Run"}}}
-	d.popup()
+	d.popup(false)
 	if trackCalls != 0 || destroyCalls != 0 || d.drawing != nil {
 		t.Fatalf("failed build left state: track=%d destroy=%d drawing=%v", trackCalls, destroyCalls, d.drawing)
 	}

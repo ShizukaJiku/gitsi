@@ -46,7 +46,8 @@ func TestTheMenuHotkeyOpensAndClosesTheMenu(t *testing.T) {
 		dispatchWindowMessage(d, wmHotkey, menuHotkeyID, 0, func() uintptr { return 0 }, func() {}, func() {}, func() error { return nil })
 	}
 	opened, ended := 0, 0
-	buildPopupMenu = func(IconState, []MenuItem) (*menuBuild, uintptr) { return &menuBuild{}, 7 }
+	b := &menuBuild{}
+	buildPopupMenu = func(IconState, []MenuItem) (*menuBuild, uintptr) { return b, 7 }
 	destroyPopupMenu = func(uintptr) {}
 	endMenu = func() { ended++ }
 	trackPopupMenu = func(uintptr, uintptr, []func()) uintptr {
@@ -55,8 +56,8 @@ func TestTheMenuHotkeyOpensAndClosesTheMenu(t *testing.T) {
 		return 0
 	}
 	press()
-	if opened != 1 || ended != 1 {
-		t.Fatalf("opened %d, ended %d", opened, ended)
+	if opened != 1 || ended != 1 || !b.letters {
+		t.Fatalf("opened %d, ended %d, letters %v", opened, ended, b.letters)
 	}
 }
 
@@ -82,5 +83,21 @@ func TestRealMenuTakesLetters(t *testing.T) {
 	case <-chosen:
 	case <-time.After(3 * time.Second):
 		t.Fatal("M and T did not choose More > Two")
+	}
+}
+
+func TestTheMenuIsDrawnAtTheMonitorsScale(t *testing.T) {
+	size := func(dpi int32) (w, h uint32) {
+		b := newMenuBuild(IconHub, false, dpi)
+		defer b.free()
+		b.entries = []entry{{it: MenuItem{Label: "Mailbox", Badge: "3"}, label: "Mailbox", sub: true}}
+		m := measureItem{}
+		b.measure(&m)
+		return m.itemWidth, m.itemHeight
+	}
+	w, h := size(96)
+	w150, h150 := size(144)
+	if h != rowHeight || h150 != rowHeight*3/2 || w150 < w*13/10 || w150 > w*17/10 {
+		t.Fatalf("100%%: %dx%d, 150%%: %dx%d", w, h, w150, h150)
 	}
 }
