@@ -16,6 +16,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/agentexec"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 )
@@ -26,6 +27,9 @@ var (
 	retryMax   = time.Minute
 	checkEvery = time.Second
 )
+
+// replaced says when gitsi's executable changed on disk (a variable for tests).
+var replaced = install.Replaced
 
 // errIdle closes a session nobody used.
 var errIdle = errors.New("idle")
@@ -85,6 +89,7 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	scr.printf("  On the hub: gitsi agent run -- <program> [args]\n")
 
+	updated := replaced(ctx)
 	var watcher sync.WaitGroup
 	defer func() { cancel(nil); watcher.Wait() }()
 	watcher.Go(func() {
@@ -95,6 +100,16 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+			}
+			select {
+			case <-updated:
+				if *ask { // the terminal's input stays with this process: the new one could not ask
+					scr.printf("gitsi was updated: this session goes on with the previous version until you close it and open it again.")
+					updated = nil
+				} else if runner.Leave() {
+					cancel(closing{module.ErrRestart})
+				}
+			default:
 			}
 			if err := allowed(policy.AgentExec); err != nil {
 				cancel(closing{err})
@@ -123,6 +138,9 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 		}
 	}
 	_ = policy.Audit(env.Config.Policy, "agent.close", reason)
+	if why.error == module.ErrRestart {
+		scr.printf("%s.", reason)
+	}
 	if why.error != nil && why.error != errIdle {
 		return why.error
 	}

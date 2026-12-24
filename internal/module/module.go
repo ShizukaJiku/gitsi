@@ -311,6 +311,10 @@ func ParseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	return append(pos, tail...), nil
 }
 
+// ErrRestart asks gitsi to run the same command again with the version now on disk. Only a command that stays open returns it, once
+// it has nothing to cut.
+var ErrRestart = errors.New("gitsi was updated: starting again with the new version")
+
 // ExitError asks gitsi to exit with a specific code without printing a message (e.g. the remote command's code).
 type ExitError struct{ Code int }
 

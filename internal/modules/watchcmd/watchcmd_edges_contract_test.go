@@ -36,8 +36,8 @@ func TestWatchCommandReturnsLockFailure(t *testing.T) {
 
 func TestWatchBinaryIgnoresMissingAndUnreadablePaths(t *testing.T) {
 	changed := false
-	watchBinary(context.Background(), filepath.Join(t.TempDir(), "missing-binary"), time.Millisecond, func() { changed = true })
-	watchBinary(context.Background(), t.TempDir(), time.Millisecond, func() { changed = true })
+	runWatchBinary(context.Background(), filepath.Join(t.TempDir(), "missing-binary"), time.Millisecond, func() { changed = true })
+	runWatchBinary(context.Background(), t.TempDir(), time.Millisecond, func() { changed = true })
 	if changed {
 		t.Fatal("watchBinary reported a change for an unreadable initial path")
 	}

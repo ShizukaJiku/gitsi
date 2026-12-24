@@ -224,7 +224,7 @@ func TestWatchCommandRestartsAfterClientRequestsRestart(t *testing.T) {
 	want := errors.New("restart result")
 	lock = func() (func(), error) { return func() { released = true }, nil }
 	runWatchClient = func(context.Context, *watch.Client) error { return watch.ErrRestart }
-	restartSelf = func(_ *module.Env, tray bool) error {
+	restartSelf = func(tray bool) error {
 		restarted = true
 		if tray {
 			t.Fatal("terminal watch restarted as tray")
@@ -260,7 +260,7 @@ func TestWatchCommandRestartsWhenExecutableChanges(t *testing.T) {
 		<-ctx.Done()
 		return nil
 	}
-	restartSelf = func(_ *module.Env, tray bool) error {
+	restartSelf = func(tray bool) error {
 		restarted = true
 		if tray {
 			t.Fatal("terminal watch restarted as tray")

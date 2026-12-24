@@ -45,6 +45,7 @@ type Runner struct {
 	mu      sync.Mutex
 	last    int
 	running int
+	leaving bool
 	idle    time.Time
 }
 
@@ -90,9 +91,9 @@ func (r *Runner) handle(session context.Context, conn io.ReadWriteCloser) {
 	}
 	go func() { _, _ = io.Copy(io.Discard, rd); cancel() }()
 
-	n, ok := r.begin()
-	if !ok {
-		answer.done(conn, Event{Failure: FailBusy, Message: fmt.Sprintf("%d commands are already running on the edge", MaxRunning)})
+	n, busy := r.begin()
+	if busy != "" {
+		answer.done(conn, Event{Failure: FailBusy, Message: busy})
 		return
 	}
 	defer r.end()
@@ -107,15 +108,27 @@ func (r *Runner) handle(session context.Context, conn io.ReadWriteCloser) {
 	answer.done(conn, end)
 }
 
-func (r *Runner) begin() (int, bool) {
+// Leave says whether nothing is running, and then refuses what comes next: the session can end without cutting a command.
+func (r *Runner) Leave() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.running >= MaxRunning {
-		return 0, false
+	r.leaving = r.leaving || r.running == 0
+	return r.leaving
+}
+
+// begin gives a command its number, or says why it cannot start.
+func (r *Runner) begin() (n int, busy string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.leaving:
+		return 0, "gitsi is changing to its new version on the edge: run it again in a few seconds"
+	case r.running >= MaxRunning:
+		return 0, fmt.Sprintf("%d commands are already running on the edge", MaxRunning)
 	}
 	r.running++
 	r.last++
-	return r.last, true
+	return r.last, ""
 }
 
 func (r *Runner) end() {

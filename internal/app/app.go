@@ -82,6 +82,8 @@ const sshdState = "c28fc6f98a2c44abbbd89d6a3037d0d9_POSIX_FD_STATE"
 // Run runs gitsi and returns the process exit code.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	os.Unsetenv(sshdState)
+	original, restarted := args, os.Getenv(restarterEnv) == "1"
+	os.Unsetenv(restarterEnv) // it is about this process, not about the ones it starts
 	if len(args) == 1 && args[0] == "__job_worker" && stdin == os.Stdin && stdout == os.Stdout {
 		return remote.JobWorker()
 	}
@@ -197,7 +199,18 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			// any other failure is of the hub's gitsi: these commands only need its ssh, and may be how it gets repaired
 		}
 	}
-	if err := cmd.Run(ctx, env, res.rest); err != nil {
+	run := func() error { return cmd.Run(ctx, env, res.rest) }
+	if restarted {
+		once := run
+		run = func() error { return runAgain(ctx, stderr, once) }
+	}
+	if err := run(); err != nil {
+		if isRestart(err) {
+			if ctx.Err() != nil { // Ctrl+C at the same moment
+				return 0
+			}
+			return restart(original, restarted, stderr)
+		}
 		code := exitCode(res.display, err, stderr)
 		if cmd.NeedsHub && ctx.Err() == nil {
 			moved, ferr := env.Follow(ctx, cfg, err)

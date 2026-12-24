@@ -122,7 +122,7 @@ func TestWatchBinaryNoticesAReplacedExecutable(t *testing.T) {
 	changed := make(chan struct{}, 2)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go watchBinary(ctx, path, 5*time.Millisecond, func() { changed <- struct{}{} })
+	go runWatchBinary(ctx, path, 5*time.Millisecond, func() { changed <- struct{}{} })
 	time.Sleep(40 * time.Millisecond)
 	select {
 	case <-changed:

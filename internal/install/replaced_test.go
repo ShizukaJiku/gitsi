@@ -1,4 +1,4 @@
-package watchcmd
+package install
 
 import (
 	"context"
@@ -21,7 +21,7 @@ func TestWatchBinaryHashesATouchedFileOnce(t *testing.T) {
 	hashFile = func(p string) (string, error) { hashes.Add(1); return old(p) }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); watchBinary(ctx, path, 5*time.Millisecond, func() {}) }()
+	go func() { defer close(done); WatchBinary(ctx, path, 5*time.Millisecond, func() {}) }()
 	for hashes.Load() < 1 {
 		time.Sleep(time.Millisecond)
 	}
