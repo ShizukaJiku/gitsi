@@ -150,3 +150,40 @@ func TestAnotherKeyIsNoticedOnALineWithSeveralNames(t *testing.T) {
 		t.Fatal("the old key would stay trusted")
 	}
 }
+
+// An administrator prepares the hub for another account: gitsi's folders and configuration are where that account's sessions look.
+func TestSetupHubForAnotherAccountUsesItsProfile(t *testing.T) {
+	h := newTestHub(t)
+	mine, theirs := os.Getenv("USERPROFILE"), t.TempDir()
+	h.sys.profile = theirs
+	h.keys = filepath.Join(theirs, ".ssh", "authorized_keys")
+	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	if _, err := os.Stat(filepath.Join(mine, ".gitsi")); !os.IsNotExist(err) {
+		t.Error("the administrator's own profile was used", err)
+	}
+	if _, err := os.Stat(filepath.Join(theirs, ".gitsi", "config.json")); err != nil {
+		t.Error(err)
+	}
+	if h.sys.files[h.keys] == "" || h.env.Config.Role != config.RoleHub || len(h.env.Config.Edges) != 1 {
+		t.Error(h.sys.files, h.env.Config)
+	}
+	// from the administrator's account again
+	t.Setenv("USERPROFILE", mine)
+	t.Setenv("USERNAME", "builder")
+	h.env.Config = config.Default()
+	if err := h.edges("rm", "ana@pc"); err != nil || h.sys.files[h.keys] != "" {
+		t.Fatal(err, h.sys.files[h.keys])
+	}
+}
+
+func TestSetupHubRefusesAnAccountWithoutAProfile(t *testing.T) {
+	h := newTestHub(t)
+	if err := h.setup("-user", "nobody", "-edge-ip", "192.0.2.8", "-public-key", keyA); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
+		t.Fatal(err)
+	}
+	if h.env.Config.Role == config.RoleHub || strings.Contains(h.sys.files[filepath.Join(os.Getenv("ProgramData"), "ssh", "sshd_config")], "nobody") {
+		t.Fatal("changed although it was refused")
+	}
+}

@@ -15,7 +15,8 @@ import (
 
 // contentMounts points what a Compose model mounts read-only from a registered project at <workspace>/mounts/<hash of that
 // content>. A registered project lives in a folder named after the hash of all its files, and Compose recreates a container whose
-// mount changes path: mounted from there, editing any file would recreate every service that mounts something. A project used
+// mount changes path: mounted from there, editing any file would recreate every service that mounts something. What a service writes goes to a folder of its
+// own (writtenMount). A project used
 // from its own folder keeps its paths. Without place nothing is written: only the paths are worked out.
 func (e Engine) contentMounts(model []byte, place bool) ([]byte, error) {
 	if _, ok := relativeTo(e.Work, e.Source); !ok && !e.Transient {
@@ -44,16 +45,37 @@ func (e Engine) contentMounts(model []byte, place bool) ([]byte, error) {
 		return nil
 	}
 	services, _ := doc["services"].(map[string]any)
-	for _, value := range services {
+	project, _ := doc["name"].(string)
+	for name, value := range services {
 		service, _ := value.(map[string]any)
 		volumes, _ := service["volumes"].([]any)
+		var written []string
 		for _, value := range volumes {
 			volume, _ := value.(map[string]any)
+			if volume["type"] == "bind" && volume["read_only"] != true {
+				source, _ := volume["source"].(string)
+				dest, hash, err := e.writtenMount(source, place, func() func() { return e.pauseService(project, name) })
+				if err != nil {
+					return nil, err
+				}
+				if dest != "" {
+					volume["source"] = dest
+					written = append(written, dest, hash)
+				}
+			}
 			if volume["type"] == "bind" && volume["read_only"] == true {
 				if err := move(volume, "source"); err != nil {
 					return nil, err
 				}
 			}
+		}
+		if written != nil {
+			labels, ok := service["labels"].(map[string]any)
+			if !ok {
+				labels = map[string]any{}
+				service["labels"] = labels
+			}
+			labels[writtenLabel] = fingerprint(written)
 		}
 	}
 	for _, kind := range []string{"configs", "secrets"} {

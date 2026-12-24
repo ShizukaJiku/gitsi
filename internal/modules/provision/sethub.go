@@ -1,6 +1,7 @@
 package provision
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -457,9 +458,6 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	if *edge != "" && !ident.Named(*edge) {
 		return fmt.Errorf("invalid -edge: %q (letters, digits, dot, dash, underscore and @)", *edge)
 	}
-	if err := checkEdge(env.Config, *edge, fingerprint); err != nil {
-		return err
-	}
 	if *host != "" && !isThisMachine(ctx, *host) {
 		name, _ := os.Hostname()
 		return fmt.Errorf("this command is for the machine at %s, and this one (%s) does not have that address: run it there. Nothing was changed", *host, name)
@@ -499,6 +497,17 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		if usedUser != "" && !strings.EqualFold(usedUser, opts.User) && others {
 			return fmt.Errorf("the machines admitted here log in as %s, and -user %s would lock them out. Admit this one with -user %s, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedUser, opts.User, usedUser)
 		}
+	}
+
+	if !*dry {
+		profile, err := actAs(ctx, env, sys, opts.User)
+		if err != nil {
+			return fmt.Errorf("%w. Nothing was changed", err)
+		}
+		opts.UserProfile = cmp.Or(profile, opts.UserProfile)
+	}
+	if err := checkEdge(env.Config, *edge, fingerprint); err != nil {
+		return err
 	}
 
 	folders := func(c *config.Config) {
@@ -603,3 +612,32 @@ func admitsOthers(ctx context.Context, env *module.Env, sys System, user, finger
 	}
 	return slices.ContainsFunc(hubEdges(nil, string(b), true), func(r edgeRow) bool { return r.Key != fingerprint }), nil
 }
+
+// actAs makes the rest of this command work on the configuration and folders of user, the account the edges log in as, when an
+// administrator runs it from another one: that is where gitsi looks for them in an edge's session. It returns that account's profile, ""
+// when it is the one running this. What an administrator writes there is user's too, by the folder's own permissions.
+func actAs(ctx context.Context, env *module.Env, sys System, user string) (string, error) {
+	if strings.EqualFold(user, os.Getenv("USERNAME")) {
+		return "", nil
+	}
+	out, err := sys.PowerShell(ctx, fmt.Sprintf(profileScript, user))
+	profile := strings.TrimSpace(out)
+	if err != nil || !absolute(filepath.ToSlash(profile)) {
+		return "", fmt.Errorf("the account %s has no profile folder on this machine: check its name, or log in to Windows with it once and repeat (%v)", user, err)
+	}
+	for name, value := range map[string]string{"USERPROFILE": profile, "USERNAME": user} {
+		if err := os.Setenv(name, value); err != nil {
+			return "", err
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return "", fmt.Errorf("could not read the gitsi configuration of %s: %w", user, err)
+	}
+	env.Config = cfg
+	return profile, nil
+}
+
+const profileScript = `$ErrorActionPreference = 'Stop'
+$sid = ([Security.Principal.NTAccount]'%s').Translate([Security.Principal.SecurityIdentifier]).Value
+(Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath`

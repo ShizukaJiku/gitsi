@@ -379,10 +379,11 @@ func TestSetupEdgeProtectsAHub(t *testing.T) {
 // The administrator who runs setup hub need not be the user it admits: ls and rm look at the keys of the admitted one.
 func TestSetupHubEdgesOfAnotherUser(t *testing.T) {
 	h := newTestHub(t)
+	h.sys.profile = t.TempDir()
 	if err := h.setup("-user", "user2", "-host", "192.0.2.1", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
-	keys := AuthorizedKeysPath(false, "", "user2")
+	keys := filepath.Join(h.sys.profile, ".ssh", "authorized_keys")
 	if h.sys.files[keys] != keyA+"\n" {
 		t.Fatalf("files = %v", h.sys.files)
 	}

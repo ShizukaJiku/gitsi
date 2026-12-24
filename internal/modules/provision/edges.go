@@ -291,6 +291,11 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if err != nil {
 		return fmt.Errorf("could not read which user sshd admits: %w", err)
 	}
+	if isAdmin() {
+		if _, err := actAs(ctx, env, sys, user); err != nil && args[0] == "rm" {
+			return err
+		}
+	}
 	file, userIsAdmin, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
 	if err != nil {
 		return err

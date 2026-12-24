@@ -226,7 +226,8 @@ detector in a Linux container. CI runs the full suite on Windows and the race de
 newest, jobs by start time) and wherever an item or a job is asked for, that number or the id works. A number of 1 to 3 digits is
 never an id: ids have 8 or 16 hexadecimal characters. A mailbox item's number is given by the hub when it is stored and does not
 change while the item lives, nor is it given again after it goes: another machine taking an item between `take -list` and
-`take -rm 2` cannot make the 2 reach a different one.
+`take -rm 2` cannot make the 2 reach a different one. Since 5.4.0 the edge
+keeps the last `job ls` it showed: a number is the job it was there, although the hub deleted an older one since.
 
 **D25 - Completion resolved by the binary.** `gitsi setup completion` leaves a fixed block in the PowerShell profile that, on each
 Tab, asks `gitsi __complete`; completion thus follows the installed version without touching the profile again. Each command

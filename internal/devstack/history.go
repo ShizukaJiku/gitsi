@@ -40,7 +40,11 @@ func (e Engine) recordDeployments(ctx context.Context, prior State, next *Plan, 
 			continue
 		}
 		version := prior.Applied.ServiceSource(before)
-		out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", item.Image)...)
+		tag := item.Image
+		if strings.HasPrefix(image.Reference, heldPrefix) && next.ServiceSource(item).Hold {
+			tag = image.Reference
+		}
+		out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", tag)...)
 		if err != nil {
 			return history, componentFailure(item.Name, errors.New("cannot verify deployed image for undo"))
 		}

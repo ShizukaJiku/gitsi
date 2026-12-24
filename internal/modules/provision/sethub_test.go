@@ -97,12 +97,16 @@ type fakeSystem struct {
 	scripts   []string
 	runs      []string
 	adminResp string
+	profile   string // of any account but the one running this
 	sshdErr   error
 	running   bool // sshd was already running when setup hub started (a hub that works)
 }
 
 func (f *fakeSystem) PowerShell(_ context.Context, s string) (string, error) {
 	f.scripts = append(f.scripts, s)
+	if strings.Contains(s, "ProfileList") {
+		return f.profile, nil
+	}
 	if strings.Contains(s, "Get-LocalGroupMember") {
 		return f.adminResp, nil
 	}

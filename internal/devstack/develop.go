@@ -1,6 +1,7 @@
 package devstack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +56,7 @@ func (e Engine) validateHeldImages(ctx context.Context, p Plan, change *transiti
 			continue
 		}
 		previous := change.Images[e.identity(item)]
-		out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", item.Image)...)
+		out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", cmp.Or(previous.Reference, item.Image))...)
 		if err != nil || previous.ID == "" || strings.TrimSpace(string(out)) != previous.ID {
 			return componentFailure(item.Name, errors.New("the held container image changed or is missing; run devstack follow before applying"))
 		}
@@ -107,6 +108,24 @@ func (e Engine) appliedSources(s State) (baseline appliedBuildSources, err error
 		return baseline, err
 	}
 	return baseline, json.Unmarshal(data, &baseline)
+}
+
+const heldPrefix = "gitsi-devstack-held:"
+
+// heldImage is the tag of a held service that shares its image's with another component: the build of one is not the other's. service
+// is its Compose model now, which keeps the tag it was given.
+func (e Engine) heldImage(p *Plan, item Planned, service map[string]json.RawMessage) string {
+	var now string
+	_ = json.Unmarshal(service["image"], &now)
+	if !strings.HasPrefix(now, heldPrefix) && !slices.ContainsFunc(p.Components, func(o Planned) bool { return o.Name != item.Name && o.Image == item.Image }) {
+		return ""
+	}
+	return heldPrefix + fingerprint([]string{p.Project, e.identity(item)})[:32]
+}
+
+func (e Engine) tagImage(ctx context.Context, id, tag string) error {
+	_, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "tag", id, tag)...)
+	return err
 }
 
 // Develop replaces an individual service using the applied Compose configuration.
@@ -226,6 +245,14 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 	} else {
 		_ = e.LoadPrivate() // only to hide them in the log of a service that fails
 	}
+	own := "" // the tag this service gets for itself
+	if version.Hold {
+		if own = e.heldImage(s.Applied, item, service); own != "" {
+			if service["image"], err = json.Marshal(own); err != nil {
+				return s, err
+			}
+		}
+	}
 	next := *s.Applied
 	next.Services = maps.Clone(next.Services)
 	if next.Services == nil {
@@ -260,7 +287,19 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 		return s, err
 	}
 	if d.Action != "undo" {
-		if err := e.stateStage(&s, d.Action+" build", func() error { return e.build(ctx, build, &s) }); err != nil {
+		if err := e.stateStage(&s, d.Action+" build", func() error {
+			if own == "" {
+				return e.build(ctx, build, &s)
+			}
+			others := e.imageID(ctx, item.Image)
+			if err := e.build(ctx, build, &s); err != nil {
+				return err
+			}
+			if err := e.tagImage(ctx, item.Image, own); err != nil || others == "" {
+				return err
+			}
+			return e.tagImage(ctx, others, item.Image)
+		}); err != nil {
 			return s, err
 		}
 	}
@@ -273,7 +312,7 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 			if err != nil || strings.TrimSpace(string(out)) != previous.Image.ID {
 				return errors.New("the exact previous image is unavailable")
 			}
-			if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "tag", previous.Image.ID, previous.Image.Reference)...); err != nil {
+			if err := e.tagImage(ctx, previous.Image.ID, cmp.Or(own, previous.Image.Reference)); err != nil {
 				return err
 			}
 			delete(s.Builds, item.Name)
@@ -282,7 +321,11 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 	}); err != nil {
 		return s, err
 	}
+	running := s.change.Images[e.identity(item)].Reference
 	err = e.commitSelection(ctx, &s, &next, s.change.Effective)
+	if err == nil && own == "" && strings.HasPrefix(running, heldPrefix) { // undo keeps the image by its own tag
+		_, _ = e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "rm", running)...)
+	}
 	return s, err
 }
 

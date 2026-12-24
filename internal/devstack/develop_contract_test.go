@@ -314,3 +314,87 @@ func TestDevelopFollowReleasesHeldConfigAndBuildsMirrorRevision(t *testing.T) {
 		t.Fatalf("follow left version %+v, in progress %v", version, result.InProgress)
 	}
 }
+
+// A service deployed from an edge whose image another component shares gets a tag of its own: the other one keeps its image, so an up
+// that follows is not refused.
+func TestDeployLeavesTheSharedImageToTheOthers(t *testing.T) {
+	e := fixture(t)
+	e.Work = t.TempDir()
+	const current, image = "effective-current", "fixture/api"
+	component := e.Manifest.Components["api"]
+	component.Repo, component.Image, component.Build = "app", image, &Build{Command: []string{"fixture-build"}}
+	e.Manifest.Components["api"] = component
+	e.Manifest.Repositories = map[string]Repository{"app": {Branch: "main"}}
+	input, err := hashInputs(e.Source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(e.Work, current, "sample.json"), `{"services":{"api":{"image":"fixture/api"}}}`)
+	baseline, err := json.Marshal(appliedBuildSources{Manifest: e.Manifest, Inputs: map[string]string{"api": input}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(e.Work, current, buildSourcesFile), string(baseline))
+	item := Planned{Name: "api", Kind: "service", Repo: "app", Compose: "sample/api", Image: image, Action: "build image and start"}
+	twin := Planned{Name: "worker", Kind: "service", Compose: "sample/worker", Image: image}
+	state := State{Source: e.Source, effective: current,
+		Applied: &Plan{Project: e.Manifest.Project, Environment: e.Env, Components: []Planned{item, twin}}}
+	if err := e.save(&state); err != nil {
+		t.Fatal(err)
+	}
+	tree := t.TempDir()
+	writeFile(t, filepath.Join(tree, "a.txt"), "a")
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "a"}} {
+		if _, err := Exec(t.Context(), tree, nil, nil, append([]string{"git"}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tags := map[string]string{image: "sha256:old"}
+	started := ""
+	real := Exec
+	e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
+		switch {
+		case args[0] == "fixture-build":
+			tags[image] = "sha256:new"
+		case args[0] == "git":
+			return real(ctx, dir, env, in, args...)
+		case args[1] == "ps":
+			return []byte("c1\n"), nil
+		case args[1] == "inspect":
+			return []byte("api " + image + " sha256:old c1\nworker " + image + " sha256:old c2\n"), nil
+		case args[1] == "image" && args[2] == "tag":
+			id := args[3]
+			if tags[id] != "" {
+				id = tags[id]
+			}
+			tags[args[4]] = id
+		case args[1] == "image" && args[2] == "inspect":
+			return []byte(tags[args[len(args)-1]]), nil
+		case args[1] == "compose" && slices.Contains(args, "up"):
+			data, err := os.ReadFile(args[slices.Index(args, "-f")+1])
+			if err != nil {
+				return nil, err
+			}
+			var cfg struct {
+				Services map[string]struct{ Image string }
+			}
+			if err := json.Unmarshal(data, &cfg); err != nil {
+				return nil, err
+			}
+			started = tags[cfg.Services["api"].Image]
+		}
+		return nil, nil
+	}
+	got, err := e.Develop(t.Context(), Development{Action: "deploy", Service: "api", Repository: "app", Worktree: tree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started != "sha256:new" || tags[image] != "sha256:old" {
+		t.Fatalf("runs %q, tags %v", started, tags)
+	}
+	held := &transition{Images: map[string]runningImage{e.identity(item): {ID: "sha256:new", Reference: e.heldImage(got.Applied, item, nil)}}}
+	tags[image] = "sha256:rebuilt" // for the other component
+	if err := e.validateHeldImages(t.Context(), *got.Applied, held); err != nil {
+		t.Fatal(err)
+	}
+}
