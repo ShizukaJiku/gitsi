@@ -514,7 +514,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 	if r.Verb == "registered" {
 		info, _, err := devstack.RegisteredProject(work, "")
 		if err != nil {
-			return nil, fmt.Errorf("registered project %s: %w", r.Project, err)
+			return nil, notRegistered(work, r.Project, err)
 		}
 		info.Source = devstack.SourceState(work)
 		return info, nil
@@ -625,7 +625,7 @@ func hubSource(e *devstack.Engine, r request, lay layout.Layout, work string) (e
 	} else if r.Verb == "config" || r.Verb == "doctor" || r.Verb == "setvalues" {
 		_, e.Source, err = devstack.RegisteredProject(work, "")
 		if err != nil {
-			return nil, nil, fmt.Errorf("registered project %s: %w", r.Project, err)
+			return nil, nil, notRegistered(work, r.Project, err)
 		}
 	} else if r.Revision != "" {
 		if r.Item != "" {

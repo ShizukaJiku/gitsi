@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -90,6 +93,18 @@ func warnStale(env *module.Env, state, project string) {
 	if state == "stale" {
 		fmt.Fprintf(env.Stderr, "Warning: the hub's source for %s changed after it was registered; the registered revision runs. Run `gitsi devstack register` on the hub to use the new one.\n", project)
 	}
+}
+
+// notRegistered explains why the registered revision of a project cannot be used: mostly, there is none by that name.
+func notRegistered(work, project string, err error) error {
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("registered project %s: %w", project, err)
+	}
+	known := "none"
+	if registered, lerr := devstack.Registered(filepath.Dir(work)); lerr == nil && len(registered) > 0 {
+		known = strings.Join(slices.Sorted(maps.Keys(registered)), ", ")
+	}
+	return fmt.Errorf("no project %s is registered on the hub (registered: %s). To register it, on the hub: gitsi devstack register -manifest <file>", project, known)
 }
 
 func fetchRegisteredProject(ctx context.Context, env *module.Env, project string) (string, string, error) {

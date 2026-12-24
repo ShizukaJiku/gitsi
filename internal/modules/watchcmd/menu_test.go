@@ -643,8 +643,8 @@ func TestTrayDevstack(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	opened := make(chan string, 1)
-	rows := []stackRow{{Project: "my-shop", Environment: "dev", Requested: []string{"api", "web"}}, {Project: "only-registered"},
-		{Project: "-trap", Environment: "dev"}}
+	rows := []stackRow{{Project: "my-shop", Environment: "dev", Requested: []string{"api", "web"}, Registered: "1"},
+		{Project: "only-registered", Registered: "1"}, {Project: "only-applied", Environment: "dev"}, {Project: "-trap", Environment: "dev", Registered: "1"}}
 	hub, _ := clipHubEnv(t, true)
 	for name, c := range map[string]struct {
 		env  *module.Env
@@ -660,7 +660,7 @@ func TestTrayDevstack(t *testing.T) {
 			openFile = func(p string) error { opened <- p; return nil }
 			entry := waitForEntry(t, u, "my-shop (dev)\t2 selected")
 			menu := findEntry(u.lastMenu(), "Devstack")
-			if findEntry(menu.Sub, "only-registered") != nil || findEntry(menu.Sub, "-trap") != nil {
+			if len(menu.Sub) != 4 {
 				t.Fatalf("%+v", menu.Sub)
 			}
 			entry.Action()

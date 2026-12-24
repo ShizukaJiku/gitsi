@@ -16,6 +16,7 @@ type stackRow struct {
 	Project     string   `json:"project"`
 	Environment string   `json:"environment"`
 	Requested   []string `json:"requested"`
+	Registered  string   `json:"registration"` // without one its status cannot be read
 }
 
 // stackName is the shape of a project or environment name (they go back as arguments).
@@ -35,7 +36,7 @@ func (s *session) refreshStacks(ctx context.Context) {
 			return nil, reason
 		}
 		for _, r := range rows {
-			if stackName.MatchString(r.Project) && stackName.MatchString(r.Environment) { // one only registered has no environment
+			if r.Registered != "" && stackName.MatchString(r.Project) && stackName.MatchString(r.Environment) { // not applied: no environment
 				ok = append(ok, r)
 			}
 		}

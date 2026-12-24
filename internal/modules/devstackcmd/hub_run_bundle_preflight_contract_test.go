@@ -50,7 +50,7 @@ func TestHubRunRegisteredReportsMissingProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = hubRun(t.Context(), &module.Env{Config: cfg}, "registered", raw, func(hubop.Event) {})
-	if err == nil || !strings.Contains(err.Error(), "registered project shop") {
+	if err == nil || !strings.Contains(err.Error(), "no project shop is registered on the hub (registered: none)") {
 		t.Fatalf("hubRun registered for an absent project = %v", err)
 	}
 }
