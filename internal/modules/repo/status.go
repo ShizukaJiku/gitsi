@@ -14,7 +14,7 @@ import (
 func repoStatus(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("repo status", env.Stderr)
 	fetch := fs.Bool("fetch", false, "update the remotes before comparing (uses the network)")
-	if err := fs.Parse(args); err != nil {
+	if _, err := parseName(fs, args, 0); err != nil {
 		return err
 	}
 	g := gitx.New("")
@@ -36,13 +36,19 @@ func repoStatus(ctx context.Context, env *module.Env, args []string) error {
 		fmt.Fprintln(env.Stdout, "Uncommitted changes: none")
 	}
 
-	for _, r := range []struct{ name, label string }{{env.Config.RemoteName, "bridge (hub)"}, {"origin", "origin (target)"}} {
+	remotes := []struct{ name, label string }{{env.Config.RemoteName, "bridge (hub)"}, {"origin", "origin (target)"}}
+	bridge := bridgeRemote(ctx, g, env.Config)
+	if bridge == "origin" { // a clone of the bridge's repo has no target of its own
+		remotes = remotes[:1]
+		remotes[0].name = bridge
+	}
+	for _, r := range remotes {
 		if !g.HasRemote(ctx, r.name) {
 			fmt.Fprintf(env.Stdout, "%-18s no '%s' remote\n", r.label, r.name)
 			continue
 		}
 		if *fetch {
-			if _, err := g.Out(ctx, "fetch", r.name); err != nil {
+			if _, err := out(ctx, g, r.name == bridge, "fetch", r.name); err != nil {
 				fmt.Fprintf(env.Stdout, "%-18s could not update: %v\n", r.label, err)
 				continue
 			}

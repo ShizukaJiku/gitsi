@@ -49,7 +49,7 @@ func (m mod) Commands() []module.Command {
 func wrap(cwd, command string) string {
 	var b strings.Builder
 	if cwd != "" {
-		b.WriteString("Set-Location -LiteralPath '" + cwd + "'; ")
+		b.WriteString("Set-Location -ErrorAction Stop -LiteralPath '" + cwd + "'; ") // without Stop the command would run in another folder
 	}
 	b.WriteString(command)
 	// $? is false when the last command failed; $LASTEXITCODE keeps a native executable's code.
@@ -144,7 +144,7 @@ func runWith(ctx context.Context, env *module.Env, args []string, take Taker) er
 	}
 	if *get != "" {
 		// also when the command failed: a report of failed tests is exactly what one wants to see
-		if err := getResult(ctx, env, getArgs{Repo: sent.name, Path: *get}, *cwd, take); err != nil {
+		if err := getResult(ctx, env, getArgs{Repo: sent.name, Commit: sent.commit, Path: *get}, *cwd, take); err != nil {
 			fmt.Fprintf(env.Stderr, "could not bring %s: %v\n", *get, err)
 			if code == 0 {
 				return err

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -34,9 +35,12 @@ func Here(ctx context.Context, env *module.Env) (string, any, error) {
 		return filepath.Base(root) + " (detached HEAD)", hereData{Name: filepath.Base(root)}, nil
 	}
 	head := fmt.Sprintf("%s (%s)", filepath.Base(root), br)
-	rn := env.Config.RemoteName
+	rn := bridgeRemote(ctx, g, env.Config)
 	data := hereData{Name: filepath.Base(root), Branch: br}
-	if !g.HasRemote(ctx, rn) {
+	if rn == "" {
+		if env.Config.Role == config.RoleHub {
+			return head + ": not a clone of a repo of the hub (gitsi repo get)", data, nil
+		}
 		return head + ": not on the hub (gitsi share)", data, nil
 	}
 	stale := ""

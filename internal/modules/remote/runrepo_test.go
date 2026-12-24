@@ -151,7 +151,7 @@ func TestRunRepoBringsTheFolderToTheHubWorkingClone(t *testing.T) {
 	if read("app.txt") != "v2 uncommitted" || read("new.txt") != "new" {
 		t.Fatalf("the working clone has the folder as is: %q %q", read("app.txt"), read("new.txt"))
 	}
-	if !strings.Contains(hub.exec, "Set-Location -LiteralPath '"+home+"/work/proy'") || !strings.Contains(hub.exec, "npm test") {
+	if !strings.Contains(hub.exec, "Set-Location -ErrorAction Stop -LiteralPath '"+home+"/work/proy'") || !strings.Contains(hub.exec, "npm test") {
 		t.Fatalf("the command runs in the working clone: %s", hub.exec)
 	}
 	if got := git(t, proj, "ls-remote", "--heads", "hub"); strings.Count(got, "\n") != 0 || !strings.HasSuffix(got, "refs/heads/main") {

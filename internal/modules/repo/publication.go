@@ -102,21 +102,22 @@ func (p *publication) rewrite(ctx context.Context, mergeBase string) error {
 	if err != nil {
 		return err
 	}
+	msg, err := p.squashMessage(ctx)
+	if err != nil {
+		return err
+	}
+	msg = strings.TrimSpace(msg)
 	// A commit already as it should be is not made again: publishing twice does not change the PR's hashes.
-	want := strings.Join([]string{tree, mergeBase, author, committer}, "\n")
+	want := strings.Join([]string{tree, mergeBase, author, committer, msg}, "\n")
 	for _, c := range []string{p.tip, p.head} {
 		if c == "" {
 			continue
 		}
-		got, err := g.Out(ctx, "show", "-s", "--no-show-signature", "--format=%T%n%P%n%an <%ae>%n%cn <%ce>", c, "--")
-		if err == nil && got == want {
+		got, err := g.Out(ctx, "show", "-s", "--no-show-signature", "--format=%T%n%P%n%an <%ae>%n%cn <%ce>%n%B", c, "--")
+		if err == nil && strings.TrimSpace(got) == strings.TrimSpace(want) {
 			p.commit = c
 			return nil
 		}
-	}
-	msg, err := p.squashMessage(ctx)
-	if err != nil {
-		return err
 	}
 	// By file: a long message does not fit in a Windows command line.
 	f, err := os.CreateTemp("", "gitsi-publish-*")
@@ -124,7 +125,7 @@ func (p *publication) rewrite(ctx context.Context, mergeBase string) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, werr := f.WriteString(strings.TrimSpace(msg) + "\n")
+	_, werr := f.WriteString(msg + "\n")
 	if err := errors.Join(werr, f.Close()); err != nil {
 		return err
 	}

@@ -43,7 +43,7 @@ func checkHead(ctx context.Context, work, commit string) error {
 		return err
 	}
 	if head != commit {
-		return fmt.Errorf("another run -repo replaced the folder in %s before this one started: run it again", work)
+		return fmt.Errorf("another run -repo replaced the folder in %s: run it again", work)
 	}
 	return nil
 }

@@ -24,6 +24,14 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   .gif as PNG. `take` writes the file to disk before the hub's copy goes, and a failed one does not delete what another received.
 - Closing the window of `svc up` closes its tunnels; a download notices within a minute and a half that the network went; closing a
   connection does not wait for its tunnel command; and with OpenSSH 8 hub paths with parentheses can be downloaded.
+- `run -cwd` with a folder that does not exist fails on a Windows hub, instead of running the command in another one (#319).
+- `run -repo` and `job start -repo` do not run the project's `pre-push` hook; `-get` refuses what another run has replaced; and a job in a
+  subfolder of the working clone protects it. A clone that the retention could delete only in part no longer makes later runs fail.
+- `sync` on the hub never pushes to the target repo on its own, only to the hub's, as on an edge; use `publish`, or `-remote origin`.
+- `share`, `repo get`, `sync`, `publish` and `repo status` take the options in any order and refuse arguments they would ignore.
+- `publish` sends a commit whose only change is its message.
+- `share` says when some tag was not sent, and does not take a shallow clone for another project; `status` on the hub knows a clone of the
+  hub's repo; and when the target repo does not answer, the hub is not blamed.
 
 ## [5.3.0]
 

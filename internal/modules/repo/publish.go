@@ -48,7 +48,7 @@ func publish(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("publish", env.Stderr)
 	remote := fs.String("remote", "origin", "target remote")
 	baseFlag := fs.String("base", "", "branch the PR goes to (default: the shared branch this one comes from)")
-	if err := fs.Parse(args); err != nil {
+	if _, err := parseName(fs, args, 0); err != nil {
 		return err
 	}
 	if err := safe.Name("remote", *remote); err != nil {
