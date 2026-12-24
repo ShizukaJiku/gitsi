@@ -295,11 +295,20 @@ func removeSSHBlock(file string) error {
 
 func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) error {
 	list, needsAdmin := u.steps()
+	account := "" // the hub was prepared for another one
+	if !u.userOnly && needsAdmin {
+		if user, err := admittedUser(u.sys, u.programData); err == nil && !strings.EqualFold(user, os.Getenv("USERNAME")) {
+			account = user
+		}
+	}
 	fmt.Fprintln(env.Stdout, "gitsi uninstall would, on this machine:")
 	for _, s := range list {
 		fmt.Fprintln(env.Stdout, "  - "+s.what)
 	}
 	fmt.Fprintln(env.Stdout, "It keeps: repos, devstack working copies, git remotes, Downloads\\gitsi, other keys in authorized_keys, custom keys and Docker containers, networks and volumes.")
+	if account != "" {
+		fmt.Fprintf(env.Stdout, "The hub's configuration, mailbox and jobs also stay: they are in .gitsi, in the profile of the account %s.\n", account)
+	}
 	if dry {
 		return nil
 	}
@@ -324,7 +333,7 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 	}
 	if u.userOnly && u.cfg.Role == config.RoleHub {
 		fmt.Fprintln(env.Stdout, "SSH server settings and authorized keys were left unchanged.")
-	} else if u.cfg.Role == config.RoleHub {
+	} else if u.cfg.Role == config.RoleHub || account != "" {
 		fmt.Fprintln(env.Stdout, "Check the keys left in authorized_keys before using sshd again.")
 	} else {
 		fmt.Fprintln(env.Stdout, "On the hub, remove this machine's public key from authorized_keys.")

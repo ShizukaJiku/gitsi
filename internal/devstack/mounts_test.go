@@ -275,11 +275,28 @@ func TestARevisionAContainerWroteInIsKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	kept := 0
+	e.Progress = func(line string) {
+		if strings.Contains(line, ids[0]) {
+			kept++
+		}
+	}
 	e.pruneSnapshots(t.Context())
+	e.pruneSnapshots(t.Context())
+	if kept != 1 {
+		t.Errorf("told %d times", kept)
+	}
 	for i, id := range ids[:2] {
 		if _, err := os.Stat(filepath.Join(e.Work, "snapshots", id)); (err == nil) != (i == 0) {
 			t.Errorf("revision %d: %v", i, err)
 		}
+	}
+	if err := os.RemoveAll(filepath.Join(e.Work, "snapshots", ids[0])); err != nil {
+		t.Fatal(err)
+	}
+	e.pruneSnapshots(t.Context())
+	if left, _ := filepath.Glob(filepath.Join(e.Work, ids[0]+"*")); len(left) != 0 {
+		t.Errorf("deleted by hand, it left %v", left)
 	}
 	var said []string
 	e.Progress = func(line string) { said = append(said, line) }

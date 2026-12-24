@@ -171,6 +171,7 @@ func TestSetupHubForAnotherAccountUsesItsProfile(t *testing.T) {
 	}
 	// from the administrator's account again
 	t.Setenv("USERPROFILE", mine)
+	t.Setenv("HOME", mine)
 	t.Setenv("USERNAME", "builder")
 	h.env.Config = config.Default()
 	if err := h.edges("rm", "ana@pc"); err != nil || h.sys.files[h.keys] != "" {
@@ -196,6 +197,7 @@ func TestEdgesRecordedByTheAdministratorAreNotLost(t *testing.T) {
 	h.keys = filepath.Join(h.sys.profile, ".ssh", "authorized_keys")
 	back := func() {
 		t.Setenv("USERPROFILE", mine)
+		t.Setenv("HOME", mine)
 		t.Setenv("USERNAME", "builder")
 	}
 	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
@@ -210,9 +212,29 @@ func TestEdgesRecordedByTheAdministratorAreNotLost(t *testing.T) {
 	if err := h.env.Config.Update(func(c *config.Config) error { c.Role, c.Edges = old.Role, old.Edges; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	admin := *h.env.Config
-	if err := h.edges("ls"); err != nil || !strings.Contains(h.out.String(), "192.0.2.8") || os.Getenv("USERPROFILE") != mine {
+	if err := h.edges("ls"); err != nil || !strings.Contains(h.out.String(), "192.0.2.8") {
 		t.Fatal(err, h.out)
+	}
+	fresh := func() {
+		t.Helper()
+		back()
+		c, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.env.Config = c
+	}
+	fresh()
+	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "another key") {
+		t.Fatal("a second key for the same name", err)
+	}
+	fresh()
+	if err := h.setup("-user", "service", "-port", "2222", "-edge", "leo@pc", "-edge-ip", "192.0.2.9", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "lock them out") {
+		t.Fatal("ana@pc was locked out", err)
+	}
+	fresh()
+	if len(h.env.Config.Edges) != 1 {
+		t.Fatal("a refused setup moved them", h.env.Config.Edges)
 	}
 	if err := h.setup("-user", "service", "-edge", "leo@pc", "-edge-ip", "192.0.2.9", "-public-key", keyB); err != nil {
 		t.Fatal(err, h.out)
@@ -220,9 +242,19 @@ func TestEdgesRecordedByTheAdministratorAreNotLost(t *testing.T) {
 	if len(h.env.Config.Edges) != 2 {
 		t.Fatal(h.env.Config.Edges)
 	}
-	back()
-	h.env.Config = &admin
+	// a machine that is no longer the hub still knows them by name
+	if err := h.env.Config.Update(func(c *config.Config) error { c.Role = config.RoleEdge; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	fresh()
+	if len(h.env.Config.Edges) != 0 {
+		t.Fatal("recorded in both profiles", h.env.Config.Edges)
+	}
 	if err := h.edges("rm", "ana@pc"); err != nil || strings.Contains(strings.Join(h.sys.admitted, " "), "192.0.2.8") {
 		t.Fatal(err, h.sys.admitted)
+	}
+	fresh()
+	if err := h.edges("ls"); err != nil || strings.Contains(h.out.String(), "ana@pc") || !strings.Contains(h.out.String(), "leo@pc") {
+		t.Fatal(err, h.out)
 	}
 }

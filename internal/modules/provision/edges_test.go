@@ -612,6 +612,7 @@ func TestARemovedReserveIsTakenOutOfTheRegisterOnRetry(t *testing.T) {
 // Admitting one more edge changes neither the port nor the user the others log in with.
 func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
 	h := newTestHub(t)
+	h.sys.profile = t.TempDir()
 	if err := h.setup("-port", "2222", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
 		t.Fatal(err)
 	}
@@ -626,8 +627,11 @@ func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
 	if port, _ := managedLogin(h.sys.files[path]); port != 2222 {
 		t.Fatal(port)
 	}
-	before := h.sys.files[path]
+	before, me := h.sys.files[path], self(h.env)
 	if err := h.setup("-user", "other", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "builder") {
+		t.Fatal(err)
+	}
+	if err := me.use(h.env); err != nil { // the next command is another process
 		t.Fatal(err)
 	}
 	h.env.Config.Edges = nil // a hub prepared by gitsi 4: the keys are there, registered by nobody

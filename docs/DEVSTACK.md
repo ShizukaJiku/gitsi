@@ -634,6 +634,7 @@ pwsh -NoProfile -File .\scripts\e2e-ssh.ps1 -Run '^TestThroughRealOpenSSH$/^an_e
 ## Retention
 
 After each change the hub keeps the build checkouts of the applied and previous commits, and the project snapshots that
-are current, previous, or still referenced by a container or the applied state. Older ones are removed. The edge keeps the
+are current, previous, or still referenced by a container or the applied state. Older ones are removed, except the snapshots in which
+a container wrote something: `up` names each one once, and it is yours to delete (a named volume avoids it). The edge keeps the
 two newest registered revisions it downloaded. The hub also removes, after a week, the trees it prepared from an edge's
 uncommitted changes (`patches/<edge>/<repo>` in the project's workspace); a deployed build never depends on them.
