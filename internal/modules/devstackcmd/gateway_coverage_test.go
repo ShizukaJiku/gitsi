@@ -154,7 +154,7 @@ func TestGatewayControlSupervisionAndObservation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	env := &module.Env{Quiet: true}
-	if err := supervise(ctx, env, "sample", edgeGateway{}); err != nil {
+	if err := supervise(ctx, env, request{Project: "sample", Environment: "dev"}, edgeGateway{}); err != nil {
 		t.Fatalf("supervise canceled: %v", err)
 	}
 	stdout := new(strings.Builder)

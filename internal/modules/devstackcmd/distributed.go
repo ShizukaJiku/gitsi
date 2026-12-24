@@ -286,7 +286,10 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if !env.Quiet {
 			fmt.Fprintf(env.Stderr, "The stack runs on the hub. This window keeps its remote destinations open: Ctrl+C here, or `%s` in another terminal, closes only them.\n", stopGatewayCommand(r.req))
 		}
-		return supervise(ctx, env, r.req.Project, edge)
+		return supervise(ctx, env, r.req, edge)
+	}
+	if hasRemote(&p) && !env.Quiet {
+		fmt.Fprintf(env.Stderr, "Another terminal of this machine keeps the remote destinations open: when it closes, the stack loses them, until `%s`.\n", connectCommand(r.req))
 	}
 	return nil
 }

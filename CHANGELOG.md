@@ -19,6 +19,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `gitsi devstack doctor -ca-out <file>` writes the authorities from the edge that reaches them. (#302)
 
 ### Changed
+- The README says how to keep double quotes in a script that Windows PowerShell 5.1 runs. (#307)
+- `connect` names the selection it serves and the destinations it opens, and `up` and `connect` say, when they end, that the stack is left
+  without its destinations and the command that opens them again. `up` also says it when another terminal holds them. (#305, #306)
+- A devstack command that takes no `-service` says which ones do. (#305)
 - The warning about a missing truststore covers any variable that names a certificate file in a bind mount, not only `JAVA_TOOL_OPTIONS`.
 
 ### Fixed

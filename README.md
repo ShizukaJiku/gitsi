@@ -323,6 +323,9 @@ gitsi job start -repo dotnet test                          # the same over the f
 gitsi job ls ; gitsi job logs 1 -f ; gitsi job stop 1      # by list number (or by id)
 gitsi job get 1 TestResults                                # finished: brings that path of its folder to Downloads\gitsi
 ```
+Quotes inside a script: Windows PowerShell 5.1 drops the double quotes of an argument when it calls a program (`docker exec api sh -c 'curl
+"http://..."'` arrives without them, and the program fails with an error of its own). Run the script with `pwsh` (7.3 or later) where it is
+installed, write them as `\"`, or pipe the inner script instead: `Get-Content s.sh -Raw | docker exec -i api sh -s`.
 
 `gitsi connect <machine>` opens the shell of any machine that accepts connections: the hub, and the ones prepared with
 `gitsi setup hub -reserve`, whichever is the hub now. It goes straight there, even when the hub is off, by its address or its tunnel, and

@@ -59,7 +59,7 @@ func TestWaitGatewayRetriesOnTimerAndSuperviseReturnsWatchError(t *testing.T) {
 	}
 	watch := make(chan error, 1)
 	watch <- errors.New("gateway stopped")
-	if err := supervise(t.Context(), &module.Env{Quiet: true}, "shop", edgeGateway{watch: watch}); err == nil || !strings.Contains(err.Error(), "gateway stopped") {
+	if err := supervise(t.Context(), &module.Env{Quiet: true}, request{Project: "shop", Environment: "dev"}, edgeGateway{watch: watch}); err == nil || !strings.Contains(err.Error(), "gateway stopped") {
 		t.Fatalf("supervise watch error = %v", err)
 	}
 }

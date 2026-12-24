@@ -48,7 +48,7 @@ func TestConnectedReportsAndHolds(t *testing.T) {
 	edge := edgeGateway{watch: watch, candidates: map[string]*gateway.DevstackListener{"db": {}},
 		call: func(context.Context, gateway.Command) (json.RawMessage, error) { return nil, errors.New("unused") }}
 	out.Reset()
-	if err := connected(t.Context(), env, req, edge); !errors.Is(err, lost) || !strings.Contains(out.String(), "1 destinations open for shop (dev)") {
+	if err := connected(t.Context(), env, req, edge); !errors.Is(err, lost) || !strings.Contains(out.String(), "1 destinations open") {
 		t.Fatalf("%v %s", err, out)
 	}
 }

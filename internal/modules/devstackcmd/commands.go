@@ -55,7 +55,7 @@ func (m mod) Commands() []module.Command {
 		{"routes", "Show what each consumer of a remote destination resolves, live, after up", false, true},
 		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
-		{"connect", "Keep the edge's destinations open for what runs, apart from up", false, false},
+		{"connect", "Keep open, apart from up, the destinations of the selection applied on the hub", false, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
 		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
 		{"stop", "Stop selected roots and preserve shared dependencies and volumes", true, false},
@@ -204,6 +204,9 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag, jsonFlag bool, args []string) error {
 	o, pos, err := parseRun(env, verb, serviceFlag, jsonFlag, args)
 	if err != nil {
+		if !serviceFlag && strings.HasSuffix(err.Error(), "not defined: -service") {
+			return fmt.Errorf("devstack %s is about everything that is applied and takes no -service; `gitsi devstack up` and `stop` choose services", verb)
+		}
 		return err
 	}
 	if verb == "inspect" && len(pos) != 1 {
