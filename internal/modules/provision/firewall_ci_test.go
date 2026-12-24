@@ -27,6 +27,10 @@ func TestTheFirewallRuleIsChangedInPlace(t *testing.T) {
 		return strings.TrimSpace(out)
 	}
 	t.Cleanup(func() { _, _ = sys.PowerShell(context.Background(), admitScript(22, nil)) })
+	run("New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP-own' -DisplayName own -Direction Inbound -Protocol TCP -LocalPort 2200 -Action Allow | Out-Null")
+	t.Cleanup(func() {
+		_, _ = sys.PowerShell(context.Background(), "Remove-NetFirewallRule -Name 'OpenSSH-Server-In-TCP-own'")
+	})
 	for _, c := range []struct {
 		port      string
 		n         int
@@ -46,4 +50,5 @@ func TestTheFirewallRuleIsChangedInPlace(t *testing.T) {
 	if got, err := admittedAddresses(t.Context(), sys); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
+	run("$ErrorActionPreference = 'Stop'; Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP-own' | Out-Null") // another's rule stays
 }

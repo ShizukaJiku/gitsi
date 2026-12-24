@@ -6,8 +6,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ## [5.3.3]
 
 ### Fixed
-- `setup hub` (#326): admitting one more edge keeps the port the hub uses when `-port` is not given, and refuses a `-user` that would lock out
-  the edges already admitted.
+- `setup hub` (#326): admitting one more edge keeps the port the hub uses when `-port` is not given, and refuses a `-user` or a `-port` that
+  would lock out the edges already admitted.
+- `uninstall` on a hub does not report as failed the removal of a firewall rule or a shell setting that is not there.
 - The firewall rule is changed in place: a failure no longer leaves every edge out, nor makes the next run forget them.
 - `setup hub` keeps the other settings of OpenSSH in the registry, does not say "Done" with `sshd` on its earlier configuration, replaces
   the directives of `sshd_config` also in lower case, and refuses folders that no edge could use before changing anything.

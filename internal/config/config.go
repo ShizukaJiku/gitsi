@@ -60,7 +60,7 @@ func (h Hub) Tunneled() bool { return h.TunnelHost != "" && h.TunnelCommand != "
 // SameHub says whether o is the same hub with the same login, whatever address each one uses.
 func (h Hub) SameHub(o Hub) bool {
 	known := h.Host == o.Host || slices.Contains(h.Addresses, o.Host) || slices.Contains(o.Addresses, h.Host)
-	return known && h.User == o.User && h.Port == o.Port && h.KeyFile == o.KeyFile
+	return known && h.User == o.User && cmp.Or(h.Port, 22) == cmp.Or(o.Port, 22) && h.KeyFile == o.KeyFile
 }
 
 // HostAlias returns the SSH alias git uses to reach the hub.

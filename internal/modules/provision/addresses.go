@@ -177,7 +177,7 @@ func usesAddress(hub config.Hub, host string) bool {
 // sameHub says whether now is the hub before was: same user and port, and the key pinned for before's address is the one now
 // presents. When it presents none (fingerprint is ""), because it does not answer, the address decides.
 func sameHub(knownHosts string, before, now config.Hub, fingerprint string) bool {
-	if before.Host == "" || before.User != now.User || before.Port != now.Port {
+	if before.Host == "" || before.User != now.User || portOr22(before.Port) != portOr22(now.Port) {
 		return false
 	}
 	if fingerprint == "" {

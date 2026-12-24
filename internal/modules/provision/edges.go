@@ -93,18 +93,22 @@ func union(list []string, more ...string) []string {
 	return out
 }
 
+// sshRules leaves in $rules the firewall rules of ssh that there are, gitsi's and OpenSSH's.
+const sshRules = `$rules = @(Get-NetFirewallRule -Name 'gitsi-ssh*','OpenSSH-Server-In-TCP*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'gitsi-ssh','OpenSSH-Server-In-TCP' })
+`
+
 // admitScript limits gitsi's rule to addresses and removes OpenSSH's, open to everyone; with none, nobody gets in. A rule that exists is
-// changed and not made again: a failure in between would leave every edge out, and forget which they were. The names end in * because
-// asking for an exact one that is missing makes powershell.exe exit with 1, also with SilentlyContinue.
+// changed and not made again: a failure in between would leave every edge out, and forget which they were. It asks for names with *
+// because an exact one that is missing makes powershell.exe exit with 1, also with SilentlyContinue, and then takes only its own.
 func admitScript(port int, addresses []string) string {
 	if len(addresses) == 0 {
-		return "Get-NetFirewallRule -Name 'gitsi-ssh*','OpenSSH-Server-In-TCP*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n"
+		return sshRules + "$rules | Remove-NetFirewallRule\n"
 	}
 	rule := fmt.Sprintf("-Direction Inbound -Protocol TCP -LocalPort %d -Action Allow -RemoteAddress '%s' -Profile Any -Enabled True", port, strings.Join(addresses, "','"))
 	return `$ErrorActionPreference = 'Stop'
-if (Get-NetFirewallRule -Name 'gitsi-ssh*' -ErrorAction SilentlyContinue) { Set-NetFirewallRule -Name 'gitsi-ssh' ` + rule + ` }
+` + sshRules + `if ($rules.Name -contains 'gitsi-ssh') { Set-NetFirewallRule -Name 'gitsi-ssh' ` + rule + ` }
 else { New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' ` + rule + ` | Out-Null }
-Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule`
+$rules | Where-Object { $_.Name -eq 'OpenSSH-Server-In-TCP' } | Remove-NetFirewallRule`
 }
 
 // authorizedKeysFile says where sshd looks for User's keys. The group is found by SID, because its name is localized

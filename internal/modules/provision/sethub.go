@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/ident"
@@ -208,6 +209,8 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 		if prevPort == 0 {
 			return nil
 		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute) // also after Ctrl+C
+		defer cancel()
 		if _, err := sys.PowerShell(ctx, admitScript(prevPort, admitted)); err != nil {
 			return fmt.Errorf("the firewall does not admit the edges on port %d again: %w", prevPort, err)
 		}
@@ -250,7 +253,9 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("restore previous sshd_config: %w", rerr))
 	}
 	back := restorePort()
-	if _, serr := sys.PowerShell(ctx, `Start-Service sshd`); serr != nil || back != nil {
+	again, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if _, serr := sys.PowerShell(again, `Start-Service sshd`); serr != nil || back != nil {
 		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("its previous configuration was restored, but no edge may be able to log in: %w", errors.Join(serr, back)))
 	}
 	return fmt.Errorf("sshd did not start with the new configuration; the previous one was restored and it is running again: %w", err)
@@ -481,6 +486,10 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		if usedPort != 0 && !given {
 			opts.Port = usedPort
 		}
+		others := slices.ContainsFunc(env.Config.Edges, func(e config.Edge) bool { return e.Key != fingerprint })
+		if usedPort != 0 && opts.Port != usedPort && others {
+			return fmt.Errorf("the machines admitted here enter on port %d, and -port %d would lock them out. Admit this one with -port %d, here and in its setup edge, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedPort, opts.Port, usedPort)
+		}
 		if usedUser != "" && !strings.EqualFold(usedUser, opts.User) && len(env.Config.Edges) > 0 {
 			return fmt.Errorf("the machines admitted here log in as %s, and -user %s would lock them out. Admit this one with -user %s, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedUser, opts.User, usedUser)
 		}
@@ -500,9 +509,12 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	}
 	preview := *env.Config
 	folders(&preview)
-	if lay := layout.ForHub(&preview, userHome); !filepath.IsAbs(filepath.FromSlash(lay.Home)) || !filepath.IsAbs(filepath.FromSlash(lay.Repos)) {
-		return errors.New("-home and -repos-dir must be absolute paths. Nothing was changed")
-	} else if err := lay.Check(); err != nil {
+	for _, dir := range []string{*homeDir, *reposDir} {
+		if dir != "" && !filepath.IsAbs(dir) {
+			return fmt.Errorf("-home and -repos-dir must be absolute paths, and %q is not. Nothing was changed", dir)
+		}
+	}
+	if err := layout.ForHub(&preview, userHome).Check(); err != nil {
 		return fmt.Errorf("%w. Nothing was changed", err)
 	}
 

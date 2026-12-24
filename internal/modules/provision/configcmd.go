@@ -318,7 +318,7 @@ func setSetting(env *module.Env, key, value string) error {
 		old = s.get(c)
 		before := c.Hub
 		err := s.set(c, value)
-		if !usesAddress(before, c.Hub.Host) || c.Hub.User != before.User || c.Hub.Port != before.Port {
+		if !usesAddress(before, c.Hub.Host) || c.Hub.User != before.User || portOr22(c.Hub.Port) != portOr22(before.Port) {
 			c.Hub.Pairing = rand.Text()
 		}
 		return err

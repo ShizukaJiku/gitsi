@@ -32,7 +32,25 @@ func TestPairingAgainKeepsThePortAndTheKey(t *testing.T) {
 	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana"}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if h := env.Config.Hub; h.Port != 2222 || h.KeyFile != key || h.PrevKeyFile != key+".old" {
+	if err := env.Config.Update(func(c *config.Config) error {
+		c.Hub.Port, c.Hub.TunnelHost, c.Hub.TunnelCommand = 0, "ssh.example.com", "proxy %h"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := PinKnownHosts(filepath.Join(home, ".ssh", "known_hosts"), "192.0.2.1 "+edPub); err != nil {
+		t.Fatal(err)
+	}
+	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "22"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if h := env.Config.Hub; !h.Tunneled() || h.PrevKeyFile == "" {
+		t.Fatalf("no port and port 22 are the same hub: %+v", h)
+	}
+	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "2222"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if h := env.Config.Hub; h.Port != 2222 || h.KeyFile != key {
 		t.Fatalf("%+v", h)
 	}
 	if b, _ := os.ReadFile(filepath.Join(home, ".ssh", "config")); !strings.Contains(string(b), "Port 2222") {

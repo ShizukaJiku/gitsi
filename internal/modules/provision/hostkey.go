@@ -261,11 +261,11 @@ func pairingGuidance(fingerprint, hubIP, user string, port int) string {
 	if port != 22 { // the edge may be trying another one
 		return nl + "This hub's fingerprint: " + fingerprint + nl + nl +
 			fmt.Sprintf("This hub uses port %d. A 'gitsi setup edge' that waits on the edge finishes on its own only if it was given that -port.", port) + nl +
-			"Otherwise, stop it and run there (with its -key and -alias, if it used them):" + nl + cmd + " -hostkey " + fingerprint + nl
+			"Otherwise, stop it and run there (with its -key, -alias, -tunnel and -tunnel-command, if it used them):" + nl + cmd + " -hostkey " + fingerprint + nl
 	}
 	return nl + "This hub's fingerprint: " + fingerprint + nl + nl +
 		"If 'gitsi setup edge' is waiting on the edge, it finishes on its own: check that it shows this fingerprint." + nl +
-		"Otherwise, on the edge, run (with its -key and -alias, if it used them):" + nl + cmd + " -hostkey " + fingerprint + nl
+		"Otherwise, on the edge, run (with its -key, -alias, -tunnel and -tunnel-command, if it used them):" + nl + cmd + " -hostkey " + fingerprint + nl
 }
 
 // EnsureHubDirs creates gitsi's folders on the hub (repos, mailbox, jobs) when missing.
