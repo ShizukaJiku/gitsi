@@ -291,21 +291,6 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if err != nil {
 		return fmt.Errorf("could not read which user sshd admits: %w", err)
 	}
-	if isAdmin() {
-		me := self(env)
-		profile, err := actAs(ctx, env, sys, user) // without that account's profile, what this one has recorded
-		switch {
-		case err != nil || profile == "":
-		case me.cfg.Reserve.Host != "" && env.Config.Role != config.RoleHub: // a reserve is recorded where it was prepared
-			if err := me.use(env); err != nil {
-				return err
-			}
-		case args[0] == "rm":
-			if err := adopt(env, me, nil); err != nil {
-				return err
-			}
-		}
-	}
 	file, userIsAdmin, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
 	if err != nil {
 		return err

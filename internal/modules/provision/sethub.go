@@ -457,6 +457,9 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	if *edge != "" && !ident.Named(*edge) {
 		return fmt.Errorf("invalid -edge: %q (letters, digits, dot, dash, underscore and @)", *edge)
 	}
+	if err := checkEdge(env.Config, *edge, fingerprint); err != nil {
+		return err
+	}
 	if *host != "" && !isThisMachine(ctx, *host) {
 		name, _ := os.Hostname()
 		return fmt.Errorf("this command is for the machine at %s, and this one (%s) does not have that address: run it there. Nothing was changed", *host, name)
@@ -474,21 +477,6 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
 	} else if machine != nil {
 		sys = machine
-	}
-
-	me, asker := self(env), sys
-	if *dry {
-		asker = realSystem{out: env.Stdout}
-	}
-	profile, err := actAs(ctx, env, asker, opts.User)
-	if err != nil && !*dry {
-		return fmt.Errorf("%w. Nothing was changed", err)
-	}
-	if profile != "" {
-		opts.UserProfile = profile
-	}
-	if err := checkEdge(env.Config, *edge, fingerprint); err != nil {
-		return err
 	}
 
 	// Admitting one more edge does not move sshd from where the others look for it, also on a reserve or a former hub.
@@ -553,12 +541,6 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		return err
 	}
 	lay = layout.ForHub(env.Config, userHome)
-	if profile != "" { // whoever runs this works on the same hub, until they pair this machine with another
-		err := adopt(env, me, func(c *config.Config) { c.Role, c.Home, c.ReposDir = config.RoleHub, lay.Home, lay.Repos })
-		if err != nil {
-			return err
-		}
-	}
 	// The hub publishes itself in its Home: without this step the edge could neither start `serve` nor download updates.
 	published := ""
 	if self, serr := os.Executable(); serr == nil {
@@ -580,6 +562,9 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	printLayout(env.Stdout, lay)
 	if published != "" {
 		fmt.Fprintln(env.Stdout, "  gitsi published in that folder (SHA256 "+progress.ShortDigest(published)+"): the edges can now connect and update")
+	}
+	if me := os.Getenv("USERNAME"); !strings.EqualFold(opts.User, me) {
+		fmt.Fprintf(env.Stdout, "Warning: the edges log in as %s, but this hub's configuration is in the profile of %s, where their sessions do not look. Run this command again from a terminal of %s opened as Administrator, or use -user %s\n", opts.User, me, opts.User, me)
 	}
 	if _, err := exec.LookPath("gitsi"); err != nil {
 		fmt.Fprintf(env.Stdout, "Warning: gitsi is not on this account's PATH, so a new terminal will not find it. Add this folder to it: %s\n", filepath.Dir(filepath.FromSlash(lay.Binary)))
@@ -611,11 +596,7 @@ func admitsOthers(ctx context.Context, env *module.Env, sys System, user, finger
 	if dry || user == "" {
 		return false, nil
 	}
-	opts := hubUserOptions(user)
-	if profile, err := profileOf(ctx, sys, user); opts.UserProfile == "" && err == nil {
-		opts.UserProfile = profile
-	}
-	file, _, err := authorizedKeysFile(ctx, sys, opts)
+	file, _, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
 	if err != nil {
 		return false, err
 	}
@@ -625,95 +606,3 @@ func admitsOthers(ctx context.Context, env *module.Env, sys System, user, finger
 	}
 	return slices.ContainsFunc(hubEdges(nil, string(b), true), func(r edgeRow) bool { return r.Key != fingerprint }), nil
 }
-
-// profileOf is the profile folder of an account of this machine.
-func profileOf(ctx context.Context, sys System, user string) (string, error) {
-	out, err := sys.PowerShell(ctx, fmt.Sprintf(profileScript, user))
-	profile := strings.TrimSpace(out)
-	if err != nil || !absolute(filepath.ToSlash(profile)) {
-		return "", fmt.Errorf("the account %s has no profile folder on this machine: check its name, or log in to Windows with it once and repeat (%v)", user, err)
-	}
-	return profile, nil
-}
-
-// identity is the account whose configuration and folders gitsi works on: the environment says which.
-type identity struct {
-	cfg        *config.Config
-	home, user string
-}
-
-func self(env *module.Env) identity {
-	home, _ := os.UserHomeDir()
-	return identity{env.Config, home, os.Getenv("USERNAME")}
-}
-
-func (i identity) use(env *module.Env) error {
-	err := errors.Join(os.Setenv("USERPROFILE", i.home), os.Setenv("USERNAME", i.user))
-	if os.Getenv("HOME") != "" {
-		err = errors.Join(err, os.Setenv("HOME", i.home))
-	}
-	env.Config = i.cfg
-	return err
-}
-
-// actAs makes the rest of this command work on the configuration and folders of user, the account the edges log in as, when an
-// administrator runs it from another one: that is where gitsi looks for them in an edge's session. It returns that account's profile, ""
-// when it is the one running this. The edges that the administrator's own configuration has (5.3 recorded them there) count as that
-// account's: adopt saves it. What an administrator writes in the profile is user's too, by the folder's own permissions.
-func actAs(ctx context.Context, env *module.Env, sys System, user string) (string, error) {
-	me := self(env)
-	if strings.EqualFold(user, me.user) {
-		return "", nil
-	}
-	profile, err := profileOf(ctx, sys, user)
-	if err != nil {
-		return "", err
-	}
-	if err := (identity{nil, profile, user}).use(env); err != nil {
-		return "", errors.Join(err, me.use(env))
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		return "", errors.Join(fmt.Errorf("could not read the gitsi configuration of %s: %w", user, err), me.use(env))
-	}
-	env.Config = cfg
-	addEdges(cfg, me.cfg.Edges)
-	return profile, nil
-}
-
-func addEdges(c *config.Config, edges []config.Edge) {
-	for _, e := range edges {
-		if i := slices.IndexFunc(c.Edges, func(o config.Edge) bool { return o.Key == e.Key }); i >= 0 {
-			c.Edges[i].Addresses = union(c.Edges[i].Addresses, e.Addresses...)
-		} else {
-			c.Edges = append(c.Edges, e)
-		}
-	}
-}
-
-// adopt moves the edges recorded in the configuration of from to the one in use now, which actAs loaded. also is what
-// else changes in the first one.
-func adopt(env *module.Env, from identity, also func(*config.Config)) error {
-	edges := from.cfg.Edges
-	if len(edges) == 0 && also == nil {
-		return nil
-	}
-	if err := env.Config.Update(func(c *config.Config) error { addEdges(c, edges); return nil }); err != nil {
-		return err
-	}
-	now := self(env)
-	if err := from.use(env); err != nil {
-		return errors.Join(err, now.use(env))
-	}
-	return errors.Join(from.cfg.Update(func(c *config.Config) error {
-		c.Edges = nil
-		if also != nil {
-			also(c)
-		}
-		return nil
-	}), now.use(env))
-}
-
-const profileScript = `$ErrorActionPreference = 'Stop'
-$sid = ([Security.Principal.NTAccount]'%s').Translate([Security.Principal.SecurityIdentifier]).Value
-(Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath`

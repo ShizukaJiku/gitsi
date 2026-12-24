@@ -379,11 +379,13 @@ func TestSetupEdgeProtectsAHub(t *testing.T) {
 // The administrator who runs setup hub need not be the user it admits: ls and rm look at the keys of the admitted one.
 func TestSetupHubEdgesOfAnotherUser(t *testing.T) {
 	h := newTestHub(t)
-	h.sys.profile = t.TempDir()
 	if err := h.setup("-user", "user2", "-host", "192.0.2.1", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
-	keys := filepath.Join(h.sys.profile, ".ssh", "authorized_keys")
+	if !strings.Contains(h.out.String(), "the edges log in as user2, but this hub's configuration is in the profile of builder") {
+		t.Error(h.out)
+	}
+	keys := AuthorizedKeysPath(false, "", "user2")
 	if h.sys.files[keys] != keyA+"\n" {
 		t.Fatalf("files = %v", h.sys.files)
 	}
@@ -612,7 +614,6 @@ func TestARemovedReserveIsTakenOutOfTheRegisterOnRetry(t *testing.T) {
 // Admitting one more edge changes neither the port nor the user the others log in with.
 func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
 	h := newTestHub(t)
-	h.sys.profile = t.TempDir()
 	if err := h.setup("-port", "2222", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
 		t.Fatal(err)
 	}
@@ -627,11 +628,8 @@ func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
 	if port, _ := managedLogin(h.sys.files[path]); port != 2222 {
 		t.Fatal(port)
 	}
-	before, me := h.sys.files[path], self(h.env)
+	before := h.sys.files[path]
 	if err := h.setup("-user", "other", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "builder") {
-		t.Fatal(err)
-	}
-	if err := me.use(h.env); err != nil { // the next command is another process
 		t.Fatal(err)
 	}
 	h.env.Config.Edges = nil // a hub prepared by gitsi 4: the keys are there, registered by nobody

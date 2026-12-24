@@ -18,8 +18,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   the next one, also after a cut connection or a killed process. Bridge repositories in git's reftable format are watched, and the new ones do not use it (#317).
 - `run -repo` and `job start -repo` carry what is only staged: ignored files added with `git add -f`, and executable bits on Windows (#319).
 - `devstack up` is no longer refused while a service held by `debug` or `deploy` shares its image with another component (#321).
-- `setup hub -user` with an account other than the one that runs it leaves the hub in that account's profile, where the edges look; `setup hub
-  ls` and `rm` too (#326).
+- `setup hub -user` with an account other than the one that runs it warns that the edges will not find the hub's configuration, and says how to
+  prepare it (#326).
 
 ## [5.3.3]
 
