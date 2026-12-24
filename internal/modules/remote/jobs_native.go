@@ -48,7 +48,8 @@ func nativeJob(dir string) (Job, error) {
 		return j, err
 	}
 	j.ID = filepath.Base(dir)
-	release, err := fsx.Lock(filepath.Join(dir, "running"), 0)
+	// another query holds the lock for an instant: only one that stays taken is the job's
+	release, err := fsx.Lock(filepath.Join(dir, "running"), 10*time.Millisecond)
 	if errors.Is(err, fsx.ErrLocked) {
 		j.State = "running"
 		return j, nil

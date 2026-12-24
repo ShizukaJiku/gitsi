@@ -46,7 +46,6 @@ func checkID(id string) error {
 	return nil
 }
 
-// runBG starts a background job and reports its id.
 // runBG starts command as a job. commit is the snapshot a -repo job was prepared with ("" for any other folder).
 func runBG(ctx context.Context, env *module.Env, cwd, commit, command string) error {
 	if len(command) > maxCommandLen {
