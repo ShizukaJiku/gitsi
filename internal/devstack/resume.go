@@ -184,6 +184,13 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 		e.report("Redeploying, a service did not come back as it was: " + firstLine(err))
 		return false
 	}
+	if e.isProxy(p) && slices.ContainsFunc(changes, func(c Change) bool { return c.Component == e.Manifest.Routing.Proxy && c.Action != "none" }) {
+		// one that Compose has just created is only in its own networks
+		if err := e.connectRoutes(ctx, *p); err != nil {
+			e.report("Redeploying, the routes could not be connected: " + firstLine(err))
+			return false
+		}
+	}
 	listeners, err := e.prepareListeners(ctx, old, s.Applied, p, false)
 	if err == nil {
 		err = e.changeListeners(ctx, old, listeners, "activate")

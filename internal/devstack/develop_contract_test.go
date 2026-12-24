@@ -141,6 +141,7 @@ func TestDevelopUndoRestoresThePreviousImageAndComposeModel(t *testing.T) {
 		case args[1] == "image" && args[2] == "inspect" && args[len(args)-1] == olderImage:
 			operations = append(operations, "verify "+olderImage)
 			return []byte(olderImage + "\n"), nil
+		case args[1] == "compose" && slices.Contains(args, "ps"): // healthy
 		case args[1] == "compose" && slices.Contains(args, "up"):
 			operations = append(operations, "up")
 			path := args[slices.Index(args, "-f")+1]
@@ -289,6 +290,7 @@ func TestDevelopFollowReleasesHeldConfigAndBuildsMirrorRevision(t *testing.T) {
 			}
 			return []byte(oldImage), nil
 		case args[1] == "image" && (args[2] == "tag" || args[2] == "rm"):
+		case args[1] == "compose" && slices.Contains(args, "ps"): // healthy
 		case args[1] == "compose" && slices.Contains(args, "up"):
 			if !built {
 				t.Fatal("service started before the mirror build")

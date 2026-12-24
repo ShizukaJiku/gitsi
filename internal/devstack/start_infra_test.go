@@ -3,6 +3,7 @@ package devstack
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +26,9 @@ func TestInfrastructureStartsTogetherInItsOrder(t *testing.T) {
 	both := make(chan struct{})
 	e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
 		name := args[len(args)-1]
+		if slices.Contains(args, "ps") {
+			return nil, nil
+		}
 		if !strings.Contains(strings.Join(args, " "), " up ") {
 			t.Errorf("unexpected command: %v", args)
 			return nil, nil

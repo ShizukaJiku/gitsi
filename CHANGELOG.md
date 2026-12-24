@@ -16,6 +16,14 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - A check with `expect` answers of different lengths does not fail with a healthy server.
 - The build proxy passes the query of a plain http address as it came.
 - A connection cut in the middle of a line says so, instead of blaming text printed by the remote shell.
+- `devstack` (#321): `up` creates again a container that is unhealthy, also when what changed is what repairs it; a previous image that was
+  deleted no longer leaves every later command failing; and `stop` works with the gateway stopped.
+- An initialization job that was cancelled no longer goes on beside the next one.
+- A service waits for what answers behind a `virtual` component it requires.
+- `devstack watch` leaves alone what `up --keep-on-failure` kept, `plan` counts it, and `undo` hides the private values in the logs.
+- A build does not take the test jar, uses the `MAVEN_ARGS` of the environment, and finds the trust store of Java 8.
+- `config import` reads a quoted value with a comment after it, and moving the hub keeps apart the files of two environments that have the
+  same name.
 
 ## [5.3.1]
 

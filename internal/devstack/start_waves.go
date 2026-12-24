@@ -33,7 +33,7 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 	remaining := slices.Clone(items)
 	limit := e.Manifest.Parallel
 	for len(remaining) > 0 {
-		var wave []Planned
+		var wave, waiting []Planned
 		var singles []*startGroup
 		for _, item := range remaining {
 			needs := item.Requires
@@ -44,7 +44,15 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 			if slices.ContainsFunc(needs, func(name string) bool { return !ready[name] }) {
 				continue
 			}
+			behind := e.behind(needs)
+			if slices.ContainsFunc(remaining, func(other Planned) bool { return other.Name != item.Name && slices.Contains(behind, other.Name) }) {
+				waiting = append(waiting, item)
+				continue
+			}
 			wave = append(wave, item)
+		}
+		if len(wave) == 0 {
+			wave = waiting // they need each other through a virtual component: nothing to wait for
 		}
 		if len(wave) == 0 {
 			return fmt.Errorf("cannot start services because their dependencies are not ready")
@@ -104,15 +112,29 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 	return nil
 }
 
+// behind are the components that answer for the virtual ones in needs, which have no container to wait for.
+func (e Engine) behind(needs []string) (found []string) {
+	seen := map[string]bool{}
+	for queue := slices.Clone(needs); len(queue) > 0; queue = queue[1:] {
+		c := e.Manifest.Components[queue[0]]
+		if seen[queue[0]] || c.Kind != "virtual" {
+			continue
+		}
+		seen[queue[0]] = true
+		found = append(append(found, c.ServedBy), c.Requires...)
+		queue = append(append(queue, c.ServedBy), c.Requires...)
+	}
+	return found
+}
+
 // upGroup starts the services of one Compose project with a single up and waits for them to be healthy.
 func (e Engine) upGroup(ctx context.Context, group *startGroup, s *State, preserve bool) error {
 	services := make([]string, 0, len(group.items))
 	for _, item := range group.items {
 		services = append(services, e.Manifest.Components[item.Name].Service)
 	}
-	if s.retry && !preserve {
-		// Compose leaves an unhealthy container as it is when nothing changed: what failed is created again.
-		if err := e.recreate(ctx, group); err != nil {
+	if !preserve {
+		if err := e.recreate(ctx, group, s.retry); err != nil {
 			return err
 		}
 	}
@@ -186,9 +208,14 @@ func (e Engine) upParallel(ctx context.Context, limit int, singles []*startGroup
 	return errors.Join(append(failures, err)...)
 }
 
-func (e Engine) recreate(ctx context.Context, group *startGroup) error {
+// recreate creates again the unhealthy containers of the group, which Compose leaves as they are when nothing changed; with all,
+// also those that are not ready: this up continues one that failed.
+func (e Engine) recreate(ctx context.Context, group *startGroup, all bool) error {
 	args := []string{"up", "-d", "--no-deps", "--no-build", "--force-recreate"}
-	failed := e.onlyUnhealthy(ctx, group)
+	failed := e.unhealthy(ctx, group)
+	if all {
+		failed = e.onlyUnhealthy(ctx, group)
+	}
 	if len(failed) == 0 {
 		return nil
 	}
@@ -267,6 +294,22 @@ func (e Engine) watchServices(ctx context.Context, group *startGroup, begin time
 }
 
 // serviceStates says, per service of the group that has a container, whether all of them run and are healthy.
+func (e Engine) groupContainers(ctx context.Context, group *startGroup, services []string) (found []composeContainer, err error) {
+	args := append([]string{"ps", "--all", "--format", "json"}, services...)
+	out, err := e.composeIn(ctx, Component{Group: group.compose}, group.effective, args...)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(out)))
+	for {
+		var container composeContainer
+		if err := decoder.Decode(&container); err != nil {
+			return found, nil
+		}
+		found = append(found, container)
+	}
+}
+
 func (e Engine) serviceStates(ctx context.Context, group *startGroup) (map[string]bool, error) {
 	services := make([]string, 0, len(group.items))
 	wanted := map[string]bool{}
@@ -275,18 +318,12 @@ func (e Engine) serviceStates(ctx context.Context, group *startGroup) (map[strin
 		services = append(services, service)
 		wanted[service] = true
 	}
-	args := append([]string{"ps", "--all", "--format", "json"}, services...)
-	out, err := e.composeIn(ctx, Component{Group: group.compose}, group.effective, args...)
+	containers, err := e.groupContainers(ctx, group, services)
 	if err != nil {
 		return nil, err
 	}
 	healthy := map[string]bool{}
-	decoder := json.NewDecoder(strings.NewReader(string(out)))
-	for {
-		var container composeContainer
-		if err := decoder.Decode(&container); err != nil {
-			break
-		}
+	for _, container := range containers {
 		if wanted[container.Service] {
 			up := container.State == "running" && (container.Health == "" || container.Health == "healthy")
 			if previous, seen := healthy[container.Service]; seen {
@@ -312,6 +349,23 @@ func (e Engine) onlyUnhealthy(ctx context.Context, group *startGroup) []Planned 
 		}
 	}
 	return remaining
+}
+
+// unhealthy are the services of the group whose container says so: not one that is still starting, nor one without a container.
+func (e Engine) unhealthy(ctx context.Context, group *startGroup) []Planned {
+	var services []string
+	for _, item := range group.items {
+		services = append(services, e.Manifest.Components[item.Name].Service)
+	}
+	containers, err := e.groupContainers(ctx, group, services)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(group.items), func(item Planned) bool {
+		return !slices.ContainsFunc(containers, func(c composeContainer) bool {
+			return c.Service == e.Manifest.Components[item.Name].Service && c.Health == "unhealthy"
+		})
+	})
 }
 
 func (e Engine) checkDebugPort(ctx context.Context, item Planned, s *State, effective string) error {

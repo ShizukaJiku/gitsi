@@ -233,11 +233,27 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 			return nil
 		}
 		e.report("Running initialization job " + item.Name)
-		if _, err := compose("run", "--rm", "--no-deps", "-T", c.Service); err != nil {
+		// ending the client does not end the container: one left by a cancelled up would work beside this one
+		name := e.composeProject(c.Group) + "-" + c.Service + "-gitsi-job"
+		remove := func() {
+			clean, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer done()
+			_, _ = e.Run(clean, e.Source, nil, nil, append(e.docker(), "rm", "-f", name)...)
+		}
+		remove()
+		if _, err := compose("run", "--rm", "--name", name, "--no-deps", "-T", c.Service); err != nil {
+			remove()
 			return componentFailure(item.Name, fmt.Errorf("initialization job failed: %w", err))
 		}
 		s.Jobs[item.Name] = key
 		return e.save(s)
+	}
+	group := &startGroup{compose: c.Group, effective: effective, items: []Planned{item}}
+	if len(e.unhealthy(ctx, group)) > 0 { // waiting for it as it is would fail, also when what changed is what repairs it
+		preserve = false
+		if err := e.recreate(ctx, group, false); err != nil {
+			return componentFailure(item.Name, err)
+		}
 	}
 	args := []string{"up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "600"}
 	if preserve {

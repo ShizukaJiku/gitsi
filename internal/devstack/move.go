@@ -148,7 +148,7 @@ func (m *Movable) addValues(work, remoteWork, file string, places map[string]str
 		place, known := places[from]
 		if !known {
 			place = "folders/" + key
-			for n := 2; slices.Contains(slices.Collect(maps.Values(places)), place); n++ {
+			for n := 2; m.uses(place); n++ {
 				place = fmt.Sprintf("folders/%s-%d", key, n)
 			}
 			folder := MovedFolder{Key: key, Path: value}
@@ -182,6 +182,16 @@ func (m *Movable) addValues(work, remoteWork, file string, places map[string]str
 
 // movedFiles lists the regular files of a folder by relative path, without Git's own data: a checkout is copied as plain files.
 // links are the entries that are neither files nor folders (symbolic links, junctions): they are not followed.
+// uses reports whether something already goes to the folder place.
+func (m *Movable) uses(place string) bool {
+	for to := range m.Files {
+		if strings.HasPrefix(to, place+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func movedFiles(root string, info os.FileInfo) (files map[string]string, size int64, links []string, err error) {
 	if !info.IsDir() {
 		return map[string]string{info.Name(): root}, info.Size(), nil, nil

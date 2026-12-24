@@ -117,6 +117,9 @@ func (e Engine) refreshMirrors(ctx context.Context, attempted string, out io.Wri
 	if s.Applied == nil || s.Applied.Environment != e.Env || len(s.Applied.Revisions) == 0 {
 		return "", nil
 	}
+	if s.KeptFor(e.Env) {
+		return attempted, nil // up --keep-on-failure left it to be looked at
+	}
 	if s.change != nil {
 		if err := e.recover(ctx, &s); err != nil {
 			return attempted, err

@@ -213,7 +213,9 @@ func (e Engine) startInfra(ctx context.Context, items []Planned, s *State, prese
 	for len(items) > 0 {
 		n := 1
 		for items[0].Kind != "job" && n < len(items) && items[n].Kind != "job" &&
-			!slices.ContainsFunc(items[:n], func(before Planned) bool { return slices.Contains(items[n].Requires, before.Name) }) {
+			!slices.ContainsFunc(items[:n], func(before Planned) bool {
+				return slices.Contains(items[n].Requires, before.Name) || slices.Contains(e.behind(items[n].Requires), before.Name)
+			}) {
 			n++
 		}
 		batch := items[:n]

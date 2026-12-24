@@ -91,6 +91,10 @@ func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *P
 		return changes, nil
 	}
 	before, err := snapshot(e, names)
+	if err != nil && stop && e.gatewayGone(ctx, err) { // it serves nobody, and must not keep the stack from stopping
+		e.report("The gateway is not running: its destinations of this devstack stay in its configuration until the next up")
+		return changes, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +149,10 @@ func (e Engine) changeListeners(ctx context.Context, old Engine, changes []liste
 			cmd.Action = action
 		}
 		if _, err := e.Gateway(ctx, engine, cmd); err != nil {
+			if action == "restore" && engine.gatewayGone(ctx, err) { // the up that starts it sets its destinations again
+				e.report("The gateway is not running: its destinations are set again by the next up")
+				continue
+			}
 			result = errors.Join(result, componentFailure("gateway", fmt.Errorf("%s listeners: %w", action, err)))
 		}
 	}
