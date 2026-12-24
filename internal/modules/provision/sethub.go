@@ -255,7 +255,8 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	back := restorePort()
 	again, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if _, serr := sys.PowerShell(again, `Start-Service sshd`); serr != nil || back != nil {
+	// Restart and not Start: a restart cut short may have left it running with the configuration just undone.
+	if _, serr := sys.PowerShell(again, `Restart-Service sshd -Force`); serr != nil || back != nil {
 		return errors.Join(fmt.Errorf("sshd did not start: %w", err), fmt.Errorf("its previous configuration was restored, but no edge may be able to log in: %w", errors.Join(serr, back)))
 	}
 	return fmt.Errorf("sshd did not start with the new configuration; the previous one was restored and it is running again: %w", err)
@@ -486,11 +487,16 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		if usedPort != 0 && !given {
 			opts.Port = usedPort
 		}
-		others := slices.ContainsFunc(env.Config.Edges, func(e config.Edge) bool { return e.Key != fingerprint })
+		others := false
+		if usedUser != "" && (opts.Port != usedPort || !strings.EqualFold(usedUser, opts.User)) {
+			if others, err = admitsOthers(ctx, env, sys, usedUser, fingerprint); err != nil {
+				return err
+			}
+		}
 		if usedPort != 0 && opts.Port != usedPort && others {
 			return fmt.Errorf("the machines admitted here enter on port %d, and -port %d would lock them out. Admit this one with -port %d, here and in its setup edge, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedPort, opts.Port, usedPort)
 		}
-		if usedUser != "" && !strings.EqualFold(usedUser, opts.User) && len(env.Config.Edges) > 0 {
+		if usedUser != "" && !strings.EqualFold(usedUser, opts.User) && others {
 			return fmt.Errorf("the machines admitted here log in as %s, and -user %s would lock them out. Admit this one with -user %s, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedUser, opts.User, usedUser)
 		}
 	}
@@ -509,12 +515,11 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	}
 	preview := *env.Config
 	folders(&preview)
-	for _, dir := range []string{*homeDir, *reposDir} {
-		if dir != "" && !filepath.IsAbs(dir) {
-			return fmt.Errorf("-home and -repos-dir must be absolute paths, and %q is not. Nothing was changed", dir)
-		}
+	lay := layout.ForHub(&preview, userHome)
+	if !absolute(lay.Home) || !absolute(lay.Repos) {
+		return fmt.Errorf("the folders of this hub (%s and %s) must be absolute paths: give -home and -repos-dir. Nothing was changed", lay.Home, lay.Repos)
 	}
-	if err := layout.ForHub(&preview, userHome).Check(); err != nil {
+	if err := lay.Check(); err != nil {
 		return fmt.Errorf("%w. Nothing was changed", err)
 	}
 
@@ -535,7 +540,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	if err != nil {
 		return err
 	}
-	lay := layout.ForHub(env.Config, userHome)
+	lay = layout.ForHub(env.Config, userHome)
 	// The hub publishes itself in its Home: without this step the edge could neither start `serve` nor download updates.
 	published := ""
 	if self, serr := os.Executable(); serr == nil {
@@ -572,4 +577,22 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	fp, _ := hubHostFingerprint(sys, opts.ProgramData) // when it cannot be read, the command is printed without a fingerprint
 	fmt.Fprint(env.Stdout, pairingGuidance(fp, hubIP, opts.User, opts.Port))
 	return nil
+}
+
+// absolute says whether p, in the slash form of a layout, is absolute on the hub, which runs Windows.
+func absolute(p string) bool {
+	return filepath.IsAbs(filepath.FromSlash(p)) || len(p) > 2 && p[1:3] == ":/"
+}
+
+// admitsOthers says whether a key other than the one of fingerprint logs in here as user, registered by gitsi or not. Keys that cannot
+// be read (-dry-run without administrator rights) leave only the registered ones.
+func admitsOthers(ctx context.Context, env *module.Env, sys System, user, fingerprint string) (bool, error) {
+	file, _, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
+	if err != nil {
+		return false, err
+	}
+	b, err := sys.ReadFile(file)
+	return slices.ContainsFunc(hubEdges(env.Config.Edges, string(b), err == nil), func(r edgeRow) bool {
+		return !r.Missing && r.Key != fingerprint
+	}), nil
 }

@@ -212,6 +212,17 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 	if !errors.Is(err, reached) || !strings.Contains(w.out.String(), "is no longer on this machine") {
 		t.Fatal(err, w.out)
 	}
+	same, err := os.ReadFile(w.newKey + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(w.oldKey+".pub", same, 0o600); err != nil { // the previous file holds the key in use: nothing to retire first
+		t.Fatal(err)
+	}
+	_, err = RotateKey(context.Background(), deps, w.cfg, KeyOptions{SSHDir: w.sshDir, NewKey: filepath.Join(w.sshDir, "third")})
+	if !errors.Is(err, reached) {
+		t.Fatal(err)
+	}
 	if err := os.Rename(w.oldKey+".gone", w.oldKey+".pub"); err != nil {
 		t.Fatal(err)
 	}

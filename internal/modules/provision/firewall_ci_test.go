@@ -31,6 +31,10 @@ func TestTheFirewallRuleIsChangedInPlace(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = sys.PowerShell(context.Background(), "Remove-NetFirewallRule -Name 'OpenSSH-Server-In-TCP-own'")
 	})
+	run("New-NetFirewallRule -Name 'gitsi-ssh-own' -DisplayName own -Direction Inbound -Protocol TCP -LocalPort 2201 -RemoteAddress 203.0.113.9 -Action Allow | Out-Null")
+	t.Cleanup(func() {
+		_, _ = sys.PowerShell(context.Background(), "Remove-NetFirewallRule -Name 'gitsi-ssh-own'")
+	})
 	for _, c := range []struct {
 		port      string
 		n         int
@@ -50,5 +54,5 @@ func TestTheFirewallRuleIsChangedInPlace(t *testing.T) {
 	if got, err := admittedAddresses(t.Context(), sys); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
-	run("$ErrorActionPreference = 'Stop'; Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP-own' | Out-Null") // another's rule stays
+	run("$ErrorActionPreference = 'Stop'; Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP-own','gitsi-ssh-own' | Out-Null") // another's rule stays
 }

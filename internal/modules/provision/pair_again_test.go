@@ -122,6 +122,10 @@ func TestSetupHubRefusesFoldersNoEdgeCouldUse(t *testing.T) {
 			t.Error(home, err)
 		}
 	}
+	h.env.Config.Home = "gitsi-data" // saved with config set
+	if err := h.setup("-edge-ip", "192.0.2.8", "-public-key", keyA); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
+		t.Error(err)
+	}
 	if len(h.sys.scripts) != 0 || h.env.Config.Role == config.RoleHub {
 		t.Fatal("the machine was changed", h.sys.scripts)
 	}

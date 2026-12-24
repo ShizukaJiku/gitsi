@@ -629,6 +629,7 @@ func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
 	if err := h.setup("-user", "other", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "builder") {
 		t.Fatal(err)
 	}
+	h.env.Config.Edges = nil // a hub prepared by gitsi 4: the keys are there, registered by nobody
 	if err := h.setup("-port", "22", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "-port 2222") {
 		t.Fatal(err)
 	}
