@@ -121,18 +121,21 @@ func TestALongReactionDoesNotEndTheSession(t *testing.T) {
 func TestAutomaticUpdatesTurnedOnInstallWhatWasAnnounced(t *testing.T) {
 	w := newWorld(t)
 	var auto atomic.Bool
-	var installed atomic.Int32
+	var told, installed atomic.Int32
 	w.client.AutoUpdate = auto.Load
 	w.client.React = func(_ context.Context, e Event) bool {
-		if e.Type == EvUpdate && auto.Load() {
-			installed.Add(1)
+		if e.Type == EvUpdate {
+			if auto.Load() {
+				installed.Add(1)
+			}
+			told.Add(1)
 		}
 		return false
 	}
 	w.run(t)
 	w.listening(t)
 	w.src.set(func(s *fakeSource) { s.sha, s.ver = shaB, "0.5.3" })
-	waitFor(t, "the notice", func() bool { return strings.Contains(w.out.String(), "0.5.3") })
+	waitFor(t, "the notice", func() bool { return told.Load() == 1 }) // and what it did about it
 	auto.Store(true)
 	waitFor(t, "the install", func() bool { return installed.Load() == 1 })
 	time.Sleep(120 * time.Millisecond) // several pings
