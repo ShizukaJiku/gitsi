@@ -372,7 +372,10 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 			return err
 		}
 		// when the hub went elsewhere, the account that paired this machine with it knows before that one
-		if account.cfg.Role == config.RoleHub && (mine.cfg.Role == config.RoleHub || mine.cfg.Hub.Host == "") {
+		paired := mine.cfg.Role != config.RoleHub && mine.cfg.Hub.Host != "" && !isThisMachine(ctx, mine.cfg.Hub.Host)
+		// 5.3 recorded that it is the hub only for whoever prepared it
+		unaware := account.cfg.Hub.Host == "" && account.cfg.Reserve.Host == ""
+		if account.cfg.Role == config.RoleHub && !paired || mine.cfg.Role == config.RoleHub && unaware {
 			return isHub
 		}
 	}

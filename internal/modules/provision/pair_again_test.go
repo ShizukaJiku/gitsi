@@ -226,6 +226,10 @@ func TestEdgesRecordedByTheAdministratorAreNotLost(t *testing.T) {
 		h.env.Config = c
 	}
 	fresh()
+	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") || h.sys.files[h.keys] == "" {
+		t.Fatal("closed a hub in use", err)
+	}
+	fresh()
 	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "another key") {
 		t.Fatal("a second key for the same name", err)
 	}
@@ -304,6 +308,11 @@ func TestClosingAHubOfAnotherAccountFindsItsKeys(t *testing.T) {
 	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") || h.sys.files[h.keys] == "" {
 		t.Fatal(err)
 	}
+	h.env.Config.Role, h.env.Config.Hub.Host = config.RoleEdge, "192.0.2.1" // an edge of this same machine
+	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") {
+		t.Fatal(err)
+	}
+	h.env.Config.Role, h.env.Config.Hub.Host = config.RoleHub, "203.0.113.7"
 	h.sys.profile = "" // the account cannot be found
 	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") {
 		t.Fatal(err)
@@ -329,12 +338,27 @@ func TestSetupHubForAnotherAccountIsRememberedByWhoRanIt(t *testing.T) {
 	mine := os.Getenv("USERPROFILE")
 	h.sys.profile = t.TempDir()
 	h.env.Config.Hub.Host = "203.0.113.7" // it was an edge
-	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.setup("-user", "service", "-home", filepath.Join(blocked, "gitsi"), "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err == nil {
+		t.Fatal("no folder can be made there")
+	}
+	t.Setenv("USERPROFILE", mine)
+	t.Setenv("HOME", mine)
+	t.Setenv("USERNAME", "builder")
+	if c, err := config.Load(); err != nil || c.Role == config.RoleHub {
+		t.Fatal("a hub although it failed", err)
+	}
+	h.env.Config = config.Default()
+	folder := filepath.ToSlash(filepath.Join(t.TempDir(), "gitsi"))
+	if err := h.setup("-user", "service", "-home", folder, "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
 		t.Fatal(err, h.out)
 	}
 	t.Setenv("USERPROFILE", mine)
 	t.Setenv("HOME", mine)
-	if c, err := config.Load(); err != nil || c.Role != config.RoleHub || len(c.Edges) != 0 {
+	if c, err := config.Load(); err != nil || c.Role != config.RoleHub || c.Home != folder || c.ReposDir == "" || len(c.Edges) != 0 {
 		t.Fatal(c, err)
 	}
 }

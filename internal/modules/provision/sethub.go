@@ -542,11 +542,6 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		return nil
 	}
 
-	if profile != "" {
-		if err := adopt(env, me, true); err != nil {
-			return err
-		}
-	}
 	// Hub role and layout: THIS machine decides it (defaults unless given) and announces it to the edges.
 	err = env.Config.Update(func(c *config.Config) error {
 		folders(c)
@@ -558,6 +553,12 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		return err
 	}
 	lay = layout.ForHub(env.Config, userHome)
+	if profile != "" { // whoever runs this works on the same hub, until they pair this machine with another
+		err := adopt(env, me, func(c *config.Config) { c.Role, c.Home, c.ReposDir = config.RoleHub, lay.Home, lay.Repos })
+		if err != nil {
+			return err
+		}
+	}
 	// The hub publishes itself in its Home: without this step the edge could neither start `serve` nor download updates.
 	published := ""
 	if self, serr := os.Executable(); serr == nil {
@@ -690,11 +691,11 @@ func addEdges(c *config.Config, edges []config.Edge) {
 	}
 }
 
-// adopt moves the edges recorded in the configuration of from to the one in use now, which actAs loaded. hub: this machine
-// is one now, which from remembers too, until it pairs it with another.
-func adopt(env *module.Env, from identity, hub bool) error {
+// adopt moves the edges recorded in the configuration of from to the one in use now, which actAs loaded. also is what
+// else changes in the first one.
+func adopt(env *module.Env, from identity, also func(*config.Config)) error {
 	edges := from.cfg.Edges
-	if len(edges) == 0 && !hub {
+	if len(edges) == 0 && also == nil {
 		return nil
 	}
 	if err := env.Config.Update(func(c *config.Config) error { addEdges(c, edges); return nil }); err != nil {
@@ -706,8 +707,8 @@ func adopt(env *module.Env, from identity, hub bool) error {
 	}
 	return errors.Join(from.cfg.Update(func(c *config.Config) error {
 		c.Edges = nil
-		if hub {
-			c.Role = config.RoleHub
+		if also != nil {
+			also(c)
 		}
 		return nil
 	}), now.use(env))

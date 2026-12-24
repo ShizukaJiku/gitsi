@@ -301,7 +301,7 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 				return err
 			}
 		case args[0] == "rm":
-			if err := adopt(env, me, false); err != nil {
+			if err := adopt(env, me, nil); err != nil {
 				return err
 			}
 		}
