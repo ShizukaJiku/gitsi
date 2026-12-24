@@ -13,6 +13,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `up` names it. (#285)
 
 ### Fixed
+- What `devstack stop --service X` turned off in one environment no longer stays off when another environment starts.
 - `gitsi devstack debug` from an edge whose copy is behind the hub's mirror works without fetching the origin first.
 - Two devstack projects that need the same gateway port say how to solve it instead of only "duplicate listener address".
 - Cancelling `devstack up` or `run -repo` while git wrote the hub's working copy no longer makes every later one fail with

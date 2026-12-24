@@ -146,19 +146,19 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	if err != nil {
 		return err
 	}
+	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
+	s.effective, s.change, s.Kept = effective, nil, false
+	s.BroughtPlan, s.BroughtTried = nil, false
+	if next == nil || s.Applied != nil && s.Applied.Environment != next.Environment {
+		s.Off, s.Without = nil, nil // everything of that environment is stopped: the next up starts from the whole selection
+	} else {
+		started := func(name string) bool { return slices.Contains(next.Requested, name) }
+		s.Off, s.Without = slices.DeleteFunc(slices.Clone(s.Off), started), slices.DeleteFunc(slices.Clone(s.Without), started)
+	}
 	s.Applied, s.Pending, s.Source, s.Fingerprint, s.FingerprintParts = next, nil, e.Source, "", nil
 	if next != nil {
 		s.FingerprintParts = next.fingerprintParts
 		s.Fingerprint = next.fingerprint // empty for deployments that are not a plain up (debug, stop): no fast path after them
-	}
-	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
-	s.effective, s.change, s.Kept = effective, nil, false
-	s.BroughtPlan, s.BroughtTried = nil, false
-	if next == nil {
-		s.Off, s.Without = nil, nil // everything is stopped: the next up starts from the whole selection
-	} else {
-		started := func(name string) bool { return slices.Contains(next.Requested, name) }
-		s.Off, s.Without = slices.DeleteFunc(slices.Clone(s.Off), started), slices.DeleteFunc(slices.Clone(s.Without), started)
 	}
 	s.previous = history
 	if next != nil && len(s.stopped) > 0 {

@@ -58,14 +58,14 @@ func (e Engine) Check(ctx context.Context, roots []string) error {
 			return err
 		}
 		e.report("Resolving selected components and required dependencies")
-		s, err := e.Status()
-		if err != nil {
-			return err
-		}
+		s, unread := e.Status()
 		e := e.LeaveOut(s, roots)
 		p, err := e.Resolve(ctx, roots)
 		if err != nil {
 			return err
+		}
+		if unread != nil {
+			return unread
 		}
 		e.report(fmt.Sprintf("Resolved %d components in %s", len(p.Components), time.Since(started).Round(time.Millisecond)))
 		old, err := e.forPlan(ctx, s.Applied, s.Source)

@@ -225,7 +225,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		}
 		return printRoutes(env, reply, jsonOutput)
 	case "doctor":
-		return r.doctor(bound, roots, fix)
+		return r.doctor(bound, roots, fix, update)
 	case "plan":
 		return r.plan(bound, roots, update, all)
 	case "status":
@@ -314,10 +314,22 @@ func (r *edgeRun) stop(bound context.Context) error {
 	return nil
 }
 
-func (r *edgeRun) doctor(bound context.Context, roots []string, fix fixMode) error {
+func (r *edgeRun) doctor(bound context.Context, roots []string, fix fixMode, update updateMode) error {
 	p, err := r.e.Resolve(bound, roots)
 	if err != nil {
 		return err
+	}
+	if r.revision != "" { // without a registered project the hub is not asked
+		status := r.req
+		status.Verb = "status"
+		var state devstack.State
+		if err := remote(bound, r.env, status, &state); err == nil { // a hub that does not answer is one of the findings below
+			roots, _ = state.LeaveOff(r.e.Env, roots, update.named)
+			r.e = r.e.LeaveOut(state, roots)
+			if p, err = r.e.Resolve(bound, roots); err != nil {
+				return err
+			}
+		}
 	}
 	r.req.Roots = roots
 	findings, err := checkEdge(bound, r.env, &r.e, p, r.req, r.revision, fix)
@@ -349,8 +361,8 @@ func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode,
 	status.Verb = "status"
 	var off []string
 	if err := remote(bound, env, status, &state); err == nil {
-		roots, off = state.LeaveOff(roots, update.named)
-		req.Roots = roots
+		roots, off = state.LeaveOff(e.Env, roots, update.named)
+		req.Roots, off = roots, append(off, e.LeaveOut(state, roots).Without...)
 		if selected, err := e.LeaveOut(state, roots).Resolve(bound, state.Roots(e.Env, roots)); err == nil {
 			if state.KeepsCommits {
 				pins, err := pinnedVersions(selected, state, update)
@@ -404,7 +416,7 @@ func (r *edgeRun) recover(bound context.Context, verb string) (devstack.State, e
 // prepare resolves the selection, checks both sides, sends the project and returns the commits that are kept.
 func (r *edgeRun) prepare(bound context.Context, verb string, state devstack.State, roots []string, fix fixMode, update updateMode) (devstack.Plan, map[string]string, error) {
 	var none devstack.Plan
-	roots, _ = state.LeaveOff(roots, update.named)
+	roots, _ = state.LeaveOff(r.e.Env, roots, update.named)
 	r.e = r.e.LeaveOut(state, roots)
 	roots = state.Roots(r.e.Env, roots)
 	p, err := r.e.Resolve(bound, roots)

@@ -288,8 +288,11 @@ func (s State) Roots(environment string, roots []string) []string {
 }
 
 // LeaveOff splits a selection in what starts and what stays off because it was stopped by name, unless it is named again. A
-// selection with nothing else in it starts whole.
-func (s State) LeaveOff(roots, named []string) (on, off []string) {
+// selection with nothing else in it starts whole, and so does one of another environment, where nothing was stopped.
+func (s State) LeaveOff(environment string, roots, named []string) (on, off []string) {
+	if s.Applied == nil || s.Applied.Environment != environment {
+		return roots, nil
+	}
 	for _, name := range roots {
 		if slices.Contains(s.Off, name) && !slices.Contains(named, name) {
 			off = append(off, name)
@@ -303,8 +306,13 @@ func (s State) LeaveOff(roots, named []string) (on, off []string) {
 	return on, off
 }
 
-// LeaveOut is e without what was stopped although something needs it, except what named starts again.
+// LeaveOut is e without what was stopped in its environment although something needs it, except what an up of named starts again.
 func (e Engine) LeaveOut(s State, named []string) Engine {
+	e.Without = nil
+	if s.Applied == nil || s.Applied.Environment != e.Env {
+		return e
+	}
+	named = s.Roots(e.Env, named) // a kept attempt goes on with what it was asked for
 	e.Without = slices.DeleteFunc(slices.Clone(s.Without), func(name string) bool { return slices.Contains(named, name) })
 	return e
 }

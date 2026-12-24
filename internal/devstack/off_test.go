@@ -6,14 +6,17 @@ import (
 )
 
 func TestLeaveOffUntilItIsNamedAgain(t *testing.T) {
-	s := State{Off: []string{"obs", "api"}}
+	s := State{Off: []string{"obs", "api"}, Applied: &Plan{Environment: "local"}}
+	if on, off := s.LeaveOff("dev", []string{"api", "web"}, nil); len(on) != 2 || off != nil {
+		t.Fatalf("nothing was stopped in dev: on %v off %v", on, off)
+	}
 	for _, c := range []struct{ roots, named, on, off []string }{
 		{[]string{"api", "obs", "web"}, nil, []string{"web"}, []string{"api", "obs"}},
 		{[]string{"api", "obs", "web"}, []string{"obs"}, []string{"obs", "web"}, []string{"api"}},
 		{[]string{"api", "obs"}, nil, []string{"api", "obs"}, nil}, // nothing else in it: it starts whole
 		{nil, nil, nil, nil},
 	} {
-		if on, off := s.LeaveOff(c.roots, c.named); !slices.Equal(on, c.on) || !slices.Equal(off, c.off) {
+		if on, off := s.LeaveOff("local", c.roots, c.named); !slices.Equal(on, c.on) || !slices.Equal(off, c.off) {
 			t.Errorf("%v named %v: on %v off %v", c.roots, c.named, on, off)
 		}
 	}
@@ -40,6 +43,9 @@ func TestStateForgetsWhatWasOffWhenItStartsOrEverythingStops(t *testing.T) {
 	s := State{Off: []string{"api", "obs"}}
 	if err := e.recordSelection(t.Context(), &s, &Plan{Environment: e.Env, Requested: []string{"api"}}, ""); err != nil || !slices.Equal(s.Off, []string{"obs"}) {
 		t.Fatalf("%v %v", s.Off, err)
+	}
+	if err := e.recordSelection(t.Context(), &s, &Plan{Environment: "another", Requested: []string{"web"}}, ""); err != nil || len(s.Off) != 0 {
+		t.Fatalf("another environment: %v %v", s.Off, err)
 	}
 	if err := e.recordSelection(t.Context(), &s, nil, ""); err != nil || len(s.Off) != 0 {
 		t.Fatalf("%v %v", s.Off, err)

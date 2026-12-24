@@ -389,6 +389,9 @@ func doctorVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots [
 	if o.fix.authorities != "" {
 		return errors.New("-ca-out runs on the edge that reaches the destinations")
 	}
+	if s, err := e.Status(); err == nil {
+		roots, _ = s.LeaveOff(e.Env, roots, o.update.named)
+	}
 	findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 	if (o.fix.on || o.fix.file != "") && devstack.Blocks(findings) {
 		n, err := fixValues(ctx, env, e, false, o.project, o.fix.file, findings)
@@ -441,12 +444,12 @@ func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []s
 	if err != nil {
 		return err
 	}
-	roots, off := s.LeaveOff(roots, o.update.named)
+	roots, off := s.LeaveOff(e.Env, roots, o.update.named)
 	if err := keepCommits(ctx, &e, roots, s, o.update); err != nil {
 		return err
 	}
 	p, err := e.Preview(ctx, roots, s)
-	p.Warnings = append(p.Warnings, offNotice(p, off)...)
+	p.Warnings = append(p.Warnings, offNotice(p, append(off, e.LeaveOut(s, roots).Without...))...)
 	p.Report(err)
 	if err == nil {
 		e.Progress("Resolving repository revisions")
@@ -469,7 +472,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 		if err != nil {
 			return err
 		}
-		roots, _ = prior.LeaveOff(roots, o.update.named)
+		roots, _ = prior.LeaveOff(e.Env, roots, o.update.named)
 		p, err := e.LeaveOut(prior, roots).Resolve(bound, prior.Roots(e.Env, roots))
 		if err != nil {
 			return err
@@ -482,7 +485,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 	if err != nil {
 		return err
 	}
-	roots, _ = prior.LeaveOff(roots, o.update.named) // printState says what stays off
+	roots, _ = prior.LeaveOff(e.Env, roots, o.update.named) // printState says what stays off
 	if err := keepCommits(bound, &e, roots, prior, o.update); err != nil {
 		return err
 	}
@@ -647,7 +650,7 @@ func printStillRunning(env *module.Env, s devstack.State, roots []string, projec
 
 // offNotice says what was stopped by name and up leaves off; not what runs anyway because something needs it.
 func offNotice(p devstack.Plan, off []string) []string {
-	off = slices.DeleteFunc(slices.Clone(off), func(name string) bool {
+	off = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(off))), func(name string) bool {
 		return slices.ContainsFunc(p.Components, func(c devstack.Planned) bool { return c.Name == name })
 	})
 	if len(off) == 0 {

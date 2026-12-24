@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,7 +182,13 @@ func (g *Git) RemoteBranches(ctx context.Context) ([]string, error) {
 // Unlock removes the lock files that a git killed halfway left in the clone at dir, which would make every later git fail there.
 // Only for a clone that belongs to gitsi, while the caller holds gitsi's own lock on it: no other git can be running in it.
 func Unlock(dir string) {
-	for _, name := range []string{"index.lock", "HEAD.lock"} {
+	for _, name := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "shallow.lock"} {
 		_ = os.Remove(filepath.Join(dir, ".git", name))
 	}
+	_ = filepath.WalkDir(filepath.Join(dir, ".git", "refs"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".lock") { // git allows no ref with that name
+			_ = os.Remove(path)
+		}
+		return nil
+	})
 }
