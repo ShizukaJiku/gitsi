@@ -9,6 +9,10 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `gitsi devstack stop --service X -force` stops X although something that keeps running needs it, says what, and leaves it off until an
   `up` names it. (#285)
 
+### Fixed
+- `gitsi check` on a Linux or macOS edge no longer warns that its ssh is not Windows' OpenSSH, and says that it does not check the
+  listening ports instead of approving them without having read them.
+
 ## [5.1.0]
 
 ### Added

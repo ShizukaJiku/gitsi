@@ -99,6 +99,10 @@ func EdgeChecks(ctx context.Context, cfg *config.Config, tr transport.Transport,
 		reserveChecks(ctx, d, cfg.Reserve, &rs)
 	}
 	listeners := func() {
+		if !transport.IsWindows(hostOS) { // they are read from Windows' netstat
+			add(&rs, Info, "listening ports", "not checked on Linux and macOS")
+			return
+		}
 		if reserve {
 			listenerChecks(ctx, d, &rs, servicePorts(cfg), true, sshdPIDs(powerShell(ctx, d))...)
 			return
