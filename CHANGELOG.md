@@ -30,6 +30,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   no longer fails because the stopped one does not answer.
 - After the hub changes machine, `mirror sync` no longer reports as up to date a branch that the new hub lacks, when the first cycle was
   about another branch of the repository.
+- `up` and `plan` say more of a container they recreate or start although nothing changed in the project: that it is from an earlier
+  deployment, which of its variables differ, and when and how it stopped. The help of `-only` says that it limits only the commits. (#313)
 - The help of `config import` says that it accepts a `.env`, not only JSON. (#312)
 - `gitsi devstack debug` from an edge whose copy is behind the hub's mirror works without fetching the origin first.
 - Two devstack projects that need the same gateway port say how to solve it instead of only "duplicate listener address".

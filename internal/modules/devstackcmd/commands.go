@@ -182,7 +182,7 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 	}
 	if verb == "up" || verb == "plan" {
 		fs.BoolVar(&o.update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
-		fs.Var((*selection)(&o.update.only), "only", "with -update, bring new commits only for this service (repeatable)")
+		fs.Var((*selection)(&o.update.only), "only", "with -update, bring new commits only for this service (repeatable); the rest keeps its commits, but what differs from the plan is still deployed")
 	}
 	if verb == "plan" {
 		fs.BoolVar(&o.all, "all", false, "show every selected component, not only the ones that change")

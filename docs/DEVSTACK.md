@@ -472,7 +472,7 @@ What is deployed keeps its commit: editing a value or a file never brings other 
 ~~~powershell
 gitsi devstack up                             # only your changes; each repository keeps its commit
 gitsi devstack up -update                     # also the new commits of every branch
-gitsi devstack up -update -only orders-api    # the new commits of this service's repository only
+gitsi devstack up -update -only orders-api    # the new commits of this service's repository only; -service says what is deployed
 gitsi devstack plan -update                   # what that would change
 ~~~
 
