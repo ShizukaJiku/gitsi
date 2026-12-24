@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,7 +37,7 @@ type source struct {
 	Uncompressed int64
 	// SHA256 is the content's hash when it was computed while the content was written (a packed folder); "" otherwise.
 	SHA256 string
-	// Excluded is how many entries -exclude left out when packing a folder (0 without a filter).
+	// Excluded is how many entries -exclude and .gitsiignore left out when packing a folder (0 without a filter).
 	Excluded int
 }
 
@@ -90,6 +91,11 @@ func fromPath(p string, opt archive.Options) (*source, error) {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if st.IsDir() {
+		ignored, err := ignoreFile(abs)
+		if err != nil {
+			return nil, err
+		}
+		opt.Exclude = append(slices.Clone(opt.Exclude), ignored...)
 		tmp, err := os.CreateTemp("", "gitsi-dir-*.tar")
 		if err != nil {
 			return nil, err
@@ -124,6 +130,29 @@ func fromPath(p string, opt archive.Options) (*source, error) {
 		return nil, err
 	}
 	return &source{Kind: mailbox.File, Name: name, R: f, Size: st.Size(), cleanup: func() { f.Close() }}, nil
+}
+
+// ignoreName is the file in which a folder lists, one -exclude pattern per line, what send leaves out of it.
+const ignoreName = ".gitsiignore"
+
+func ignoreFile(dir string) ([]string, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, ignoreName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var patterns []string
+	for line := range strings.Lines(strings.TrimPrefix(string(raw), "\ufeff")) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+			patterns = append(patterns, line)
+		}
+	}
+	if err := archive.ValidatePatterns(patterns); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, ignoreName), err)
+	}
+	return patterns, nil
 }
 
 // fromText creates an in-memory text content.
