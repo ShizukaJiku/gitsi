@@ -48,10 +48,10 @@ func (e Engine) gatewayGone(ctx context.Context, failure error) bool {
 }
 
 // reportGatewayGone says why nothing is changed in the gateway, and then. An older gateway runs, and whose it is cannot be told: when it is
-// this hub's, what it has open stays open.
+// this hub's, what it has open stays open, also after a restart: it keeps its destinations in its state.
 func (e Engine) reportGatewayGone(failure error, then string) {
 	if errors.Is(failure, gateway.ErrOldGateway) {
-		e.report("Warning: a gateway of an earlier gitsi runs there. If it is this hub's, its destinations stay open until the gitsi that it runs is updated and it is started again; " + then)
+		e.report("Warning: a gateway of an earlier gitsi runs there. If it is this hub's, its destinations stay open: to close them now, stop it (gitsi gateway down); updated and started again, it opens them again, and " + then)
 		return
 	}
 	e.report("The gateway is not running: " + then)
