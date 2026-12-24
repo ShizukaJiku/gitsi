@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
-	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
@@ -146,23 +145,7 @@ func InstallBundle(work string, store *mailbox.Store, id string) (string, error)
 	if err := mailbox.Verify(it, f); err != nil {
 		return "", err
 	}
-	dest, err := unpackProject(work, it.SHA256, f)
-	if err != nil {
-		return "", err
-	}
-	// kept beside it, as a registered project's: it tells later what a container wrote there
-	kept := filepath.Join(work, it.SHA256+".tar.gz")
-	if _, err := os.Stat(kept); err == nil {
-		return dest, nil
-	}
-	if _, err := f.Seek(0, 0); err != nil {
-		return "", err
-	}
-	raw, err := io.ReadAll(f)
-	if err != nil {
-		return "", err
-	}
-	return dest, fsx.WriteFileAtomic(kept, raw, 0o600)
+	return unpackProject(work, it.SHA256, f)
 }
 
 func installedProject(work, digest string) (string, error) {

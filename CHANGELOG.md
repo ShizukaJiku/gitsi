@@ -9,7 +9,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The gateway proves that it is this machine's before the CLI sends it anything (#324): another program that took its port gets neither the
   control key nor an edge's token. With a gateway of an earlier gitsi that had been replaced by a newer one, the message says to update it.
 - `devstack up` warns when a service writes in a folder of the project: what it writes stays in that revision, and the next edit of the
-  project starts without it. A named volume keeps it. A revision where a container wrote something is no longer deleted (#321).
+  project starts without it. A named volume keeps it. A revision deployed by this version, where a container wrote
+  something, is no longer deleted (#321).
 - On a Linux or macOS hub, a job lasts while anything it started goes on, as on Windows, and `job stop` ends all of it (#319).
 - `job logs 2`, `job get 2` and `job stop 2` are the job that the last `job ls` showed as 2, for an hour, although the hub deleted another one since (#319).
 

@@ -3,7 +3,6 @@ package devstack
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ShizukaJiku/gitsi/internal/archive"
 )
 
 func saveModel(t *testing.T, e Engine, name, model string) string {
@@ -245,87 +242,55 @@ func TestPruneKeepsTheMountsSomethingRefersTo(t *testing.T) {
 	}
 }
 
-func packed(source string, w io.Writer) error {
-	_, err := archive.PackWith(source, w, archive.Options{Gzip: true})
-	return err
-}
-
 // What a container wrote in a revision of the project is nowhere else: that revision is not deleted, and who deploys is told.
 func TestARevisionAContainerWroteInIsKept(t *testing.T) {
-	e := fixture(t)
+	base := fixture(t)
+	dir := registrationDir(base.Work)
 	ids := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}
-	addTimedSnapshots(t, e.Work, ids)
-	source := t.TempDir()
-	writeFile(t, filepath.Join(source, "devstack.yml"), "x")
-	for i, id := range ids[:2] {
-		f, err := os.Create(filepath.Join(e.Work, id+".tar.gz"))
-		if err != nil {
-			t.Fatal(err)
+	for i, id := range ids {
+		var said []string
+		base.Progress = func(line string) { said = append(said, line) }
+		e := registered(t, base, id, map[string]string{"data/dev.pem": "by a setup step"})
+		for _, place := range []bool{false, true, true} {
+			if _, err := e.contentMounts(mountingModel(t, e.Source, t.TempDir()), place); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := errors.Join(packed(source, f), f.Close()); err != nil {
-			t.Fatal(err)
+		if len(said) != 2 || !strings.Contains(said[0], "what db writes in the project's folder data") {
+			t.Fatal(said)
 		}
-		folder := filepath.Join(e.Work, "snapshots", id)
-		writeFile(t, filepath.Join(e.Work, id+writableRecord), "data\nnot there\n")
-		writeFile(t, filepath.Join(folder, "generated.env"), "by a setup step: no container")
-		writeFile(t, filepath.Join(folder, "devstack.yml"), "x")
 		if i == 0 {
-			writeFile(t, filepath.Join(folder, "data", "rows"), "written")
+			writeFile(t, filepath.Join(e.Source, "data", "rows"), "written")
 		}
+		writeFile(t, filepath.Join(e.Source, "cache"), "by a build") // no service writes there
 		stamp := time.Unix(int64(i+1), 0)
-		if err := os.Chtimes(folder, stamp, stamp); err != nil {
+		if err := os.Chtimes(e.Source, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := os.WriteFile(filepath.Join(e.Work, ids[1]+".tar.gz"), []byte("cut"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !e.writtenSince(e.Work, ids[1]) { // it cannot be told now
-		t.Error("deleted without knowing")
-	}
-	if _, err := os.Stat(filepath.Join(e.Work, ids[1]+writtenMark)); err == nil {
-		t.Error("taken for written without knowing")
-	}
-	if raw, err := os.Create(filepath.Join(e.Work, ids[1]+".tar.gz")); err != nil || errors.Join(packed(source, raw), raw.Close()) != nil {
-		t.Fatal(err)
 	}
 	kept := 0
-	e.Progress = func(line string) {
-		if strings.Contains(line, ids[0]) {
+	base.Progress = func(line string) {
+		if strings.HasPrefix(line, "Warning: kept ") && strings.Contains(line, ids[0]) {
 			kept++
 		}
 	}
-	e.pruneSnapshots(t.Context())
-	e.pruneSnapshots(t.Context())
+	base.pruneSnapshots(t.Context())
+	base.pruneSnapshots(t.Context())
 	if kept != 1 {
 		t.Errorf("told %d times", kept)
 	}
-	for i, id := range ids[:2] {
-		if _, err := os.Stat(filepath.Join(e.Work, "snapshots", id)); (err == nil) != (i == 0) {
+	for i, id := range ids {
+		if _, err := os.Stat(filepath.Join(dir, "snapshots", id)); (err == nil) != (i != 1) {
 			t.Errorf("revision %d: %v", i, err)
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(e.Work, "snapshots", ids[0])); err != nil {
+	if err := os.RemoveAll(filepath.Join(dir, "snapshots", ids[0])); err != nil {
 		t.Fatal(err)
 	}
-	e.pruneSnapshots(t.Context())
-	if left, _ := filepath.Glob(filepath.Join(e.Work, ids[0]+"*")); len(left) != 0 {
-		t.Errorf("deleted by hand, it left %v", left)
-	}
-	var said []string
-	e.Progress = func(line string) { said = append(said, line) }
-	e = registered(t, e, strings.Repeat("e", 64), nil)
-	defer func() {
-		if raw, _ := os.ReadFile(filepath.Join(e.Work, "registry", strings.Repeat("e", 64)+writableRecord)); string(raw) != "data\n" {
-			t.Errorf("recorded %q", raw)
+	base.pruneSnapshots(t.Context())
+	for _, id := range ids[:2] {
+		if left, _ := filepath.Glob(filepath.Join(dir, id+"*")); len(left) != 0 {
+			t.Errorf("it left %v", left)
 		}
-	}()
-	for _, place := range []bool{false, true} {
-		if _, err := e.contentMounts(mountingModel(t, e.Source, t.TempDir()), place); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(said) != 1 || !strings.Contains(said[0], "what db writes in the project's folder data") {
-		t.Fatal(said)
 	}
 }

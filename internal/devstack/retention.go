@@ -1,9 +1,9 @@
 package devstack
 
 import (
-	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -12,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ShizukaJiku/gitsi/internal/archive"
-	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/install"
 )
 
 // keptSnapshots is the number of newest project snapshots kept even when nothing refers to them: the current and the previous.
@@ -71,93 +70,66 @@ func oldSnapshots(dir string) []string {
 
 var errWritten = errors.New("a container wrote here")
 
-// writtenSince says whether a container wrote something in a project snapshot, which is nowhere else: it is looked for where the services
-// may write, against the archive. That is told once, and remembered in <digest>.written. When it cannot be known it counts as written,
-// until the next time.
+// writtenSince says whether a container wrote something in a project snapshot, which is nowhere else: where the services may write there
+// is something that was not there before them. That is told once, and remembered in <digest>.written. When it cannot be known it counts
+// as written, until the next time.
 func (e Engine) writtenSince(dir, digest string) bool {
 	mark, root := filepath.Join(dir, digest+writtenMark), filepath.Join(dir, "snapshots", digest)
 	if _, err := os.Stat(mark); err == nil {
 		return true
 	}
-	writable, err := readOptional(filepath.Join(dir, digest+writableRecord))
-	if err == nil && len(writable) == 0 {
-		return false
+	raw, err := readOptional(filepath.Join(dir, digest+writableRecord))
+	if err != nil || raw == nil {
+		return err != nil
 	}
-	if err == nil {
-		err = comparedToArchive(root, filepath.Join(dir, digest+".tar.gz"), strings.Split(strings.TrimSpace(string(writable)), "\n"))
+	before := map[string]map[string]string{}
+	if json.Unmarshal(raw, &before) != nil {
+		return true
 	}
-	if errors.Is(err, errWritten) {
-		_ = os.WriteFile(mark, nil, 0o600)
-		e.report("Warning: kept " + filepath.ToSlash(root) + ", an older revision of the project: a container wrote in it. gitsi does not delete it: do so when you do not need that data")
+	for name, files := range before {
+		if err := comparedTree(filepath.Join(root, filepath.FromSlash(name)), files); errors.Is(err, errWritten) {
+			_ = os.WriteFile(mark, nil, 0o600)
+			e.report("Warning: kept " + filepath.ToSlash(root) + ", an older revision of the project: a container wrote in it. gitsi does not delete it: do so when you do not need that data")
+			return true
+		} else if err != nil {
+			return true
+		}
 	}
-	return err != nil
+	return false
 }
 
-// comparedToArchive returns errWritten when one of the paths of root has a file that archived, which root was unpacked from, does not
-// have like that.
-func comparedToArchive(root, archived string, paths []string) error {
-	pristine, err := os.MkdirTemp("", "gitsi-snapshot-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(pristine)
-	f, err := os.Open(archived)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if err := archive.UnpackGzip(f, pristine, mailbox.DefaultMaxSize); err != nil {
-		return err
-	}
-	for _, name := range paths {
-		if err := comparedTree(root, pristine, filepath.Join(root, filepath.FromSlash(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+// comparedTree returns errWritten when path, a file or a folder, has something other than files, which treeFiles gave.
+func comparedTree(path string, files map[string]string) error {
+	return filepath.WalkDir(path, func(file string, entry fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil: // a folder that only the container can read
+			return errWritten
+		case entry.IsDir():
+			return nil
 		}
-	}
-	return nil
-}
-
-func comparedTree(root, pristine, start string) error {
-	return filepath.WalkDir(start, func(path string, entry fs.DirEntry, unread error) error {
-		if errors.Is(unread, fs.ErrNotExist) {
-			return unread
-		}
-		rel, err := filepath.Rel(root, path)
+		rel, err := filepath.Rel(path, file)
 		if err != nil {
 			return err
 		}
-		shipped, err := os.Stat(filepath.Join(pristine, rel))
-		if errors.Is(err, fs.ErrNotExist) && (unread != nil || !entry.IsDir()) { // also a folder that only the container can read
+		if rel == "." {
+			rel = filepath.Base(file)
+		}
+		was, known := files[filepath.ToSlash(rel)]
+		if !known || !entry.Type().IsRegular() {
 			return errWritten
 		}
-		if unread != nil || entry.IsDir() {
-			return unread
+		if now, err := install.FileSHA256(file); err != nil || now != was {
+			return errors.Join(err, errWritten)
 		}
-		if err != nil {
-			return err
-		}
-		now, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !now.Mode().IsRegular() || now.Size() != shipped.Size() {
-			return errWritten
-		}
-		was, err := os.ReadFile(filepath.Join(pristine, rel))
-		if err != nil {
-			return err
-		}
-		is, err := os.ReadFile(path)
-		if err == nil && !bytes.Equal(was, is) {
-			err = errWritten
-		}
-		return err
+		return nil
 	})
 }
 
 const (
 	writtenMark    = ".written"
-	writableRecord = ".writable" // the paths of a snapshot that a service mounts to write in, one in each line
+	writableRecord = ".writable" // what each path that a service mounts to write in had before
 )
 
 func removeSnapshot(dir, digest string) {

@@ -76,8 +76,8 @@ func (e Engine) contentMounts(model []byte, place bool) ([]byte, error) {
 	return json.Marshal(doc)
 }
 
-// noteWritable records that a service may write in a path of this revision of a registered project, for writtenSince, and says that what
-// it writes in a folder stays there.
+// noteWritable records what a path of this revision of a registered project has before a service writes in it, for writtenSince, and says
+// that what it writes in a folder stays there.
 func (e Engine) noteWritable(service string, volume map[string]any) error {
 	source, _ := volume["source"].(string)
 	rel, ok := relativeTo(e.Source, source)
@@ -86,12 +86,20 @@ func (e Engine) noteWritable(service string, volume map[string]any) error {
 	}
 	if snapshots, digest := filepath.Split(e.Source); filepath.Base(snapshots) == "snapshots" && projectDigest.MatchString(digest) {
 		record := filepath.Join(filepath.Dir(filepath.Clean(snapshots)), digest+writableRecord)
-		known, err := readOptional(record)
+		known := map[string]map[string]string{}
+		raw, err := readOptional(record)
+		if err == nil && raw != nil {
+			err = json.Unmarshal(raw, &known)
+		}
 		if err != nil {
 			return err
 		}
-		if line := filepath.ToSlash(rel) + "\n"; !slices.Contains(slices.Collect(strings.Lines(string(known))), line) {
-			if err := fsx.WriteFileAtomic(record, append(known, line...), 0o600); err != nil {
+		if _, noted := known[filepath.ToSlash(rel)]; !noted {
+			known[filepath.ToSlash(rel)] = treeFiles(source)
+			if raw, err = json.Marshal(known); err != nil {
+				return err
+			}
+			if err := fsx.WriteFileAtomic(record, raw, 0o600); err != nil {
 				return err
 			}
 		}
