@@ -182,7 +182,7 @@ func TestGatewayControlSupervisionAndObservation(t *testing.T) {
 	e = devstack.Engine{Source: source, Manifest: devstack.Manifest{}, Run: func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
 		return nil, errors.New("unused")
 	}}
-	observed := observeGateway(t.Context(), e, devstack.State{Applied: &devstack.Plan{Components: []devstack.Planned{{Name: "db", Kind: "remote"}}}})
+	observed , _ := observeGateway(t.Context(), e, devstack.State{Applied: &devstack.Plan{Components: []devstack.Planned{{Name: "db", Kind: "remote"}}}})
 	if observed["db"] != "hub gateway unavailable" {
 		t.Fatalf("observation=%v", observed)
 	}

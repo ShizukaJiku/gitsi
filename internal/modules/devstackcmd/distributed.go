@@ -614,7 +614,7 @@ func hubStatus(ctx context.Context, e devstack.Engine, r request) (any, error) {
 		var measuring sync.WaitGroup
 		measuring.Go(func() { usage = measureUsage(ctx, e, state) }) // it samples for seconds: meanwhile, the gateway
 		if hasRemote(state.Applied) {
-			state.Destinations = observeGateway(ctx, e, state)
+			state.Destinations, state.OldGateway = observeGateway(ctx, e, state)
 		}
 		measuring.Wait()
 		state.Usage = usage

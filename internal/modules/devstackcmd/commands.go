@@ -390,7 +390,7 @@ func statusVerb(ctx context.Context, env *module.Env, e devstack.Engine, jsonOut
 		return err
 	}
 	if e.Manifest.Mode == "hub" && hasRemote(s.Applied) {
-		s.Destinations = observeGateway(ctx, e, s)
+		s.Destinations, s.OldGateway = observeGateway(ctx, e, s)
 	}
 	s.Usage = measureUsage(ctx, e, s)
 	return printState(env, s, jsonOutput)
@@ -661,6 +661,9 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 		if message := disconnected(s.Applied.Environment, s.Destinations); message != "" {
 			fmt.Fprintln(env.Stdout, "Warning: "+message)
 		}
+	}
+	if s.OldGateway != "" {
+		fmt.Fprintln(env.Stdout, "Warning: "+s.OldGateway)
 	}
 	if s.Kept {
 		fmt.Fprintln(env.Stdout, "Kept after a failed up: what started keeps running; run up again to retry, or devstack stop to go back")

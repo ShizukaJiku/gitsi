@@ -74,7 +74,7 @@ func TestServedBy(t *testing.T) {
 
 func TestDependencyExpandsLikeADestinationWithDerivedFacts(t *testing.T) {
 	routes := strings.Replace(routing, "%s", `{}`, 1)
-	routes = strings.Replace(routes, `"routes":{}`, `"routes":{},"connect_network":"net"`, 1)
+	routes = strings.Replace(routes, `"routes":{}`, `"routes":{},"connect_network":"net","address":"gw"`, 1)
 	_, err := readJSON(t, manifestWith(`{}`, routes+`,"dependencies":{"mq":{"local":"mq:1414","listen":19192,"check":{"kind":"tcp"},`+
 		`"dev":{"address":"MQ_ADDR"},"uat":{"address":"MQ_ADDR","port":19999}}}`))
 	if err == nil || !strings.Contains(err.Error(), "unknown environment") {

@@ -289,9 +289,17 @@ key. Keep that session open while the remote selection runs, or keep the destina
 ends when it is done, and closing its terminal does not cut them. `connect` changes nothing on the hub; it needs a selection that
 already runs, and says which destinations changed since the last `up`. When an `up` still holds the destinations, close it first:
 `gitsi devstack connect --project my-shop --env dev -stop` closes them from any terminal of that edge and leaves the stack running, and
-`gitsi devstack status` says whether they are open there, and in which process. A project can reuse a hub gateway container with a declared
-`routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
+`gitsi devstack status` says whether they are open there, and in which process. Gateway administration and edge control use loopback. The destinations are
 available through private hub listeners.
+
+The hub's gateway is gitsi itself when `routing` names neither `gateway` nor `address`: recommended, as it is always the gitsi of the
+hub. `up` starts it, it goes on after the terminal closes, and the first `up` or `connect` after a `gitsi update` replaces it with the
+new version, which cuts the connections open through it. The proxy reaches it as `host.docker.internal`, so the hub needs Docker Desktop,
+and the proxy a network that is not `internal`; if it has none, `connect_network: bridge` adds one. On a hub with Docker Engine alone,
+set `address` and the gateway's own networks (`GITSI_GATEWAY_NETWORKS` in [GATEWAY.md](GATEWAY.md)).
+
+A project can use a gateway container instead, with `routing.gateway` and an optional start command or `routing.gateway_compose`.
+`gitsi update` does not reach it: `up`, `status` and `doctor` warn when it runs another version than the hub.
 
 To use less of the hub, `gitsi devstack status` shows the memory and CPU of each component and of the whole stack, and
 `gitsi devstack stop --service <component or selection>` turns off what is not needed now. It stays off: the next `up` leaves it off and

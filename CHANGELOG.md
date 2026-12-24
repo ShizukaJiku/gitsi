@@ -8,9 +8,13 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - `gitsi devstack status` shows the memory and CPU of each component, and what the stack uses of the memory Docker has; `usage` in
   `--json`. (#303, #285)
+- A devstack needs no gateway container: with neither `gateway` nor `address` in `routing`, the hub's gateway is gitsi itself. `up` starts
+  it, it goes on after the terminal closes, and the first `up` or `connect` after a `gitsi update` replaces it with the new version. (#301)
+- `up`, `status` and `doctor` warn when a project's gateway container runs another gitsi than the hub. (#300)
 - `gitsi devstack stop --service X` is remembered: `up` and `plan` leave X off and say so, until `up --service X` starts it again. (#303)
 
 ### Fixed
+- The hub's gateway that `up` starts from an edge no longer ends with the SSH session that started it.
 - `gitsi devstack stop --service X` no longer stops what `always` includes in every selection.
 
 ## [5.0.6]

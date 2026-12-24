@@ -211,8 +211,12 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 		err := remote(ctx, env, req, &result)
 		return result, err
 	}
-	if _, err := hub(setup, gateway.Command{Verb: "up"}); err != nil {
+	status, err := hub(setup, gateway.Command{Verb: "up"})
+	if err != nil {
 		return session, err
+	}
+	if old := oldGateway(e.Manifest.Routing, status); old != "" {
+		fmt.Fprintln(env.Stderr, "Warning: "+old)
 	}
 	if _, err := hub(setup, gateway.Command{Verb: "edge", Action: "show", Name: id}); err != nil {
 		if _, err := hub(setup, gateway.Command{Verb: "edge", Action: "trust", Name: id, PublicKey: string(key)}); err != nil {

@@ -39,7 +39,7 @@ func liveRoutes(ctx context.Context, e devstack.Engine) (routesReply, error) {
 	}
 	reply := routesReply{Rows: e.LiveRoutes(ctx, *state.Applied), InStack: e.InStackDestinations(*state.Applied)}
 	if hasRemote(state.Applied) {
-		reply.Listeners = observeGateway(ctx, e, state)
+		reply.Listeners, _ = observeGateway(ctx, e, state)
 	}
 	return reply, nil
 }
