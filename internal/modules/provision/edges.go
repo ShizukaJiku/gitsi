@@ -262,6 +262,13 @@ func admittedUser(sys System, programData string) (string, error) {
 	return os.Getenv("USERNAME"), nil
 }
 
+// preparedByGitsi says whether this machine's sshd has gitsi's block: it may admit edges, whatever its role is now.
+func preparedByGitsi(sys System) bool {
+	b, err := sys.ReadFile(filepath.Join(hubUserOptions("").ProgramData, "ssh", "sshd_config"))
+	port, _ := managedLogin(string(b))
+	return err == nil && port != 0
+}
+
 // hubEdgesCmd is `setup hub ls` and `setup hub rm <name>`.
 func hubEdgesCmd(ctx context.Context, env *module.Env, args []string) error {
 	return hubEdgesWith(ctx, env, args, runtime.GOOS, IsAdmin, realSystem{out: env.Stdout})
@@ -271,7 +278,7 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if platform != "windows" {
 		return errors.New("setup hub ls and rm are only available on a Windows hub: elsewhere, edit ~/.ssh/authorized_keys and the firewall")
 	}
-	if env.Config.Role != config.RoleHub && env.Config.Reserve.Host == "" && len(env.Config.Edges) == 0 { // one that was a hub still admits them
+	if env.Config.Role != config.RoleHub && env.Config.Reserve.Host == "" && len(env.Config.Edges) == 0 && !preparedByGitsi(sys) { // one that was a hub still admits them
 		return errors.New("this machine is not a hub: run it on the hub")
 	}
 	if (args[0] == "ls" && len(args) != 1) || (args[0] == "rm" && len(args) != 2) {

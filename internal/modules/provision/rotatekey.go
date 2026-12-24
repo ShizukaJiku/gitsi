@@ -138,10 +138,8 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 		if prev := cfg.Hub.PrevKeyFile; prev != "" && !samePath(prev, newKey) && !samePath(prev, current) {
 			_, prevBlob, _ := pubBlob(prev + ".pub")
 			_, blob, _ := pubBlob(current + ".pub")
-			if prevBlob != "" && prevBlob == blob {
-				// a copy of the same key: nothing is forgotten
-			} else if !exists(prev + ".pub") { // gitsi cannot tell which one it is on the hub any more
-				fmt.Fprintf(d.Out, "Warning: the key before this one (%s) is no longer on this machine. If it was not removed from the hub, it still logs in: look at 'gitsi setup hub ls' and authorized_keys there.\n", prev)
+			if !exists(prev+".pub") || prevBlob != "" && prevBlob == blob { // gitsi cannot tell which one it is on the hub any more
+				fmt.Fprintf(d.Out, "Warning: the key before this one (%s) is no longer on this machine, or is the one in use. If there was another and it was not removed from the hub, it still logs in: look at 'gitsi setup hub ls' and authorized_keys there.\n", prev)
 			} else {
 				return "", fmt.Errorf("the key before this one (%s) still logs in to the hub, and only one is remembered: remove it first with gitsi setup key -key \"%s\" -retire-old. Nothing was changed", prev, current)
 			}

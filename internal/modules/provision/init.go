@@ -179,9 +179,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 			fmt.Fprintln(env.Stdout, "Warning: "+warning)
 		}
 	}
-	if wasHub && len(cfg.Edges) > 0 {
-		fmt.Fprintf(env.Stdout, "Warning: the %d edges this machine admitted as a hub can still log in here. As Administrator: 'gitsi setup hub ls' lists them, "+
-			"'gitsi setup hub rm <name>' removes one and 'gitsi setup hub -reserve -off' lets nobody in.\n", len(cfg.Edges))
+	if wasHub && (len(cfg.Edges) > 0 || preparedByGitsi(realSystem{})) {
+		fmt.Fprintln(env.Stdout, "Warning: the edges this machine admitted as a hub can still log in here. As Administrator: 'gitsi setup hub ls' lists them, "+
+			"'gitsi setup hub rm <name>' removes one and 'gitsi setup hub -reserve -off' lets nobody in.")
 	}
 	if wasHub {
 		if err := stopHubGateway(ctx); err != nil {

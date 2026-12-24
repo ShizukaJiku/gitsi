@@ -488,8 +488,8 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 			opts.Port = usedPort
 		}
 		others := false
-		if usedUser != "" && (opts.Port != usedPort || !strings.EqualFold(usedUser, opts.User)) {
-			if others, err = admitsOthers(ctx, env, sys, usedUser, fingerprint); err != nil {
+		if usedPort != 0 && opts.Port != usedPort || usedUser != "" && !strings.EqualFold(usedUser, opts.User) {
+			if others, err = admitsOthers(ctx, env, sys, usedUser, fingerprint, *dry); err != nil {
 				return err
 			}
 		}
@@ -584,15 +584,22 @@ func absolute(p string) bool {
 	return filepath.IsAbs(filepath.FromSlash(p)) || len(p) > 2 && p[1:3] == ":/"
 }
 
-// admitsOthers says whether a key other than the one of fingerprint logs in here as user, registered by gitsi or not. Keys that cannot
-// be read (-dry-run without administrator rights) leave only the registered ones.
-func admitsOthers(ctx context.Context, env *module.Env, sys System, user, fingerprint string) (bool, error) {
+// admitsOthers says whether a key other than the one of fingerprint logs in here as user, registered by gitsi or not. A dry run,
+// which does not ask Windows where the keys are, and an unknown user leave only the registered ones.
+func admitsOthers(ctx context.Context, env *module.Env, sys System, user, fingerprint string, dry bool) (bool, error) {
+	if slices.ContainsFunc(env.Config.Edges, func(e config.Edge) bool { return e.Key != fingerprint }) {
+		return true, nil
+	}
+	if dry || user == "" {
+		return false, nil
+	}
 	file, _, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))
 	if err != nil {
 		return false, err
 	}
 	b, err := sys.ReadFile(file)
-	return slices.ContainsFunc(hubEdges(env.Config.Edges, string(b), err == nil), func(r edgeRow) bool {
-		return !r.Missing && r.Key != fingerprint
-	}), nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("could not read which keys log in here as %s, and this change could lock them out. Nothing was changed: %w", user, err)
+	}
+	return slices.ContainsFunc(hubEdges(nil, string(b), true), func(r edgeRow) bool { return r.Key != fingerprint }), nil
 }
