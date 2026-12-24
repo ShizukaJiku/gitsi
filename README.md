@@ -192,7 +192,8 @@ It closes gitsi, removes its settings and state, its SSH block and default key, 
 entry and the docker context. On a hub, and on an edge prepared to replace it, it also restores `sshd_config`, leaves `sshd` stopped,
 removes the firewall rule and the keys gitsi generated from `authorized_keys`. It keeps repos (also the copies of the hub's), git remotes, received files, other keys, custom key files, Docker
 resources and OpenSSH itself. It acts only on
-the machine where it runs, and ends by naming the program file to delete.
+the machine where it runs, and ends by naming the program file to delete. What `gitsi send` left waiting for the hub is deleted too:
+the list says so, and `gitsi send -queued` sends it first.
 
 ## Commands at a glance
 | Group | Purpose | Commands |

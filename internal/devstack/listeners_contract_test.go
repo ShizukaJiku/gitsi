@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -142,6 +143,32 @@ func TestAStoppedGatewayHasNoListenerToRetire(t *testing.T) {
 		changes, err := e.prepareListeners(t.Context(), old, plan, plan, false)
 		if len(changes) != c.changes || (err == nil) != (c.changes == 1) || err != nil && !errors.Is(err, silent) {
 			t.Errorf("%+v: %+v, %v", c, changes, err)
+		}
+	}
+}
+
+// An older gateway does not keep the stack from stopping, but it runs and may be this hub's: its destinations are not said to be closed.
+func TestAnOlderGatewayIsNotSaidToBeStopped(t *testing.T) {
+	key := gateway.DevstackListenerName("shop", "db")
+	plan := &Plan{Project: "shop", Components: []Planned{{Name: "db", Kind: "remote", Port: 9100}}}
+	changes := []listenerChange{{Before: map[string]*gateway.DevstackListener{key: {Port: 9100}}, After: map[string]*gateway.DevstackListener{key: nil}}}
+	for failure, older := range map[error]bool{gateway.ErrNotRunning: false, fmt.Errorf("127.0.0.1:1: %w", gateway.ErrOldGateway): true} {
+		var told []string
+		e := Engine{Progress: func(line string) { told = append(told, line) }}
+		e.Gateway = func(context.Context, Engine, gateway.Command) (json.RawMessage, error) { return nil, failure }
+		if _, err := e.prepareListeners(t.Context(), e, plan, &Plan{Project: "shop"}, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.changeListeners(t.Context(), e, changes, "restore"); err != nil {
+			t.Fatal(err)
+		}
+		if len(told) != 2 {
+			t.Fatalf("%v: told %q", failure, told)
+		}
+		for _, line := range told {
+			if strings.Contains(line, "is not running") == older || strings.Contains(line, "stay open") != older {
+				t.Errorf("%v: told %q", failure, line)
+			}
 		}
 	}
 }

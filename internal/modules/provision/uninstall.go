@@ -16,9 +16,11 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/dockercli"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/prompt"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
@@ -293,6 +295,18 @@ func removeSSHBlock(file string) error {
 	return writeOwnOnly(file, []byte(strings.Join(kept, "\n")))
 }
 
+// unsent warns about what `gitsi send` left waiting for the hub: it is deleted with the rest, and there may be no other copy.
+func (u uninstaller) unsent() string {
+	items, err := (&mailbox.Store{Root: filepath.Join(u.home, ".gitsi", "unsent")}).List(mailbox.Outbox)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("Warning: what waits here to be sent is deleted too, and it could not be read: %v", err)
+	case len(items) == 0:
+		return ""
+	}
+	return fmt.Sprintf("Warning: %d not sent yet, deleted too: the oldest is %s. See them: gitsi send -queued -list. Send them first: gitsi send -queued", len(items), watch.Printable(items[0].Name, 100))
+}
+
 func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) error {
 	list, needsAdmin := u.steps()
 	fmt.Fprintln(env.Stdout, "gitsi uninstall would, on this machine:")
@@ -300,6 +314,9 @@ func (u uninstaller) run(ctx context.Context, env *module.Env, dry, yes bool) er
 		fmt.Fprintln(env.Stdout, "  - "+s.what)
 	}
 	fmt.Fprintln(env.Stdout, "It keeps: repos, devstack working copies, git remotes, Downloads\\gitsi, other keys in authorized_keys, custom keys and Docker containers, networks and volumes.")
+	if warning := u.unsent(); warning != "" {
+		fmt.Fprintln(env.Stdout, warning)
+	}
 	if dry {
 		return nil
 	}

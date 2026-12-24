@@ -22,7 +22,7 @@ func TestCallTellsNothingToAnUnprovedListener(t *testing.T) {
 				return nil
 			}
 			return &message{Type: "result", Failure: wrongKey}
-		}, errOldGateway},
+		}, ErrOldGateway},
 		"this one, too busy to prove itself": {func(first message) *message {
 			if first.Type != "admin" {
 				return nil

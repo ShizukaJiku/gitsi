@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.1]
+
+### Fixed
+- `uninstall` warns, before asking and with `-dry-run`, that it deletes what `gitsi send` left waiting for the hub, and how to send it first (#329).
+- `devstack stop` and the rollback of a failed `up` no longer say that the gateway is not running when one of an earlier gitsi runs there: they
+  warn that, if it is this hub's, its destinations stay open until it is updated (#329).
+
 ## [5.4.0]
 
 ### Changed

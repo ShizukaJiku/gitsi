@@ -36,7 +36,7 @@ func (e Engine) gatewayContainer() string {
 	return ""
 }
 
-// gatewayGone says that a gateway that does not answer runs no more, so it has no listener to retire: a container has to be stopped
+// gatewayGone says that a gateway that does not answer runs no more, or cannot be told to be this hub's, so it has no listener to retire: a container has to be stopped
 // before the hub's own gateway can take its port, and the hub's own before a container can. failure is what asking it gave.
 func (e Engine) gatewayGone(ctx context.Context, failure error) bool {
 	name := e.gatewayContainer()
@@ -45,6 +45,16 @@ func (e Engine) gatewayGone(ctx context.Context, failure error) bool {
 	}
 	out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "ps", "--filter", "name=^"+name+"$", "--format", "{{.Names}}")...)
 	return err == nil && len(bytes.TrimSpace(out)) == 0
+}
+
+// reportGatewayGone says why nothing is changed in the gateway, and then. An older gateway runs, and whose it is cannot be told: when it is
+// this hub's, what it has open stays open.
+func (e Engine) reportGatewayGone(failure error, then string) {
+	if errors.Is(failure, gateway.ErrOldGateway) {
+		e.report("Warning: a gateway of an earlier gitsi runs there. If it is this hub's, its destinations stay open until the gitsi that it runs is updated and it is started again; " + then)
+		return
+	}
+	e.report("The gateway is not running: " + then)
 }
 
 func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *Plan, stop bool) ([]listenerChange, error) {
@@ -92,7 +102,7 @@ func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *P
 	}
 	before, err := snapshot(e, names)
 	if err != nil && stop && e.gatewayGone(ctx, err) { // it serves nobody, and must not keep the stack from stopping
-		e.report("The gateway is not running: the next up removes from it the destinations that are no longer used")
+		e.reportGatewayGone(err, "the next up removes from it the destinations that are no longer used")
 		return changes, nil
 	}
 	if err != nil {
@@ -183,7 +193,7 @@ func (e Engine) changeListeners(ctx context.Context, old Engine, changes []liste
 		}
 		if _, err := e.Gateway(ctx, engine, cmd); err != nil {
 			if action == "restore" && engine.gatewayGone(ctx, err) { // the up that starts it sets its destinations again
-				e.report("The gateway is not running: its destinations are set again by the next up")
+				e.reportGatewayGone(err, "its destinations are set again by the next up")
 				continue
 			}
 			result = errors.Join(result, componentFailure("gateway", fmt.Errorf("%s listeners: %w", action, err)))
