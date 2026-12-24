@@ -64,8 +64,12 @@ func (r Register) KeepCopy(id string, change func(*Copy)) error {
 	}
 	defer release()
 	all, err := r.Copies()
+	var unread *fs.PathError
+	if errors.As(err, &unread) {
+		return err // Kept would be lost, and what it names would expire
+	}
 	if err != nil {
-		all = map[string]Copy{} // only dates: starting over costs one more copy
+		all = map[string]Copy{} // not valid any more: starting over costs one more copy
 	}
 	c := all[id]
 	change(&c)

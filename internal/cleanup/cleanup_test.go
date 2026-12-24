@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 )
 
@@ -182,5 +183,42 @@ func TestMailboxRemovesAnItemWithDamagedMeta(t *testing.T) {
 	}
 	if exists(dir) {
 		t.Fatal("the damaged item is still on disk")
+	}
+}
+
+// The mailbox of a past hub goes by the date in its name. One that is kept, that cannot be told, or that gitsi did not name, stays.
+func TestAsideRemovesOnlyOldCopiedMailboxes(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	lay := layout.Layout{Home: home, Mailbox: filepath.Join(home, "mailbox")}
+	name := func(age time.Duration) string {
+		return filepath.Join(home, "mailbox.before-"+now.Add(-age).Format("20060102-150405.000"))
+	}
+	old, kept, recent := name(AsideMaxAge+time.Hour), name(AsideMaxAge+2*time.Hour), name(AsideMaxAge-time.Hour)
+	other := filepath.Join(home, "mailbox.before-mine")
+	repos := filepath.Join(home, strings.Replace(filepath.Base(old), "mailbox", "repos", 1))
+	for _, dir := range []string{old, kept, recent, other, repos, lay.Mailbox} {
+		put(t, filepath.Join(dir, "outbox", "x", "data"), "data", 0)
+	}
+	copies := filepath.Join(home, machines.Folder, "copies.json")
+	put(t, copies, "not json", 0)
+	if got := Aside(lay, now, false); len(got) != 0 || !exists(old) {
+		t.Fatalf("without knowing which are kept it removed %+v", got)
+	}
+	if err := os.Remove(copies); err != nil {
+		t.Fatal(err)
+	}
+	if err := (machines.Register{Dir: filepath.Dir(copies)}).KeepCopy("a", func(c *machines.Copy) { c.Kept = []string{kept} }); err != nil {
+		t.Fatal(err)
+	}
+	if got := Aside(lay, now, true); len(got) != 1 || !exists(old) {
+		t.Fatalf("dry-run: %+v", got)
+	}
+	if got := Hub(lay, now, false); len(got) != 1 || got[0].Name != filepath.Base(old) || got[0].Size != 4 || exists(old) {
+		t.Fatalf("%+v", got)
+	}
+	for _, dir := range []string{kept, recent, other, repos, lay.Mailbox} {
+		if !exists(dir) {
+			t.Errorf("%s was removed", dir)
+		}
 	}
 }

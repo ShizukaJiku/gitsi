@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/hubview"
@@ -94,6 +96,11 @@ func (h lost) stoodDown() {
 	}
 	if items, err := (&mailbox.Store{Root: only("mailbox.before-*")}).List(mailbox.Inbox); err != nil || len(items) != 1 {
 		h.Errorf("mailbox: %v %v", items, err)
+	}
+	for _, m := range []*herePC{h.laptop, h.pc} {
+		if got := cleanup.Aside(m.lay(), time.Now().AddDate(1, 0, 0), false); len(got) != 0 {
+			h.Errorf("what may be only on %s expired: %+v", m.name, got)
+		}
 	}
 	if s := h.status(h.laptop); strings.Count(s, ".before-") != 3 {
 		h.Errorf("status does not say where it is: %s", s)

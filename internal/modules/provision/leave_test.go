@@ -7,9 +7,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 )
 
 // A folder in use while the hub hands over: the machine that was the hub says so, and closes it as soon as it can.
@@ -180,4 +183,23 @@ func TestWhatFollowsCedingKnowsTheHubAtAnotherAddress(t *testing.T) {
 			t.Errorf("git does not go to it: %s %v", b, err)
 		}
 	})
+}
+
+// What a change of hub sets aside of the mailbox expires where the new hub has it, and never where it may be the only one.
+func TestTheMailboxSetAsideExpiresOnceCopied(t *testing.T) {
+	h := newHereTest(t)
+	left := &mailbox.Store{Root: filepath.FromSlash(h.pc.lay().Mailbox)} // of an earlier time as the hub, never copied
+	if _, err := left.Add(mailbox.Inbox, mailbox.Text, "only-here", strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pc.moveHere(); err != nil {
+		t.Fatalf("%v\n%s", err, h.laptop.out)
+	}
+	later := time.Now().Add(cleanup.AsideMaxAge + time.Hour)
+	if got := cleanup.Aside(h.laptop.lay(), later, false); len(got) != 1 {
+		t.Errorf("on the machine that was the hub: %+v", got)
+	}
+	if got := cleanup.Aside(h.pc.lay(), later, false); len(got) != 0 || !strings.Contains(h.status(h.pc), "mailbox.before-") {
+		t.Errorf("on the new hub it removed %+v; status: %s", got, h.status(h.pc))
+	}
 }

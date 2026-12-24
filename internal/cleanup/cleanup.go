@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mirror"
 	"github.com/ShizukaJiku/gitsi/internal/progress"
@@ -26,6 +27,7 @@ const (
 	WorkMaxAge    = 30 * 24 * time.Hour // a run -repo working clone nobody used
 	PartMaxAge    = 7 * 24 * time.Hour  // abandoned partial downloads
 	ClipMaxAge    = 7 * 24 * time.Hour  // copies left by 'take -clip'
+	AsideMaxAge   = 7 * 24 * time.Hour  // the mailbox a change of hub set aside
 	// MirrorReportMaxAge: an edge's mirror report on the hub that no cycle renewed (the edge stopped mirroring, or is gone).
 	MirrorReportMaxAge = 14 * 24 * time.Hour
 	// MirrorOrphanMinAge: a local mirror copy of a repo no longer followed is left alone this long (it may be a mirror add in
@@ -36,7 +38,7 @@ const (
 
 // Removed is something that was removed (or would be, with dry-run).
 type Removed struct {
-	What string        `json:"what"` // "inbox", "outbox", "job", "work clone", "partial", "clipboard", "mirror report", "mirror copy"
+	What string        `json:"what"` // "inbox", "outbox", "job", "work clone", "partial", "clipboard", "old mailbox", "mirror report", "mirror copy"
 	Name string        `json:"name"`
 	Size int64         `json:"size"`
 	Age  time.Duration `json:"age_ns"`
@@ -285,7 +287,41 @@ func Hub(lay layout.Layout, now time.Time, dry bool) []Removed {
 	st := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
 	out := append(Mailbox(st, now, dry), Jobs(filepath.FromSlash(lay.Jobs), now, dry)...)
 	out = append(out, Work(filepath.Join(filepath.FromSlash(lay.Home), "work"), filepath.FromSlash(lay.Jobs), now, dry)...)
+	out = append(out, Aside(lay, now, dry)...)
 	return append(out, MirrorReports(mirror.Dir(lay.Home), now, dry)...)
+}
+
+// Aside removes the mailboxes that a change of hub set aside (<mailbox>.before-<date>) more than AsideMaxAge ago: the new hub got
+// what they held. One that may hold what no other machine has is in Copy.Kept, and only the user deletes it.
+func Aside(lay layout.Layout, now time.Time, dry bool) []Removed {
+	all, err := machines.Register{Dir: filepath.Join(filepath.FromSlash(lay.Home), machines.Folder)}.Copies()
+	if err != nil {
+		return nil // which ones to keep cannot be told
+	}
+	box := filepath.FromSlash(lay.Mailbox)
+	entries, err := os.ReadDir(filepath.Dir(box))
+	if err != nil {
+		return nil
+	}
+	var out []Removed
+	for _, e := range entries {
+		date, ok := strings.CutPrefix(e.Name(), filepath.Base(box)+".before-")
+		since, err := time.ParseInLocation("20060102-150405.000", date, time.Local) // a rename does not change the folder's own date
+		if !ok || err != nil || !e.IsDir() || now.Sub(since) <= AsideMaxAge {
+			continue
+		}
+		p, kept := filepath.Join(filepath.Dir(box), e.Name()), false
+		for _, c := range all {
+			kept = kept || slices.ContainsFunc(c.Kept, func(k string) bool { return strings.EqualFold(filepath.Clean(k), p) })
+		}
+		if kept {
+			continue
+		}
+		if size := dirSize(p); dry || os.RemoveAll(p) == nil {
+			out = append(out, Removed{What: "old mailbox", Name: e.Name(), Size: size, Age: now.Sub(since)})
+		}
+	}
+	return out
 }
 
 // MirrorReports removes the edges' mirror reports (internal/mirror) older than MirrorReportMaxAge: each cycle renews its edge's,
