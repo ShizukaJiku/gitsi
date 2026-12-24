@@ -2,6 +2,7 @@ package watchcmd
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,4 +119,24 @@ func contains(s []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// A cycle cut short because watch ends is not a failure of the mirrors.
+func TestACycleCutByTheEndOfWatchSaysNothing(t *testing.T) {
+	r, out := newReactor(config.Watch{Mirror: true}, &fakeSelf{})
+	ctx, cancel := context.WithCancel(context.Background())
+	r.self = func(context.Context, ...string) (string, error) { cancel(); return "", errors.New("exit status 1") }
+	r.mirrorCycle(ctx)
+	if out.String() != "" {
+		t.Fatal(out.String())
+	}
+}
+
+func TestAReactionThatTakesTooLongSaysSo(t *testing.T) {
+	old := selfTimeout
+	defer func() { selfTimeout = old }()
+	selfTimeout = 0
+	if _, err := execSelf(context.Background(), "version"); err == nil || !strings.Contains(err.Error(), "had not finished") {
+		t.Fatal(err)
+	}
 }

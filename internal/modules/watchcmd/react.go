@@ -23,16 +23,22 @@ import (
 // a policy is missing, the command fails and says so, instead of waiting for an answer.
 type selfRunner func(ctx context.Context, args ...string) (string, error)
 
+// selfTimeout is long because an update over a slow link may take a while (a variable in tests).
+var selfTimeout = 30 * time.Minute
+
 func execSelf(ctx context.Context, args ...string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute) // an update over a slow link may take a while
+	ctx, cancel := context.WithTimeout(ctx, selfTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Stdin = strings.NewReader("")
 	out, err := procx.Background(cmd).CombinedOutput()
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("stopped: it had not finished after %s (was this machine asleep?)", selfTimeout)
+	}
 	return string(out), err
 }
 
@@ -134,6 +140,9 @@ func (r *reactor) mirrorOn() bool {
 // prints nothing, and the same line is not repeated cycle after cycle (an origin that stays down).
 func (r *reactor) mirrorCycle(ctx context.Context) {
 	out, err := r.self(ctx, "--json", "mirror", "sync")
+	if ctx.Err() != nil {
+		return // watch is ending and cut the cycle short: that is not a failure
+	}
 	var res struct {
 		Repos []struct {
 			Name  string `json:"name"`

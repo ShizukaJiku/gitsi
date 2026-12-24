@@ -11,6 +11,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - The tray icon, its menu and the message dialogs looked blurred on a scaled display: they are drawn in the monitor's own pixels. (#278)
+- A git error starts with its reason, so tables and `watch` no longer cut it off after the command. `watch` does not report a mirror cycle as
+  failed because it was quitting or restarting, and says when one passed its 30 minutes. (#279)
 
 ## [5.0.2] - 2026-12-23
 

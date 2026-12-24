@@ -63,7 +63,11 @@ func (g *Git) Out(ctx context.Context, args ...string) (string, error) {
 		if fe := fault.Classify(errOut, fault.Where{}); fe != nil {
 			return strings.TrimSpace(out), fe // e.g. the hub's key or host key, when git goes over ssh
 		}
-		return strings.TrimSpace(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(errOut))
+		err = fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		if reason := strings.TrimSpace(errOut); reason != "" {
+			err = fmt.Errorf("%s (%w)", reason, err) // the reason first: a table or a log cuts the end
+		}
+		return strings.TrimSpace(out), err
 	}
 	return strings.TrimSpace(out), nil
 }
