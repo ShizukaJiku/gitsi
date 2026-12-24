@@ -15,6 +15,11 @@ gitsi devstack stop --manifest examples/devstack/devstack.yml --env local
 The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:18196/` returns Redis's `PONG`. Its
 `unrelated` service stays off. Add it explicitly with a second `--service` if needed.
 
+To check a manifest from an edge without touching the project the others use, run `gitsi devstack plan -manifest <path>/devstack.yml`:
+the hub reads a temporary copy, and neither the registered revision nor what runs changes. Only `gitsi devstack register`, on the hub,
+replaces the registered one. The plan needs every file the manifest names (`files`, `compose`, the environments' `values` and
+`overrides`, and the inputs of `build`) next to it; private values and data are not among them.
+
 ## Manifest
 
 | Entry | Meaning |
@@ -23,7 +28,7 @@ The example starts an HTTP API and its Redis database. GET `http://127.0.0.1:181
 | `files` | Public project assets referenced by Compose, setup commands, or the manifest. Paths are relative to the manifest. A listed directory includes its regular files. |
 | `compose` | Compose groups with ordered `files`, optional interpolation `values` files and an optional stable Compose project `name`. The directory of the first file resolves Compose paths. |
 | `components` | Each runtime entry names a Compose `group` and `service`. `kind` can be `infra`, `job`, `service` (default) or `virtual`. Components can add `requires`, document `uses`, declare `labels` and list required Compose interpolation variables. |
-| `repositories`, `build` | Repositories name an `origin` and `branch`. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile (`skip_test_compile: true` builds with `-Dmaven.test.skip=true`, so the tests are not even compiled: faster, but it breaks a module whose test jar another one needs), `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
+| `repositories`, `build` | Repositories name an `origin` and `branch`. The `origin` is a URL that the edge running `plan` or `up` can read without questions (`git ls-remote <origin>`), not an ssh alias of the hub itself. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile (`skip_test_compile: true` builds with `-Dmaven.test.skip=true`, so the tests are not even compiled: faster, but it breaks a module whose test jar another one needs), `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
 | `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
 | `always` | Components every selection includes, in addition to what it names. |
 | `parallel`, `components.*.starts_after` | With `parallel: N` (1 to 32) services start without waiting for the services they require, at most N at a time; infrastructure that does not require each other also starts together, and a job waits for what comes before it. A service that cannot start without one of its `requires` names it in `starts_after`. Without `parallel`, each level of `requires` waits for the one below. |

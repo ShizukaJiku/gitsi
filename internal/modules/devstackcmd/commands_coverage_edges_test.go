@@ -28,7 +28,7 @@ func TestPrintStillRunningSkipsRemoteAndVirtualComponents(t *testing.T) {
 		{Name: "provided-secret", Kind: "virtual", Reasons: []string{"api"}},
 		{Name: "cache", Kind: "service", Reasons: []string{"shared by api"}},
 	}}}
-	printStillRunning(env, state, "sample", "dev", false)
+	printStillRunning(env, state, nil, "sample", "dev", false)
 	for _, want := range []string{"Still running: cache (shared by api)", "gitsi devstack stop --project sample --env dev"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("output misses %q: %s", want, stdout.String())

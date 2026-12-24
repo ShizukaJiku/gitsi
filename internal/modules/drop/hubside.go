@@ -18,6 +18,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/progress"
 )
 
 // hubTake is 'gitsi take' on the hub: it takes out of the inbox what the edge sent, with the same options as on the edge. Plain
@@ -42,10 +43,13 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 	if err := os.MkdirAll(o.dir, 0o755); err != nil {
 		return err
 	}
+	failed := 0
 	for _, it := range items {
 		dest, err := fetchAndPlace(env, it, o.dir, localFetch(st, it))
 		if err != nil {
-			return fmt.Errorf("%s: %w", it.Name, err)
+			failed++
+			fmt.Fprintf(env.Stderr, "%s (%s): %v\n", it.Name, progress.ShortID(it.ID), err)
+			continue
 		}
 		if it.Kind != mailbox.Text {
 			fmt.Fprintf(env.Stdout, "Received: %s -> %s\n", it.Name, dest)
@@ -55,6 +59,9 @@ func (m mod) hubTake(ctx context.Context, env *module.Env, args []string) error 
 				return err
 			}
 		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d item(s) were not received; they stay in the inbox", failed)
 	}
 	return nil
 }
@@ -126,7 +133,7 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 	}()
 	for _, s := range srcs {
 		if s.Excluded > 0 {
-			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude\n", s.Name, s.Excluded)
+			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude or .gitsiignore\n", s.Name, s.Excluded)
 		}
 	}
 	if err := checkUncompressed(srcs); err != nil {

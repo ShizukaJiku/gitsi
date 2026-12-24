@@ -211,8 +211,8 @@ func (h *Handler) serveGet(ctx context.Context, req GetReq, w io.Writer) error {
 		if rerr != nil && !errors.Is(rerr, io.EOF) {
 			return rerr
 		}
-		if n == 0 {
-			break
+		if n == 0 { // it ends the answer cleanly, so the edge can go on with the next item
+			return fmt.Errorf("the stored content is damaged: %d of %d bytes", off, it.Size)
 		}
 	}
 	return proto.WriteFrame(w, proto.Frame{Kind: proto.KindPutEnd})

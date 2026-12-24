@@ -233,7 +233,7 @@ func prepareGatewayTargets(setup context.Context, edge, hub control, watch <-cha
 			Targets   map[string]struct{ Revisions []uint64 }
 		}
 		if err != nil || json.Unmarshal(raw, &status) != nil || !status.Connected {
-			return errors.New("paired SSH gateway identity has not connected")
+			return notConnected(ctx, edge, id)
 		}
 		for _, t := range targets {
 			if !slices.Contains(status.Targets[t.name].Revisions, candidates[t.name].Revision) {
@@ -251,6 +251,25 @@ func prepareGatewayTargets(setup context.Context, edge, hub control, watch <-cha
 		}
 	}
 	return candidates, nil
+}
+
+// notConnected says why the project's gateway does not see this edge, from what the edge's own side knows.
+func notConnected(ctx context.Context, edge control, id string) error {
+	var own struct {
+		Connected bool
+		Status    string `json:"connection_status"`
+	}
+	raw, err := edge(ctx, gateway.Command{Verb: "status"})
+	if err == nil {
+		err = json.Unmarshal(raw, &own)
+	}
+	switch {
+	case err != nil || !own.Connected && own.Status == "":
+		return fmt.Errorf("this edge (%s) has not connected to the project's gateway", id)
+	case own.Connected:
+		return fmt.Errorf("this edge (%s) is connected to another gateway of the hub, not to the project's: the edges reach the one at GITSI_GATEWAY_CONTROL of the hub's user (127.0.0.1:9182 without it), which must be the address the project's gateway publishes", id)
+	}
+	return fmt.Errorf("this edge (%s) has not connected to the project's gateway: %s", id, own.Status)
 }
 
 func waitGateway(ctx context.Context, done <-chan error, check func(context.Context) error) error {

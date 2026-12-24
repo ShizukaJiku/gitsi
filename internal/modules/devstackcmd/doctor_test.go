@@ -65,8 +65,8 @@ func TestStopSaysWhatKeepsRunningAndHowToStopAll(t *testing.T) {
 		{Name: "mq", Kind: "remote"},
 	}}}
 	var out bytes.Buffer
-	printStillRunning(&module.Env{Stdout: &out}, s, "shop", "dev", false)
-	for _, want := range []string{"Still running: db (required by api)", "gitsi devstack stop --project shop --env dev"} {
+	printStillRunning(&module.Env{Stdout: &out}, s, []string{"db", "web"}, "shop", "dev", false)
+	for _, want := range []string{"Not stopped: db, because what keeps running needs it (required by api).", "Still running: db (required by api)", "gitsi devstack stop --project shop --env dev"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("lacks %q: %s", want, out.String())
 		}
@@ -75,7 +75,7 @@ func TestStopSaysWhatKeepsRunningAndHowToStopAll(t *testing.T) {
 		t.Errorf("a remote destination is not a running component: %s", out.String())
 	}
 	out.Reset()
-	printStillRunning(&module.Env{Stdout: &out}, devstack.State{Applied: &devstack.Plan{}}, "", "dev", false)
+	printStillRunning(&module.Env{Stdout: &out}, devstack.State{Applied: &devstack.Plan{}}, []string{"db"}, "", "dev", false)
 	if out.Len() != 0 {
 		t.Errorf("nothing left, nothing said: %q", out.String())
 	}

@@ -269,6 +269,7 @@ gitsi send                                 # what you copied (Ctrl+C in Explorer
 gitsi take                                 # the latest, to the clipboard: text as text; a file or folder to paste with Ctrl+V
 gitsi send report.pdf folder\              # paths: files and folders (compressed tar); repeating the command resumes
 gitsi send proj\ -exclude node_modules -exclude *.log   # skips entries by name when packing folders (it does not read content)
+                                                       # or always: a .gitsiignore in the folder, one pattern per line
 gitsi send -text "message"                 # or: type notes.txt | gitsi send -text - -name notes.txt
 gitsi take -last                           # the latest, to Downloads\gitsi
 gitsi take -list                           # [1] report.pdf  [2] meeting notes ...

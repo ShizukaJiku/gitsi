@@ -294,3 +294,24 @@ func allowRunnerJobNesting(t *testing.T) {
 	detachWorker = testDetachWorker
 	t.Cleanup(func() { detachWorker = old })
 }
+
+// Another query that looks at a finished job at the same time holds its lock for an instant: the job is not running for that.
+func TestAFinishedJobIsNotRunningWhileAnotherQueryLooksAtIt(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "0123abcd")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"meta.json": `{"exe":"go"}`, "exit": "0"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release, err := fsx.Lock(filepath.Join(dir, "running"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(5*time.Millisecond, release)
+	if j, err := nativeJob(dir); err != nil || j.State != "exited" {
+		t.Fatalf("%+v %v", j, err)
+	}
+}

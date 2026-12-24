@@ -98,6 +98,9 @@ func TestPrepareGatewayTargetsProbesOnlyTheAdvertisedRevision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var edgeCalls, hubCalls []string
 			edge := func(_ context.Context, cmd gateway.Command) (json.RawMessage, error) {
+				if cmd.Verb == "status" { // only asked to explain why the hub does not see the edge
+					return json.RawMessage(`{"connected":false}`), nil
+				}
 				edgeCalls = append(edgeCalls, cmd.Verb)
 				switch cmd.Verb {
 				case "devstack-targets":

@@ -59,7 +59,7 @@ func (b *bridge) HandleSession(ctx context.Context, first proto.Frame, in io.Rea
 	}
 	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", b.address)
 	if err != nil {
-		return errors.New("gateway is not running on the hub")
+		return errors.New("the gateway is not running on the hub: start it there with gitsi gateway up")
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })

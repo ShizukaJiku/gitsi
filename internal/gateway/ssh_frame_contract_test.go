@@ -47,7 +47,7 @@ func TestRegisterEdgeRejectsUntrustedCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply.Type != "result" || reply.Failure != "gateway edge authentication failed" {
+	if reply.Type != "result" || reply.Failure != "its key is not the one the hub trusts for edge edge-1" {
 		t.Fatalf("untrusted registration reply = %+v", reply)
 	}
 	<-done

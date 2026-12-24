@@ -25,10 +25,14 @@ type edgeSession struct {
 
 func (r *runtime) registerEdge(conn net.Conn, first message, credential string) {
 	r.mu.Lock()
-	valid := credential != "" && equal(r.state.Trusted[first.ID], credential)
+	valid, known := credential != "" && equal(r.state.Trusted[first.ID], credential), r.state.Trusted[first.ID] != ""
 	r.mu.Unlock()
 	if !valid {
-		_ = write(conn, message{Type: "result", Failure: "gateway edge authentication failed"})
+		failure := "its key is not the one the hub trusts for edge " + first.ID
+		if !known {
+			failure = "the hub does not trust edge " + first.ID
+		}
+		_ = write(conn, message{Type: "result", Failure: failure})
 		return
 	}
 	conn.SetDeadline(time.Now().Add(12 * time.Second))
@@ -246,6 +250,16 @@ func (r *runtime) setEdgeStatus(connected bool, status string) {
 	r.mu.Unlock()
 }
 
+// refusal is what the edge shows when the hub does not take it, with the command that fixes the usual cause (devstack trusts its
+// own edges, in the project's gateway).
+func refusal(o Options, reason string) string {
+	text := "the hub did not accept this edge: " + strings.ToValidUTF8(reason[:min(len(reason), 300)], "")
+	if strings.Contains(reason, "trust") && o.IdentityFile != "" && !strings.HasPrefix(o.ID, "ds-") {
+		text += ". To trust it, from this edge: Get-Content '" + o.IdentityFile + ".pub' | gitsi run 'gitsi gateway edge trust " + o.ID + " -public-key-file -'"
+	}
+	return text
+}
+
 // edgeSession serves the hub's requests over one SSH session until it fails or the policy is disabled, which closes every
 // connection it carries. It returns what to show and whether the hub refused this edge.
 func (r *runtime) edgeSession(c *hubclient.Conn) (string, bool) {
@@ -254,7 +268,11 @@ func (r *runtime) edgeSession(c *hubclient.Conn) (string, bool) {
 	}
 	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID, Edge: r.opts.Who})
 	if err != nil || reply.Type != "ready" {
-		return "hub did not accept gateway registration; check trust, startup and that both run the same gitsi", true
+		reason := reply.Failure
+		if reason == "" && err != nil {
+			reason = err.Error()
+		}
+		return refusal(r.opts, reason), true
 	}
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -70,7 +71,7 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 		case "-id":
 			fs.StringVar(&opts.id, "id", "", "trusted edge identity")
 		case "-public-key-file":
-			fs.StringVar(&opts.publicKey, "public-key-file", "", "public key already paired with the Gitsi hub")
+			fs.StringVar(&opts.publicKey, "public-key-file", "", "public key already paired with the Gitsi hub; - reads it from the input")
 		case "-token-file":
 			fs.StringVar(&opts.token, "token-file", "", "file containing the edge's shared secret")
 		case "-edge-only":
@@ -143,7 +144,7 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 			if opts.token != "" {
 				return usage(env, "choose -public-key-file or -token-file")
 			}
-			key, err := os.ReadFile(opts.publicKey)
+			key, err := readPublicKey(env, opts.publicKey)
 			if err != nil {
 				return fmt.Errorf("read edge public key: %w", err)
 			}
@@ -174,6 +175,15 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 				"start": "gitsi gateway up"})
 		case "logs": // connections.log is the history: it is read without the process
 			return env.PrintJSON(gateway.ReadLog(local.Directory, cmd.Name))
+		case "edge": // trust is a file the gateway reads when it starts
+			value, err := gateway.Offline(local, cmd)
+			if err != nil {
+				return err
+			}
+			if !env.Quiet {
+				fmt.Fprintln(env.Stderr, "The gateway is not running here: this is what it will use when it starts (gitsi gateway up).")
+			}
+			return env.PrintJSON(value)
 		}
 	}
 	if err != nil {
@@ -183,6 +193,14 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 		return nil
 	}
 	return env.PrintJSON(value)
+}
+
+// readPublicKey reads the key from a file, or from the input with "-".
+func readPublicKey(env *module.Env, path string) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(io.LimitReader(env.Stdin, 8193))
+	}
+	return os.ReadFile(path)
 }
 
 func parsePositionals(cmd *gateway.Command, pos []string) error {

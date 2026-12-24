@@ -2,6 +2,7 @@ package gatewaycmd
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -68,4 +69,36 @@ func TestEdgeStartupReportsTokenReadFailure(t *testing.T) {
 		return
 	}
 	t.Fatal("up command is not registered")
+}
+
+// The edge's key can come by the input, and the gateway does not need to run: pairing is one command from the edge.
+func TestTrustReadsTheKeyFromTheInputWithoutTheGateway(t *testing.T) {
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	t.Setenv("GITSI_GATEWAY_CONTROL", "127.0.0.1:1")
+	cfg := config.Default()
+	cfg.Role = config.RoleHub
+	blob := append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), make([]byte, 32)...)
+	run := func(in string, args ...string) string {
+		var out bytes.Buffer
+		env := &module.Env{Config: cfg, Stdin: strings.NewReader(in), Stdout: &out, Stderr: &out}
+		for _, command := range New().Commands() {
+			if command.Name == "edge" {
+				if err := command.Run(t.Context(), env, args); err != nil {
+					return err.Error()
+				}
+				return out.String()
+			}
+		}
+		return ""
+	}
+	got := run("ssh-ed25519 "+base64.StdEncoding.EncodeToString(blob)+" laptop\n", "trust", "laptop", "-public-key-file", "-")
+	if !strings.Contains(got, `"trust"`) || !strings.Contains(got, "not running here") {
+		t.Fatal(got)
+	}
+	if got = run("", "list"); !strings.Contains(got, `"laptop": false`) {
+		t.Fatal(got)
+	}
+	if got = run("not a key", "trust", "other", "-public-key-file", "-"); !strings.Contains(got, "Ed25519") {
+		t.Fatal(got)
+	}
 }

@@ -1130,3 +1130,55 @@ func TestAFailedHubSendLeavesNoTemporaryFiles(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+// A folder's .gitsiignore leaves out what it lists, besides -exclude, and send says so.
+func TestSendFolderWithIgnoreFile(t *testing.T) {
+	r := newRig(t)
+	r.file("proy/.gitsiignore", "# local data\r\ndata\r\n\r\n*.key\r\n")
+	r.file("proy/devstack.yml", "M")
+	r.file("proy/data/big.bin", "B")
+	r.file("proy/tls/server.key", "K")
+	dir := filepath.Join(r.home, "src", "proy")
+	if err := r.m.send(context.Background(), r.edge, []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.eOut.String(), "2 item(s) left out by -exclude or .gitsiignore") {
+		t.Fatal(r.eOut)
+	}
+	dest := filepath.Join(r.home, "out")
+	if err := r.m.take(context.Background(), r.hubEnv, []string{"-dir", dest}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"devstack.yml": true, "tls": true, "data": false, "tls/server.key": false} {
+		if _, err := os.Stat(filepath.Join(dest, "proy", name)); (err == nil) != want {
+			t.Errorf("%s arrived: %v", name, err == nil)
+		}
+	}
+	r.file("proy/.gitsiignore", "[bad")
+	if err := r.m.send(context.Background(), r.edge, []string{dir}); err == nil || !strings.Contains(err.Error(), ".gitsiignore") {
+		t.Fatal(err)
+	}
+}
+
+// On the hub, as on an edge, an item that cannot be saved does not keep the others from being received.
+func TestHubTakeGoesOnAfterAnItemThatFails(t *testing.T) {
+	r := newRig(t)
+	for _, name := range []string{"one.txt", "two.txt"} {
+		if err := r.m.send(context.Background(), r.edge, []string{r.file(name, name)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dest := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dest, "one.txt"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.take(context.Background(), r.hubEnv, []string{"-dir", dest}); err == nil || !strings.Contains(err.Error(), "1 item(s) were not received") {
+		t.Fatal(err)
+	}
+	if readFile(t, filepath.Join(dest, "one.txt")) != "mine" || readFile(t, filepath.Join(dest, "two.txt")) != "two.txt" {
+		t.Fatal("the first file must stay as it was and the second must arrive")
+	}
+	if left, err := store(r.hubEnv.Config).List(mailbox.Inbox); err != nil || len(left) != 1 || left[0].Name != "one.txt" {
+		t.Fatalf("%+v %v", left, err)
+	}
+}

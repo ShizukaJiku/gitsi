@@ -17,19 +17,23 @@ header injection or a web administration interface. An HTTP-aware service or pro
 
 ## Start and authorize
 
-Pair the machines with the existing `gitsi setup hub` and `gitsi setup edge` process. Run `gitsi gateway up` on the hub.
-Authorize the edge using the public half of its already paired Gitsi Ed25519 SSH key:
+A devstack needs none of this: `gitsi devstack up` and `gitsi devstack connect` start its gateway and pair the edge by themselves.
+For a gateway of your own, with the machines already paired (`gitsi setup hub`, `gitsi setup edge`):
 
-```powershell
-gitsi gateway edge trust edge-dev -public-key-file C:/path/to/edge-gitsi-key.pub
-```
+1. On the hub: `gitsi policy set gateway on`, then `gitsi gateway up`, and leave it open.
+2. On the edge, turn it on and have the hub trust the key it is already paired with (this works before step 1 too):
 
-Then enable and start the gateway on the edge:
+   ```powershell
+   gitsi policy set gateway on
+   Get-Content C:/path/to/edge-gitsi-key.pub | gitsi run 'gitsi gateway edge trust edge-dev -public-key-file -'
+   ```
 
-```powershell
-gitsi policy set gateway on
-gitsi gateway up -id edge-dev
-```
+3. On the edge: `gitsi gateway up -id edge-dev`, and leave it open. `gitsi gateway status` in another terminal says whether the hub
+   accepted it and, when it did not, why.
+
+The edges reach **one** gateway of a hub, the one at `GITSI_GATEWAY_CONTROL` (default `127.0.0.1:9182`). A devstack whose gateway is
+a container usually publishes it there: a second gateway on another port, with that variable changed on the hub, takes the edges
+away from the first. When `gateway up` cannot start, it says what holds the port, and `gitsi gateway logs` keeps the reason.
 
 The daemon challenges the edge to prove ownership of its configured Gitsi SSH key when it registers.
 Both machines need OpenSSH `ssh-keygen` with `-Y` support. For an already deployed edge using a token, the legacy
