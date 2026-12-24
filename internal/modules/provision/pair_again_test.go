@@ -161,8 +161,8 @@ func TestSetupHubForAnotherAccountUsesItsProfile(t *testing.T) {
 	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
-	if _, err := os.Stat(filepath.Join(mine, ".gitsi")); !os.IsNotExist(err) {
-		t.Error("the administrator's own profile was used", err)
+	if left, _ := filepath.Glob(filepath.Join(mine, ".gitsi", "[^c]*")); len(left) != 0 { // only that it is a hub
+		t.Error("the administrator's own profile was used", left)
 	}
 	if _, err := os.Stat(filepath.Join(theirs, ".gitsi", "config.json")); err != nil {
 		t.Error(err)
@@ -299,22 +299,42 @@ func TestClosingAHubOfAnotherAccountFindsItsKeys(t *testing.T) {
 		back()
 	}
 	back()
+	h.env.Config.Hub.Host = "203.0.113.7" // of before: setup hub saved in both that this is the hub
+	h.env.Config.Role = config.RoleHub
+	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") || h.sys.files[h.keys] == "" {
+		t.Fatal(err)
+	}
+	h.sys.profile = "" // the account cannot be found
+	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") {
+		t.Fatal(err)
+	}
+	h.sys.profile = filepath.Dir(filepath.Dir(h.keys))
+	// the hub moved, and that account became its reserve
 	change(func(c *config.Config) { c.Role, c.Reserve.Host = config.RoleEdge, "192.0.2.1" })
-	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "run this with that account") {
-		t.Fatal(err)
-	}
-	profile := h.sys.profile
-	h.sys.profile = ""
-	back()
-	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "nothing was changed") || h.sys.files[h.keys] == "" {
-		t.Fatal(err)
-	}
-	h.sys.profile = profile
-	// the hub went elsewhere, and only the account that paired this machine again knows it
-	change(func(c *config.Config) { c.Role, c.Reserve.Host = config.RoleHub, "" })
-	h.env.Config.Hub.Host = "203.0.113.7"
 	_ = endReserve(t.Context(), h.env, h.sys, false) // no hub to tell it
 	if got := strings.TrimSpace(h.sys.files[h.keys]); got != "" {
 		t.Error("still log in:", got)
+	}
+	if err := theirs.use(h.env); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := config.Load(); err != nil || c.Reserve.Host != "" || len(c.Edges) != 0 {
+		t.Error("still a reserve", c, err)
+	}
+	back()
+}
+
+func TestSetupHubForAnotherAccountIsRememberedByWhoRanIt(t *testing.T) {
+	h := newTestHub(t)
+	mine := os.Getenv("USERPROFILE")
+	h.sys.profile = t.TempDir()
+	h.env.Config.Hub.Host = "203.0.113.7" // it was an edge
+	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatal(err, h.out)
+	}
+	t.Setenv("USERPROFILE", mine)
+	t.Setenv("HOME", mine)
+	if c, err := config.Load(); err != nil || c.Role != config.RoleHub || len(c.Edges) != 0 {
+		t.Fatal(c, err)
 	}
 }

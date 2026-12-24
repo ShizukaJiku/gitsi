@@ -342,9 +342,7 @@ func setupReserve(ctx context.Context, env *module.Env, sys System, opts HubOpti
 // endReserve is `setup hub -reserve -off`: the SSH server this machine opened as a reserve closes, and the hub forgets it as one.
 // Running it again finishes what failed.
 func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) error {
-	if env.Config.Role == config.RoleHub {
-		return errors.New("this machine is the hub: move the hub first, with 'gitsi move here' on another machine")
-	}
+	isHub := errors.New("this machine is the hub: move the hub first, with 'gitsi move here' on another machine")
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -358,23 +356,24 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 		return fmt.Errorf("could not read which user sshd admits: %w", err)
 	}
 	opts, edges := hubUserOptions(user), env.Config.Edges
-	// it may have been a hub prepared for another account, whose configuration then has the machines it admits, or still be one
+	// it may have been prepared for another account, whose configuration then has what it is and the machines it admits
 	mine, account := self(env), identity{}
-	profile, err := actAs(ctx, env, sys, user)
-	if err != nil {
-		return fmt.Errorf("nothing was changed: this machine admits the others as another account, and what it is there could not be read: %w", err)
-	}
-	if profile != "" {
+	switch profile, err := profileOf(ctx, sys, user); {
+	case strings.EqualFold(user, mine.user) || err != nil: // or that account is no longer there
+		if mine.cfg.Role == config.RoleHub {
+			return isHub
+		}
+	default:
+		if _, err := actAs(ctx, env, sys, user); err != nil {
+			return fmt.Errorf("nothing was changed: %w", err)
+		}
 		account, opts.UserProfile, edges = self(env), profile, env.Config.Edges
 		if err := mine.use(env); err != nil {
 			return err
 		}
-		if account.cfg.Reserve.Host != "" && mine.cfg.Reserve.Host == "" { // the hub knows it by that account's identity
-			return fmt.Errorf("nothing was changed: the account %s made this machine a reserve: run this with that account", user)
-		}
-		// that account may not know that the hub is elsewhere now, but the one running this does when it has another hub
-		if h := mine.cfg.Hub.Host; account.cfg.Role == config.RoleHub && (h == "" || isThisMachine(ctx, h)) {
-			return fmt.Errorf("this machine is the hub, prepared for the account %s: move the hub first, with 'gitsi move here' on another machine", user)
+		// when the hub went elsewhere, the account that paired this machine with it knows before that one
+		if account.cfg.Role == config.RoleHub && (mine.cfg.Role == config.RoleHub || mine.cfg.Hub.Host == "") {
+			return isHub
 		}
 	}
 	list, _ := uninstaller{home: home, programData: programData, sys: sys}.hubSteps()
@@ -419,10 +418,20 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 	if err != nil {
 		return err
 	}
-	if account.cfg != nil && len(account.cfg.Edges) > 0 {
+	id, err := machines.LocalID()
+	if err != nil {
+		return err
+	}
+	if account.cfg != nil && (len(account.cfg.Edges) > 0 || account.cfg.Reserve.Host != "") {
 		err := account.use(env)
+		if err == nil && account.cfg.Reserve.Host != "" { // the hub knows the reserve by that account's
+			id, err = machines.LocalID()
+		}
 		if err == nil {
-			err = account.cfg.Update(func(c *config.Config) error { c.Edges = nil; return nil })
+			err = account.cfg.Update(func(c *config.Config) error {
+				c.Reserve, c.Edges = config.Reserve{}, nil
+				return nil
+			})
 		}
 		if err := errors.Join(err, mine.use(env)); err != nil {
 			return err
@@ -430,13 +439,9 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 	}
 	_ = policy.Audit(env.Config.Policy, "setup.reserve-off", "")
 	fmt.Fprintf(env.Stdout, "No other machine logs in here now. What the hub copied, private values included, stays in %s\n", layout.ForHub(env.Config, home).Home)
-	id, err := machines.LocalID()
-	if err != nil {
-		return err
-	}
 	me := machines.Machine{ID: id, Name: localName(), Version: version.Version}
 	if err := env.CallHub(ctx, reserveLoginOp, reserveLogin{Me: me}, &struct{}{}, nil); err != nil {
-		return fmt.Errorf("the hub was not told, and it still counts on this machine: run this again when it answers: %w", err)
+		return fmt.Errorf("the hub was not told, and it still counts on this machine: run this again when it answers, or remove it there with gitsi setup hub rm: %w", err)
 	}
 	fmt.Fprintln(env.Stdout, "The hub no longer counts on it: OK")
 	return nil

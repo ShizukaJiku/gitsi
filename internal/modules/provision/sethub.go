@@ -543,7 +543,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	}
 
 	if profile != "" {
-		if err := adopt(env, me); err != nil {
+		if err := adopt(env, me, true); err != nil {
 			return err
 		}
 	}
@@ -690,10 +690,11 @@ func addEdges(c *config.Config, edges []config.Edge) {
 	}
 }
 
-// adopt moves the edges recorded in the configuration of from to the one in use now, which actAs loaded.
-func adopt(env *module.Env, from identity) error {
+// adopt moves the edges recorded in the configuration of from to the one in use now, which actAs loaded. hub: this machine
+// is one now, which from remembers too, until it pairs it with another.
+func adopt(env *module.Env, from identity, hub bool) error {
 	edges := from.cfg.Edges
-	if len(edges) == 0 {
+	if len(edges) == 0 && !hub {
 		return nil
 	}
 	if err := env.Config.Update(func(c *config.Config) error { addEdges(c, edges); return nil }); err != nil {
@@ -703,7 +704,13 @@ func adopt(env *module.Env, from identity) error {
 	if err := from.use(env); err != nil {
 		return errors.Join(err, now.use(env))
 	}
-	return errors.Join(from.cfg.Update(func(c *config.Config) error { c.Edges = nil; return nil }), now.use(env))
+	return errors.Join(from.cfg.Update(func(c *config.Config) error {
+		c.Edges = nil
+		if hub {
+			c.Role = config.RoleHub
+		}
+		return nil
+	}), now.use(env))
 }
 
 const profileScript = `$ErrorActionPreference = 'Stop'
