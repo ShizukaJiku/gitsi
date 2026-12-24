@@ -537,7 +537,7 @@ func moveRequest(ctx context.Context, env *module.Env, home string) (moveStart, 
 	}
 	h, you := cfg.Hub, hubAsReserve(cfg.Hub, home)
 	if you.HostKey == "" {
-		return moveStart{}, fmt.Errorf("the host key of %s is not in ~/.ssh/known_hosts, so the edges could not recognize it later: gitsi setup edge -host %s -user %s", h.Host, h.Host, h.User)
+		return moveStart{}, fmt.Errorf("the host key of %s is not in ~/.ssh/known_hosts, so the edges could not recognize it later: %s", h.Host, pairAgain(h))
 	}
 	known, err := machines.KnownMandate()
 	return moveStart{ID: id, You: you, Term: known.Term}, err

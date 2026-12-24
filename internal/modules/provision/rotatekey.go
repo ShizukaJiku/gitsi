@@ -135,6 +135,9 @@ func RotateKey(ctx context.Context, d KeyDeps, cfg *config.Config, o KeyOptions)
 		if oldKey == "" {
 			oldKey = current
 		}
+		if prev := cfg.Hub.PrevKeyFile; prev != "" && !samePath(prev, newKey) && !samePath(prev, current) {
+			return "", fmt.Errorf("the key before this one (%s) still logs in to the hub, and only one is remembered: remove it first with gitsi setup key -key \"%s\" -retire-old. Nothing was changed", prev, current)
+		}
 		if !exists(newKey) {
 			fmt.Fprintf(d.Out, "Generating the new key %s\n", newKey)
 			if err := d.Keygen(ctx, newKey); err != nil {

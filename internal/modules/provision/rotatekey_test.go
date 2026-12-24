@@ -198,6 +198,12 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 		t.Fatal("the new one must not be duplicated")
 	}
 
+	// a third key while the first one still logs in: it would be forgotten there
+	_, err = RotateKey(context.Background(), w.deps(t), w.cfg, KeyOptions{SSHDir: w.sshDir, NewKey: filepath.Join(w.sshDir, "third")})
+	if err == nil || !strings.Contains(err.Error(), "-retire-old") || w.cfg.Hub.KeyFile != w.newKey {
+		t.Fatal(err)
+	}
+
 	// 3. retire the old one (in another run, as the user would). A reserve admits it still
 	w.out.Reset()
 	if err := w.rotate(t, true); err != nil {

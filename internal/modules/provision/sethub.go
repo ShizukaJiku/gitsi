@@ -480,6 +480,26 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		}
 	}
 
+	folders := func(c *config.Config) {
+		if *homeDir != "" {
+			c.Home = *homeDir
+		}
+		if *reposDir != "" {
+			c.ReposDir = *reposDir
+		}
+	}
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	preview := *env.Config
+	folders(&preview)
+	if lay := layout.ForHub(&preview, userHome); !filepath.IsAbs(filepath.FromSlash(lay.Home)) || !filepath.IsAbs(filepath.FromSlash(lay.Repos)) {
+		return errors.New("-home and -repos-dir must be absolute paths. Nothing was changed")
+	} else if err := lay.Check(); err != nil {
+		return fmt.Errorf("%w. Nothing was changed", err)
+	}
+
 	if err := SetupHub(ctx, sys, opts); err != nil {
 		return err
 	}
@@ -488,17 +508,8 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	}
 
 	// Hub role and layout: THIS machine decides it (defaults unless given) and announces it to the edges.
-	userHome, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
 	err = env.Config.Update(func(c *config.Config) error {
-		if *homeDir != "" {
-			c.Home = *homeDir
-		}
-		if *reposDir != "" {
-			c.ReposDir = *reposDir
-		}
+		folders(c)
 		c.Role = config.RoleHub
 		recordEdge(c, *edge, fingerprint, opts.addresses())
 		return EnsureHubDirs(layout.ForHub(c, userHome)) // the folders before the role that announces them
@@ -541,6 +552,6 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		hubIP = pickIP(ips, opts.addresses()[0])
 	}
 	fp, _ := hubHostFingerprint(sys, opts.ProgramData) // when it cannot be read, the command is printed without a fingerprint
-	fmt.Fprint(env.Stdout, pairingGuidance(fp, hubIP, opts.User))
+	fmt.Fprint(env.Stdout, pairingGuidance(fp, hubIP, opts.User, opts.Port))
 	return nil
 }

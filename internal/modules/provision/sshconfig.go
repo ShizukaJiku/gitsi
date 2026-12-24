@@ -1,9 +1,17 @@
 package provision
 
 import (
+	"context"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
 
 const (
@@ -117,4 +125,24 @@ func blockCloses(lines []string) bool {
 		}
 	}
 	return false
+}
+
+// aliasOverridden says when something before gitsi's block in ~/.ssh/config, such as a Host *, wins over it: ssh keeps the first value
+// it finds, so git would log in another way than gitsi, which passes its own. "" when all is well or ssh cannot say.
+func aliasOverridden(ctx context.Context, sshDir string, hub config.Hub) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := procx.Background(exec.CommandContext(ctx, "ssh", "-G", "-F", filepath.Join(sshDir, "config"), hub.HostAlias())).Output()
+	if err != nil {
+		return ""
+	}
+	want := map[string]string{"user": hub.User, "port": strconv.Itoa(portOr22(hub.Port))}
+	for line := range strings.Lines(string(out)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if w, ok := want[name]; ok && value != w {
+			return fmt.Sprintf("git will not reach the hub: something earlier in %s sets %s to %s for every host, and the hub needs %s. Leave the hub out of it: Host * !%s",
+				filepath.Join(sshDir, "config"), name, value, w, hub.HostAlias())
+		}
+	}
+	return ""
 }

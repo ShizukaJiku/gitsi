@@ -13,11 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
@@ -194,7 +196,7 @@ func PinKnownHosts(path, line string) error {
 		existing = string(b)
 		for _, l := range strings.Split(strings.ReplaceAll(existing, "\r", ""), "\n") {
 			lf := strings.Fields(l)
-			if len(lf) >= 3 && lf[0] == host && lf[1] == typ {
+			if len(lf) >= 3 && slices.Contains(strings.Split(lf[0], ","), host) && lf[1] == typ {
 				if lf[2] == blob {
 					return nil // already there
 				}
@@ -250,9 +252,9 @@ func pickIP(ips []string, edgeIP string) string {
 }
 
 // pairingGuidance is what `setup hub` prints at the end: the edge's exact command, with the fingerprint to verify and pin it.
-func pairingGuidance(fingerprint, hubIP, user string) string {
+func pairingGuidance(fingerprint, hubIP, user string, port int) string {
 	nl := string(rune(10))
-	cmd := "  gitsi setup edge -host " + hubIP + " -user " + user
+	cmd := "  " + pairAgain(config.Hub{Host: hubIP, User: user, Port: port})
 	if fingerprint == "" {
 		return nl + "On the edge, run:" + nl + cmd + nl
 	}
