@@ -33,7 +33,7 @@ The session also closes when the feature is turned off (`gitsi policy set agente
 running is stopped and the session reconnects on its own, also when the hub is another machine now.
 
 After `gitsi update` on the edge, the session starts again by itself with the new version, in the same terminal and folder and with the
-same options, as soon as no command is running. A command asked for in that instant is refused, not cut. With `-ask` it goes on with
+same options, as soon as no command is running. A command asked for in that instant is refused, not cut, and the time of `-idle` starts again. With `-ask` it goes on with
 the previous version and says so: close it and open it again.
 
 ## Use it (hub)

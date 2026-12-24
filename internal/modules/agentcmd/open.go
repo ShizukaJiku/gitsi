@@ -19,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // Waits between reconnections, and how often idleness and the policy are checked (variables for tests).
@@ -104,9 +105,8 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 	})
 
 	link, _, err := connect(ctx, env, modeExec, agentexec.Capability, cwd)
-	if err != nil && env.Restarted && !fault.Permanent(err) {
-		scr.printf("Not yet: %v", err)
-		link, err = reconnect(ctx, env, cwd, scr)
+	if err != nil && env.Restarted {
+		link, err = reconnect(ctx, env, cwd, scr, *ask, err)
 	}
 	if err != nil && errors.As(context.Cause(ctx), new(closing)) || errors.Is(err, module.ErrRestart) {
 		cancel(closing{err})
@@ -136,7 +136,7 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 			break
 		}
 		scr.printf("The connection with the hub dropped; what was running was stopped. Reconnecting...")
-		if link, err = reconnect(ctx, env, cwd, scr); err != nil {
+		if link, err = reconnect(ctx, env, cwd, scr, *ask, nil); err != nil {
 			cancel(closing{err}) // without effect when ctx had already ended
 			break
 		}
@@ -173,35 +173,50 @@ func shortDuration(d time.Duration) string {
 	return s
 }
 
-// reconnect tries until it gets a session, ctx ends, or the failure is one that trying again does not fix.
-func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen) (*gateway.Link, error) {
+// reconnect tries until it gets a session, ctx ends, or the failure is one that trying again does not fix. failed is why the
+// connection just tried did not open, if one was.
+func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, ask bool, failed error) (*gateway.Link, error) {
 	for wait := retryFirst; ; wait = min(2*wait, retryMax) {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
-		l, _, err := connect(ctx, env, modeExec, agentexec.Capability, cwd)
-		if err == nil {
-			return l, nil
-		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if env.Follow != nil {
-			if hub, ferr := env.Follow(ctx, env.Config, err); hub != "" {
+		if failed != nil {
+			hub, err := newHub(ctx, env, failed)
+			if hub != "" {
+				if err != nil {
+					scr.printf("%s", agentexec.Printable(err.Error()))
+				}
+				if ask { // the terminal's input stays with this process: another one could not ask
+					return nil, fmt.Errorf("the hub is %s now: open this session again", agentexec.Printable(hub))
+				}
 				scr.printf("The hub is %s now: this session goes on there.", agentexec.Printable(hub))
 				return nil, module.ErrRestart // everything here was made for the hub it had
-			} else if ferr != nil {
-				scr.printf("Not yet: %v", errors.Join(err, ferr))
-				continue
 			}
+			if err == nil && fault.Permanent(failed) {
+				return nil, failed
+			}
+			scr.printf("Not yet: %v", errors.Join(failed, err))
 		}
-		if fault.Permanent(err) {
-			return nil, err
+		if !transport.Sleep(ctx, wait) {
+			return nil, ctx.Err()
 		}
-		scr.printf("Not yet: %v", err)
+		var link *gateway.Link
+		if link, _, failed = connect(ctx, env, modeExec, agentexec.Capability, cwd); failed == nil {
+			return link, nil
+		}
 	}
+}
+
+// newHub is the hub this machine uses now when it is not the one of env: another gitsi of this machine changed it, or cause says
+// that it changed.
+func newHub(ctx context.Context, env *module.Env, cause error) (string, error) {
+	if cfg, err := liveConfig(); err == nil && !cfg.Hub.SameHub(env.Config.Hub) {
+		return cfg.Hub.Host, nil
+	}
+	if env.Follow == nil {
+		return "", nil
+	}
+	return env.Follow(ctx, env.Config, cause)
 }
 
 // screen prints what the session does. Several commands may write at once: every line carries its command's number and only whole
