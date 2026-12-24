@@ -682,7 +682,9 @@ func actAs(ctx context.Context, env *module.Env, sys System, user string) (strin
 
 func addEdges(c *config.Config, edges []config.Edge) {
 	for _, e := range edges {
-		if !slices.ContainsFunc(c.Edges, func(o config.Edge) bool { return o.Key == e.Key }) {
+		if i := slices.IndexFunc(c.Edges, func(o config.Edge) bool { return o.Key == e.Key }); i >= 0 {
+			c.Edges[i].Addresses = union(c.Edges[i].Addresses, e.Addresses...)
+		} else {
 			c.Edges = append(c.Edges, e)
 		}
 	}

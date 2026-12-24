@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -256,5 +257,46 @@ func TestEdgesRecordedByTheAdministratorAreNotLost(t *testing.T) {
 	fresh()
 	if err := h.edges("ls"); err != nil || strings.Contains(h.out.String(), "ana@pc") || !strings.Contains(h.out.String(), "leo@pc") {
 		t.Fatal(err, h.out)
+	}
+}
+
+// What closes a machine to the others finds their keys in the profile of the account they log in as.
+func TestClosingAHubOfAnotherAccountFindsItsKeys(t *testing.T) {
+	h := newTestHub(t)
+	mine := os.Getenv("USERPROFILE")
+	h.sys.profile = t.TempDir()
+	h.keys = filepath.Join(h.sys.profile, ".ssh", "authorized_keys")
+	named := strings.TrimSuffix(keyB, "gitsi") + "leo"
+	if err := h.setup("-user", "service", "-edge", "leo@pc", "-edge-ip", "192.0.2.9", "-public-key", named); err != nil {
+		t.Fatal(err, h.out)
+	}
+	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatal(err, h.out)
+	}
+	theirs := self(h.env)
+	back := func() {
+		t.Setenv("USERPROFILE", mine)
+		t.Setenv("HOME", mine)
+		t.Setenv("USERNAME", "builder")
+		h.env.Config = config.Default()
+	}
+	back()
+	steps, _ := uninstaller{home: mine, programData: os.Getenv("ProgramData"), sys: h.sys}.hubSteps()
+	if !slices.ContainsFunc(steps, func(s step) bool { return strings.Contains(s.what, h.keys) }) {
+		t.Error("uninstall leaves the keys", steps)
+	}
+	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") {
+		t.Fatal(err)
+	}
+	if err := theirs.use(h.env); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.env.Config.Update(func(c *config.Config) error { c.Role = config.RoleEdge; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	back()
+	_ = endReserve(t.Context(), h.env, h.sys, false) // no hub to tell it
+	if got := strings.TrimSpace(h.sys.files[h.keys]); got != "" {
+		t.Error("still log in:", got)
 	}
 }

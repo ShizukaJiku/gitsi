@@ -353,20 +353,31 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 	if _, err := sys.ReadFile(filepath.Join(programData, "ssh", "sshd_config")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("nothing was changed: what 'gitsi setup hub -reserve' left could not be read: %w", err)
 	}
-	list, _ := uninstaller{home: home, programData: programData, sys: sys}.hubSteps()
-	if len(list) > 0 && len(env.Config.Edges) > 0 {
-		user, err := admittedUser(sys, programData)
-		if err != nil {
-			return fmt.Errorf("could not read which user sshd admits: %w", err)
+	user, err := admittedUser(sys, programData)
+	if err != nil {
+		return fmt.Errorf("could not read which user sshd admits: %w", err)
+	}
+	opts, edges := hubUserOptions(user), env.Config.Edges
+	// it may have been a hub prepared for another account, whose configuration then has the machines it admits, or still be one
+	mine, account := self(env), identity{}
+	if profile, err := actAs(ctx, env, sys, user); err == nil && profile != "" {
+		account, opts.UserProfile, edges = self(env), profile, env.Config.Edges
+		if err := mine.use(env); err != nil {
+			return err
 		}
-		opts := hubUserOptions(user)
+		if account.cfg.Role == config.RoleHub {
+			return fmt.Errorf("this machine is the hub, prepared for the account %s: move the hub first, with 'gitsi move here' on another machine", user)
+		}
+	}
+	list, _ := uninstaller{home: home, programData: programData, sys: sys}.hubSteps()
+	if len(list) > 0 && len(edges) > 0 {
 		keys := step{"remove the keys of the machines it admitted", func(ctx context.Context) error {
 			file, text, isAdmin, err := reserveKeys(ctx, sys, opts)
 			if err != nil {
 				return err
 			}
 			kept := text
-			for _, e := range env.Config.Edges {
+			for _, e := range edges {
 				kept = withoutKey(kept, e.Key)
 			}
 			if kept == text {
@@ -399,6 +410,15 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 	})
 	if err != nil {
 		return err
+	}
+	if account.cfg != nil && len(account.cfg.Edges) > 0 {
+		err := account.use(env)
+		if err == nil {
+			err = account.cfg.Update(func(c *config.Config) error { c.Edges = nil; return nil })
+		}
+		if err := errors.Join(err, mine.use(env)); err != nil {
+			return err
+		}
 	}
 	_ = policy.Audit(env.Config.Policy, "setup.reserve-off", "")
 	fmt.Fprintf(env.Stdout, "No other machine logs in here now. What the hub copied, private values included, stays in %s\n", layout.ForHub(env.Config, home).Home)

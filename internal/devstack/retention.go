@@ -69,23 +69,42 @@ func oldSnapshots(dir string) []string {
 	return digests[min(keptSnapshots, len(digests)):]
 }
 
+var errWritten = errors.New("a container wrote here")
+
 // writtenSince says whether a project snapshot has something that its archive does not: a container wrote it there, and it is nowhere
-// else. What cannot be told apart counts as written. A yes is remembered in <digest>.written.
+// else. That is told once, and remembered in <digest>.written. When it cannot be known it counts as written, until the next time.
 func (e Engine) writtenSince(dir, digest string) bool {
 	mark, root := filepath.Join(dir, digest+writtenMark), filepath.Join(dir, "snapshots", digest)
 	if _, err := os.Stat(mark); err == nil {
 		return true
 	}
+	err := comparedToArchive(root, filepath.Join(dir, digest+".tar.gz"))
+	if errors.Is(err, errWritten) {
+		_ = os.WriteFile(mark, nil, 0o600)
+		e.report("Kept " + filepath.ToSlash(root) + ", an older revision of the project: a container wrote in it. gitsi does not delete it: do so when you do not need that data")
+	}
+	return err != nil
+}
+
+// comparedToArchive returns errWritten when root has a file that archived, which it was unpacked from, does not have like that.
+func comparedToArchive(root, archived string) error {
+	if entries, err := os.ReadDir(root); err == nil && len(entries) == 0 {
+		return nil
+	}
 	pristine, err := os.MkdirTemp("", "gitsi-snapshot-")
 	if err != nil {
-		return true
+		return err
 	}
 	defer os.RemoveAll(pristine)
-	if f, err := os.Open(filepath.Join(dir, digest+".tar.gz")); err == nil {
-		_ = archive.UnpackGzip(f, pristine, mailbox.DefaultMaxSize) // cut short, what is missing counts as written
-		f.Close()
+	f, err := os.Open(archived)
+	if err != nil {
+		return err
 	}
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	defer f.Close()
+	if err := archive.UnpackGzip(f, pristine, mailbox.DefaultMaxSize); err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
@@ -94,7 +113,9 @@ func (e Engine) writtenSince(dir, digest string) bool {
 			return err
 		}
 		shipped, err := os.Stat(filepath.Join(pristine, rel))
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return errWritten
+		} else if err != nil {
 			return err
 		}
 		now, err := entry.Info()
@@ -102,7 +123,7 @@ func (e Engine) writtenSince(dir, digest string) bool {
 			return err
 		}
 		if !now.Mode().IsRegular() || now.Size() != shipped.Size() {
-			return errors.New("written")
+			return errWritten
 		}
 		was, err := os.ReadFile(filepath.Join(pristine, rel))
 		if err != nil {
@@ -110,22 +131,18 @@ func (e Engine) writtenSince(dir, digest string) bool {
 		}
 		is, err := os.ReadFile(path)
 		if err == nil && !bytes.Equal(was, is) {
-			err = errors.New("written")
+			err = errWritten
 		}
 		return err
 	})
-	if err == nil {
-		return false
-	}
-	_ = os.WriteFile(mark, nil, 0o600)
-	e.report("Kept " + filepath.ToSlash(root) + ", an older revision of the project: a container wrote in it. gitsi does not delete it: do so when you do not need that data")
-	return true
 }
 
 const writtenMark = ".written"
 
 func removeSnapshot(dir, digest string) {
-	_ = os.RemoveAll(filepath.Join(dir, "snapshots", digest))
+	if os.RemoveAll(filepath.Join(dir, "snapshots", digest)) != nil {
+		return // something holds a file: the archive tells next time that what is left is the project's
+	}
 	_ = os.Remove(filepath.Join(dir, digest+".tar.gz"))
 	_ = os.Remove(filepath.Join(dir, digest+writtenMark))
 }

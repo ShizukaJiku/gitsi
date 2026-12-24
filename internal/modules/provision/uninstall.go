@@ -208,7 +208,11 @@ Set-Service -Name sshd -StartupType Manual`)
 	files := []struct{ path, user string }{ // user "": the Administrators group's
 		{filepath.Join(u.programData, "ssh", "administrators_authorized_keys"), ""}, {filepath.Join(u.home, ".ssh", "authorized_keys"), self}}
 	if user, err := admittedUser(u.sys, u.programData); err == nil && !strings.EqualFold(user, self) { // setup hub -user named another
-		files = append(files, struct{ path, user string }{AuthorizedKeysPath(false, u.programData, user), user})
+		p := AuthorizedKeysPath(false, u.programData, user)
+		if profile, err := profileOf(context.Background(), u.sys, user); err == nil {
+			p = filepath.Join(profile, ".ssh", "authorized_keys")
+		}
+		files = append(files, struct{ path, user string }{p, user})
 	}
 	for _, f := range files {
 		p := f.path
