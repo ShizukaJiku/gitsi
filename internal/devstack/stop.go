@@ -45,13 +45,17 @@ func (e Engine) Stop(ctx context.Context, roots []string) (s State, err error) {
 	if s.Applied != nil {
 		e.Versions = s.Applied.Revisions
 	}
-	e.Without = s.Without
+	var off, without []string // of this environment: what another hub brought may be about another one
+	if s.offEnvironment() == e.Env {
+		off, without = s.Off, s.Without
+	}
+	e.Without = without
 	var forced []string
 	if e.Force && len(roots) > 0 {
 		if forced, err = e.neededBy(ctx, keep, roots); err != nil {
 			return s, err
 		}
-		e.Without = slices.Concat(s.Without, forced)
+		e.Without = slices.Concat(without, forced)
 	}
 	next, err := e.Resolve(ctx, keep)
 	if err != nil {
@@ -137,11 +141,11 @@ func (e Engine) Stop(ctx context.Context, roots []string) (s State, err error) {
 		err = e.commitSelection(ctx, &s, nil, "")
 	} else {
 		for _, name := range roots {
-			if (slices.Contains(forced, name) || slices.Contains(s.Applied.Requested, name)) && !slices.Contains(s.Off, name) {
-				s.Off = append(s.Off, name)
+			if (slices.Contains(forced, name) || slices.Contains(s.Applied.Requested, name)) && !slices.Contains(off, name) {
+				off = append(slices.Clone(off), name)
 			}
 		}
-		s.Without = e.Without
+		e.stopping = &stoppedNames{off, e.Without}
 		err = e.commitSelection(ctx, &s, &next, s.effective)
 	}
 	return s, err

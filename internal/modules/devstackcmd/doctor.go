@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"io"
 	"maps"
 	"os"
@@ -153,6 +154,9 @@ func edgeFindings(ctx context.Context, env *module.Env, e *devstack.Engine, p de
 		return append(findings, devstack.Finding{Side: "hub", Level: "warning", Subject: hubUnchecked, Message: "a project given with --manifest is checked by the hub when `up` sends it"})
 	}
 	if revision == "" { // a copy for this question only, as in plan
+		if err := policy.Check(env.Config.Policy, policy.Send); err != nil {
+			return append(findings, devstack.Finding{Side: "hub", Level: "warning", Subject: hubUnchecked, Message: "the project was not sent to it: " + strings.TrimSpace(err.Error())})
+		}
 		item, err := sendBundle(ctx, env, bundle, e.Manifest, true)
 		if err != nil {
 			return append(findings, devstack.Finding{Side: "hub", Level: "warning", Subject: hubUnchecked, Message: "the project could not be sent to it: " + strings.TrimSpace(err.Error())})
@@ -299,7 +303,11 @@ func checkEdge(ctx context.Context, env *module.Env, e *devstack.Engine, p devst
 	if !mode.on {
 		return findings, nil
 	}
-	n, err := fixValues(ctx, env, *e, true, req.Project, mode.file, findings)
+	fixable := findings
+	if revision == "" { // the hub stores values only for a registered project: the report says which ones it lacks
+		fixable = slices.DeleteFunc(slices.Clone(findings), func(f devstack.Finding) bool { return f.Side == "hub" })
+	}
+	n, err := fixValues(ctx, env, *e, true, req.Project, mode.file, fixable)
 	if err != nil || n == 0 {
 		return findings, err
 	}

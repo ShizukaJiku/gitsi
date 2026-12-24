@@ -65,7 +65,11 @@ type Engine struct {
 	Transient  bool
 	images     map[string]string // image IDs read at once, while nothing is built
 	buildSlots chan struct{}     // the turns of what compiles while images are built; nil: no limit
+	stopping   *stoppedNames     // what a stop leaves off, recorded only with the selection it leaves
 }
+
+// stoppedNames are State's Off and Without after a stop.
+type stoppedNames struct{ off, without []string }
 
 func (e Engine) report(message string) {
 	if e.Progress != nil {

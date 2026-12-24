@@ -28,6 +28,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   change once: the next `up` creates the listeners again.
 - A project can move from a gateway container to the hub's own gateway: `up` says which container to stop when it holds the port, and
   no longer fails because the stopped one does not answer.
+- After the hub changes machine, `mirror sync` no longer reports as up to date a branch that the new hub lacks, when the first cycle was
+  about another branch of the repository.
 - The help of `config import` says that it accepts a `.env`, not only JSON. (#312)
 - `gitsi devstack debug` from an edge whose copy is behind the hub's mirror works without fetching the origin first.
 - Two devstack projects that need the same gateway port say how to solve it instead of only "duplicate listener address".

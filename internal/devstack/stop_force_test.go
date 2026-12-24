@@ -91,3 +91,18 @@ func TestForceRefusesTheRoutingProxyWhileItsDestinationsStay(t *testing.T) {
 		t.Fatalf("nothing changed: %+v %v", s, err)
 	}
 }
+
+// What another hub brought is about its own environment: a stop here neither uses it nor loses what it records.
+func TestStopIgnoresWhatWasBroughtForAnotherEnvironment(t *testing.T) {
+	e := fixture(t)
+	if _, err := e.Apply(t.Context(), []string{"worker", "unrelated"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := BringPlan(e.Work, &Plan{Environment: "dev", Off: []string{"api"}, Without: []string{"db"}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := e.Stop(t.Context(), []string{"unrelated"})
+	if err != nil || !slices.Equal(names(state), []string{"db", "worker"}) || !slices.Equal(state.Off, []string{"unrelated"}) || len(state.Without) != 0 {
+		t.Fatalf("runs=%v without=%v off=%v err=%v", names(state), state.Without, state.Off, err)
+	}
+}

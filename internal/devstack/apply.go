@@ -151,7 +151,9 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	}
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
 	s.effective, s.change, s.Kept = effective, nil, false
-	if next == nil || s.offEnvironment() != next.Environment {
+	if e.stopping != nil {
+		s.Off, s.Without = e.stopping.off, e.stopping.without
+	} else if next == nil || s.offEnvironment() != next.Environment {
 		s.Off, s.Without = nil, nil // everything of that environment is stopped: the next up starts from the whole selection
 	} else {
 		started := func(name string) bool { return slices.Contains(next.Requested, name) }

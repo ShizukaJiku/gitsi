@@ -264,12 +264,47 @@ func TestDoctorSendsTheHubAProjectThatIsNotRegistered(t *testing.T) {
 				},
 			}}
 			env, stdout, _ := edgeEnv(h)
-			env.Quiet, env.Config.Policy.Audit = true, false
+			env.Quiet, env.Config.Policy.Audit, env.Config.Policy.AllowSend = true, false, true
 			env.Transport = bundleTransport{hubFake: h, store: &mailbox.Store{Root: t.TempDir()}}
 			err := (mod{}).distributed(t.Context(), env, "doctor", source, "", devstack.Engine{Env: "dev", Manifest: manifest}, []string{"api"}, false, fixMode{}, updateMode{}, false, false, false)
 			if (err != nil) != c.bundle || !strings.HasPrefix(stdout.String(), c.first) {
 				t.Fatalf("%v\n%s", err, stdout)
 			}
 		})
+	}
+}
+
+// With send off nothing leaves the machine, and what the hub lacks does not stop the edge from storing its own values.
+func TestDoctorOfAProjectNotRegisteredKeepsToThisMachine(t *testing.T) {
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	source := filepath.Join(t.TempDir(), "devstack.yml")
+	const content = `{"x-devstack":{"version":1,"project":"shop","mode":"hub","environments":{"dev":{}},"components":{"api":{"kind":"virtual"}},"selections":{"default":["api"]}}}`
+	if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := &hubFake{ops: map[string]hubop.Handler{"devstack.doctor": answer(doctorReply{Bundle: true,
+		Findings: []devstack.Finding{{Side: "hub", Level: "blocking", Subject: "api", Key: "DB_PASSWORD", Message: "missing"}}})}}
+	env, _, _ := edgeEnv(h)
+	env.Quiet, env.Config.Policy.Audit, env.Config.Policy.AllowSend = true, false, true
+	store := &mailbox.Store{Root: t.TempDir()}
+	env.Transport = bundleTransport{hubFake: h, store: store}
+	manifest, err := devstack.Read(t.Context(), nil, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := devstack.Engine{Env: "dev", Manifest: manifest, Work: t.TempDir()}
+	values := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(values, []byte("DB_PASSWORD=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	findings, err := checkEdge(t.Context(), env, &e, devstack.Plan{}, request{Project: "shop"}, "", source, fixMode{file: values})
+	if err != nil || !devstack.Blocks(findings) || !slices.Equal(h.calls, []string{"devstack.doctor"}) {
+		t.Fatalf("%+v %v calls %v", findings, err, h.calls)
+	}
+	h.calls = nil
+	env.Config.Policy.AllowSend = false
+	findings = edgeFindings(t.Context(), env, &e, devstack.Plan{}, request{Project: "shop"}, "", source, true)
+	if len(findings) != 1 || findings[0].Subject != hubUnchecked || len(h.calls) != 0 {
+		t.Fatalf("%+v calls %v", findings, h.calls)
 	}
 }

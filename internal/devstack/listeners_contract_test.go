@@ -114,6 +114,19 @@ func TestAStoppedGatewayHasNoListenerToRetire(t *testing.T) {
 		}
 		return json.Marshal(map[string]*gateway.DevstackListener{key: nil})
 	}
+	own := e // from the hub's own gateway to a container: only one that does not run has nothing to retire
+	own.Manifest.Routing = &Routing{Gateway: "new"}
+	for failure, gone := range map[error]bool{gateway.ErrNotRunning: true, errors.New("timed out"): false} {
+		own.Gateway = func(_ context.Context, engine Engine, _ gateway.Command) (json.RawMessage, error) {
+			if engine.gatewayContainer() == "" {
+				return nil, failure
+			}
+			return json.Marshal(map[string]*gateway.DevstackListener{key: nil})
+		}
+		if _, err := own.prepareListeners(t.Context(), Engine{Manifest: Manifest{Routing: &Routing{}}}, plan, plan, false); (err == nil) != gone {
+			t.Errorf("%v: %v", failure, err)
+		}
+	}
 	for _, c := range []struct {
 		running string
 		docker  error
