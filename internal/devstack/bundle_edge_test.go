@@ -17,10 +17,10 @@ func TestBundleRejectsMissingAndInvalidPublicPaths(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(dir, "assets"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		manifest := Manifest{Files: []string{"assets/missing.txt"}}
+		manifest := Manifest{Files: []string{"assets/missing.txt"}, Compose: map[string]Group{"back": {Files: []string{"assets/missing.txt"}}}}
 		var out bytes.Buffer
 		err := Bundle(filepath.Join(dir, "devstack.yml"), manifest, &out)
-		if err == nil || !strings.Contains(err.Error(), "assets") {
+		if err == nil || !strings.Contains(err.Error(), "project file assets/missing.txt, which the manifest names in compose back, files: ") {
 			t.Fatalf("Bundle error = %v, want missing ancestor", err)
 		}
 	})

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +43,7 @@ func Bundle(filename string, manifest Manifest, out io.Writer) error {
 		for parent := filepath.Dir(path); parent != "."; parent = filepath.Dir(parent) {
 			info, err := root.Lstat(parent)
 			if err != nil {
-				return err
+				return manifest.missingFile(path, err)
 			}
 			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("%s: project file ancestors must be regular directories", parent)
@@ -88,10 +89,44 @@ func Bundle(filename string, manifest Manifest, out io.Writer) error {
 			return err
 		})
 		if err != nil {
-			return fmt.Errorf("bundle %s: %w", path, err)
+			return manifest.missingFile(path, err)
 		}
 	}
 	return errors.Join(t.Close(), z.Close())
+}
+
+// missingFile says which part of the manifest names the project file that could not be read.
+func (m Manifest) missingFile(path string, err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("bundle %s: %w", path, err)
+	}
+	var users []string
+	for _, name := range sortedKeys(m.Compose) {
+		if g := m.Compose[name]; slices.Contains(slices.Concat(g.Files, g.Values), path) {
+			users = append(users, "compose "+name)
+		}
+	}
+	for _, name := range sortedKeys(m.Environments) {
+		env := m.Environments[name]
+		if slices.Contains(slices.Concat(append(slices.Collect(maps.Values(env.Overrides)), env.Values)...), path) {
+			users = append(users, "environment "+name)
+		}
+	}
+	for _, name := range sortedKeys(m.Components) {
+		if c := m.Components[name]; c.Build != nil && slices.Contains(c.Build.projectInputs(), path) {
+			users = append(users, "component "+name)
+		}
+	}
+	if slices.Contains(m.Files, path) {
+		users = append(users, "files")
+	}
+	if m.Routing != nil && m.Routing.GatewayCompose != nil && m.Routing.GatewayCompose.File == path {
+		users = append(users, "routing.gateway_compose")
+	}
+	if len(users) == 0 {
+		return fmt.Errorf("bundle %s: %w", path, err)
+	}
+	return fmt.Errorf("project file %s, which the manifest names in %s: %w", path, strings.Join(users, ", "), err)
 }
 
 // InstallBundle verifies the Gitsi mailbox item before making its immutable snapshot available.

@@ -197,12 +197,17 @@ func TestInvalidReloadRestoresRoutes(t *testing.T) {
 func TestMissingBranchNamesRepository(t *testing.T) {
 	e := fixture(t)
 	e.Manifest.Repositories = map[string]Repository{"backend": {Origin: "https://example.invalid/backend", Branch: "development"}}
-	e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
-		return nil, errors.New("missing ref")
-	}
-	p := Plan{Revisions: map[string]string{"backend": ""}}
-	if err := e.ResolveVersions(t.Context(), &p); err == nil || !strings.Contains(err.Error(), "backend: branch development") {
-		t.Fatalf("missing branch: %v", err)
+	for failure, want := range map[string]string{
+		"git.exe: command failed (exit status 2)":                                  "backend: its origin has no branch development",
+		"git.exe: command failed (exit status 128): Host key verification failed.": "backend: could not read branch development from its origin https://example.invalid/backend: git.exe: command failed (exit status 128): Host key verification failed.",
+	} {
+		e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+			return nil, errors.New(failure)
+		}
+		p := Plan{Revisions: map[string]string{"backend": ""}}
+		if err := e.ResolveVersions(t.Context(), &p); err == nil || err.Error() != want {
+			t.Errorf("got %v, want %s", err, want)
+		}
 	}
 }
 
