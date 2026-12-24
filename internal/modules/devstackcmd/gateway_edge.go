@@ -38,6 +38,7 @@ func edgeSelectionLock(project string) (func(), error) {
 func waitEdgeSelectionLock(ctx context.Context, w io.Writer, project string) (func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	start := time.Now()
 	for said := false; ; {
 		release, err := edgeSelectionLock(project)
 		if err == nil {
@@ -46,8 +47,9 @@ func waitEdgeSelectionLock(ctx context.Context, w io.Writer, project string) (fu
 		if !errors.Is(err, devstack.ErrBusy) {
 			return nil, err
 		}
-		if !said {
-			fmt.Fprintf(w, "Waiting up to 90 s for another command on this machine: %v\n", err)
+		if !said && time.Since(start) > time.Second { // the window that keeps the destinations open holds it for an instant
+			who, _, _ := strings.Cut(err.Error(), "; ")
+			fmt.Fprintf(w, "Waiting up to 90 s: %s\n", who)
 			said = true
 		}
 		select {
