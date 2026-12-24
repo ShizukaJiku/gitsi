@@ -26,7 +26,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The warning about a missing truststore covers any variable that names a certificate file in a bind mount, not only `JAVA_TOOL_OPTIONS`.
 
 ### Fixed
-- The hub's gateway that `up` starts from an edge no longer ends with the SSH session that started it.
+- The hub's gateway that `up` starts from an edge no longer ends with the SSH session that started it. A machine that stops being the hub
+  stops it.
 - `gitsi devstack stop --service X` no longer stops what `always` includes in every selection.
 
 ## [5.0.6]
