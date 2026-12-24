@@ -18,6 +18,13 @@ func TestWriteAuthoritiesOncePerAuthorityAndNeverOverAnotherFile(t *testing.T) {
 	if raw, err := os.ReadFile(file); err != nil || strings.Count(string(raw), "BEGIN CERTIFICATE") != 2 {
 		t.Fatalf("%s %v", raw, err)
 	}
+	// Another run that reaches fewer destinations, or another environment, does not lose the ones already there.
+	if err := writeAuthorities(file, map[string][]byte{"uat": []byte("three")}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(file); err != nil || strings.Count(string(raw), "BEGIN CERTIFICATE") != 3 {
+		t.Fatalf("%s %v", raw, err)
+	}
 	other := filepath.Join(dir, "notes.txt")
 	if err := os.WriteFile(other, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)

@@ -20,7 +20,7 @@ func TestEdgeFindingsTurnsHubDoctorFailureIntoWarning(t *testing.T) {
 		},
 	}}
 	env, _, _ := edgeEnv(hub)
-	findings := edgeFindings(t.Context(), env, &devstack.Engine{Env: "dev"}, devstack.Plan{}, request{Project: "shop"}, "registered-revision", true)
+	findings := edgeFindings(t.Context(), env, &devstack.Engine{Env: "dev"}, devstack.Plan{}, request{Project: "shop"}, "registered-revision", "", true)
 	if len(findings) != 1 || findings[0].Side != "hub" || findings[0].Level != "warning" ||
 		!strings.Contains(findings[0].Message, "hub temporarily unavailable") {
 		t.Fatalf("findings after hub failure = %+v", findings)

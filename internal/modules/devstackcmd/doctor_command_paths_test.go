@@ -47,18 +47,18 @@ func TestCheckEdgeNoHubWarningAndFixFileError(t *testing.T) {
 	}}}
 	env := &module.Env{Stdout: io.Discard, Stderr: io.Discard}
 
-	findings, err := checkEdge(t.Context(), env, &engine, devstack.Plan{}, request{Project: "shop"}, "", fixMode{})
-	if err != nil || len(findings) != 1 || findings[0].Level != "warning" || !strings.Contains(findings[0].Message, "hub was not asked") {
+	findings, err := checkEdge(t.Context(), env, &engine, devstack.Plan{}, request{Project: "shop"}, "", "", fixMode{})
+	if err != nil || len(findings) != 1 || findings[0].Level != "warning" || !strings.Contains(findings[0].Message, "checked by the hub when `up` sends it") {
 		t.Fatalf("empty edge preflight = %+v, %v", findings, err)
 	}
 
 	plan := devstack.Plan{Components: []devstack.Planned{{Name: "db", Kind: "remote"}}}
-	findings, err = checkEdge(t.Context(), env, &engine, plan, request{Project: "shop"}, "", fixMode{})
+	findings, err = checkEdge(t.Context(), env, &engine, plan, request{Project: "shop"}, "", "", fixMode{})
 	if err != nil || !devstack.Blocks(findings) {
 		t.Fatalf("unfixed missing edge value = %+v, %v", findings, err)
 	}
 
-	findings, err = checkEdge(t.Context(), env, &engine, plan, request{Project: "shop"}, "", fixMode{file: t.TempDir() + "/missing.env"})
+	findings, err = checkEdge(t.Context(), env, &engine, plan, request{Project: "shop"}, "", "", fixMode{file: t.TempDir() + "/missing.env"})
 	if err == nil || !strings.Contains(err.Error(), "missing.env") || !devstack.Blocks(findings) {
 		t.Fatalf("missing repair file = %+v, %v", findings, err)
 	}
@@ -73,7 +73,7 @@ func TestCheckEdgeSkipsEmptyRepairValue(t *testing.T) {
 	if err := os.WriteFile(file, []byte("DB_ADDR=\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	findings, err := checkEdge(t.Context(), &module.Env{Stdout: io.Discard, Stderr: io.Discard, Stdin: strings.NewReader("")}, &engine, plan, request{Project: "shop"}, "", fixMode{file: file})
+	findings, err := checkEdge(t.Context(), &module.Env{Stdout: io.Discard, Stderr: io.Discard, Stdin: strings.NewReader("")}, &engine, plan, request{Project: "shop"}, "", "", fixMode{file: file})
 	if err != nil || !devstack.Blocks(findings) {
 		t.Fatalf("empty repair value = %+v, %v", findings, err)
 	}

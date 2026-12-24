@@ -89,6 +89,8 @@ type Plan struct {
 	Errors           []string                   `json:"errors,omitempty"`
 	Warnings         []string                   `json:"warnings,omitempty"`
 	Changes          []Change                   `json:"changes,omitempty"` // only in a plan: what an up would do
+	Off              []string                   `json:"off,omitempty"`     // only in what another hub deployed: State's Off and Without
+	Without          []string                   `json:"without,omitempty"`
 	effectiveGroups  map[string]effectiveGroup
 	buildInputs      map[string]string
 	worktreeRefs     map[string]MirrorRef
@@ -175,7 +177,7 @@ func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan,
 	} else {
 		p.effectiveGroups = map[string]effectiveGroup{}
 		p.Report(e.ValidateValues(ctx, p))
-		p.Warnings = append(e.outsideHosts(p), e.unsentMounts(p)...)
+		p.Warnings = slices.Concat(e.outsideHosts(p), e.unsentMounts(p), e.trustOverridden(p))
 	}
 	return p, nil
 }

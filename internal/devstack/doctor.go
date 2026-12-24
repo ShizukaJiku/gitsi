@@ -57,16 +57,16 @@ func flatten(err error) []error {
 
 var componentPrefix = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*): `)
 
+var searchedFiles = regexp.MustCompile(` \(sources: [^)]*\)`)
+
 // blocking turns an error into a finding: the component it names leads as the subject, and the list of files it searched
-// ("(sources: ...)") is left out, because it says where the value could have been, not what to do.
+// ("(sources: ...)") is left out, because it says where the value could have been, not what to do. What comes after it, such as the reason Compose gives, stays.
 func blocking(side string, err error) Finding {
 	f := Finding{Side: side, Level: "blocking", Message: err.Error()}
 	if m := componentPrefix.FindStringSubmatch(f.Message); m != nil {
 		f.Subject, f.Message = m[1], strings.TrimPrefix(f.Message, m[0])
 	}
-	if i := strings.Index(f.Message, " (sources:"); i >= 0 {
-		f.Message = f.Message[:i]
-	}
+	f.Message = searchedFiles.ReplaceAllString(f.Message, "")
 	var named *KeyError
 	switch m := variableInMessage.FindStringSubmatch(f.Message); {
 	case errors.As(err, &named):
@@ -152,7 +152,7 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		out = append(out, Finding{Side: "hub", Level: "warning", Message: message,
 			Fix: "override the variable in the Compose files of the stack, or declare that host as a dependency"})
 	}
-	for _, message := range e.unsentMounts(p) {
+	for _, message := range append(e.unsentMounts(p), e.trustOverridden(p)...) {
 		out = append(out, Finding{Side: "hub", Level: "warning", Message: message})
 	}
 	services, models := map[string][]string{}, map[string][]byte{} // one Compose call per group, not per service
@@ -224,6 +224,9 @@ func (e Engine) unbackedRoute(p Plan, name string) bool {
 // certificateFile finds, in a variable's value, the absolute paths that are named like certificates or stores of them.
 var certificateFile = regexp.MustCompile(`(?:^|[=\s:;,"'])(/[^\s=:;,"']+\.(?:pem|crt|cer|ca|key|jks|p12|pfx))\b`)
 
+// javaTrustStore finds the store a Java option names, whose usual name in the JDK (cacerts) has no extension.
+var javaTrustStore = regexp.MustCompile(`-Djavax\.net\.ssl\.trustStore=["']?(/[^\s"']+)`)
+
 // missingCertificates says which variables of a service point to a certificate file that its bind mount should bring and that does
 // not exist on the hub: what reads it fails to start, or refuses every connection, with an error that does not say so. A path
 // outside the bind mounts is the image's own.
@@ -247,7 +250,12 @@ func missingCertificates(model []byte, service string) []string {
 		if svc.Environment[key] == nil {
 			continue
 		}
-		for _, match := range certificateFile.FindAllStringSubmatch(*svc.Environment[key], -1) {
+		files := map[string]bool{}
+		for _, match := range append(certificateFile.FindAllStringSubmatch(*svc.Environment[key], -1), javaTrustStore.FindAllStringSubmatch(*svc.Environment[key], -1)...) {
+			if files[match[1]] {
+				continue
+			}
+			files[match[1]] = true
 			for _, v := range svc.Volumes {
 				rel, ok := underPath(v.Target, match[1])
 				if v.Type != "bind" || v.Target == "" || !ok {

@@ -390,7 +390,7 @@ func doctorVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots [
 		return errors.New("-ca-out runs on the edge that reaches the destinations")
 	}
 	if s, err := e.Status(); err == nil {
-		roots, _ = s.LeaveOff(e.Env, roots, o.update.named)
+		roots, _ = e.LeaveOff(s, roots, o.update.named)
 	}
 	findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 	if (o.fix.on || o.fix.file != "") && devstack.Blocks(findings) {
@@ -444,7 +444,7 @@ func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []s
 	if err != nil {
 		return err
 	}
-	roots, off := s.LeaveOff(e.Env, roots, o.update.named)
+	roots, off := e.LeaveOff(s, roots, o.update.named)
 	if err := keepCommits(ctx, &e, roots, s, o.update); err != nil {
 		return err
 	}
@@ -472,7 +472,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 		if err != nil {
 			return err
 		}
-		roots, _ = prior.LeaveOff(e.Env, roots, o.update.named)
+		roots, _ = e.LeaveOff(prior, roots, o.update.named)
 		p, err := e.LeaveOut(prior, roots).Resolve(bound, prior.Roots(e.Env, roots))
 		if err != nil {
 			return err
@@ -485,7 +485,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 	if err != nil {
 		return err
 	}
-	roots, _ = prior.LeaveOff(e.Env, roots, o.update.named) // printState says what stays off
+	roots, _ = e.LeaveOff(prior, roots, o.update.named) // printState says what stays off
 	if err := keepCommits(bound, &e, roots, prior, o.update); err != nil {
 		return err
 	}

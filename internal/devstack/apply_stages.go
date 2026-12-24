@@ -288,9 +288,9 @@ func (s State) Roots(environment string, roots []string) []string {
 }
 
 // LeaveOff splits a selection in what starts and what stays off because it was stopped by name, unless it is named again. A
-// selection with nothing else in it starts whole, and so does one of another environment, where nothing was stopped.
-func (s State) LeaveOff(environment string, roots, named []string) (on, off []string) {
-	if s.Applied == nil || s.Applied.Environment != environment {
+// selection with nothing else in it than what every one includes starts whole, and so does one of another environment, where nothing was stopped.
+func (e Engine) LeaveOff(s State, roots, named []string) (on, off []string) {
+	if s.offEnvironment() != e.Env {
 		return roots, nil
 	}
 	for _, name := range roots {
@@ -300,16 +300,27 @@ func (s State) LeaveOff(environment string, roots, named []string) (on, off []st
 			on = append(on, name)
 		}
 	}
-	if len(on) == 0 {
+	if !slices.ContainsFunc(on, func(name string) bool { return !slices.Contains(e.Manifest.Always, name) }) {
 		return roots, nil
 	}
 	return on, off
 }
 
+// offEnvironment is the environment Off and Without are about: of what another hub deployed, when they came with it.
+func (s State) offEnvironment() string {
+	if s.BroughtPlan != nil {
+		return s.BroughtPlan.Environment
+	}
+	if s.Applied != nil {
+		return s.Applied.Environment
+	}
+	return ""
+}
+
 // LeaveOut is e without what was stopped in its environment although something needs it, except what an up of named starts again.
 func (e Engine) LeaveOut(s State, named []string) Engine {
 	e.Without = nil
-	if s.Applied == nil || s.Applied.Environment != e.Env {
+	if s.offEnvironment() != e.Env {
 		return e
 	}
 	named = s.Roots(e.Env, named) // a kept attempt goes on with what it was asked for

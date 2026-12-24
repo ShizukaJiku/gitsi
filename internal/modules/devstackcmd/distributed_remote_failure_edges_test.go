@@ -234,3 +234,42 @@ func TestDistributedUpAsksTheOriginOnlyInTheMirrorSync(t *testing.T) {
 		t.Errorf("repositories synchronized: %d", synced)
 	}
 }
+
+// A project given with --manifest is checked by the hub too: it gets a copy, and an older hub that ignores it is said first.
+func TestDoctorSendsTheHubAProjectThatIsNotRegistered(t *testing.T) {
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	source := filepath.Join(t.TempDir(), "devstack.yml")
+	const content = `{"x-devstack":{"version":1,"project":"shop","mode":"hub","environments":{"dev":{}},"components":{"api":{"kind":"virtual"}},"selections":{"default":["api"]}}}`
+	if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := devstack.Read(t.Context(), nil, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		bundle bool
+		first  string
+	}{{"current hub", true, "On the hub: undefined network"}, {"older hub", false, "The hub was NOT checked"}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := &hubFake{ops: map[string]hubop.Handler{
+				"devstack.status": answer(devstack.State{Stage: "idle"}),
+				"devstack.doctor": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+					var req request
+					if err := json.Unmarshal(raw, &req); err != nil || req.Item == "" || req.Revision != "" {
+						t.Errorf("doctor request = %+v %v", req, err)
+					}
+					return map[string]any{"bundle": c.bundle, "findings": []devstack.Finding{{Side: "hub", Level: "blocking", Message: "undefined network"}}}, nil
+				},
+			}}
+			env, stdout, _ := edgeEnv(h)
+			env.Quiet, env.Config.Policy.Audit = true, false
+			env.Transport = bundleTransport{hubFake: h, store: &mailbox.Store{Root: t.TempDir()}}
+			err := (mod{}).distributed(t.Context(), env, "doctor", source, "", devstack.Engine{Env: "dev", Manifest: manifest}, []string{"api"}, false, fixMode{}, updateMode{}, false, false, false)
+			if (err != nil) != c.bundle || !strings.HasPrefix(stdout.String(), c.first) {
+				t.Fatalf("%v\n%s", err, stdout)
+			}
+		})
+	}
+}

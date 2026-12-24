@@ -60,8 +60,8 @@ func hubGateway(ctx context.Context, e devstack.Engine, cmd gateway.Command) (js
 	}
 	status := gateway.Command{Verb: "status"}
 	if raw, err := call(ctx, status); err == nil {
-		if routing != nil && routing.Gateway != "" || gatewayVersion(raw) == version.Version {
-			return raw, nil
+		if routing != nil && !routing.OwnGateway() || gatewayVersion(raw) == version.Version {
+			return raw, nil // the project's own, or one the user runs with their settings: not replaced
 		}
 		if _, err := call(ctx, gateway.Command{Verb: "down"}); err != nil { // the one from before an update
 			return nil, fmt.Errorf("stop the gateway of another gitsi version: %w", err)
@@ -92,9 +92,9 @@ func gatewayVersion(status json.RawMessage) string {
 	return s.Version
 }
 
-// oldGateway is the warning for a project gateway container that runs another gitsi than this one: `gitsi update` does not reach it.
+// oldGateway is the warning for a gateway of the project or of the user that runs another gitsi than this one: `gitsi update` does not reach it.
 func oldGateway(r *devstack.Routing, status json.RawMessage) string {
-	if r == nil || r.Gateway == "" {
+	if r == nil || r.OwnGateway() {
 		return ""
 	}
 	running := gatewayVersion(status)
@@ -103,6 +103,9 @@ func oldGateway(r *devstack.Routing, status json.RawMessage) string {
 	}
 	if running == "" {
 		running = "older than 5.1.0"
+	}
+	if r.Gateway == "" {
+		return fmt.Sprintf("the gateway of the hub runs gitsi %s and this machine %s: restart it, or take address out of routing so that gitsi starts and updates it", running, version.Version)
 	}
 	return fmt.Sprintf("the gateway container %s runs gitsi %s and this machine %s: build its image again and remove the container (up creates it), or take gateway, its compose and address out of routing to use the gitsi of the hub",
 		r.Gateway, running, version.Version)

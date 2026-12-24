@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -319,12 +320,12 @@ func (r *edgeRun) doctor(bound context.Context, roots []string, fix fixMode, upd
 	if err != nil {
 		return err
 	}
-	if r.revision != "" { // without a registered project the hub is not asked
+	if r.revision != "" || r.path != "" {
 		status := r.req
 		status.Verb = "status"
 		var state devstack.State
 		if err := remote(bound, r.env, status, &state); err == nil { // a hub that does not answer is one of the findings below
-			roots, _ = state.LeaveOff(r.e.Env, roots, update.named)
+			roots, _ = r.e.LeaveOff(state, roots, update.named)
 			r.e = r.e.LeaveOut(state, roots)
 			if p, err = r.e.Resolve(bound, roots); err != nil {
 				return err
@@ -332,7 +333,7 @@ func (r *edgeRun) doctor(bound context.Context, roots []string, fix fixMode, upd
 		}
 	}
 	r.req.Roots = roots
-	findings, err := checkEdge(bound, r.env, &r.e, p, r.req, r.revision, fix)
+	findings, err := checkEdge(bound, r.env, &r.e, p, r.req, r.revision, r.path, fix)
 	if err != nil {
 		return err
 	}
@@ -361,7 +362,7 @@ func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode,
 	status.Verb = "status"
 	var off []string
 	if err := remote(bound, env, status, &state); err == nil {
-		roots, off = state.LeaveOff(e.Env, roots, update.named)
+		roots, off = e.LeaveOff(state, roots, update.named)
 		req.Roots, off = roots, append(off, e.LeaveOut(state, roots).Without...)
 		if selected, err := e.LeaveOut(state, roots).Resolve(bound, state.Roots(e.Env, roots)); err == nil {
 			if state.KeepsCommits {
@@ -416,7 +417,7 @@ func (r *edgeRun) recover(bound context.Context, verb string) (devstack.State, e
 // prepare resolves the selection, checks both sides, sends the project and returns the commits that are kept.
 func (r *edgeRun) prepare(bound context.Context, verb string, state devstack.State, roots []string, fix fixMode, update updateMode) (devstack.Plan, map[string]string, error) {
 	var none devstack.Plan
-	roots, _ = state.LeaveOff(r.e.Env, roots, update.named)
+	roots, _ = r.e.LeaveOff(state, roots, update.named)
 	r.e = r.e.LeaveOut(state, roots)
 	roots = state.Roots(r.e.Env, roots)
 	p, err := r.e.Resolve(bound, roots)
@@ -424,13 +425,18 @@ func (r *edgeRun) prepare(bound context.Context, verb string, state devstack.Sta
 		return none, nil, err
 	}
 	r.req.Roots = p.Requested
-	findings, err := checkEdge(bound, r.env, &r.e, p, r.req, r.revision, fix)
+	findings, err := checkEdge(bound, r.env, &r.e, p, r.req, r.revision, "", fix) // the hub checks a project given with --manifest below
 	if err != nil {
 		return none, nil, err
 	}
 	if devstack.Blocks(findings) {
 		printDoctor(r.env.Stderr, r.req.Project, r.e.Env, doctorReport(findings, r.req.Project, r.e.Env), r.e.Manifest.KeyHelp(r.e.Env))
 		return none, nil, &module.ExitError{Code: 1}
+	}
+	for _, f := range findings { // those about one component; the hub says the rest while it applies
+		if f.Level == "warning" && f.Subject != "" && f.Subject != hubUnchecked {
+			fmt.Fprintln(r.env.Stderr, "Warning: "+strings.TrimSuffix(line(f)+" -> "+f.Fix, " -> "))
+		}
 	}
 	if err := r.e.ValidateTargets(p); err != nil {
 		return none, nil, err
@@ -668,7 +674,7 @@ func hubSource(e *devstack.Engine, r request, lay layout.Layout, work string) (e
 			state.KeepsCommits = true
 			return state, nil, nil
 		}
-	} else if r.Verb == "config" || r.Verb == "doctor" || r.Verb == "setvalues" {
+	} else if r.Verb == "config" || r.Verb == "doctor" && r.Item == "" || r.Verb == "setvalues" {
 		_, e.Source, err = devstack.RegisteredProject(work, "")
 		if err != nil {
 			return nil, nil, notRegistered(work, r.Project, err)
@@ -686,7 +692,7 @@ func hubSource(e *devstack.Engine, r request, lay layout.Layout, work string) (e
 			return nil, nil, invalidRequest("invalid project bundle ID")
 		}
 		store := &mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}
-		if r.Verb == "plan" {
+		if r.Verb == "plan" || r.Verb == "doctor" {
 			e.Source, release, err = devstack.PlanBundle(store, r.Item)
 			if err != nil {
 				return nil, nil, err
@@ -742,13 +748,16 @@ func hubSetValues(e devstack.Engine, r request) (any, error) {
 	}{len(r.Values)}, nil
 }
 
+type doctorReply struct {
+	Findings []devstack.Finding `json:"findings"`
+	Bundle   bool               `json:"bundle,omitempty"` // it checked the project the edge sent, not the registered one
+}
+
 func hubDoctor(ctx context.Context, e devstack.Engine, r request, work string) any {
 	findings := append(e.DiagnoseHub(ctx, r.Roots), gatewayFindings(ctx, e)...)
-	if devstack.SourceState(work) == "stale" {
+	if r.Item == "" && devstack.SourceState(work) == "stale" {
 		findings = append([]devstack.Finding{{Side: "hub", Level: "warning", Subject: "registration", Message: "the hub folder this revision was registered from changed afterwards; the registered revision is the one that runs",
 			Fix: "gitsi devstack register"}}, findings...)
 	}
-	return struct {
-		Findings []devstack.Finding `json:"findings"`
-	}{findings}
+	return doctorReply{findings, r.Item != ""}
 }

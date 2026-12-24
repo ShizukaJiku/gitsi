@@ -14,6 +14,19 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - What `devstack stop --service X` turned off in one environment no longer stays off when another environment starts.
+- `gitsi devstack doctor --manifest` asks the hub too, so it finds what `up` would: a problem in the Compose files, a missing tool or
+  value. When the hub cannot be checked, the first line says so. (#310)
+- `doctor` shows the reason Compose gives and the files it read, instead of only "invalid effective Compose configuration". (#310)
+- `up` warns, as `doctor` does, of a destination whose certificate the containers will refuse.
+- `doctor -ca-out` adds to the file instead of replacing it: the authorities already there are kept.
+- A variable of `trust` that a dependency also sets is reported, and an `up` that cannot write the authorities stops.
+- `doctor` warns again of a missing Java truststore whose name has no extension, such as `cacerts`.
+- With `always` in the manifest, `up` after stopping the whole selection by name starts it again.
+- What `devstack stop --service X` turned off stays off after `gitsi move here`.
+- `up` and `connect` no longer replace a gateway of another version that you run yourself (`address` in `routing`): they warn.
+- Two projects that use the hub's own gateway and name a dependency the same get different ports. The derived ports of those projects
+  change once: the next `up` creates the listeners again.
+- The help of `config import` says that it accepts a `.env`, not only JSON. (#312)
 - `gitsi devstack debug` from an edge whose copy is behind the hub's mirror works without fetching the origin first.
 - Two devstack projects that need the same gateway port say how to solve it instead of only "duplicate listener address".
 - Cancelling `devstack up` or `run -repo` while git wrote the hub's working copy no longer makes every later one fail with

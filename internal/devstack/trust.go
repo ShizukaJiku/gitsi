@@ -117,6 +117,45 @@ func (t *Trust) env(component string) map[string]string {
 	return out
 }
 
+// writeTrust puts the declared authorities where the consumers mount them. Docker does not notice a file that is missing inside a
+// mounted folder: a failure here stops the up.
+func (e Engine) writeTrust() error {
+	if e.Manifest.Trust == nil || len(e.remoteConsumers()) == 0 {
+		return nil
+	}
+	if err := e.Manifest.Trust.write(e.Work); err != nil {
+		return fmt.Errorf("write the certificate authorities: %w", err)
+	}
+	return nil
+}
+
+// trustOverridden warns of the variables of trust that a dependency also sets for the same component: the dependency's value wins,
+// so that component does not read the authorities.
+func (e Engine) trustOverridden(p Plan) []string {
+	t := e.Manifest.Trust
+	if t == nil {
+		return nil
+	}
+	var out []string
+	targets, consumers := e.Manifest.Environments[e.Env].Targets, e.remoteConsumers()
+	for _, item := range p.Components {
+		if !slices.Contains(consumers, item.Name) {
+			continue
+		}
+		ours := t.env(item.Name)
+		for _, name := range sortedKeys(targets) {
+			env := targets[name].Bindings[item.Name].Env
+			for _, key := range sortedKeys(env) {
+				if value, ok := ours[key]; ok && value != env[key] {
+					out = append(out, fmt.Sprintf("%s: dependency %s sets %s too, and its value replaces the one of trust: write there both, with the paths %s/%s and %s/%s",
+						item.Name, name, key, trustMount, trustPEM, trustMount, trustJKS))
+				}
+			}
+		}
+	}
+	return out
+}
+
 // remoteConsumers are the components that use some remote destination of the environment.
 func (e Engine) remoteConsumers() []string {
 	targets := e.Manifest.Environments[e.Env].Targets
@@ -143,6 +182,7 @@ func (e Engine) untrusted(p Plan) []Finding {
 		if err != nil || item.Kind != "remote" || len(item.Consumers) == 0 {
 			continue
 		}
+		// shortcut: "public" is what this machine's store trusts, so a company authority installed on the hub itself is not reported
 		if _, err := root.Verify(x509.VerifyOptions{}); err == nil {
 			continue
 		}

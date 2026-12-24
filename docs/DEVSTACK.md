@@ -46,7 +46,7 @@ The same steps, in the same order, for every destination (replace names):
 
 ~~~text
 hub : gitsi devstack register                              # "Unchanged" when nothing differs
-edge: gitsi devstack config import --file values.json      # a key that belongs to the hub is refused, nothing written
+edge: gitsi devstack config import --file .env   # or a JSON; a key that belongs to the hub is refused, nothing written
 hub : gitsi devstack config set SHOP_DEV_REDIS_PASSWORD    # hidden prompt: no file, no chat
 edge: gitsi devstack doctor --project P --env dev --service S
 edge: gitsi devstack up     --project P --env dev --service S
@@ -108,8 +108,8 @@ x-devstack:
 ### Certificate authorities
 
 A destination whose certificate a company's own authority signs is refused by the containers, although the edge, which knows that
-authority, reaches it. `doctor` and `up` warn of each one with the authority's name (for a registered project, and for checks that speak
-TLS). To make the consumers accept it, write the authorities from the edge, inside the project, and declare the file:
+authority, reaches it. `doctor` and `up` warn of each one with the authority's name (for checks that speak TLS). To make the
+consumers accept it, write the authorities from the edge, inside the project, and declare the file (it adds to a file that already has some):
 
 ```
 gitsi devstack doctor --project my-shop --env dev -ca-out certs/authorities.pem
@@ -267,7 +267,7 @@ gitsi devstack config list --project my-shop --env local --service orders
 gitsi devstack config template --project my-shop --env local --service orders --out C:\private\hub-values.json
 ~~~
 
-Fill the template with the authorized values, then import the UTF-8 file.
+Fill the template with the authorized values, then import the UTF-8 file: a JSON object or a `.env`, such as the one you already have.
 
 ~~~powershell
 gitsi devstack config import --project my-shop --env local --file C:\private\hub-values.json
@@ -275,7 +275,8 @@ gitsi devstack config import --project my-shop --env local --file C:\private\hub
 
 The template includes only missing keys for this machine. Each placeholder is `null`, and importing requires strings. An empty
 template means the selected settings are present. `template` writes JSON to standard output by default, and `--out` creates a
-new file. `import` accepts `--file` or standard input and merges the supplied keys into the saved settings.
+new file. `import` accepts a `.env` or a JSON object, with `--file` or from standard input, and merges the
+supplied keys into the saved settings.
 
 `gitsi devstack config set KEY` stores one value typed at a hidden prompt (from a pipe it reads one line): the value is never an
 argument, so it stays out of shell history, the process list and any chat; `config list` and its JSON show only `configured` or

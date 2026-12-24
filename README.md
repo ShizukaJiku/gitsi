@@ -379,8 +379,9 @@ for a service of any technology and a branch that is only on your machine, `gits
 `gitsi devstack follow` returns it to the mirror. `gitsi devstack test` runs the working copy's Maven tests without deploying
 anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps a build proxy open for the hub's builds, and
 `gitsi devstack proxies` lists the open ones. Use `gitsi devstack watch` to follow mirror changes on the hub.
-`gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
-from standard input into the current machine's private configuration; `gitsi devstack config set KEY` stores one value typed at a hidden prompt.
+`gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a `.env`
+or a JSON object (`--file`, or standard input) into the current
+machine's private configuration; `gitsi devstack config set KEY` stores one value typed at a hidden prompt.
 
 ### Guide: debug a hub service from a second edge
 

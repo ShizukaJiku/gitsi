@@ -74,8 +74,8 @@ func (d *Dependency) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// derivedPort picks a stable listener port on the hub gateway from the dependency's name, so nobody types it: the same
-// name always gets the same port, and a clash with another dependency moves it to the next free one (names are walked in
+// derivedPort picks a stable listener port on the hub gateway from the dependency's name (after its project's, when the gateway is
+// shared by several), so nobody types it: the same name always gets the same port, and a clash with another dependency moves it to the next free one (names are walked in
 // order, so the result does not depend on map order).
 func derivedPort(name string, taken map[int]bool) int {
 	h := fnv.New32a()
@@ -91,8 +91,8 @@ func derivedPort(name string, taken map[int]bool) int {
 // hostAddress is how Docker Desktop names, inside a container, the machine that runs it: it reaches what listens on its loopback.
 const hostAddress = "host.docker.internal"
 
-// ownGateway says that the hub's gateway is gitsi itself, not a container of the project: the manifest names no gateway.
-func (r *Routing) ownGateway() bool {
+// OwnGateway says that the hub's gateway is gitsi itself, not a container of the project: the manifest names no gateway.
+func (r *Routing) OwnGateway() bool {
 	return r != nil && r.Gateway == "" && r.GatewayStep == nil && r.GatewayCompose == nil && (r.Address == "" || r.Address == hostAddress)
 }
 
@@ -100,13 +100,13 @@ func (r *Routing) ownGateway() bool {
 // for, then drops the block so the rest of Gitsi sees only the expanded manifest. A port or network a profile leaves out is
 // derived (the port from the name, the network from routing.connect_network). Declaring the same name by hand as well is an error.
 func (m *Manifest) expandDependencies() error {
-	if m.Routing.ownGateway() {
+	if m.Routing.OwnGateway() {
 		m.Routing.Address = hostAddress
 	}
 	taken := map[int]bool{}
 	for _, env := range m.Environments {
 		for name, t := range env.Targets {
-			if t.Network == "" && m.Routing.ownGateway() {
+			if t.Network == "" && m.Routing.OwnGateway() {
 				t.Network = "loopback"
 				env.Targets[name] = t
 			}
@@ -180,14 +180,18 @@ func (m *Manifest) expandDependencies() error {
 			}
 			if t.Port == 0 {
 				if port == 0 {
-					port = derivedPort(name, taken)
+					key := name
+					if m.Routing.OwnGateway() { // every project without a gateway of its own shares the hub's
+						key = m.Project + "/" + name
+					}
+					port = derivedPort(key, taken)
 				}
 				t.Port = port
 			}
 			if t.Network == "" {
 				t.Network = dep.Network
 			}
-			if t.Network == "" && m.Routing.ownGateway() {
+			if t.Network == "" && m.Routing.OwnGateway() {
 				t.Network = "loopback"
 			}
 			if t.Network == "" && m.Routing != nil {

@@ -29,3 +29,22 @@ func TestRoutingWithoutAGatewayUsesTheHubsOwn(t *testing.T) {
 		t.Fatalf("%+v %v", m.Environments["dev"].Targets, err)
 	}
 }
+
+// Every project without a gateway of its own shares the hub's, so the same dependency gets another port in another project.
+func TestTheSharedGatewayGivesEachProjectItsOwnPorts(t *testing.T) {
+	port := func(routing, project string) int {
+		body := strings.Replace(manifestWith(`{}`, `,"routing":{`+routing+`},"dependencies":{"mq":{"check":{"kind":"tcp"},"dev":{"address":"MQ_ADDR"}}}`), `"project":"p"`, `"project":"`+project+`"`, 1)
+		m, err := readJSON(t, body)
+		if err != nil || m.Project != project {
+			t.Fatalf("%q %v", m.Project, err)
+		}
+		return m.Environments["dev"].Targets["mq"].Port
+	}
+	if a, b := port(`"proxy":"proxy","routes":{}`, "my-shop"), port(`"proxy":"proxy","routes":{}`, "my-billing"); a == b {
+		t.Errorf("both listen on %d", a)
+	}
+	own := `"proxy":"proxy","gateway":"gw","address":"gitsi","connect_network":"net","routes":{}`
+	if a, b := port(own, "my-shop"), port(own, "my-billing"); a != b {
+		t.Errorf("a gateway of the project keeps its ports: %d and %d", a, b)
+	}
+}

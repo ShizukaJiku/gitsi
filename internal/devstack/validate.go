@@ -154,7 +154,8 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 			result = config(c, []string{c.Service})
 		}
 		if result.runErr != nil {
-			problems = append(problems, componentFailure(item.Name, fmt.Errorf("invalid effective Compose configuration (sources: %s): %w", sources, result.runErr)))
+			problems = append(problems, componentFailure(item.Name, fmt.Errorf("invalid effective Compose configuration of %s (sources: %s): %w",
+				strings.Join(slices.Concat(e.Manifest.Compose[c.Group].Files, e.Manifest.Environments[e.Env].Overrides[c.Group]), ", "), sources, result.runErr)))
 			continue
 		}
 		keys := slices.Concat(c.Required, e.Manifest.Environments[e.Env].Required[item.Name])
