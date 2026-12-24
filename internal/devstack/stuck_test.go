@@ -154,8 +154,8 @@ func TestComponentsOfOneImageAreBuiltOnce(t *testing.T) {
 	e := fixture(t)
 	e.Manifest.Components = map[string]Component{"web": {Image: "shop/app", Build: &Build{}}, "worker": {Image: "shop/app", Build: &Build{}}, "db": {Image: "db"}}
 	s := State{Builds: map[string]string{"db": "k:sha256:db"}}
-	for name, id := range map[string]string{"web": "sha256:1", "worker": "sha256:2"} {
-		if err := e.recordBuild(&s, name, "shop/app", "key-"+name, id); err != nil {
+	for _, b := range [][2]string{{"web", "sha256:1"}, {"worker", "sha256:2"}} {
+		if err := e.recordBuild(&s, b[0], "shop/app", "key-"+b[0], b[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
