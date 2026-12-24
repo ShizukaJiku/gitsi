@@ -29,8 +29,9 @@ func TestForwardArgsLoopbackOnly(t *testing.T) {
 	if !strings.Contains(joined, "-L 127.0.0.1:5432:127.0.0.1:5432") || !strings.Contains(joined, "-L 127.0.0.1:6379:127.0.0.1:6379") {
 		t.Fatalf("the expected -L are missing: %s", joined)
 	}
-	// IgnoreUnknown only covers what comes after it
-	if !strings.Contains(joined, "-o IgnoreUnknown=ObscureKeystrokeTiming -o ObscureKeystrokeTiming=no") {
+	// ssh keeps the first IgnoreUnknown only, and it covers what comes after it
+	if ignore := strings.Index(joined, ",ObscureKeystrokeTiming "); strings.Count(joined, "IgnoreUnknown=") != 1 || ignore < 0 ||
+		ignore > strings.Index(joined, "-o ObscureKeystrokeTiming=no") {
 		t.Fatalf("the tunnel must turn off the keystroke delay, also with an older ssh: %s", joined)
 	}
 	if args[len(args)-1] != "user@192.0.2.10" {
@@ -51,7 +52,7 @@ func TestForwardArgsValidation(t *testing.T) {
 func TestRunArgs(t *testing.T) {
 	s := &SSHExec{Host: "h", User: "u", Port: 2222, KeyFile: "key"}
 	a := strings.Join(s.runArgs(s.way(), "echo hi"), " ")
-	for _, want := range []string{"BatchMode=yes", "-o IgnoreUnknown=WarnWeakCrypto,UseKeychain -o WarnWeakCrypto=no", "-i key", "-p 2222", "u@h", "echo hi"} {
+	for _, want := range []string{"BatchMode=yes", "-o IgnoreUnknown=WarnWeakCrypto,UseKeychain,ObscureKeystrokeTiming -o WarnWeakCrypto=no", "-i key", "-p 2222", "u@h", "echo hi"} {
 		if !strings.Contains(a, want) {
 			t.Fatalf("missing %q in %s", want, a)
 		}

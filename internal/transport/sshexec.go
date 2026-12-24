@@ -181,7 +181,8 @@ func (s *SSHExec) commonOptions(w way, portFlag string, extra ...string) []strin
 		"-o", "ConnectTimeout=" + strconv.Itoa(int(ConnectTimeout/time.Second)),
 		// The post-quantum warning repeats on every call and hides the result. IgnoreUnknown first, so a client older than
 		// OpenSSH 10.1 accepts the line; UseKeychain stays ignored for who shares a macOS config.
-		"-o", "IgnoreUnknown=WarnWeakCrypto,UseKeychain",
+		// One list with every option: ssh keeps the first IgnoreUnknown and ignores a second one.
+		"-o", "IgnoreUnknown=WarnWeakCrypto,UseKeychain,ObscureKeystrokeTiming",
 		"-o", "WarnWeakCrypto=no",
 	}
 	if s.KnownHosts != "" {
@@ -352,8 +353,8 @@ func (s *SSHExec) forwardArgs(w way, forwards []Forward) ([]string, error) {
 	}
 	a := append(s.options(w), "-N", "-v", "-o", "ExitOnForwardFailure=yes", // -v tells when the ports are open (sshPhases)
 		// ssh 9.5 and later delays small packets to hide typing rhythm, about 60 ms per database query; a tunnel carries no typing.
-		// An older ssh does not know the option and would refuse to start without IgnoreUnknown.
-		"-o", "IgnoreUnknown=ObscureKeystrokeTiming", "-o", "ObscureKeystrokeTiming=no")
+		// An older ssh does not know the option: commonOptions has it in IgnoreUnknown.
+		"-o", "ObscureKeystrokeTiming=no")
 	for _, f := range forwards {
 		if f.LocalPort <= 0 || f.RemotePort <= 0 {
 			return nil, fmt.Errorf("invalid port in tunnel: %+v", f)

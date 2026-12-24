@@ -11,6 +11,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The tray menu lists the devstacks applied on the hub, on the hub and on the edges; one opens as a text file with all its components.
 
 ### Fixed
+- Tunnels start again with an OpenSSH client older than 9.5, which refused an option it does not know. (#280)
 - `gitsi devstack` with a project the hub does not have says so and names the registered ones, instead of a file that does not exist.
 - The tray icon, its menu and the message dialogs looked blurred on a scaled display: they are drawn in the monitor's own pixels. (#278)
 - A git error starts with its reason, so tables and `watch` no longer cut it off after the command. `watch` does not report a mirror cycle as
