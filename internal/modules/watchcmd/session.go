@@ -89,6 +89,7 @@ type session struct {
 	bridge   cache[[]string]
 	services cache[[]svcRow]
 	jobs     cache[[]jobRow]
+	stacks   cache[[]stackRow]
 	edges    cache[[]watch.EdgeState]
 	tunnels  tunnels
 	bg       sync.WaitGroup // what the session started in the background (close waits for it)

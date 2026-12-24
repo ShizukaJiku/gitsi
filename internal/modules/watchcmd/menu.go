@@ -105,9 +105,14 @@ func (c *cache[T]) load(fn func() (T, string)) {
 
 // listJSON runs `gitsi --json <args>` and decodes its output into v; it returns why it failed ("" = it worked).
 func listJSON(ctx context.Context, v any, args ...string) string {
+	return decodeSelf(ctx, v, append([]string{"--json"}, args...)...)
+}
+
+// decodeSelf is listJSON for arguments that ask for the JSON themselves.
+func decodeSelf(ctx context.Context, v any, args ...string) string {
 	lctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	out, errOut, err := runSelf(lctx, "", append([]string{"--json"}, args...)...)
+	out, errOut, err := runSelf(lctx, "", args...)
 	if err != nil {
 		return lastLine(errOut, err)
 	}
@@ -123,6 +128,7 @@ func (s *session) refreshAll(ctx context.Context) {
 	s.refreshEdges()
 	s.refreshServices(ctx)
 	s.refreshJobs(ctx)
+	s.refreshStacks(ctx)
 	s.refreshRepos(ctx, true)
 }
 
@@ -139,6 +145,9 @@ func (s *session) onOpen(ctx context.Context) {
 	}
 	if s.jobs.stale(listStale) {
 		s.refreshJobs(ctx)
+	}
+	if s.stacks.stale(listStale) {
+		s.refreshStacks(ctx)
 	}
 	if s.repos.stale(reposStale) {
 		s.refreshRepos(ctx, true)
@@ -174,6 +183,7 @@ func (s *session) menu(ctx context.Context) []desktop.MenuItem {
 	} else {
 		items = append(items, s.servicesMenu(ctx), s.jobsMenu(ctx))
 	}
+	items = append(items, s.stacksMenu(ctx)...)
 	check := "Check the connection"
 	if s.isHub() {
 		check = "Check this hub"

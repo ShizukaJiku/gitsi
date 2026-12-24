@@ -29,6 +29,7 @@ Repos              1 to sync >  each working folder with its state: sync, publis
                                sync all; get a repo from the hub...; refresh
 Services (edge)       1 open >  each service: check = tunnel open on localhost; close all; refresh
 Jobs (edge)        1 running >  each job with its state: show its output, stop...; refresh
+Devstack                   >  each stack applied on the hub: opens its status as a text file (only when there is one)
 Edges (hub)      1 listening >  who listens with watch; publish this version to the edges...
 ------------------------------------------
 Check the connection (hub: Check this hub)      the report of gitsi check in a dialog
@@ -60,6 +61,7 @@ The executable carries the same mark as its icon (`cmd/gitsi/rsrc_windows_<arch>
 | Repos | the working folders recorded by `repo share`, `repo get` and `repo sync` (`~/.gitsi/workdirs.json`, at most 50; a folder that no longer exists is forgotten), `git fetch` and `rev-list` in each; `gitsi --json repo list` for "Get a repo" | repo notice, after sync/publish/get, Refresh, menu opened after a minute |
 | Services | `gitsi --json svc ls` | Refresh, menu opened after 20 s |
 | Jobs | `gitsi --json job ls` (exec policy) | finished-job notice, after stop, Refresh, menu opened after 20 s |
+| Devstack | `gitsi --json devstack projects`, which an edge asks through `gitsi run` (exec policy) | Refresh, menu opened after 20 s |
 | Edges | the hub's own state files (`watch.Edges`), no child | menu opened after 5 s |
 
 Settings and features are read from the configuration on disk each time the menu is built: the menu itself changes them. The
