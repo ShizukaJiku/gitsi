@@ -34,6 +34,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   deployment, which of its variables differ, and when and how it stopped. The help of `-only` says that it limits only the commits. (#313)
 - `up`, `stop` and `connect` wait for a `connect` of the same machine that is still opening the destinations, and say so, instead of
   failing after 10 seconds with "another operation is deploying selection".
+- `watch` waits, when it ends or restarts, until it has removed what lets other commands use its connection.
 - The help of `config import` says that it accepts a `.env`, not only JSON. (#312)
 - `gitsi devstack debug` from an edge whose copy is behind the hub's mirror works without fetching the origin first.
 - Two devstack projects that need the same gateway port say how to solve it instead of only "duplicate listener address".

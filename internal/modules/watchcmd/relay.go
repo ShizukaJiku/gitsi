@@ -40,11 +40,11 @@ func (s *session) startRelay(ctx context.Context, env *module.Env, reroute *rero
 		}
 		return conn.RW, func() { conn.Close() }, nil
 	}, r.Drain)
-	go func() {
+	s.background(func() { // close waits for it: it takes its files back when it ends
 		if err := r.Run(ctx); err != nil {
 			env.Debugf("operations relay not started: %v", err)
 		}
-	}()
+	})
 }
 
 // dialNeeding opens a session with the hub asking for need (and more) and closes it with missing when the hub lacks need.
