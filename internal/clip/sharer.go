@@ -143,12 +143,18 @@ func (s *Sharer) outgoing(ctx context.Context, auto bool) (none Item, _ []byte, 
 	if auto && s.ownWrite() {
 		return none, nil, nil
 	}
-	private := s.Private != nil && s.Private()
+	marked := func() bool { return s.Private != nil && s.Private() }
+	private := marked()
+	var c clipboard.Content
+	var err error
+	if !auto || !private {
+		c, err = s.Read(ctx)
+		private = marked() || private // a password copied while it was read
+	}
 	if auto && private {
 		s.logf("not sent: the copy is marked as private (a password manager)")
 		return none, nil, nil
 	}
-	c, err := s.Read(ctx)
 	if errors.Is(err, clipboard.ErrEmpty) {
 		if !auto {
 			s.logf("nothing to send: the clipboard holds no text, image or files")
