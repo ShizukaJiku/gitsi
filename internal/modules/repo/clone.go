@@ -16,15 +16,15 @@ import (
 
 // clone (hub role) clones a shared repo into the current folder, like 'git clone'.
 func clone(ctx context.Context, env *module.Env, args []string) error {
-	nameArg, rest := splitName(args)
-	if nameArg == "" {
-		return errors.New("usage: gitsi repo get <repo-name> [-dest <path>]")
-	}
 	fs := module.NewFlagSet("repo get", env.Stderr)
 	dest := fs.String("dest", "", "target folder (default .\\<name>)")
 	reposDir := fs.String("repos-dir", "", "folder of the bridge repos (default: the hub's layout)")
-	if err := fs.Parse(rest); err != nil {
+	nameArg, err := parseName(fs, args, 1)
+	if err != nil {
 		return err
+	}
+	if nameArg == "" {
+		return errors.New("usage: gitsi repo get <repo-name> [-dest <path>]")
 	}
 
 	name := strings.TrimSuffix(nameArg, ".git")

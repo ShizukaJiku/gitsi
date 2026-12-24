@@ -243,10 +243,5 @@ func TestEdgeSyncDoesNotPushToTheTargetRepo(t *testing.T) {
 	if rn, err := syncRemote(context.Background(), gitx.New(p.w), p.env.Config); err != nil || rn != "origin" {
 		t.Fatalf("an origin that is the bridge: %q %v", rn, err)
 	}
-	for url, want := range map[string]bool{"ssh://me@" + p.env.Config.Hub.HostAlias() + ":22/r.git": true, "git@github.com:o/r.git": false,
-		"https://github.com/o/r.git": false} {
-		if isBridgeURL(url, p.env.Config.Hub.HostAlias()) != want {
-			t.Errorf("isBridgeURL(%q) != %v", url, want)
-		}
-	}
+
 }

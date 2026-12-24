@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -32,6 +33,18 @@ func lockClone(work string) (func(), error) {
 	return release, nil
 }
 
+// preparedFile, in the clone's .git, is the commit it was last prepared with: HEAD moves when the command commits.
+const preparedFile = "gitsi-prepared"
+
+// checkPrepared refuses a working clone that was prepared for another run since commit.
+func checkPrepared(work, commit string) error {
+	last, err := fsx.ReadFileRetry(filepath.Join(work, ".git", preparedFile))
+	if err != nil || string(last) != commit {
+		return fmt.Errorf("another run -repo replaced the folder in %s: run it again", work)
+	}
+	return nil
+}
+
 // checkHead refuses a working clone that no longer holds the commit the edge sent.
 func checkHead(ctx context.Context, work, commit string) error {
 	args := []string{"-C", work, "rev-parse", "HEAD"}
@@ -43,7 +56,7 @@ func checkHead(ctx context.Context, work, commit string) error {
 		return err
 	}
 	if head != commit {
-		return fmt.Errorf("another run -repo replaced the folder in %s before this one started: run it again", work)
+		return fmt.Errorf("another run -repo replaced the folder in %s: run it again", work)
 	}
 	return nil
 }

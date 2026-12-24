@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -48,7 +49,7 @@ func TestGatewayThroughRealOpenSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	hubOpts := gateway.Options{Directory: t.TempDir(), Control: address}
-	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: freeGatewayAddress(t), Edge: true, ID: "ssh-edge", IdentityFile: ssh.KeyFile}
+	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: testhome.FreeAddress(), Edge: true, ID: "ssh-edge", IdentityFile: ssh.KeyFile}
 	startGateway(t, hubOpts, nil)
 	gatewayCall(t, hubOpts, gateway.Command{Verb: "edge", Action: "trust", Name: "ssh-edge", PublicKey: string(publicKey)})
 	startGateway(t, edgeOpts, dial)
@@ -71,7 +72,7 @@ func TestGatewayThroughRealOpenSSH(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	endpoint := freeGatewayAddress(t)
+	endpoint := testhome.FreeAddress()
 	_, publicPort, _ := net.SplitHostPort(endpoint)
 	listenerPort, _ := strconv.Atoi(publicPort)
 	gatewayCall(t, hubOpts, gateway.Command{Verb: "listener", Action: "add", Name: "fixture", Port: listenerPort, Consumer: "fixture", EdgeOnly: true})
@@ -94,17 +95,6 @@ func TestGatewayThroughRealOpenSSH(t *testing.T) {
 	if err != nil || !bytes.Equal(received, sent) {
 		t.Fatalf("binary payload over real SSH: sent %d bytes, got %d (%v)", len(sent), len(received), err)
 	}
-}
-
-func freeGatewayAddress(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := l.Addr().String()
-	l.Close()
-	return address
 }
 
 func startGateway(t *testing.T, opts gateway.Options, dial gateway.DialHub) {

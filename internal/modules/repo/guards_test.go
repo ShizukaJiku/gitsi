@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"flag"
 	"strings"
 	"testing"
 
@@ -54,5 +55,35 @@ func TestSyncOnTheHubUsesOrigin(t *testing.T) {
 	cfg.Role, cfg.RemoteName = config.RoleHub, "hub"
 	if remote, err := syncRemote(context.Background(), gitx.New(""), cfg); err != nil || remote != "origin" {
 		t.Fatalf("%q %v", remote, err)
+	}
+	gitCmd(t, ".", "remote", "set-url", "origin", "git@github.com:o/r.git")
+	if remote, err := syncRemote(context.Background(), gitx.New(""), cfg); err == nil {
+		t.Fatalf("the target repo is %q", remote)
+	}
+}
+
+func TestNamesGoAnywhereAndNothingElseIsIgnored(t *testing.T) {
+	newFlags := func() *flag.FlagSet {
+		fs := flag.NewFlagSet("share", flag.ContinueOnError)
+		fs.Bool("yes", false, "")
+		return fs
+	}
+	if name, err := parseName(newFlags(), []string{"-yes", "orders-api"}, 1); err != nil || name != "orders-api" {
+		t.Errorf("%q %v", name, err)
+	}
+	if _, err := parseName(newFlags(), []string{"-yes", "main"}, 0); err == nil {
+		t.Error("the argument was ignored")
+	}
+}
+
+// Another message is something new to publish.
+func TestPublishSendsAnotherMessage(t *testing.T) {
+	r := newPubRig(t)
+	r.yes()
+	gitCmd(t, r.w, "reset", "-q", "--soft", "main")
+	gitCmd(t, r.w, "commit", "-qm", "a better title")
+	r.yes()
+	if got := gitCmd(t, r.origin, "log", "-1", "--format=%s", "feature/x"); got != "a better title" {
+		t.Fatalf("%q\n%s", got, r.out)
 	}
 }

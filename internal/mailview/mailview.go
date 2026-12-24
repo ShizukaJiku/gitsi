@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -31,7 +32,7 @@ func Store(cfg *config.Config) *mailbox.Store {
 // the machine's own, next to its configuration: it is not part of the hub's state.
 func Unsent() (*mailbox.Store, error) {
 	cfg, err := config.Path()
-	return &mailbox.Store{Root: filepath.Join(filepath.Dir(cfg), "unsent")}, err
+	return &mailbox.Store{Root: filepath.Join(filepath.Dir(cfg), "unsent"), Replace: true}, err
 }
 
 // Me is this machine as the shared mailbox names it: user@machine, the name every session of this edge declares to the hub.
@@ -92,6 +93,18 @@ func Machines(cfg *config.Config) []string {
 		out = append(out, reg.Name(e.Name)) // it may have another name since it was admitted
 	}
 	return out
+}
+
+// Known reports whether, on the hub, who can be sent something: an edge it admitted or that has ever watched. A hub that notes whom it
+// admits nowhere (its keys were authorized by hand) or cannot tell them apart takes any name.
+func Known(cfg *config.Config, who string) bool {
+	all := Machines(cfg)
+	if len(all) < 2 {
+		return true
+	}
+	seen, _ := machines.Of(cfg).List()
+	return slices.ContainsFunc(all, func(k string) bool { return mailbox.SameMachine(k, who) }) ||
+		slices.ContainsFunc(seen, func(m machines.Machine) bool { return mailbox.SameMachine(m.Name, who) })
 }
 
 // Taken takes an item out of the hub's mailbox for the hub: from its inbox it goes; from the shared mailbox it goes once every

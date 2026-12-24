@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"math/rand/v2"
 	"net"
 	"strings"
 	"testing"
@@ -16,6 +14,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -92,7 +91,7 @@ func TestForwardsOnlyLoopbackOfHub(t *testing.T) {
 func TestProbeOpChecksTheHubLoopback(t *testing.T) {
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer l.Close()
-	open, closed := l.Addr().(*net.TCPAddr).Port, freeLocalPort()
+	open, closed := l.Addr().(*net.TCPAddr).Port, testhome.FreePort()
 	got, err := probe(context.Background(), []int{open, closed})
 	if err != nil || len(got) != 1 || got[0] != open {
 		t.Fatalf("%v %v", got, err)
@@ -134,18 +133,6 @@ func env(t *testing.T, tr transport.Transport) (*module.Env, *bytes.Buffer) {
 		LayoutFn: func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "C:/hub/gitsi.exe"}, nil }}, &out
 }
 
-// freeLocalPort is below the ports the system gives by itself: another process of the machine does not get it between this check
-// and its use.
-func freeLocalPort() int {
-	for {
-		port := 10000 + rand.IntN(20000)
-		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
-			l.Close()
-			return port
-		}
-	}
-}
-
 // The policy is not checked by the command but by the dispatcher, from what the command declares.
 func TestUpDeclaresPolicyAndHub(t *testing.T) {
 	for _, c := range New().Commands() {
@@ -159,7 +146,7 @@ func TestUpOpensForwardsAndStopsOnCancel(t *testing.T) {
 	tr := &fakeTr{}
 	e, out := env(t, tr)
 	e.Config.Policy.AllowServices = true
-	port := freeLocalPort()
+	port := testhome.FreePort()
 	e.Config.Services = []config.Service{{Name: "postgres", RemotePort: 5432, LocalPort: port}}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -197,7 +184,7 @@ func TestUpRejectsBusyLocalPort(t *testing.T) {
 func TestUpForwardError(t *testing.T) {
 	e, _ := env(t, &fakeTr{err: errors.New("boom")})
 	e.Config.Policy.AllowServices = true
-	e.Config.Services = []config.Service{{Name: "pg", RemotePort: 5432, LocalPort: freeLocalPort()}}
+	e.Config.Services = []config.Service{{Name: "pg", RemotePort: 5432, LocalPort: testhome.FreePort()}}
 	if err := upCmd(context.Background(), e, nil); err == nil {
 		t.Fatal("it should fail")
 	}
@@ -243,7 +230,7 @@ func TestUpStopsReconnectingWithTheFeatureOff(t *testing.T) {
 	tr := &droppingTr{}
 	e, _ := env(t, tr)
 	e.Config.Policy.AllowServices = true // only in memory: the disk has the default, off
-	e.Config.Services = []config.Service{{Name: "db", LocalPort: freeLocalPort(), RemotePort: 5432}}
+	e.Config.Services = []config.Service{{Name: "db", LocalPort: testhome.FreePort(), RemotePort: 5432}}
 	err := upCmd(t.Context(), e, nil)
 	if fe, ok := fault.As(err); !ok || fe.Kind != fault.FeatureOff || tr.opened != 1 {
 		t.Fatalf("%v, %d tunnels", err, tr.opened)

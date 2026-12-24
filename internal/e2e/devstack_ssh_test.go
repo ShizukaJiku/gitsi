@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/app"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
@@ -72,10 +73,10 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 	t.Cleanup(func() { target.Close() })
 	go serveGatewayEcho(target)
 	t.Setenv("DEVSTACK_E2E_TARGET", target.Addr().String())
-	endpoint := freeGatewayAddress(t)
+	endpoint := testhome.FreeAddress()
 	_, listenerPort, _ := net.SplitHostPort(endpoint)
 	project := fmt.Sprintf("devstack-ssh-%x", time.Now().UnixNano())
-	secondEndpoint := freeGatewayAddress(t)
+	secondEndpoint := testhome.FreeAddress()
 	_, secondPort, _ := net.SplitHostPort(secondEndpoint)
 	manifest := fmt.Sprintf(`x-devstack:
   version: 1
@@ -331,7 +332,7 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 	if len(revisions) == 0 {
 		t.Fatal("missing first target revision")
 	}
-	compatibility := freeGatewayAddress(t)
+	compatibility := testhome.FreeAddress()
 	_, portText, _ := net.SplitHostPort(compatibility)
 	compatibilityPort, _ := strconv.Atoi(portText)
 	gatewayCall(t, gatewayHub, gateway.Command{Verb: "listener", Action: "add", Name: "compatibility", Port: compatibilityPort, Consumer: firstName, EdgeOnly: true})

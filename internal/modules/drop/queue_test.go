@@ -191,6 +191,7 @@ func TestOnlyOneGitsiSendsWhatWaits(t *testing.T) {
 func TestSendingAgainReplacesWhatWaited(t *testing.T) {
 	r := newRig(t)
 	r.hubEnv.Config.Mailbox.Shared = true
+	r.hubEnv.Config.Edges = []config.Edge{{Name: "ana@pc"}, {Name: "bob@pc"}}
 	if _, err := r.send(r.off(errOff), "-to", "ana@pc", "-text", "a", "-name", "a.txt"); err != nil {
 		t.Fatal(err)
 	}
@@ -224,10 +225,11 @@ func TestABadItemDoesNotStopTheOnesBehind(t *testing.T) {
 				t.Skip("root writes to a read-only file")
 			}
 			hub := store(r.hubEnv.Config)
+			it.From = mailview.Me() // who uploads it
 			if _, _, err := hub.Begin(mailbox.Inbox, it); err != nil {
 				t.Fatal(err)
 			}
-			part := filepath.Join(hub.Root, "inbox", ".part-"+it.ID, "data")
+			part := filepath.Join(hub.Root, "inbox", ".part-"+mailbox.PartName(it), "data")
 			if err := os.Chmod(part, 0o400); err != nil {
 				t.Fatal(err)
 			}

@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -696,7 +697,7 @@ func (w *hubMove) demote(ctx context.Context, you config.Reserve) error {
 	w.tell("which machines may become the hub; to know them, run: gitsi machines", err)
 	return w.env.Config.Update(func(c *config.Config) error {
 		c.Role = config.RoleEdge
-		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, PrevKeyFile: c.Hub.PrevKeyFile, Alias: c.Hub.HostAlias()}), w.p.To.Reserve.HostKey)
+		changeHub(c, asHub(w.p.To, config.Hub{KeyFile: w.hub.keyFile, PrevKeyFile: c.Hub.PrevKeyFile, Alias: c.Hub.HostAlias(), Pairing: rand.Text()}), w.p.To.Reserve.HostKey)
 		if you.Host != "" {
 			c.Reserve = you
 			for _, e := range edges {

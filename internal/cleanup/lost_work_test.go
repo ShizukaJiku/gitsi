@@ -68,15 +68,16 @@ func TestWorkRemovesUnusedClones(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(work, "locked.run-lock"), when, when); err != nil {
 		t.Fatal(err)
 	}
-	put(t, filepath.Join(jobs, "j1", "meta.json"), `{"cwd":"`+filepath.ToSlash(filepath.Join(work, "busy"))+`"}`, old)
+	put(t, filepath.Join(jobs, "j1", "meta.json"), `{"cwd":"`+filepath.ToSlash(filepath.Join(work, "busy", "backend"))+`"}`, old)
 	running, err := fsx.Lock(filepath.Join(jobs, "j1", "running"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer running()
+	put(t, filepath.Join(work, goneClone+"1-half", "in.dll"), "x", 0)
 	removed := Work(work, jobs, time.Now(), false)
 	if len(removed) != 1 || removed[0].Name != "unused" || !gone(filepath.Join(work, "unused")) ||
-		gone(filepath.Join(work, "used")) || gone(filepath.Join(work, "locked")) || gone(filepath.Join(work, "busy")) {
+		gone(filepath.Join(work, "used")) || gone(filepath.Join(work, "locked")) || !gone(filepath.Join(work, goneClone+"1-half")) || gone(filepath.Join(work, "busy")) {
 		t.Fatalf("%+v", removed)
 	}
 }

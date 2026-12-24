@@ -5,7 +5,8 @@
 package repo
 
 import (
-	"strings"
+	"flag"
+	"fmt"
 
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -28,10 +29,16 @@ func (mod) Commands() []module.Command {
 	}
 }
 
-// splitName splits a first positional argument (without a dash) from the rest, to accept `gitsi repo get <repo> -dest x`.
-func splitName(args []string) (string, []string) {
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		return args[0], args[1:]
+// parseName parses args, options in any order and at most limit names, and returns the name ("" when there is none).
+func parseName(fs *flag.FlagSet, args []string, limit int) (string, error) {
+	pos, err := module.ParseInterleaved(fs, args)
+	switch {
+	case err != nil:
+		return "", err
+	case len(pos) > limit:
+		return "", fmt.Errorf("unexpected argument: %q", pos[limit])
+	case len(pos) == 0:
+		return "", nil
 	}
-	return "", args
+	return pos[0], nil
 }

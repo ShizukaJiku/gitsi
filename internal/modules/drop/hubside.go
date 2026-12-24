@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -132,9 +131,7 @@ func (m mod) hubSend(ctx context.Context, env *module.Env, args []string) error 
 		}
 	}()
 	for _, s := range srcs {
-		if s.Excluded > 0 {
-			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude or .gitsiignore\n", s.Name, s.Excluded)
-		}
+		s.leftOut(env.Stderr)
 	}
 	if err := checkUncompressed(srcs); err != nil {
 		return err
@@ -167,13 +164,12 @@ func checkRecipients(cfg *config.Config, to []string) error {
 	if !cfg.Mailbox.Shared {
 		return mailbox.ErrNotShared
 	}
-	known := mailview.Machines(cfg)
 	for _, who := range to {
 		if who == mailbox.Hub {
 			return errors.New("-to hub: this is the hub; what it leaves is for the edges")
 		}
-		if known != nil && !slices.ContainsFunc(known, func(k string) bool { return mailbox.SameMachine(k, who) }) {
-			return fmt.Errorf("-to %s: not an edge of this hub (%s)", who, strings.Join(known[1:], ", "))
+		if !mailview.Known(cfg, who) {
+			return fmt.Errorf("-to %s: not an edge of this hub (%s)", who, strings.Join(mailview.Machines(cfg)[1:], ", "))
 		}
 	}
 	return nil

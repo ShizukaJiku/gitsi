@@ -76,7 +76,7 @@ func (r *Relay) maintainLink(ctx context.Context) {
 	r.keep(ctx, "session carrier", r.Link, ErrNoSessions, func(rw io.ReadWriter, closeFn func()) {
 		link := gateway.NewLink(rw, closeFn)
 		r.mu.Lock()
-		r.link = link
+		r.link, r.unlink = link, closeFn
 		r.mu.Unlock()
 		_ = link.Serve(ctx, nil) // this side only opens streams; it returns when the session ends
 		r.mu.Lock()
@@ -140,6 +140,12 @@ func (r *Relay) session(ctx context.Context, c net.Conn, enc interface{ Encode(a
 	st, err := link.Open(ctx, sessionTarget)
 	if err != nil {
 		r.logf("session carrier: %v", err)
+		r.mu.Lock()
+		current, closeFn := r.link == link, r.unlink
+		r.mu.Unlock()
+		if current && ctx.Err() == nil { // such as a hub whose gitsi changed: another connection reaches the one of now
+			r.Drain(closeFn)
+		}
 		_ = enc.Encode(message{T: "unavailable"})
 		return
 	}

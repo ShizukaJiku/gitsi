@@ -68,9 +68,7 @@ func (m mod) send(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 	for _, s := range srcs {
-		if s.Excluded > 0 {
-			fmt.Fprintf(env.Stderr, "%s: %d item(s) left out by -exclude or .gitsiignore\n", s.Name, s.Excluded)
-		}
+		s.leftOut(env.Stderr)
 	}
 	if away != nil {
 		return keepUnsent(ctx, env, srcs, o.to, away)

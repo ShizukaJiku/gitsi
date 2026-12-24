@@ -59,7 +59,7 @@ func TestStartScriptIsSafeAndAbortsOnError(t *testing.T) {
 	i := strings.Index(s, "cmd.enc\" -Value '") + len("cmd.enc\" -Value '")
 	j := strings.Index(s[i:], "'")
 	inner := decodePS(t, s[i:i+j])
-	for _, want := range []string{"Set-Location -LiteralPath 'C:/work'", cmd, "$LASTEXITCODE"} {
+	for _, want := range []string{"Set-Location -ErrorAction Stop -LiteralPath 'C:/work'", cmd, "$LASTEXITCODE"} {
 		if !strings.Contains(inner, want) {
 			t.Errorf("missing %q in the encoded command: %q", want, inner)
 		}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 )
 
 // 'svc up pg pg' (a repeated name) would ask for two tunnels on the same local port: ssh fails with ExitOnForwardFailure.
@@ -34,7 +35,7 @@ func TestLsShowsTunnelAndHubState(t *testing.T) {
 	other, _ := net.Listen("tcp", "127.0.0.1:0") // something else on the edge holds this local port
 	defer other.Close()
 	Add(e.Config, "postgres", up.Addr().(*net.TCPAddr).Port, other.Addr().(*net.TCPAddr).Port)
-	Add(e.Config, "redis", freeLocalPort(), freeLocalPort())
+	Add(e.Config, "redis", testhome.FreePort(), testhome.FreePort())
 	if err := lsCmd(context.Background(), e, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func TestLsShowsTunnelAndHubState(t *testing.T) {
 func TestLsWithoutHubAnswerShowsUnknownAndJSON(t *testing.T) {
 	tr := &dockerTr{raw: "not a hub answer"}
 	e, out := env(t, tr)
-	Add(e.Config, "postgres", 0, freeLocalPort())
+	Add(e.Config, "postgres", 0, testhome.FreePort())
 	if err := lsCmd(context.Background(), e, nil); err != nil {
 		t.Fatal(err)
 	}

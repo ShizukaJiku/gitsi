@@ -6,7 +6,9 @@ package cleanup
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -177,6 +179,12 @@ func Work(dir, jobsDir string, now time.Time, dry bool) []Removed {
 			continue
 		}
 		clone := filepath.Join(dir, e.Name())
+		if strings.HasPrefix(e.Name(), goneClone) { // a file of it was in use
+			if !dry {
+				_ = os.RemoveAll(clone)
+			}
+			continue
+		}
 		lock := clone + ".run-lock"
 		var used time.Time
 		for _, p := range []string{lock, filepath.Join(clone, ".git", "index"), filepath.Join(clone, ".git", "HEAD"), filepath.Join(clone, ".git", "FETCH_HEAD")} {
@@ -193,7 +201,12 @@ func Work(dir, jobsDir string, now time.Time, dry bool) []Removed {
 			continue
 		}
 		if !jobIn(jobsDir, clone) {
-			if size := dirSize(clone); dry || os.RemoveAll(clone) == nil {
+			// out of the way first: half a clone would make every later run fail. With a file in use it stays whole, or goes later
+			gone := filepath.Join(dir, fmt.Sprintf("%s%d-%s", goneClone, now.UnixNano(), e.Name()))
+			if size := dirSize(clone); dry || os.Rename(clone, gone) == nil {
+				if !dry {
+					_ = os.RemoveAll(gone)
+				}
 				out = append(out, Removed{What: "work clone", Name: e.Name(), Size: size, Age: age})
 			}
 		}
@@ -202,7 +215,16 @@ func Work(dir, jobsDir string, now time.Time, dry bool) []Removed {
 	return out
 }
 
-// jobIn reports whether a job is running in the folder.
+// goneClone starts the name of a clone on its way out.
+const goneClone = ".gone-"
+
+// Inside reports whether a hub's folder is root or inside it.
+func Inside(folder, root string) bool {
+	norm := func(p string) string { return strings.ToLower(path.Clean(strings.ReplaceAll(p, "\\", "/"))) + "/" }
+	return folder != "" && strings.HasPrefix(norm(folder), norm(root))
+}
+
+// jobIn reports whether a job is running in the folder or inside it.
 func jobIn(jobsDir, folder string) bool {
 	metas, _ := filepath.Glob(filepath.Join(jobsDir, "*", "meta.json"))
 	for _, p := range metas {
@@ -210,7 +232,7 @@ func jobIn(jobsDir, folder string) bool {
 			Cwd string `json:"cwd"`
 		}
 		data, err := os.ReadFile(p)
-		if err != nil || json.Unmarshal(data, &meta) != nil || !strings.EqualFold(filepath.Clean(meta.Cwd), filepath.Clean(folder)) {
+		if err != nil || json.Unmarshal(data, &meta) != nil || !Inside(meta.Cwd, folder) {
 			continue
 		}
 		if jobRunning(filepath.Dir(p)) {

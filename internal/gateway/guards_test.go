@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 )
 
 func refusedWith(t *testing.T, name string, err error, want string) {
@@ -48,7 +49,7 @@ func TestStreamLimits(t *testing.T) {
 // What devstack may not do to a hub's listeners or an edge's targets. Nothing changes when it is refused.
 func TestDevstackCommandRefusals(t *testing.T) {
 	name, other := DevstackListenerName("shop", "db"), DevstackListenerName("shop", "mq")
-	mine := &DevstackListener{Port: freePort(t), Network: "loopback", Edge: "laptop", Revision: 1}
+	mine := &DevstackListener{Port: testhome.FreePort(), Network: "loopback", Edge: "laptop", Revision: 1}
 	dir := t.TempDir()
 	cfg := empty()
 	// made by hand under a devstack-like name: it has a local destination

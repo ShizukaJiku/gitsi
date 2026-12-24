@@ -21,15 +21,18 @@ import (
 
 func share(ctx context.Context, env *module.Env, args []string) error {
 	cfg := env.Config
-	nameArg, rest := splitName(args)
 	fs := module.NewFlagSet("share", env.Stderr)
-	name := fs.String("name", nameArg, "repo name on the hub (default: the folder's)")
+	name := fs.String("name", "", "repo name on the hub (default: the folder's)")
 	branch := fs.String("branch", "", "main branch (default: the current one)")
 	remote := fs.String("remote", cfg.RemoteName, "name of the local remote")
 	yes := fs.Bool("yes", false, "do not ask for confirmation")
 	noPush := fs.Bool("no-push", false, "create the repo and the remote without pushing")
-	if err := fs.Parse(rest); err != nil {
+	if arg, err := parseName(fs, args, 1); err != nil {
 		return err
+	} else if arg != "" && *name != "" && arg != *name {
+		return fmt.Errorf("two names: %s and %s", arg, *name)
+	} else if arg != "" {
+		*name = arg
 	}
 	// after the options: -h answers without connecting
 	lay, err := env.HubLayout(ctx) // the hub decides where the repos live; the edge asks it
@@ -77,6 +80,10 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	if len(made.Roots) > 0 {
 		mine, _ := g.Out(ctx, "rev-list", "--max-parents=0", "--all")
 		if !slices.ContainsFunc(strings.Fields(mine), func(r string) bool { return slices.Contains(made.Roots, r) }) {
+			if shallow, _ := g.Out(ctx, "rev-parse", "--is-shallow-repository"); shallow == "true" {
+				return fmt.Errorf("the hub already has %s, and this clone does not have the whole history to tell whether it is the same project; "+
+					"nothing was changed: run 'git fetch --unshallow' and share again", bare)
+			}
 			return fmt.Errorf("the hub already has %s with branches %s, from another project (no history in common with this repo); "+
 				"nothing was changed: share it under another name with 'gitsi share -name <other-name>'", bare, strings.Join(made.Branches, ", "))
 		}
@@ -112,7 +119,9 @@ func share(ctx context.Context, env *module.Env, args []string) error {
 	if err := g.Passthrough(ctx, env.Stdout, env.Stderr, "push", *remote, "--all"); err != nil {
 		return left(fmt.Errorf("could not push to the hub: %w", err), fmt.Sprintf("the remote '%s' points to it", *remote))
 	}
-	_ = g.Passthrough(ctx, env.Stdout, env.Stderr, "push", *remote, "--tags")
+	if err := g.Passthrough(ctx, env.Stdout, env.Stderr, "push", *remote, "--tags"); err != nil {
+		return left(fmt.Errorf("the branches are on the hub, but not every tag: %w", err), fmt.Sprintf("the remote '%s' points to it", *remote))
+	}
 	fmt.Fprintf(env.Stdout, "\nDone. On the hub run:  gitsi repo get %s\n", *name)
 	return nil
 }

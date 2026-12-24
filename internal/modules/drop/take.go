@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/clipboard"
@@ -114,6 +116,21 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 			return err
 		}
 		content = clipboard.Content{Kind: clipboard.Text, Text: string(b)}
+		if !utf8.Valid(b) { // the clipboard would change it as text: it goes as a file
+			root, err := m.clipRoot()
+			if err != nil {
+				return err
+			}
+			cleanup.Clips(root, time.Now(), false)
+			where = filepath.Join(root, it.ID, it.Name)
+			if err := os.MkdirAll(filepath.Dir(where), 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(where, b, 0o600); err != nil {
+				return err
+			}
+			content = clipboard.Content{Files: []string{where}}
+		}
 	} else {
 		root, err := m.clipRoot()
 		if err != nil {
@@ -138,7 +155,8 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 		content.Files = []string{dest}
 		where = dest
 		if it.Kind == mailbox.File && isImage(it.Name) && it.Size <= maxClip {
-			if b, err := os.ReadFile(dest); err == nil {
+			// Windows converts the others; elsewhere the clipboard gets the file
+			if b, err := os.ReadFile(dest); err == nil && (runtime.GOOS == "windows" || strings.EqualFold(filepath.Ext(it.Name), ".png")) {
 				content.PNG = b
 			}
 		}
@@ -148,7 +166,7 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 	}
 	_ = policy.Audit(env.Config.Policy, "take", fmt.Sprintf("kind=%s name=%s size=%d id=%s clip=1", it.Kind, it.Name, it.Size, it.ID))
 	switch {
-	case it.Kind == mailbox.Text:
+	case where == "":
 		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (%s). Paste with Ctrl+V.\n", it.Name, human(it.Size))
 	default:
 		fmt.Fprintf(env.Stdout, "Copied to the clipboard: %s (%s, %s). Paste with Ctrl+V in Explorer, an email or a chat.\n  Saved in %s\n", it.Name, it.Kind, human(it.Size), where)

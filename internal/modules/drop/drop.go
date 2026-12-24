@@ -67,6 +67,7 @@ func sshOpen(ctx context.Context, env *module.Env) (*session, error) {
 // HubHandler is used by `serve --stdio` on the hub: it serves the mailbox with the configured folder.
 func HubHandler(env *module.Env) (hub.Router, []string) {
 	return &mailbox.Handler{Store: store(env.Config), Shared: env.Config.Mailbox.Shared, Everyone: func() []string { return mailview.Machines(env.Config) },
+		Known:   func(who string) bool { return mailview.Known(env.Config, who) },
 		Resolve: func(who string) string { return mailview.Recipient(env.Config, who) }}, []string{mailbox.CapDrop}
 }
 

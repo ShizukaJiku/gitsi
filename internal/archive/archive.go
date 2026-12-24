@@ -131,7 +131,7 @@ func PackPaths(paths []string, w io.Writer, opt Options) (st Stats, err error) {
 				return st, err
 			}
 		case info.Mode().IsRegular():
-			if err := addFile(tw, abs, info, name, &st); err != nil {
+			if err := addFile(tw, abs, name, &st); err != nil {
 				return st, err
 			}
 		default:
@@ -252,7 +252,7 @@ func addTree(tw *tar.Writer, root, prefix string, opt Options, st *Stats) error 
 		if info.IsDir() {
 			return writeHeader(tw, info, prefix+rel+"/")
 		}
-		return addFile(tw, p, info, prefix+rel, st)
+		return addFile(tw, p, prefix+rel, st)
 	})
 }
 
@@ -266,16 +266,23 @@ func writeHeader(tw *tar.Writer, info fs.FileInfo, name string) error {
 	return tw.WriteHeader(h)
 }
 
-func addFile(tw *tar.Writer, p string, info fs.FileInfo, name string, st *Stats) error {
-	if err := writeHeader(tw, info, name); err != nil {
-		return err
-	}
+func addFile(tw *tar.Writer, p, name string, st *Stats) error {
 	f, err := os.Open(p)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	n, err := io.Copy(tw, f)
+	info, err := f.Stat() // the size of the listing may be old: Windows updates it when the writer closes the file
+	if err != nil {
+		return err
+	}
+	if err := writeHeader(tw, info, name); err != nil {
+		return err
+	}
+	n, err := io.Copy(tw, io.LimitReader(f, info.Size())) // what is written to it meanwhile stays out
+	if err == nil && n < info.Size() {
+		err = fmt.Errorf("%s became shorter while it was being packed", p)
+	}
 	st.Files++
 	st.Bytes += n
 	return err

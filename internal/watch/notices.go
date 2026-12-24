@@ -90,9 +90,13 @@ func noticesFor(dir, edge string, seen map[string]bool) []Event {
 		if seen[name] {
 			continue
 		}
+		data, err := fsx.ReadFileRetry(filepath.Join(dir, name))
+		if err != nil {
+			continue // in use: read on the next look
+		}
 		seen[name] = true
 		var n Notice
-		if data, err := os.ReadFile(filepath.Join(dir, name)); err != nil || json.Unmarshal(data, &n) != nil || n.Edge != edge {
+		if json.Unmarshal(data, &n) != nil || n.Edge != edge {
 			continue
 		}
 		out = append(out, Event{Type: n.Type, Name: n.Name, Detail: n.Detail})

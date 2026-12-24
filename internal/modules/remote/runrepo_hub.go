@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
@@ -57,6 +58,10 @@ func prepareClone(ctx context.Context, bridge, work, commit string) error {
 	if err := git("-C", work, "fetch", "--quiet", "--force", bridge, "+"+runRef+":"+runRef); err != nil {
 		return err
 	}
+	marker := filepath.Join(work, ".git", preparedFile)
+	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	target := runRef
 	if commit != "" {
 		// another edge's push may have moved the ref: the bridge still holds the object, so it is asked for by hash
@@ -68,5 +73,8 @@ func prepareClone(ctx context.Context, bridge, work, commit string) error {
 	if err := git("-C", work, "checkout", "--quiet", "--force", "--detach", target); err != nil {
 		return err
 	}
-	return git("-C", work, "clean", "--quiet", "-fd")
+	if err := git("-C", work, "clean", "--quiet", "-fd"); err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(marker, []byte(commit), 0o600)
 }

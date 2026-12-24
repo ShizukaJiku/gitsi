@@ -121,7 +121,7 @@ func TestVerboseTracesRealSSHCalls(t *testing.T) {
 		t.Fatal("with port 1 closed it must fail")
 	}
 	// the first thing a repos command does is ask the hub for its layout (with a greeting): -v makes it visible
-	if !strings.Contains(errb, "[ssh] ssh (channel) u@127.0.0.1") || !strings.Contains(errb, "ConvertFrom-Json") || !strings.Contains(errb, "ms]") {
+	if !strings.Contains(errb, "[ssh] ssh (channel) u@127.0.0.1") || !strings.Contains(errb, "config.json") || !strings.Contains(errb, "ms]") {
 		t.Fatalf("-v must show the remote ssh command and its duration:\n%s", errb)
 	}
 	if !strings.Contains(errb, "[v] gitsi") {

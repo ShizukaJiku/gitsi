@@ -2,7 +2,6 @@ package provision
 
 import (
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +14,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 )
 
 // A folder in use while the hub hands over: the machine that was the hub says so, and closes it as soon as it can.
@@ -142,12 +142,7 @@ func TestWhatFollowsCedingIsEndedLater(t *testing.T) {
 // The hub's gateway outlives the session that started it: a machine that is not the hub any more stops it.
 func TestCedingStopsTheHubsGateway(t *testing.T) {
 	h := newHereTest(t)
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	free.Close()
-	t.Setenv("GITSI_GATEWAY_CONTROL", free.Addr().String())
+	t.Setenv("GITSI_GATEWAY_CONTROL", testhome.FreeAddress())
 	h.laptop.as(func() {
 		opts, err := gateway.LocalOptions()
 		if err != nil {

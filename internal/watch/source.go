@@ -2,6 +2,8 @@ package watch
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -66,6 +69,9 @@ func (s *FSSource) Outbox() ([]OutboxItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := os.Stat(filepath.Join(s.Mailbox.Root, string(mailbox.Outbox))); err != nil {
+		return nil, nil
+	}
 	out := make([]OutboxItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, OutboxItem{ID: it.ID, Kind: string(it.Kind), Name: it.Name, Size: it.Size, From: it.From, To: it.To, TakenBy: it.TakenBy})
@@ -87,11 +93,17 @@ func (s *FSSource) FinishedJobs() (map[string]string, error) {
 		if !e.IsDir() {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(s.JobsDir, e.Name(), "exit"))
+		exit := filepath.Join(s.JobsDir, e.Name(), "exit")
+		b, err := os.ReadFile(exit)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			b, err = fsx.ReadFileRetry(exit) // in use
+		}
 		if err != nil {
 			continue // running (or lost): nothing to notify yet
 		}
-		out[e.Name()] = strings.TrimSpace(strings.TrimPrefix(string(b), string(rune(0xFEFF)))) // PowerShell may prepend a BOM
+		if code := strings.TrimSpace(strings.TrimPrefix(string(b), string(rune(0xFEFF)))); exitRe.MatchString(code) { // PowerShell may prepend a BOM
+			out[e.Name()] = code
+		} // otherwise halfway through being written: seen on the next query
 	}
 	return out, nil
 }
@@ -117,27 +129,30 @@ func (s *FSSource) Heads() (map[string]string, error) {
 		name := strings.TrimSuffix(r.Name(), ".git")
 		dir := filepath.Join(s.ReposDir, r.Name())
 		heads := map[string]string{}
-		if b, err := os.ReadFile(filepath.Join(dir, "packed-refs")); err == nil {
-			for _, l := range strings.Split(string(b), "\n") {
-				f := strings.Fields(l)
-				if len(f) == 2 && strings.HasPrefix(f[1], "refs/heads/") {
-					heads[strings.TrimPrefix(f[1], "refs/heads/")] = f[0]
-				}
-			}
-		}
 		root := filepath.Join(dir, "refs", "heads")
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return nil
 			}
 			b, err := os.ReadFile(p)
-			if err != nil {
-				return nil // halfway through being written: seen on the next query
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // just packed
 			}
 			rel, _ := filepath.Rel(root, p)
-			heads[filepath.ToSlash(rel)] = strings.TrimSpace(string(b))
+			heads[filepath.ToSlash(rel)] = strings.TrimSpace(string(b)) // empty when it cannot be read now: the packed one is older
 			return nil
 		})
+		// after the loose ones: git packs a branch before it deletes its file
+		if b, err := os.ReadFile(filepath.Join(dir, "packed-refs")); err == nil {
+			for _, l := range strings.Split(string(b), "\n") {
+				commit, ref, _ := strings.Cut(strings.TrimSpace(l), " ")
+				if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+					if _, loose := heads[branch]; !loose {
+						heads[branch] = commit
+					}
+				}
+			}
+		}
 		for branch, commit := range heads {
 			if validHead(name, branch, commit) {
 				out[HeadKey(name, branch)] = commit

@@ -52,7 +52,7 @@ func TestShellCommandUsesTheHubShellAndLiteralWorkingDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name, os, cwd, command, want string
 	}{
-		{"windows", "windows", `C:/work`, `echo ok`, `Set-Location -LiteralPath 'C:/work'; echo ok; if ($LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $?) { exit 1 }`},
+		{"windows", "windows", `C:/work`, `echo ok`, `Set-Location -ErrorAction Stop -LiteralPath 'C:/work'; echo ok; if ($LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $?) { exit 1 }`},
 		{"unix", "linux", "-project", "make test", "CDPATH='' cd './-project' || exit 1\nmake test"},
 		{"unix without directory", "linux", "", "pwd", "pwd"},
 	} {

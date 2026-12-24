@@ -48,7 +48,7 @@ func publish(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("publish", env.Stderr)
 	remote := fs.String("remote", "origin", "target remote")
 	baseFlag := fs.String("base", "", "branch the PR goes to (default: the shared branch this one comes from)")
-	if err := fs.Parse(args); err != nil {
+	if _, err := parseName(fs, args, 0); err != nil {
 		return err
 	}
 	if err := safe.Name("remote", *remote); err != nil {
@@ -59,9 +59,6 @@ func publish(ctx context.Context, env *module.Env, args []string) error {
 			return err
 		}
 	}
-	if *remote == env.Config.RemoteName {
-		return fmt.Errorf("'%s' is the bridge to the hub, not the target repo: publish pushes to origin", *remote)
-	}
 
 	g := gitx.New("")
 	root, err := g.Root(ctx)
@@ -69,6 +66,9 @@ func publish(ctx context.Context, env *module.Env, args []string) error {
 		return errors.New("this folder is not a Git repository")
 	}
 	g.Dir = root
+	if *remote == env.Config.RemoteName || *remote == bridgeRemote(ctx, g, env.Config) {
+		return fmt.Errorf("'%s' is the bridge to the hub, not the target repo: publish pushes to the remote of the target repo (-remote)", *remote)
+	}
 	if !g.HasRemote(ctx, *remote) {
 		return fmt.Errorf("there is no remote '%s'. Add it with: git remote add %s <repo-url>", *remote, *remote)
 	}

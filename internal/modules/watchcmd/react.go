@@ -182,6 +182,13 @@ func (r *reactor) printf(format string, a ...any) {
 	fmt.Fprintf(r.out, "[%s] %s\n", r.now().Format("15:04:05"), fmt.Sprintf(format, a...))
 }
 
+func (r *reactor) autoUpdate() bool {
+	if r.liveUpdate != nil {
+		return r.liveUpdate()
+	}
+	return r.cfg.AutoUpdate
+}
+
 // react implements watch.Client.React. It returns true when watch must restart (a new version was installed).
 func (r *reactor) react(ctx context.Context, e watch.Event) bool {
 	switch e.Type {
@@ -198,11 +205,7 @@ func (r *reactor) react(ctx context.Context, e watch.Event) bool {
 		}
 		return false
 	case watch.EvUpdate:
-		auto := r.cfg.AutoUpdate
-		if r.liveUpdate != nil {
-			auto = r.liveUpdate()
-		}
-		if !auto {
+		if !r.autoUpdate() {
 			return false
 		}
 		r.printf("installing the new version...")

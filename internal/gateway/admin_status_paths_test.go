@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 )
 
 func TestAdminStatusAndListenerReadPaths(t *testing.T) {
-	port := freePort(t)
+	port := testhome.FreePort()
 	local := fmt.Sprintf("127.0.0.1:%d", port)
 	dir := t.TempDir()
 	cfg := empty()
@@ -28,7 +30,7 @@ func TestAdminStatusAndListenerReadPaths(t *testing.T) {
 }
 
 func TestAdminStagesListenerUpdatesAndRejectsInvalidProfiles(t *testing.T) {
-	port := freePort(t)
+	port := testhome.FreePort()
 	local := fmt.Sprintf("127.0.0.1:%d", port)
 	dir := t.TempDir()
 	networks, err := loadNetworks("")
@@ -53,7 +55,7 @@ func TestAdminStagesListenerUpdatesAndRejectsInvalidProfiles(t *testing.T) {
 	run(Command{Verb: "profile", Action: "set", Name: "api", Profile: "local", Address: local})
 	run(Command{Verb: "profile", Action: "set", Name: "api", Profile: "edge", Edge: "laptop", Target: "api", Revision: 1})
 	run(Command{Verb: "config", Action: "apply"})
-	run(Command{Verb: "listener", Action: "set", Name: "api", Port: freePort(t), Network: "loopback"})
+	run(Command{Verb: "listener", Action: "set", Name: "api", Port: testhome.FreePort(), Network: "loopback"})
 	run(Command{Verb: "config", Action: "discard"})
 	fail(Command{Verb: "profile", Action: "set", Name: "api", Profile: "local", Address: "bad"}, "local profile")
 	fail(Command{Verb: "profile", Action: "set", Name: "api", Profile: "edge", Edge: "bad id", Target: "api", Revision: 1}, "edge profile")
@@ -63,7 +65,7 @@ func TestAdminStagesListenerUpdatesAndRejectsInvalidProfiles(t *testing.T) {
 }
 
 func TestAdminExecuteRejectsOversizedResult(t *testing.T) {
-	port := freePort(t)
+	port := testhome.FreePort()
 	local := fmt.Sprintf("127.0.0.1:%d", port)
 	r := &runtime{opts: Options{Directory: t.TempDir()}, state: state{}.publish(empty())}
 	for i := 0; i < 12000; i++ {
@@ -99,7 +101,7 @@ func TestAdminConfigApplyRejectsInvalidDraft(t *testing.T) {
 	cfg := empty()
 	r := &runtime{opts: Options{Directory: dir}, path: filepath.Join(dir, "state.json"), history: newHistory(dir), networks: networks, state: state{Trusted: map[string]string{}}.publish(cfg)}
 	draft := copyConfig(cfg)
-	draft.Listeners["api"] = listener{Active: "edge", Remote: endpoint{Edge: "missing", Target: "api", Revision: 1}, Consumer: "web", Port: freePort(t), Network: "loopback"}
+	draft.Listeners["api"] = listener{Active: "edge", Remote: endpoint{Edge: "missing", Target: "api", Revision: 1}, Consumer: "web", Port: testhome.FreePort(), Network: "loopback"}
 	r.state.Draft = &draft
 	if _, err := r.execute(Command{Verb: "config", Action: "apply"}); err == nil || !strings.Contains(err.Error(), "untrusted edge") {
 		t.Fatalf("apply returned %v", err)

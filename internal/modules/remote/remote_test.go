@@ -115,7 +115,7 @@ func TestRunWrapsCommandAndStreamsOutput(t *testing.T) {
 	if err := run(context.Background(), e, []string{"-cwd", "C:/Users/user/app", "docker", "compose", "up", "-d"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Set-Location -LiteralPath 'C:/Users/user/app'", "docker compose up -d", "$LASTEXITCODE"} {
+	for _, want := range []string{"Set-Location -ErrorAction Stop -LiteralPath 'C:/Users/user/app'", "docker compose up -d", "$LASTEXITCODE"} {
 		if !strings.Contains(f.cmd, want) {
 			t.Errorf("missing %q in %q", want, f.cmd)
 		}
@@ -182,7 +182,7 @@ func TestRunAcceptsWindowsBackslashes(t *testing.T) {
 	if err := run(context.Background(), e, []string{"-cwd", `C:\Users\user\app`, "ls"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(f.cmd, "Set-Location -LiteralPath 'C:/Users/user/app'") {
+	if !strings.Contains(f.cmd, "Set-Location -ErrorAction Stop -LiteralPath 'C:/Users/user/app'") {
 		t.Fatalf("%q", f.cmd)
 	}
 	if got, err := hubCwd("linux", `/srv/a\b`); err == nil || !strings.Contains(err.Error(), "/") {

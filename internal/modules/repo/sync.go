@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -16,18 +17,20 @@ import (
 )
 
 // syncRemote is the remote sync uses when none is given: the bridge's. On the hub the working clone's origin is the bridge too.
-// On an edge origin is the target repo (GitHub): falling back to it would push a branch there, shared ones included, bypassing
-// everything publish guards, so it is used only when its URL goes through the hub's alias, as a clone of the bridge's does.
+// Elsewhere origin is the target repo (GitHub): falling back to it would push a branch there, shared ones included, bypassing
+// everything publish guards, so it is used only when it is a folder of the hub, or its URL goes through the hub's alias, as in a clone
+// of the bridge's.
 func syncRemote(ctx context.Context, g *gitx.Git, cfg *config.Config) (string, error) {
 	if g.HasRemote(ctx, cfg.RemoteName) {
 		return cfg.RemoteName, nil
 	}
 	if g.HasRemote(ctx, "origin") {
-		if cfg.Role == config.RoleHub {
+		if url, _ := g.Out(ctx, "remote", "get-url", "origin"); bridge.Is(cfg, url) {
 			return "origin", nil
 		}
-		if url, _ := g.Out(ctx, "remote", "get-url", "origin"); isBridgeURL(url, cfg.Hub.HostAlias()) {
-			return "origin", nil
+		if cfg.Role == config.RoleHub {
+			return "", errors.New("the origin of this repo is not on the hub, and sync never pushes to the target repo on its own: use 'git push', " +
+				"or 'gitsi repo get' to clone the hub's repo")
 		}
 		return "", errors.New("this repo is not shared with the hub: its origin is the target repo, and sync never pushes there " +
 			"on its own. Run 'gitsi share' to share it, or 'gitsi sync -remote origin' if you do mean to push this branch to origin")
@@ -38,18 +41,18 @@ func syncRemote(ctx context.Context, g *gitx.Git, cfg *config.Config) (string, e
 	return "", fmt.Errorf("there is no '%s' remote: this repo is not shared with the hub; run 'gitsi share'", cfg.RemoteName)
 }
 
-// isBridgeURL reports whether a remote URL reaches the hub through its SSH alias (alias:path or ssh://[user@]alias/path).
-func isBridgeURL(url, alias string) bool {
-	if rest, ok := strings.CutPrefix(url, "ssh://"); ok {
-		if _, after, found := strings.Cut(rest, "@"); found {
-			rest = after
-		}
-		host, _, _ := strings.Cut(rest, "/")
-		host, _, _ = strings.Cut(host, ":")
-		return strings.EqualFold(host, alias)
+// bridgeRemote is the remote of the folder that reaches the bridge, "" when there is none.
+func bridgeRemote(ctx context.Context, g *gitx.Git, cfg *config.Config) string {
+	name, _ := syncRemote(ctx, g, cfg)
+	return name
+}
+
+// out runs a git command that talks to a remote: only the failures of the bridge are the hub's.
+func out(ctx context.Context, g *gitx.Git, isBridge bool, args ...string) (string, error) {
+	if isBridge {
+		return g.Out(ctx, args...)
 	}
-	host, _, found := strings.Cut(url, ":")
-	return found && strings.EqualFold(host, alias)
+	return remoteOut(ctx, g, args...)
 }
 
 // syncCmd pulls and pushes the current branch against the bridge. It fast-forwards; when the branches diverge it goes on only if
@@ -58,7 +61,7 @@ func isBridgeURL(url, alias string) bool {
 func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 	fs := module.NewFlagSet("sync", env.Stderr)
 	remote := fs.String("remote", "", "remote to use (default: the bridge's; on the hub, origin when there is no other)")
-	if err := fs.Parse(args); err != nil {
+	if _, err := parseName(fs, args, 0); err != nil {
 		return err
 	}
 	isHub := env.Config.Role == config.RoleHub
@@ -79,7 +82,8 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err := safe.Name("remote", rn); err != nil {
 		return err
 	}
-	if rn == env.Config.RemoteName || (isHub && rn == "origin") {
+	isBridge := rn == bridgeRemote(ctx, g, env.Config)
+	if isBridge {
 		remember(ctx, g, root, rn) // a folder synced with the bridge shows in the tray's Repos
 	}
 	br, err := g.Out(ctx, "branch", "--show-current")
@@ -93,12 +97,12 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 		fmt.Fprintln(env.Stderr, "Warning: there are uncommitted changes; they do not travel until you commit them.")
 	}
 
-	if isHub && rn == "origin" {
+	if isHub && isBridge && rn == "origin" {
 		ensureMirrorRefspec(ctx, g, rn) // a clone made before the mirrors existed gains it here
 	}
 	track := "refs/remotes/" + rn + "/" + br
 	before, _ := g.Out(ctx, "rev-parse", "--verify", "--quiet", track)
-	if _, err := g.Out(ctx, "fetch", rn); err != nil {
+	if _, err := out(ctx, g, isBridge, "fetch", rn); err != nil {
 		return err
 	}
 	if g.HasRef(ctx, track) && g.HasCommits(ctx) {
@@ -108,7 +112,7 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 		}
 		inHere, inThere := isAncestor(ctx, g, tip, "HEAD"), isAncestor(ctx, g, "HEAD", tip)
 		dropped, own := false, []string(nil)
-		if isHub && !inThere {
+		if isHub && isBridge && !inThere {
 			if dropped, own, err = droppedByEdge(ctx, g, tip, append(reflog(ctx, g, track), before)); err != nil {
 				return err
 			}
@@ -139,7 +143,7 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 		}
 	}
 	// No -u: the branch's upstream does not change.
-	if _, err := g.Out(ctx, "push", rn, "HEAD:refs/heads/"+br); err != nil {
+	if _, err := out(ctx, g, isBridge, "push", rn, "HEAD:refs/heads/"+br); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "Synced: %s  <->  %s\n", br, rn)

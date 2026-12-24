@@ -12,6 +12,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 )
 
 // The hub's containers reach a provider through the edge's session, and nothing else does: the edge opens no port for it, so
@@ -20,8 +21,8 @@ func TestAProviderIsReachedOnlyThroughTheSession(t *testing.T) {
 	token := strings.Repeat("t", 64)
 	taken := mirror(t, "another program") // listens on the address the target declares
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "from the provider") })
-	hubOpts := gateway.Options{Directory: t.TempDir(), Control: freeAddr(t)}
-	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: freeAddr(t), Edge: true, ID: "vpn", Token: token,
+	hubOpts := gateway.Options{Directory: t.TempDir(), Control: testhome.FreeAddress()}
+	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: testhome.FreeAddress(), Edge: true, ID: "vpn", Token: token,
 		Providers: map[string]http.Handler{taken: handler}}
 	start(t, hubOpts, nil)
 	call(t, hubOpts, gateway.Command{Verb: "edge", Action: "trust", Name: "vpn", Token: token})
@@ -35,7 +36,7 @@ func TestAProviderIsReachedOnlyThroughTheSession(t *testing.T) {
 		var edge struct{ Targets map[string]any }
 		return err == nil && json.Unmarshal(status, &edge) == nil && edge.Targets["svc"] != nil
 	})
-	address := freeAddr(t)
+	address := testhome.FreeAddress()
 	_, portText, _ := net.SplitHostPort(address)
 	port, _ := strconv.Atoi(portText)
 	call(t, hubOpts, gateway.Command{Verb: "listener", Action: "add", Name: "svc", Port: port, Consumer: "app"})

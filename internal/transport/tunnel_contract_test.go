@@ -12,7 +12,7 @@ import (
 func TestSSHTunnelDiagnosticsAndUnstartedLifecycle(t *testing.T) {
 	var stderr lockedBuffer
 	_, _ = stderr.Write([]byte("Permission denied (publickey)."))
-	tunnel := &sshTunnel{cmd: exec.Command("unused"), stderr: &stderr, s: &SSHExec{Host: "hub.example", KeyFile: "key"}}
+	tunnel := &sshTunnel{cmd: exec.Command("unused"), stop: func() {}, stderr: &stderr, s: &SSHExec{Host: "hub.example", KeyFile: "key"}}
 	if fe := tunnel.Fault(); fe == nil || fe.Kind != fault.Auth || !strings.Contains(fe.Hint, "key") {
 		t.Fatalf("tunnel fault = %+v", fe)
 	}
