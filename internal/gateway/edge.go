@@ -250,10 +250,11 @@ func (r *runtime) setEdgeStatus(connected bool, status string) {
 	r.mu.Unlock()
 }
 
-// refusal is what the edge shows when the hub does not take it, with the command that fixes the usual cause.
+// refusal is what the edge shows when the hub does not take it, with the command that fixes the usual cause (devstack trusts its
+// own edges, in the project's gateway).
 func refusal(o Options, reason string) string {
 	text := "the hub did not accept this edge: " + strings.ToValidUTF8(reason[:min(len(reason), 300)], "")
-	if strings.Contains(reason, "trust") && o.IdentityFile != "" {
+	if strings.Contains(reason, "trust") && o.IdentityFile != "" && !strings.HasPrefix(o.ID, "ds-") {
 		text += ". To trust it, from this edge: Get-Content '" + o.IdentityFile + ".pub' | gitsi run 'gitsi gateway edge trust " + o.ID + " -public-key-file -'"
 	}
 	return text

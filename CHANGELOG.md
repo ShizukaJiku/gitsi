@@ -17,6 +17,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `gitsi gateway logs`. (#282)
 - `gitsi devstack stop -service X` says that X was not stopped, and what needs it, when another selected service keeps it running. (#285)
 - A finished job no longer shows as running for an instant when two commands ask for it at once, which could refuse a `run -repo`.
+- `gitsi devstack up` and `connect` say why the project's gateway does not see the edge, instead of "has not connected": usually the hub sends
+  the edges to another gateway (`GITSI_GATEWAY_CONTROL`). (#288)
 - A project file that the manifest names and does not exist is reported with the part of the manifest that names it. (#284)
 - An item whose removal was cut short on the hub can be sent again: the upload failed with "Access is denied" for a day or more. (#287)
 - A damaged item in the mailbox no longer keeps the ones after it from being taken; `gitsi take` on the hub goes on after an item that fails,
