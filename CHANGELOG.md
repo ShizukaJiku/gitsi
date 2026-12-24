@@ -8,6 +8,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - `gitsi mirror sync` and watch push again what the hub lacks after it changed machine from an older copy, instead of "up to date". (#291)
 - A branch deleted in its origin no longer stops the mirror of the repo's other branches; the error says how to stop following it. (#292)
+- `gitsi devstack up` and `connect` show the error of asking the project's gateway about the edge, instead of "has not connected". (#294)
 - `gitsi svc up -docker` also opens the ports Docker shows as a range (`9000-9001`). (#293)
 
 ## [5.0.4]

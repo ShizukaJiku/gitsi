@@ -232,7 +232,13 @@ func prepareGatewayTargets(setup context.Context, edge, hub control, watch <-cha
 			Connected bool
 			Targets   map[string]struct{ Revisions []uint64 }
 		}
-		if err != nil || json.Unmarshal(raw, &status) != nil || !status.Connected {
+		if err != nil {
+			return fmt.Errorf("ask the project's gateway for this edge: %w", err)
+		}
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return fmt.Errorf("the project's gateway answered something else about this edge: %w", err)
+		}
+		if !status.Connected {
 			return notConnected(ctx, edge, id)
 		}
 		for _, t := range targets {
@@ -275,16 +281,20 @@ func notConnected(ctx context.Context, edge control, id string) error {
 func waitGateway(ctx context.Context, done <-chan error, check func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
+	var why error
 	for {
 		err := check(ctx)
 		if err == nil {
 			return nil
 		}
+		if why == nil || ctx.Err() == nil { // a check cut by the deadline says only that: the one before says why
+			why = err
+		}
 		select {
 		case <-ctx.Done():
-			return err
+			return why
 		case stop := <-done:
-			return errors.Join(err, stop)
+			return errors.Join(why, stop)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}

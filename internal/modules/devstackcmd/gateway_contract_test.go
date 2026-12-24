@@ -86,12 +86,14 @@ func TestPrepareGatewayTargetsProbesOnlyTheAdvertisedRevision(t *testing.T) {
 		showAddress string
 		connected   bool
 		probeErr    error
+		showErr     error
 		wantErr     string
 		wantHub     []string
 	}{
 		{name: "ready", revision: 3, showAddress: address, connected: true, wantHub: []string{"edge", "devstack-probe"}},
 		{name: "target changed", revision: 3, showAddress: "127.0.0.1:1", wantErr: "candidate changed"},
 		{name: "edge offline", revision: 3, showAddress: address, wantErr: "has not connected", wantHub: []string{"edge"}},
+		{name: "hub query failed", revision: 3, showAddress: address, showErr: errors.New("docker exec failed"), wantErr: "for this edge: docker exec failed", wantHub: []string{"edge"}},
 		{name: "newer revision omitted", revision: 2, showAddress: address, connected: true, wantErr: "revision is not offered", wantHub: []string{"edge"}},
 		{name: "probe failed", revision: 3, showAddress: address, connected: true, probeErr: errors.New("unreachable"), wantErr: "private TLS gateway check failed", wantHub: []string{"edge", "devstack-probe"}},
 	} {
@@ -126,6 +128,9 @@ func TestPrepareGatewayTargetsProbesOnlyTheAdvertisedRevision(t *testing.T) {
 				case "edge":
 					if cmd.Action != "show" || cmd.Name != edgeID {
 						t.Fatalf("unexpected edge query %+v", cmd)
+					}
+					if tc.showErr != nil {
+						return nil, tc.showErr
 					}
 					return json.Marshal(map[string]any{
 						"connected": tc.connected,
