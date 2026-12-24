@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -29,6 +30,46 @@ type FSSource struct {
 	binMod  time.Time
 	binSHA  string
 	binVer  string
+	tables  map[string]tableHeads // of the repos in git's reftable format, by folder
+}
+
+// tableHeads are the tips read from a reftable repo while its list of tables was List: each change writes another list.
+type tableHeads struct {
+	List  string
+	Heads map[string]string
+}
+
+// reftable returns the tips of a repo in git's reftable format, and whether it is one. git reads them, only when they changed.
+func (s *FSSource) reftable(dir string) (map[string]string, bool, error) {
+	list, err := os.ReadFile(filepath.Join(dir, "reftable", "tables.list"))
+	if err != nil {
+		return nil, false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	known, ok := s.tables[dir]
+	if ok && known.List == string(list) {
+		return known.Heads, true, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := procx.Background(exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "--git-dir", dir, "for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/heads")).Output()
+	if err != nil {
+		if !ok && ctx.Err() != nil { // a busy hub: without them, every branch would be news the next time
+			return nil, true, fmt.Errorf("git did not list the branches of %s in time", filepath.Base(dir))
+		}
+		return known.Heads, true, nil // tried again on the next query
+	}
+	heads := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		commit, branch, _ := strings.Cut(strings.TrimSpace(line), " ")
+		heads[branch] = commit
+	}
+	if s.tables == nil {
+		s.tables = map[string]tableHeads{}
+	}
+	s.tables[dir] = tableHeads{string(list), heads}
+	return heads, true, nil
 }
 
 // Binary returns the published binary's hash and version. It only recomputes them when the size or the date change (it is queried
@@ -128,6 +169,16 @@ func (s *FSSource) Heads() (map[string]string, error) {
 		}
 		name := strings.TrimSuffix(r.Name(), ".git")
 		dir := filepath.Join(s.ReposDir, r.Name())
+		if heads, ok, err := s.reftable(dir); err != nil {
+			return nil, err
+		} else if ok {
+			for branch, commit := range heads {
+				if validHead(name, branch, commit) {
+					out[HeadKey(name, branch)] = commit
+				}
+			}
+			continue
+		}
 		heads := map[string]string{}
 		root := filepath.Join(dir, "refs", "heads")
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {

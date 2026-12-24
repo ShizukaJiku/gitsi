@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/localauth"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -122,6 +124,10 @@ func Run(ctx context.Context, o Options, dial DialHub) (err error) {
 		})
 	}
 	started = true
+	// from now on the CLI asks this gateway to prove itself before it sends anything (Call)
+	if err := os.WriteFile(filepath.Join(o.Directory, provesItself), nil, 0o600); err != nil {
+		return err
+	}
 	var listenErr error
 	for {
 		conn, err := ctl.Accept()
@@ -167,23 +173,43 @@ func (r *runtime) acceptControl(conn net.Conn) {
 	switch first.Type {
 	case "admin":
 		if !equal(r.key, first.Key) || first.Command == nil {
+			_ = write(conn, message{Type: "result", Failure: wrongKey, ID: provesItself})
+			return
+		}
+		r.answer(conn, *first.Command)
+	case "hello":
+		if len(first.ID) < 16 || len(first.ID) > 64 ||
+			write(conn, message{Type: "proof", Key: localauth.MAC(r.key, []byte(controlRole), []byte(first.ID))}) != nil {
+			return
+		}
+		signed, err := read(conn)
+		var cmd Command
+		if err != nil || signed.Type != "signed" {
+			return
+		}
+		if !equal(localauth.MAC(r.key, []byte(first.ID), signed.Data), signed.Key) || json.Unmarshal(signed.Data, &cmd) != nil {
 			_ = write(conn, message{Type: "result", Failure: wrongKey})
 			return
 		}
-		conn.SetDeadline(time.Now().Add(23 * time.Second))
-		data, err := r.execute(*first.Command)
-		result := message{Type: "result", Data: data}
-		if err != nil {
-			result.Failure = err.Error()
-		}
-		_ = write(conn, result)
-		if first.Command.Verb == "down" && err == nil {
-			r.stop()
-		}
+		r.answer(conn, cmd)
 	case "register":
 		if !r.opts.Edge {
 			r.registerEdge(conn, first, r.authenticateEdge(conn, first, first.ID))
 		}
+	}
+}
+
+// answer runs an authenticated command and sends its result.
+func (r *runtime) answer(conn net.Conn, cmd Command) {
+	conn.SetDeadline(time.Now().Add(23 * time.Second))
+	data, err := r.execute(cmd)
+	result := message{Type: "result", Data: data}
+	if err != nil {
+		result.Failure = err.Error()
+	}
+	_ = write(conn, result)
+	if cmd.Verb == "down" && err == nil {
+		r.stop()
 	}
 }
 

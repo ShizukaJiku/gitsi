@@ -227,3 +227,60 @@ func TestFSSourceLeavesOutWhatIsBeingWritten(t *testing.T) {
 		t.Errorf("%v %v", jobs, err)
 	}
 }
+
+// While a reaction lasts the session goes on, and one that watch leaves undone when it stops is announced to the next watch.
+func TestAReactionLeftUndoneIsNewsAgain(t *testing.T) {
+	w := newWorld(t)
+	started := make(chan struct{}, 9)
+	w.client.React = func(ctx context.Context, e Event) bool {
+		started <- struct{}{}
+		<-ctx.Done()
+		return false
+	}
+	stop := w.run(t)
+	waitFor(t, "hello", func() bool { return strings.Contains(w.out.String(), "listening to the hub") })
+	time.Sleep(60 * time.Millisecond)
+	w.src.set(func(s *fakeSource) { s.heads = map[string]string{"proy/main": c1} })
+	<-started
+	w.src.set(func(s *fakeSource) { s.heads = map[string]string{"proy/main": c1, "proy/other": c2} })
+	waitFor(t, "a notice during the reaction", func() bool { return strings.Contains(w.out.String(), "branch other") })
+	stop()
+	w.out = &syncBuf{}
+	w.client.Out = w.out
+	stop = w.run(t)
+	waitFor(t, "both again", func() bool {
+		return strings.Contains(w.out.String(), "branch main") && strings.Contains(w.out.String(), "branch other")
+	})
+	stop()
+}
+
+// A watch that was killed never tidied up: what it had announced without reacting to it is asked for again.
+func TestAKilledWatchLosesNoReaction(t *testing.T) {
+	c := &Client{Out: &syncBuf{}, StatePath: filepath.Join(t.TempDir(), "state.json"), away: true,
+		React: func(context.Context, Event) bool { t.Error("reacted without a hub"); return false }}
+	st := state{Heads: map[string]string{}}
+	c.handle(t.Context(), Event{Type: EvRepo, Repo: "proy", Branch: "main", Commit: c1}, &st)
+	c.handle(t.Context(), Event{Type: EvUpdate, SHA256: shaA}, &st)
+	c.handle(t.Context(), Event{Type: EvJobDone, ID: "0000000a"}, &st)
+	c.reactions.Wait()
+	next := &Client{Out: c.Out, StatePath: c.StatePath}
+	next.unreact()
+	got, first := next.load()
+	if first || len(got.Heads)+len(got.Jobs)+len(got.Pending) != 0 || got.Tried+got.Announced != "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Reactions wait for the hub, and go on in the next session.
+func TestReactionsWaitForASession(t *testing.T) {
+	ran := make(chan string, 9)
+	c := &Client{Out: &syncBuf{}, StatePath: filepath.Join(t.TempDir(), "state.json"), away: true,
+		React: func(_ context.Context, e Event) bool { ran <- e.ID; return false }}
+	st := state{Heads: map[string]string{}}
+	c.handle(t.Context(), Event{Type: EvOutbox, ID: "0000000a"}, &st)
+	c.connected(t.Context(), true)
+	c.reactions.Wait()
+	if got, _ := c.load(); len(ran) != 1 || len(got.Pending) != 0 || len(got.Outbox) != 1 {
+		t.Fatalf("ran %d, %+v", len(ran), got)
+	}
+}

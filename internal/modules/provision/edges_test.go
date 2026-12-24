@@ -382,6 +382,9 @@ func TestSetupHubEdgesOfAnotherUser(t *testing.T) {
 	if err := h.setup("-user", "user2", "-host", "192.0.2.1", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
 		t.Fatalf("%v\n%s", err, h.out)
 	}
+	if !strings.Contains(h.out.String(), "the edges log in as user2, but this hub's configuration is in the profile of builder") {
+		t.Error(h.out)
+	}
 	keys := AuthorizedKeysPath(false, "", "user2")
 	if h.sys.files[keys] != keyA+"\n" {
 		t.Fatalf("files = %v", h.sys.files)

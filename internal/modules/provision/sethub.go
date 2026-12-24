@@ -563,6 +563,9 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	if published != "" {
 		fmt.Fprintln(env.Stdout, "  gitsi published in that folder (SHA256 "+progress.ShortDigest(published)+"): the edges can now connect and update")
 	}
+	if me := os.Getenv("USERNAME"); !strings.EqualFold(opts.User, me) {
+		fmt.Fprintf(env.Stdout, "Warning: the edges log in as %s, but this hub's configuration is in the profile of %s, where their sessions do not look. Run this command again from a terminal of %s opened as Administrator, or use -user %s\n", opts.User, me, opts.User, me)
+	}
 	if _, err := exec.LookPath("gitsi"); err != nil {
 		fmt.Fprintf(env.Stdout, "Warning: gitsi is not on this account's PATH, so a new terminal will not find it. Add this folder to it: %s\n", filepath.Dir(filepath.FromSlash(lay.Binary)))
 	}

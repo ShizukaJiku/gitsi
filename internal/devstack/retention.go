@@ -3,11 +3,16 @@ package devstack
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/install"
 )
 
 // keptSnapshots is the number of newest project snapshots kept even when nothing refers to them: the current and the previous.
@@ -63,14 +68,91 @@ func oldSnapshots(dir string) []string {
 	return digests[min(keptSnapshots, len(digests)):]
 }
 
+var errWritten = errors.New("a container wrote here")
+
+// writtenSince says whether a container wrote something in a project snapshot, which is nowhere else: where the services may write there
+// is something that was not there before them. That is told once, and remembered in <digest>.written. When it cannot be known it counts
+// as written, until the next time.
+func (e Engine) writtenSince(dir, digest string) bool {
+	mark, root := filepath.Join(dir, digest+writtenMark), filepath.Join(dir, "snapshots", digest)
+	if _, err := os.Stat(mark); err == nil {
+		return true
+	}
+	raw, err := readOptional(filepath.Join(dir, digest+writableRecord))
+	if err != nil || raw == nil {
+		return err != nil
+	}
+	before := map[string]map[string]string{}
+	if json.Unmarshal(raw, &before) != nil {
+		return true
+	}
+	for name, files := range before {
+		if err := comparedTree(filepath.Join(root, filepath.FromSlash(name)), files); errors.Is(err, errWritten) {
+			_ = os.WriteFile(mark, nil, 0o600)
+			e.report("Warning: kept " + filepath.ToSlash(root) + ", an older revision of the project: a container wrote in it. gitsi does not delete it: do so when you do not need that data")
+			return true
+		} else if err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// comparedTree returns errWritten when path, a file or a folder, has something other than files, which treeFiles gave.
+func comparedTree(path string, files map[string]string) error {
+	return filepath.WalkDir(path, func(file string, entry fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil: // a folder that only the container can read
+			return errWritten
+		case entry.IsDir():
+			return nil
+		}
+		rel, err := filepath.Rel(path, file)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			rel = filepath.Base(file)
+		}
+		was, known := files[filepath.ToSlash(rel)]
+		if !known || !entry.Type().IsRegular() {
+			return errWritten
+		}
+		if now, err := install.FileSHA256(file); err != nil || now != was {
+			return errors.Join(err, errWritten)
+		}
+		return nil
+	})
+}
+
+const (
+	writtenMark    = ".written"
+	writableRecord = ".writable" // what each path that a service mounts to write in had before
+)
+
 func removeSnapshot(dir, digest string) {
-	_ = os.RemoveAll(filepath.Join(dir, "snapshots", digest))
+	if os.RemoveAll(filepath.Join(dir, "snapshots", digest)) != nil {
+		return // something holds a file: the archive tells next time that what is left is the project's
+	}
 	_ = os.Remove(filepath.Join(dir, digest+".tar.gz"))
+	_ = os.Remove(filepath.Join(dir, digest+writtenMark))
+	_ = os.Remove(filepath.Join(dir, digest+writableRecord))
 }
 
 func (e Engine) pruneSnapshots(ctx context.Context) {
 	dirs := []string{e.Work, registrationDir(e.Work)}
 	mounts, _ := os.ReadDir(filepath.Join(e.Work, "mounts"))
+	for _, dir := range dirs {
+		marks, _ := filepath.Glob(filepath.Join(dir, "*"+writtenMark))
+		for _, mark := range marks { // someone deleted that revision
+			digest := strings.TrimSuffix(filepath.Base(mark), writtenMark)
+			if _, err := os.Stat(filepath.Join(dir, "snapshots", digest)); os.IsNotExist(err) && projectDigest.MatchString(digest) {
+				removeSnapshot(dir, digest)
+			}
+		}
+	}
 	if len(oldSnapshots(dirs[0]))+len(oldSnapshots(dirs[1]))+len(mounts) == 0 {
 		return
 	}
@@ -116,7 +198,7 @@ func (e Engine) pruneSnapshots(ctx context.Context) {
 	}
 	for _, dir := range dirs {
 		for _, digest := range oldSnapshots(dir) {
-			if !strings.Contains(used.String(), digest) {
+			if !strings.Contains(used.String(), digest) && !e.writtenSince(dir, digest) {
 				removeSnapshot(dir, digest)
 			}
 		}

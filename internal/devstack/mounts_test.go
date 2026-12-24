@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func saveModel(t *testing.T, e Engine, name, model string) string {
@@ -238,5 +239,58 @@ func TestPruneKeepsTheMountsSomethingRefersTo(t *testing.T) {
 	e.pruneSnapshots(t.Context())
 	if left() != "ar" {
 		t.Fatalf("mounts left = %s, want the applied and the running", left())
+	}
+}
+
+// What a container wrote in a revision of the project is nowhere else: that revision is not deleted, and who deploys is told.
+func TestARevisionAContainerWroteInIsKept(t *testing.T) {
+	base := fixture(t)
+	dir := registrationDir(base.Work)
+	ids := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}
+	for i, id := range ids {
+		var said []string
+		base.Progress = func(line string) { said = append(said, line) }
+		e := registered(t, base, id, map[string]string{"data/dev.pem": "by a setup step"})
+		for _, place := range []bool{false, true, true} {
+			if _, err := e.contentMounts(mountingModel(t, e.Source, t.TempDir()), place); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(said) != 2 || !strings.Contains(said[0], "what db writes in the project's folder data") {
+			t.Fatal(said)
+		}
+		if i == 0 {
+			writeFile(t, filepath.Join(e.Source, "data", "rows"), "written")
+		}
+		writeFile(t, filepath.Join(e.Source, "cache"), "by a build") // no service writes there
+		stamp := time.Unix(int64(i+1), 0)
+		if err := os.Chtimes(e.Source, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := 0
+	base.Progress = func(line string) {
+		if strings.HasPrefix(line, "Warning: kept ") && strings.Contains(line, ids[0]) {
+			kept++
+		}
+	}
+	base.pruneSnapshots(t.Context())
+	base.pruneSnapshots(t.Context())
+	if kept != 1 {
+		t.Errorf("told %d times", kept)
+	}
+	for i, id := range ids {
+		if _, err := os.Stat(filepath.Join(dir, "snapshots", id)); (err == nil) != (i != 1) {
+			t.Errorf("revision %d: %v", i, err)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "snapshots", ids[0])); err != nil {
+		t.Fatal(err)
+	}
+	base.pruneSnapshots(t.Context())
+	for _, id := range ids[:2] {
+		if left, _ := filepath.Glob(filepath.Join(dir, id+"*")); len(left) != 0 {
+			t.Errorf("it left %v", left)
+		}
 	}
 }

@@ -42,26 +42,18 @@ func (m mod) jobGet(ctx context.Context, env *module.Env, args []string) error {
 
 // findJob looks a job up by `job ls` number or by id, with its state and folder.
 func findJob(ctx context.Context, env *module.Env, arg string) (Job, error) {
-	n, isIndex := module.Index(arg)
-	if !isIndex {
-		if err := checkID(arg); err != nil {
-			return Job{}, err
-		}
+	id, err := resolveJob(ctx, env, arg)
+	if err != nil {
+		return Job{}, err
 	}
 	jobs, err := hubJobs(ctx, env)
 	if err != nil {
 		return Job{}, err
 	}
-	if isIndex {
-		if n > len(jobs) {
-			return Job{}, fmt.Errorf("there is no job number %d: there are %d (see gitsi job ls)", n, len(jobs))
-		}
-		return jobs[n-1], nil
-	}
 	for _, j := range jobs {
-		if j.ID == arg {
+		if j.ID == id {
 			return j, nil
 		}
 	}
-	return Job{}, fmt.Errorf("there is no job %s (see 'gitsi job ls')", arg)
+	return Job{}, fmt.Errorf("there is no job %s (see 'gitsi job ls')", id)
 }

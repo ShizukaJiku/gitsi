@@ -69,6 +69,43 @@ func TestNativeJobs(t *testing.T) {
 	}
 }
 
+// A job lasts while what its shell left behind goes on, and can be stopped until then.
+func TestAJobLastsAsLongAsItsChildren(t *testing.T) {
+	root := t.TempDir()
+	a := startArgs{ID: "abcd1234", Cwd: root, Command: "sleep 60 & exit 0"}
+	if _, err := nativeStart(root, a); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(700 * time.Millisecond)
+	dir := filepath.Join(root, a.ID)
+	if j, err := nativeJob(dir); err != nil || j.State != "running" {
+		t.Fatal(j, err)
+	}
+	if r, err := nativeStop(t.Context(), dir); err != nil || r.Outcome != "stopped" {
+		t.Fatal(r, err)
+	}
+	if j, err := nativeJob(dir); err != nil || j.Exit != "137" {
+		t.Fatal(j, err)
+	}
+	a = startArgs{ID: "abcd1235", Cwd: root, Command: "(sleep 0.5; echo late) & exit 3"}
+	if _, err := nativeStart(root, a); err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(root, a.ID)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		c, err := nativeLogs(dir, 0)
+		if err != nil || time.Now().After(deadline) {
+			t.Fatal(c, err)
+		}
+		if c.State == "exited" {
+			if c.Exit != "3" || string(c.Data) != "late\n" {
+				t.Fatal(c)
+			}
+			return
+		}
+	}
+}
+
 // Stopping a job ends what its command started, not only the shell.
 func TestStoppingAJobEndsItsWholeGroup(t *testing.T) {
 	root := t.TempDir()

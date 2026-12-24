@@ -151,7 +151,7 @@ func prepare(ctx context.Context, env *module.Env, reposDir string, r config.Mir
 		return err
 	}
 	if _, err := os.Stat(dir); err != nil {
-		if _, err := newGit("").Out(ctx, "init", "--bare", "--quiet", dir); err != nil {
+		if _, err := newGit("").Out(ctx, "-c", "init.defaultRefFormat=files", "init", "--bare", "--quiet", dir); err != nil {
 			return err
 		}
 	}

@@ -21,9 +21,11 @@ func TestHandleRendersRemainingLifecycleEventsAndRunsReactions(t *testing.T) {
 		{Type: EvProxyLost},
 		{Type: EvUpdate, SHA256: shaA},
 	} {
-		if c.handle(context.Background(), e, &st) {
-			t.Fatalf("unexpected restart for %s", e.Type)
-		}
+		c.handle(context.Background(), e, &st)
+	}
+	c.reactions.Wait()
+	if c.mustRestart() {
+		t.Fatal("unexpected restart")
 	}
 	if st.Announced != shaA || st.Tried != shaA {
 		t.Fatalf("update state not persisted: %+v", st)
@@ -35,14 +37,16 @@ func TestHandleRendersRemainingLifecycleEventsAndRunsReactions(t *testing.T) {
 		t.Fatalf("audit actions: %v", actions)
 	}
 
-	c.React = func(context.Context, Event) bool { return true }
-	if !c.handle(context.Background(), Event{Type: EvDevstack, Name: "app"}, &st) {
-		t.Fatal("reaction must request restart")
-	}
-	if !c.handle(context.Background(), Event{Type: EvUpdate, SHA256: shaB}, &st) {
+	times := 0
+	c.React = func(context.Context, Event) bool { times++; return true }
+	c.handle(context.Background(), Event{Type: EvUpdate, SHA256: shaB}, &st)
+	c.reactions.Wait()
+	if !c.mustRestart() {
 		t.Fatal("new version reaction must request restart")
 	}
-	if c.handle(context.Background(), Event{Type: EvUpdate, SHA256: shaB}, &st) {
+	c.handle(context.Background(), Event{Type: EvUpdate, SHA256: shaB}, &st)
+	c.reactions.Wait()
+	if times != 1 {
 		t.Fatal("same version is not reacted to twice")
 	}
 }

@@ -20,6 +20,9 @@ import (
 // errOtherGateway is a gateway of gitsi that answers at the control address and is not the one of this machine's directory.
 var errOtherGateway = errors.New("another gateway of gitsi answers there and does not accept this one's control.key")
 
+// errOldGateway is a gateway that cannot prove that it is this machine's, because its gitsi is older.
+var errOldGateway = errors.New("a gateway of an earlier gitsi answers there and cannot prove that it is this machine's: update the gitsi that it runs and start it again")
+
 // errNoGateway is something that answers at the control address, but not as a gateway of gitsi does.
 var errNoGateway = errors.New("what listens there did not answer as a gateway of gitsi")
 
@@ -28,6 +31,8 @@ func Blocked(o Options, err error) error {
 	switch {
 	case errors.Is(err, errOtherGateway):
 		return fmt.Errorf("%w. It is %s: run the command where that gateway keeps its files, or stop it and start this one", err, portOwner(o.Control))
+	case errors.Is(err, errOldGateway):
+		return fmt.Errorf("%w. It is %s", err, portOwner(o.Control))
 	case errors.Is(err, errNoGateway):
 		if o.OwnPort {
 			return fmt.Errorf("%w. The port is in use by %s: stop it", err, portOwner(o.Control))

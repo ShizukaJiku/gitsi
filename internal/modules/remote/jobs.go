@@ -4,22 +4,76 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
+
+// listed is what the last `job ls` of this edge numbered: those numbers go on meaning the same jobs although the hub deletes some.
+type listed struct {
+	Hub config.Hub `json:"hub"`
+	IDs []string   `json:"ids"`
+	At  time.Time  `json:"at"`
+}
+
+// listedFor is how long a person may still be looking at the list; after that, a number is the one of the list there is now.
+const listedFor = time.Hour
+
+func listedPath() (string, error) {
+	p, err := config.Path()
+	return filepath.Join(filepath.Dir(p), "jobs-listed.json"), err
+}
+
+// login is what tells one hub from another in h: SameHub, whatever address it answers on now.
+func login(h config.Hub) config.Hub {
+	return config.Hub{Host: h.Host, Addresses: h.Addresses, User: h.User, Port: h.Port, KeyFile: h.KeyFile}
+}
+
+func numberJobs(env *module.Env, jobs []Job) {
+	l := listed{Hub: login(env.Config.Hub), At: time.Now()}
+	for _, j := range jobs {
+		l.IDs = append(l.IDs, j.ID)
+	}
+	p, err := listedPath()
+	if err == nil {
+		var b []byte
+		if b, err = json.Marshal(l); err == nil {
+			err = fsx.WriteFileAtomic(p, b, 0o600)
+		}
+	}
+	if err != nil {
+		_ = os.Remove(p) // the numbers of an older list would be taken for these
+		fmt.Fprintf(env.Stderr, "warning: these numbers could not be saved, use the ids: %v\n", err)
+	}
+}
 
 // resolveJob interprets arg as a `job ls` number ("2") or as a job id, and returns the id.
 func resolveJob(ctx context.Context, env *module.Env, arg string) (string, error) {
 	n, ok := module.Index(arg)
 	if !ok {
 		return arg, checkID(arg)
+	}
+	if p, err := listedPath(); err == nil {
+		var l listed
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &l) == nil && time.Since(l.At) < listedFor {
+			if !l.Hub.SameHub(env.Config.Hub) {
+				return "", errors.New("the last list of jobs was of another hub, or of this one on another machine: run gitsi job ls to number this one's")
+			}
+			if n <= len(l.IDs) { // otherwise one started since
+				return l.IDs[n-1], checkID(l.IDs[n-1])
+			}
+		}
 	}
 	jobs, err := hubJobs(ctx, env)
 	if err != nil {
@@ -75,6 +129,7 @@ func jobsCmd(ctx context.Context, env *module.Env, _ []string) error {
 		}
 		return env.PrintJSON(jobs)
 	}
+	numberJobs(env, jobs)
 	if len(jobs) == 0 {
 		fmt.Fprintln(env.Stdout, "No background jobs.")
 		return nil

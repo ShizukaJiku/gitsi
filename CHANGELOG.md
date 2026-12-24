@@ -3,6 +3,25 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.4.0]
+
+### Changed
+- The gateway proves that it is this machine's before the CLI sends it anything (#324): another program that took its port gets neither the
+  control key nor an edge's token. With a gateway of an earlier gitsi that had been replaced by a newer one, the message says to update it.
+- `devstack up` warns when a service writes in a folder of the project: what it writes stays in that revision, and the next edit of the
+  project starts without it. A named volume keeps it. A revision deployed by this version, where a container wrote
+  something, is no longer deleted (#321).
+- On a Linux or macOS hub, a job lasts while anything it started goes on, as on Windows, and `job stop` ends all of it (#319).
+- `job logs 2`, `job get 2` and `job stop 2` are the job that the last `job ls` showed as 2, for an hour, although the hub deleted another one since (#319).
+
+### Fixed
+- `watch`: a long reaction (`auto_take`, `auto_update`) no longer stops the shared clipboard, and one left undone when watch stops is done by
+  the next one, also after a cut connection or a killed process. Bridge repositories in git's reftable format are watched, and the new ones do not use it (#317).
+- `run -repo` and `job start -repo` carry what is only staged: ignored files added with `git add -f`, and executable bits on Windows (#319).
+- `devstack up` is no longer refused while a service held by `debug` or `deploy` shares its image with another component (#321).
+- `setup hub -user` with an account other than the one that runs it warns that the edges will not find the hub's configuration, and says how to
+  prepare it (#326).
+
 ## [5.3.3]
 
 ### Fixed
