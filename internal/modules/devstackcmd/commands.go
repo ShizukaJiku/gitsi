@@ -55,7 +55,7 @@ func (m mod) Commands() []module.Command {
 		{"routes", "Show what each consumer of a remote destination resolves, live, after up", false, true},
 		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
-		{"connect", "Keep open, apart from up, the destinations of the selection applied on the hub", false, false},
+		{"connect", "Keep open, apart from up, the destinations of what is applied on the hub", false, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
 		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
 		{"stop", "Stop selected roots and preserve shared dependencies and volumes", true, false},
