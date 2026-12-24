@@ -1,6 +1,7 @@
 package devstack
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -551,9 +552,9 @@ func (e Engine) ResolveVersions(ctx context.Context, p *Plan) error {
 				return fmt.Errorf("%s: mirrored branch %s is unavailable on the hub", name, repo.Branch)
 			}
 			if err != nil && !strings.HasSuffix(err.Error(), "(exit status 2)") { // git's code for an origin that answers without the branch
-				return fmt.Errorf("%s: could not read branch %s from its origin %s: %w", name, repo.Branch, repo.Origin, err)
+				return fmt.Errorf("%s: could not read branch %s from %s: %w", name, repo.Branch, cmp.Or(repo.Origin, repo.Path), err)
 			}
-			return fmt.Errorf("%s: its origin has no branch %s", name, repo.Branch)
+			return fmt.Errorf("%s: %s has no branch %s", name, cmp.Or(repo.Origin, repo.Path), repo.Branch)
 		}
 		if e.Bridge == "" && !(e.Manifest.Mode == "local" && repo.Path != "") &&
 			(len(fields) != 2 || fields[1] != ref) {

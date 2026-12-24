@@ -198,8 +198,8 @@ func TestMissingBranchNamesRepository(t *testing.T) {
 	e := fixture(t)
 	e.Manifest.Repositories = map[string]Repository{"backend": {Origin: "https://example.invalid/backend", Branch: "development"}}
 	for failure, want := range map[string]string{
-		"git.exe: command failed (exit status 2)":                                  "backend: its origin has no branch development",
-		"git.exe: command failed (exit status 128): Host key verification failed.": "backend: could not read branch development from its origin https://example.invalid/backend: git.exe: command failed (exit status 128): Host key verification failed.",
+		"git.exe: command failed (exit status 2)":                                  "backend: https://example.invalid/backend has no branch development",
+		"git.exe: command failed (exit status 128): Host key verification failed.": "backend: could not read branch development from https://example.invalid/backend: git.exe: command failed (exit status 128): Host key verification failed.",
 	} {
 		e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
 			return nil, errors.New(failure)

@@ -15,6 +15,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   branch. (#281)
 - `gitsi gateway up` says what holds its port (another gitsi gateway, or which program) and which port is free, and leaves the reason in
   `gitsi gateway logs`. (#282)
+- `gitsi devstack stop -service X` says that X was not stopped, and what needs it, when another selected service keeps it running. (#285)
+- A finished job no longer shows as running for an instant when two commands ask for it at once, which could refuse a `run -repo`.
 - A project file that the manifest names and does not exist is reported with the part of the manifest that names it. (#284)
 - An item whose removal was cut short on the hub can be sent again: the upload failed with "Access is denied" for a day or more. (#287)
 - A damaged item in the mailbox no longer keeps the ones after it from being taken; `gitsi take` on the hub goes on after an item that fails,

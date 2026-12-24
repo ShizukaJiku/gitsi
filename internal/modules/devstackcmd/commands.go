@@ -453,7 +453,7 @@ func stopVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []s
 	if err := printState(env, s, o.json); err != nil {
 		return err
 	}
-	printStillRunning(env, s, o.project, e.Env, o.json)
+	printStillRunning(env, s, roots, o.project, e.Env, o.json)
 	return nil
 }
 
@@ -559,10 +559,15 @@ func requiredKeys(values []string) []string {
 	return keys
 }
 
-// printStillRunning says, after a stop, what keeps running and why, and how to stop it all.
-func printStillRunning(env *module.Env, s devstack.State, project, profile string, jsonOutput bool) {
+// printStillRunning says, after a stop of roots, which of them others keep running, what else runs and why, and how to stop it all.
+func printStillRunning(env *module.Env, s devstack.State, roots []string, project, profile string, jsonOutput bool) {
 	if jsonOutput || s.Applied == nil {
 		return
+	}
+	for _, item := range s.Applied.Components {
+		if slices.Contains(roots, item.Name) {
+			fmt.Fprintf(env.Stdout, "Not stopped: %s, because what keeps running needs it (%s). It stops with the last of them.\n", item.Name, strings.Join(item.Reasons, ", "))
+		}
 	}
 	left := false
 	for _, item := range s.Applied.Components {

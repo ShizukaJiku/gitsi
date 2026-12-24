@@ -297,7 +297,7 @@ func (r *edgeRun) stop(bound context.Context) error {
 	if err := printState(r.env, state, r.json); err != nil {
 		return err
 	}
-	printStillRunning(r.env, state, r.req.Project, r.e.Env, r.json)
+	printStillRunning(r.env, state, r.req.Roots, r.req.Project, r.e.Env, r.json)
 	return nil
 }
 
