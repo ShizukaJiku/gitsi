@@ -157,6 +157,9 @@ func localKey(dir string, create bool) (string, error) {
 	return key, closeErr
 }
 
+// wrongKey is what a gateway answers to a command that does not carry its control.key.
+const wrongKey = "gateway control authentication failed"
+
 // ErrNotRunning is a gateway that is not running on this machine: a state, which status reports, not a failure.
 var ErrNotRunning = errors.New("the gateway is not running on this machine: start it with gitsi gateway up")
 
@@ -183,6 +186,9 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	result, err := read(conn)
 	if err != nil {
 		return nil, err
+	}
+	if result.Failure == wrongKey {
+		return nil, fmt.Errorf("%s: %w", o.Control, errOtherGateway)
 	}
 	if result.Failure != "" {
 		return nil, errors.New(result.Failure)

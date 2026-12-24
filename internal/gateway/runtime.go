@@ -44,7 +44,7 @@ type runtime struct {
 const maxStreams = 128
 
 // Run starts the configured role in the foreground and closes its sessions on cancellation.
-func Run(ctx context.Context, o Options, dial DialHub) error {
+func Run(ctx context.Context, o Options, dial DialHub) (err error) {
 	if o.Edge && (!identifier.MatchString(o.ID) || (len(o.Token) < 32 && o.IdentityFile == "") || dial == nil) {
 		return errors.New("edge startup requires -id and a configured Gitsi hub and SSH identity")
 	}
@@ -62,14 +62,20 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 			return errors.New("a provider needs a loopback host:port")
 		}
 	}
-	ctl, err := net.Listen("tcp", bind)
-	if err != nil {
-		return fmt.Errorf("listen for gateway control: %w", err)
-	}
-	defer ctl.Close()
 	if err := os.MkdirAll(o.Directory, 0700); err != nil {
 		return err
 	}
+	started := false
+	defer func() {
+		if err != nil && !started { // gateway logs tells it when nobody saw the window it started in
+			appendLog(o.Directory, logEntry{Event: "start-failed", Result: err.Error(), At: time.Now().UTC()})
+		}
+	}()
+	ctl, err := net.Listen("tcp", bind)
+	if err != nil {
+		return fmt.Errorf("listen for gateway control: %w", portTaken(ctx, o, bind, err))
+	}
+	defer ctl.Close()
 	key, err := localKey(o.Directory, true)
 	if err != nil {
 		return err
@@ -105,6 +111,7 @@ func Run(ctx context.Context, o Options, dial DialHub) error {
 	if o.Edge {
 		r.start(func() { r.edgeLoop(dial) })
 	}
+	started = true
 	var listenErr error
 	for {
 		conn, err := ctl.Accept()
@@ -147,7 +154,7 @@ func (r *runtime) acceptControl(conn net.Conn) {
 	switch first.Type {
 	case "admin":
 		if !equal(r.key, first.Key) || first.Command == nil {
-			_ = write(conn, message{Type: "result", Failure: "gateway control authentication failed"})
+			_ = write(conn, message{Type: "result", Failure: wrongKey})
 			return
 		}
 		conn.SetDeadline(time.Now().Add(23 * time.Second))
