@@ -15,6 +15,16 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 )
 
+// PartName names a half-done upload for Append and Commit: the item's id and, in the shared mailbox, who sends it and to whom, so that
+// two machines that upload the same content do not meet.
+func PartName(it Item) string {
+	if it.From == "" && len(it.To) == 0 {
+		return it.ID
+	}
+	sum := sha256.Sum256([]byte(it.From + "\n" + strings.Join(it.To, "\n")))
+	return it.ID + "-" + hex.EncodeToString(sum[:4])
+}
+
 // Begin starts or resumes an upload. It returns the offset to continue from and whether the item was already complete.
 func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	if err := checkRef(b, it.ID); err != nil {
@@ -35,24 +45,14 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	} else if !errors.Is(err, ErrNotFound) {
 		return 0, false, err
 	}
-	s.pruneParts(b, it.ID)
-	pd := s.part(b, it.ID)
+	part := PartName(it)
+	s.pruneParts(b, part)
+	pd := s.part(b, part)
 	if st, err := os.Stat(filepath.Join(pd, "data")); err == nil {
 		if prev, perr := readMeta(pd); perr == nil && prev.ID == it.ID && prev.SHA256 == it.SHA256 && st.Size() <= it.Size {
 			// resuming counts as activity: another upload starting now must not clean this one up as stale
 			now := s.now()
 			_ = os.Chtimes(filepath.Join(pd, "data"), now, now)
-			// whoever resumes it sends it: the item is theirs and goes to whom they say, and to whom another machine that is
-			// uploading it right now did
-			if !SameMachine(prev.Sender(), it.Sender()) && time.Since(st.ModTime()) < uploading {
-				both := prev.again(it.From, it.To)
-				it.To, it.TakenBy = both.To, both.TakenBy
-			}
-			it.Created = now
-			mb, _ := json.Marshal(it)
-			if err := os.WriteFile(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
-				return 0, false, err
-			}
 			return st.Size(), false, nil
 		}
 		_ = os.RemoveAll(pd) // inconsistent partial: start over
@@ -62,7 +62,7 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	}
 	it.Created = s.now()
 	mb, _ := json.Marshal(it)
-	if err := os.WriteFile(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
+	if err := fsx.WriteFileAtomic(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
 		return 0, false, err
 	}
 	if err := os.WriteFile(filepath.Join(pd, "data"), nil, 0o600); err != nil {
@@ -70,12 +70,6 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	}
 	return 0, false, nil
 }
-
-// uploading is how recent the last data of a partial is while somebody uploads it.
-const uploading = 2 * time.Minute
-
-// commitWait is how long an upload waits for another session to verify its own, which may be the same one.
-const commitWait = 10 * time.Minute
 
 // PartialMaxAge is how long a half-done upload is kept without receiving data: past that, nobody will resume it and it only takes
 // disk space (a cancelled multi-GB send would otherwise stay forever).
@@ -116,14 +110,19 @@ func (s *Store) pruneParts(b Box, keep string) {
 	}
 }
 
-// Append adds a block at the exact offset, so out-of-order retries never corrupt a partial.
-func (s *Store) Append(b Box, id string, offset int64, data []byte) (int64, error) {
-	if err := checkRef(b, id); err != nil {
+// Append adds a block to the upload part (PartName) at the exact offset, so out-of-order retries never corrupt a partial.
+func (s *Store) Append(b Box, part string, offset int64, data []byte) (int64, error) {
+	if err := checkPart(b, part); err != nil {
 		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pd := s.part(b, id)
+	release, err := s.lock() // another session may be sending the same: one of the two gets ErrOffset
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	pd := s.part(b, part)
 	it, err := readMeta(pd)
 	if err != nil {
 		return 0, err
@@ -149,23 +148,15 @@ func (s *Store) Append(b Box, id string, offset int64, data []byte) (int64, erro
 	return offset + int64(len(data)), nil
 }
 
-// Commit verifies size and SHA256 and publishes the item. On a mismatch it discards the partial.
-func (s *Store) Commit(b Box, id string) (Item, error) {
-	if err := checkRef(b, id); err != nil {
+// Commit verifies size and SHA256 of the upload part (PartName) and publishes the item. On a mismatch it discards the partial.
+func (s *Store) Commit(b Box, part string) (Item, error) {
+	if err := checkPart(b, part); err != nil {
 		return Item{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	verified, err := fsx.Lock(filepath.Join(s.Root, ".commit.lock"), commitWait)
-	if err != nil {
-		return Item{}, err
-	}
-	defer verified()
-	pd := s.part(b, id)
+	pd := s.part(b, part)
 	it, err := readMeta(pd)
-	if errors.Is(err, ErrNotFound) {
-		return complete(s.dir(b, id)) // another machine that uploaded the same finished it, for the recipients of both
-	}
 	if err != nil {
 		return Item{}, err
 	}
@@ -188,8 +179,11 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 		return Item{}, err
 	}
 	defer release()
-	if it, err = readMeta(pd); err != nil { // another machine may have added its recipients meanwhile
-		return Item{}, err
+	if done, err := s.readdress(b, it.ID, it.From, it.To); !errors.Is(err, ErrNotFound) { // somebody sent the same meanwhile
+		if err == nil {
+			_ = os.RemoveAll(pd)
+		}
+		return done, err
 	}
 	if it.N, err = s.bump(); err != nil {
 		return Item{}, err
@@ -198,13 +192,11 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 	if err := fsx.WriteFileAtomic(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
 		return Item{}, err
 	}
-	// an incomplete folder is what a removal left while another session read the item: Windows renames over no folder
-	if _, err := complete(s.dir(b, id)); errors.Is(err, ErrNotFound) {
-		if err := os.RemoveAll(s.dir(b, id)); err != nil {
-			return Item{}, err
-		}
+	// what a removal left while another session read the item: Windows renames over no folder
+	if err := os.RemoveAll(s.dir(b, it.ID)); err != nil {
+		return Item{}, err
 	}
-	if err := os.Rename(pd, s.dir(b, id)); err != nil {
+	if err := os.Rename(pd, s.dir(b, it.ID)); err != nil {
 		return Item{}, err
 	}
 	return it, nil

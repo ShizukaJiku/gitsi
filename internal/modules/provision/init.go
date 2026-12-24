@@ -140,7 +140,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		if !now.Tunneled() && same { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
 		}
-		if now.Pairing = c.Hub.Pairing; !same || pinned == "" || pinned != hk.Fingerprint || now.Pairing == "" || wasHub {
+		if now.Pairing = c.Hub.Pairing; !same || pinned == "" || pinned != hk.Fingerprint || wasHub {
 			now.Pairing = rand.Text()
 		}
 		hub = now

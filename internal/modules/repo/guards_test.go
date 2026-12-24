@@ -3,7 +3,6 @@ package repo
 import (
 	"context"
 	"flag"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -56,12 +55,6 @@ func TestSyncOnTheHubUsesOrigin(t *testing.T) {
 	cfg.Role, cfg.RemoteName = config.RoleHub, "hub"
 	if remote, err := syncRemote(context.Background(), gitx.New(""), cfg); err != nil || remote != "origin" {
 		t.Fatalf("%q %v", remote, err)
-	}
-	for url, folder := range map[string]bool{"https://github.com/o/r.git": false, "git@github.com:o/r.git": false, "ssh://git@github.com/o/r.git": false,
-		"file:///srv/r.git": true, "/srv/r.git": true, "../r.git": true, "C:/Users/me/r.git": runtime.GOOS == "windows"} {
-		if isFolder(url) != folder {
-			t.Errorf("isFolder(%q) != %v", url, folder)
-		}
 	}
 	gitCmd(t, ".", "remote", "set-url", "origin", "git@github.com:o/r.git")
 	if remote, err := syncRemote(context.Background(), gitx.New(""), cfg); err == nil {

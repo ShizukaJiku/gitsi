@@ -58,6 +58,14 @@ func (s *Store) dir(b Box, id string) string { return filepath.Join(s.Root, stri
 
 func (s *Store) part(b Box, id string) string { return filepath.Join(s.Root, string(b), ".part-"+id) }
 
+func checkPart(b Box, part string) error {
+	id, sent, _ := strings.Cut(part, "-")
+	if strings.Trim(sent, "0123456789abcdef") != "" {
+		return fmt.Errorf("invalid upload: %q", part)
+	}
+	return checkRef(b, id)
+}
+
 func checkRef(b Box, id string) error {
 	if !b.Valid() {
 		return fmt.Errorf("invalid box: %q", b)
@@ -109,7 +117,8 @@ func drop(dir string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return os.RemoveAll(dir)
+	_ = os.RemoveAll(dir) // what is still in use goes with the retention
+	return nil
 }
 
 // Add stores a complete content locally, as is. It computes the hash while copying.

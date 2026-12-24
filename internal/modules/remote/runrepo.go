@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
@@ -20,6 +19,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
+	"github.com/ShizukaJiku/gitsi/internal/watch"
 )
 
 // runRef is the bridge's hidden ref that carries the snapshot of the edge's folder for `run -repo`: it is not a branch, so it
@@ -162,6 +162,9 @@ func checkGetPath(rel string) error {
 	return nil
 }
 
+// notSentRe is the line in which send says that a folder has links (drop's leftOut).
+var notSentRe = regexp.MustCompile(`(?m)^.* not sent: only files and folders are$`)
+
 var getIDRe = regexp.MustCompile(`id ([0-9a-f]{16})`)
 
 // getResult asks the hub to leave a path of the folder where a command ran in its outbox, and brings it to Downloads\gitsi with
@@ -174,6 +177,9 @@ func getResult(ctx context.Context, env *module.Env, a getArgs, work string, tak
 	}
 	if left.NoPath {
 		return fmt.Errorf("there is no %s in the hub's working folder (%s)", a.Path, work)
+	}
+	if left.Note != "" {
+		fmt.Fprintln(env.Stderr, watch.Printable(left.Note, 300))
 	}
 	dest, err := take(ctx, env, left.ID, cleanup.ReceiveDir())
 	if err != nil {
@@ -208,6 +214,7 @@ type (
 	leftItem struct {
 		ID     string `json:"id,omitempty"` // the outbox item
 		NoPath bool   `json:"no_path,omitempty"`
+		Note   string `json:"note,omitempty"` // what of the folder does not travel
 	}
 )
 
@@ -272,7 +279,7 @@ func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(ct
 					return nil, err
 				}
 				defer release()
-				if err := checkHead(ctx, dir, a.Commit); err != nil {
+				if err := checkPrepared(dir, a.Commit); err != nil {
 					return nil, err
 				}
 			}
@@ -290,9 +297,7 @@ func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(ct
 			}
 			to := ""
 			// only to an admitted edge: send -to refuses any other, and -get must not fail for it (then it is for every edge)
-			if env.Config.Mailbox.Shared && slices.ContainsFunc(mailview.Machines(env.Config), func(m string) bool {
-				return m != mailbox.Hub && mailbox.SameMachine(m, a.For)
-			}) {
+			if env.Config.Mailbox.Shared && mailbox.ValidMachine(a.For) && a.For != mailbox.Hub && mailview.Known(env.Config, a.For) {
 				to = a.For
 			}
 			out, err := send(ctx, lay.Binary, target, to)
@@ -303,7 +308,7 @@ func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(ct
 			if m == nil {
 				return nil, fmt.Errorf("could not leave it in the outbox: %s", strings.TrimSpace(out+" "+errText(err)))
 			}
-			return leftItem{ID: m[1]}, nil
+			return leftItem{ID: m[1], Note: notSentRe.FindString(out)}, nil
 		}},
 	}
 }

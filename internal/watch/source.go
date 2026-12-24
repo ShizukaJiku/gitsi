@@ -69,6 +69,9 @@ func (s *FSSource) Outbox() ([]OutboxItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := os.Stat(filepath.Join(s.Mailbox.Root, string(mailbox.Outbox))); err != nil {
+		return nil, nil
+	}
 	out := make([]OutboxItem, 0, len(items))
 	for _, it := range items {
 		out = append(out, OutboxItem{ID: it.ID, Kind: string(it.Kind), Name: it.Name, Size: it.Size, From: it.From, To: it.To, TakenBy: it.TakenBy})

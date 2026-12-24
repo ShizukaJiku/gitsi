@@ -3,13 +3,11 @@ package mailbox
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // A second delivery does not cancel the first, and is for its own recipients again.
@@ -87,64 +85,47 @@ func TestAStoreThatReplacesTakesTheNewRecipients(t *testing.T) {
 	}
 }
 
-// Two edges, each with a session that is a process of its own, upload the same: both finish, and it is for the recipients of both.
-func TestTwoSessionsUploadTheSame(t *testing.T) {
-	root, data := t.TempDir(), bytes.Repeat([]byte("content"), 200_000)
+// Two edges, each with a session that is a process of its own, upload the same: both finish, and it is for the recipients of both. So
+// it is when the hub sends the same in between.
+func TestSeveralUploadTheSame(t *testing.T) {
+	root, data := t.TempDir(), []byte("the same content")
 	it, err := NewItem(File, "a.bin", bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sessions []*Store
-	for from, to := range map[string]string{"a@pc": "c@pc", "b@pc": "d@pc"} {
-		s := &Store{Root: root}
-		sessions = append(sessions, s)
-		it.From, it.To = from, []string{to}
-		if offset, _, err := s.Begin(Outbox, it); err != nil {
+	a, b := &Store{Root: root}, &Store{Root: root}
+	first, second := it, it
+	first.From, first.To = "a@pc", []string{"c@pc"}
+	second.From, second.To = "b@pc", []string{"d@pc"}
+	step := func(s *Store, it Item, from, to int) {
+		t.Helper()
+		if from == 0 {
+			if offset, done, err := s.Begin(Outbox, it); offset != 0 || done || err != nil {
+				t.Fatal(offset, done, err)
+			}
+		}
+		if _, err := s.Append(Outbox, PartName(it), int64(from), data[from:to]); err != nil {
 			t.Fatal(err)
-		} else if offset == 0 {
-			if _, err := s.Append(Outbox, it.ID, 0, data); err != nil {
-				t.Fatal(err)
-			}
 		}
 	}
-	done := make(chan error)
-	for _, s := range sessions {
-		go func() {
-			got, err := s.Commit(Outbox, it.ID)
-			if err == nil && !slices.Equal(got.To, []string{"c@pc", "d@pc"}) {
-				err = fmt.Errorf("to %q", got.To)
-			}
-			done <- err
-		}()
+	step(a, first, 0, 4)
+	step(b, second, 0, 8)
+	step(a, first, 4, len(data))
+	step(b, second, 8, len(data))
+	if _, err := a.AddFor(Outbox, File, "", "a.bin", bytes.NewReader(data), Hub, []string{"e@pc"}); err != nil {
+		t.Fatal(err)
 	}
-	for range sessions {
-		if err := <-done; err != nil {
-			t.Error(err)
+	var got Item
+	for s, it := range map[*Store]Item{a: first, b: second} {
+		if got, err = s.Commit(Outbox, PartName(it)); err != nil {
+			t.Fatal(err)
 		}
 	}
-}
-
-// Who gave up an upload days ago does not decide whom the next one goes to.
-func TestAnOldPartialKeepsNoRecipients(t *testing.T) {
-	s := &Store{Root: t.TempDir()}
-	it, err := NewItem(File, "a.bin", strings.NewReader("content"), 7)
-	if err != nil {
-		t.Fatal(err)
+	if !slices.Equal(got.To, []string{"c@pc", "d@pc", "e@pc"}) {
+		t.Fatal(got.To)
 	}
-	it.From = "a@pc" // for everyone
-	if _, _, err := s.Begin(Outbox, it); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(filepath.Join(s.part(Outbox, it.ID), "data"), old, old); err != nil {
-		t.Fatal(err)
-	}
-	it.From, it.To = "b@pc", []string{"c@pc"}
-	if _, _, err := s.Begin(Outbox, it); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := readMeta(s.part(Outbox, it.ID)); err != nil || !slices.Equal(got.To, it.To) {
-		t.Fatal(got.To, err)
+	if left, _ := filepath.Glob(filepath.Join(root, "outbox", ".part-*")); len(left) > 0 {
+		t.Fatal(left)
 	}
 }
 

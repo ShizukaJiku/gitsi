@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
@@ -24,16 +25,12 @@ func syncRemote(ctx context.Context, g *gitx.Git, cfg *config.Config) (string, e
 		return cfg.RemoteName, nil
 	}
 	if g.HasRemote(ctx, "origin") {
-		url, _ := g.Out(ctx, "remote", "get-url", "origin")
-		if cfg.Role == config.RoleHub {
-			if isFolder(url) {
-				return "origin", nil
-			}
-			return "", errors.New("the origin of this repo is not on the hub, and sync never pushes to the target repo on its own: use 'gitsi publish', " +
-				"or 'gitsi sync -remote origin' if you do mean to push this branch there. A clone of the hub's repo: gitsi repo get")
-		}
-		if isBridgeURL(url, cfg.Hub.HostAlias()) {
+		if url, _ := g.Out(ctx, "remote", "get-url", "origin"); bridge.Is(cfg, url) {
 			return "origin", nil
+		}
+		if cfg.Role == config.RoleHub {
+			return "", errors.New("the origin of this repo is not on the hub, and sync never pushes to the target repo on its own: use 'git push', " +
+				"or 'gitsi repo get' to clone the hub's repo")
 		}
 		return "", errors.New("this repo is not shared with the hub: its origin is the target repo, and sync never pushes there " +
 			"on its own. Run 'gitsi share' to share it, or 'gitsi sync -remote origin' if you do mean to push this branch to origin")
@@ -42,12 +39,6 @@ func syncRemote(ctx context.Context, g *gitx.Git, cfg *config.Config) (string, e
 		return "", fmt.Errorf("there is no '%s' or 'origin' remote: use 'gitsi repo get'", cfg.RemoteName)
 	}
 	return "", fmt.Errorf("there is no '%s' remote: this repo is not shared with the hub; run 'gitsi share'", cfg.RemoteName)
-}
-
-// isFolder reports whether a remote's URL is a folder of this machine: git reads "x:y" as a host and its path, except a drive.
-func isFolder(url string) bool {
-	host, _, colon := strings.Cut(url, ":")
-	return url != "" && (!colon || strings.ContainsAny(host, "/\\") || filepath.VolumeName(url) != "" || strings.HasPrefix(url, "file://"))
 }
 
 // bridgeRemote is the remote of the folder that reaches the bridge, "" when there is none.
@@ -62,20 +53,6 @@ func out(ctx context.Context, g *gitx.Git, isBridge bool, args ...string) (strin
 		return g.Out(ctx, args...)
 	}
 	return remoteOut(ctx, g, args...)
-}
-
-// isBridgeURL reports whether a remote URL reaches the hub through its SSH alias (alias:path or ssh://[user@]alias/path).
-func isBridgeURL(url, alias string) bool {
-	if rest, ok := strings.CutPrefix(url, "ssh://"); ok {
-		if _, after, found := strings.Cut(rest, "@"); found {
-			rest = after
-		}
-		host, _, _ := strings.Cut(rest, "/")
-		host, _, _ = strings.Cut(host, ":")
-		return strings.EqualFold(host, alias)
-	}
-	host, _, found := strings.Cut(url, ":")
-	return found && strings.EqualFold(host, alias)
 }
 
 // syncCmd pulls and pushes the current branch against the bridge. It fast-forwards; when the branches diverge it goes on only if
@@ -135,7 +112,7 @@ func syncCmd(ctx context.Context, env *module.Env, args []string) error {
 		}
 		inHere, inThere := isAncestor(ctx, g, tip, "HEAD"), isAncestor(ctx, g, "HEAD", tip)
 		dropped, own := false, []string(nil)
-		if isHub && !inThere {
+		if isHub && isBridge && !inThere {
 			if dropped, own, err = droppedByEdge(ctx, g, tip, append(reflog(ctx, g, track), before)); err != nil {
 				return err
 			}

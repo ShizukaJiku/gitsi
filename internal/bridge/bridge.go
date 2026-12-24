@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -16,6 +17,34 @@ import (
 // URL is the URL git uses to reach the hub's bare repo (it uses the ~/.ssh/config alias).
 func URL(cfg *config.Config, reposDir, name string) string {
 	return cfg.Hub.HostAlias() + ":" + strings.TrimRight(reposDir, "/") + "/" + name + ".git"
+}
+
+// Is reports whether a remote's URL is the bridge: on the hub, a folder of this machine; on an edge, one that goes through the hub's alias.
+func Is(cfg *config.Config, url string) bool {
+	if cfg.Role == config.RoleHub {
+		return IsFolder(url)
+	}
+	return hasAlias(url, cfg.Hub.HostAlias())
+}
+
+// IsFolder reports whether a remote's URL is a folder of this machine: git reads "x:y" as a host and its path, except a drive.
+func IsFolder(url string) bool {
+	host, _, colon := strings.Cut(url, ":")
+	return url != "" && (!colon || strings.ContainsAny(host, "/\\") || filepath.VolumeName(url) != "" || strings.HasPrefix(url, "file://"))
+}
+
+// hasAlias reports whether url reaches the hub through its SSH alias (alias:path or ssh://[user@]alias/path).
+func hasAlias(url, alias string) bool {
+	if rest, ok := strings.CutPrefix(url, "ssh://"); ok {
+		if _, after, found := strings.Cut(rest, "@"); found {
+			rest = after
+		}
+		host, _, _ := strings.Cut(rest, "/")
+		host, _, _ = strings.Cut(host, ":")
+		return strings.EqualFold(host, alias)
+	}
+	host, _, found := strings.Cut(url, ":")
+	return found && strings.EqualFold(host, alias)
 }
 
 // EnsureOp is the hub operation that creates a bridge repo when it does not exist (docs/HUB-OPS.md). The repo module serves it;

@@ -86,3 +86,20 @@ func TestClaimedCommandHoldsTheCloneAndRefusesAnotherSnapshot(t *testing.T) {
 		t.Fatalf("a clone in use: %v %s", err, out)
 	}
 }
+
+// What -get brings is of the run that asked: another one's preparation refuses it, and a commit of the command itself does not.
+func TestGetIsOfTheLastPreparation(t *testing.T) {
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, ".git", preparedFile), []byte("aaaa"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPrepared(work, "aaaa"); err != nil {
+		t.Error(err)
+	}
+	if err := checkPrepared(work, "bbbb"); err == nil {
+		t.Error("the folder is of another run")
+	}
+}

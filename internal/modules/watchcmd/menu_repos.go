@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/bridge"
 	"github.com/ShizukaJiku/gitsi/internal/desktop"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/safe"
@@ -39,6 +40,11 @@ func inspectFolder(ctx context.Context, d workdirs.Dir, remotes []string, fetch 
 	g := gitx.New(d.Path)
 	st := repoState{Repo: d.Repo, Path: d.Path, Branch: cmp.Or(g.Branch(ctx), "detached HEAD")}
 	for _, rn := range remotes {
+		if rn == "origin" { // asked for on the hub only
+			if url, _ := g.Out(ctx, "remote", "get-url", rn); !bridge.IsFolder(url) {
+				continue // cloned from the target repo
+			}
+		}
 		if g.HasRemote(ctx, rn) {
 			st.Remote = rn
 			break

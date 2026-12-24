@@ -121,6 +121,7 @@ func (m mod) takeToClipboard(ctx context.Context, env *module.Env, it mailbox.It
 			if err != nil {
 				return err
 			}
+			cleanup.Clips(root, time.Now(), false)
 			where = filepath.Join(root, it.ID, it.Name)
 			if err := os.MkdirAll(filepath.Dir(where), 0o700); err != nil {
 				return err

@@ -28,7 +28,7 @@ type Handler struct {
 	// Resolve turns a recipient as the user typed it (an alias) into Hub or user@machine; nil leaves it as it is.
 	Resolve func(string) string
 
-	active    string // id of the upload in progress in this session
+	active    string // PartName of the upload in progress in this session
 	activeBox Box
 }
 
@@ -106,7 +106,7 @@ func (h *Handler) Handle(ctx context.Context, f proto.Frame, w io.Writer) error 
 		if err != nil {
 			return err
 		}
-		h.active, h.activeBox = it.ID, box
+		h.active, h.activeBox = PartName(it), box
 		if done {
 			h.active = ""
 		}

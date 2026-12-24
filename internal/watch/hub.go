@@ -39,9 +39,9 @@ func (it OutboxItem) forEdge(edgeID string) bool {
 // Source is the watched hub state. The real implementation looks at files (FSSource); tests use a fake one.
 type Source interface {
 	Binary() (sha256, version string, err error) // binary published for the edges
-	Outbox() ([]OutboxItem, error)
-	FinishedJobs() (map[string]string, error) // id -> exit code
-	Heads() (map[string]string, error)        // bridge branch tips: HeadKey(repo, branch) -> commit
+	Outbox() ([]OutboxItem, error)               // nil when there is no outbox: its folder may be on its way to another home
+	FinishedJobs() (map[string]string, error)    // id -> exit code
+	Heads() (map[string]string, error)           // bridge branch tips: HeadKey(repo, branch) -> commit
 }
 
 // Handler serves the Watch frame on the hub: one watch session per connected edge, alive while the edge listens.
@@ -317,7 +317,9 @@ func (s *session) check() error {
 			}
 		}
 		// one that left may come back with the same id: the same thing sent again
-		maps.DeleteFunc(s.seenOutbox, func(id string, _ bool) bool { return !there[id] })
+		if items != nil {
+			maps.DeleteFunc(s.seenOutbox, func(id string, _ bool) bool { return !there[id] })
+		}
 	}
 	if jobs, err := s.h.Source.FinishedJobs(); err == nil {
 		ids := make([]string, 0, len(jobs))
@@ -436,7 +438,9 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 				return err
 			}
 			st.LastPing = h.now()
-			h.saveState(st)
+			if last, err := h.lastState(st); err != nil || !last.Since.After(st.Since) {
+				h.saveState(st)
+			}
 		}
 	}
 }
