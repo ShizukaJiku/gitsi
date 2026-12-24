@@ -8,15 +8,18 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/agentexec"
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/install"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -71,6 +74,7 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 		runner.Approve = newApprover(ctx, env.Stdin, scr).approve
 	}
 
+	opened, _ := machines.KnownMandate() // zero without one
 	updated := replaced(ctx)
 	var watcher sync.WaitGroup
 	defer func() { cancel(nil); watcher.Wait() }()
@@ -88,6 +92,8 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 				if *ask { // the terminal's input stays with this process: the new one could not ask
 					scr.printf("gitsi was updated: this session goes on with the previous version until you close it and open it again.")
 					updated = nil
+				} else if _, err := hubNow(env, opened); err != nil {
+					cancel(closing{err})
 				} else if leaving {
 					scr.printf("gitsi was updated: this session changes to the new version.")
 					cancel(closing{module.ErrRestart})
@@ -106,7 +112,7 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	link, _, err := connect(ctx, env, modeExec, agentexec.Capability, cwd)
 	if err != nil && env.Restarted {
-		link, err = reconnect(ctx, env, cwd, scr, *ask, err)
+		link, err = reconnect(ctx, env, cwd, scr, *ask, opened, err)
 	}
 	if err != nil && errors.As(context.Cause(ctx), new(closing)) || errors.Is(err, module.ErrRestart) {
 		cancel(closing{err})
@@ -136,7 +142,7 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 			break
 		}
 		scr.printf("The connection with the hub dropped; what was running was stopped. Reconnecting...")
-		if link, err = reconnect(ctx, env, cwd, scr, *ask, nil); err != nil {
+		if link, err = reconnect(ctx, env, cwd, scr, *ask, opened, nil); err != nil {
 			cancel(closing{err}) // without effect when ctx had already ended
 			break
 		}
@@ -175,13 +181,16 @@ func shortDuration(d time.Duration) string {
 
 // reconnect tries until it gets a session, ctx ends, or the failure is one that trying again does not fix. failed is why the
 // connection just tried did not open, if one was.
-func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, ask bool, failed error) (*gateway.Link, error) {
+func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, ask bool, opened machines.Mandate, failed error) (*gateway.Link, error) {
 	for wait := retryFirst; ; wait = min(2*wait, retryMax) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if failed != nil {
-			hub, err := newHub(ctx, env, failed)
+			hub, err := newHub(ctx, env, opened, failed)
+			if errors.As(err, new(otherHub)) {
+				return nil, err
+			}
 			if hub != "" {
 				if err != nil {
 					scr.printf("%s", agentexec.Printable(err.Error()))
@@ -207,16 +216,40 @@ func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, as
 	}
 }
 
-// newHub is the hub this machine uses now when it is not the one of env: another gitsi of this machine changed it, or cause says
-// that it changed.
-func newHub(ctx context.Context, env *module.Env, cause error) (string, error) {
-	if cfg, err := liveConfig(); err == nil && !cfg.Hub.SameHub(env.Config.Hub) {
-		return cfg.Hub.Host, nil
+// otherHub ends a session whose machine no longer belongs to the hub it was opened for.
+type otherHub struct{ error }
+
+// hubNow is the hub this machine uses now when the one of env changed machine, which a later mandate than opened proves, and "" when
+// it is the same. The person opened the session for that hub: one paired by hand meanwhile does not get it.
+func hubNow(env *module.Env, opened machines.Mandate) (string, error) {
+	cfg, err := liveConfig()
+	if err != nil {
+		return "", nil // a write in progress: the next look tells
 	}
-	if env.Follow == nil {
+	now, before := cfg.Hub, env.Config.Hub
+	switch known, _ := machines.KnownMandate(); {
+	case cfg.Role != config.RoleEdge:
+		return "", otherHub{errors.New("this machine is the hub now")}
+	case now.Host == before.Host || slices.Contains(now.Addresses, before.Host) || slices.Contains(before.Addresses, now.Host):
 		return "", nil
+	case known.Term > opened.Term:
+		return now.Host, nil
 	}
-	return env.Follow(ctx, env.Config, cause)
+	return "", otherHub{fmt.Errorf("this machine was paired with another hub, %s: open the session again for that one", agentexec.Printable(now.Host))}
+}
+
+// newHub is hubNow or, when it still is the same, what cause says of it.
+func newHub(ctx context.Context, env *module.Env, opened machines.Mandate, cause error) (string, error) {
+	hub, err := hubNow(env, opened)
+	if hub != "" || err != nil || env.Follow == nil {
+		return hub, err
+	}
+	if hub, err = env.Follow(ctx, env.Config, cause); hub != "" {
+		if _, other := hubNow(env, opened); other != nil {
+			return "", other
+		}
+	}
+	return hub, err
 }
 
 // screen prints what the session does. Several commands may write at once: every line carries its command's number and only whole

@@ -144,7 +144,7 @@ func (m Manifest) validateComponents() error {
 				return fmt.Errorf("%s: starts_after %q must also be in requires", name, dep)
 			}
 		}
-		if err := validateReads(name, c); err != nil {
+		if err := m.validateReads(name, c); err != nil {
 			return err
 		}
 		for _, key := range c.Required {
@@ -156,9 +156,12 @@ func (m Manifest) validateComponents() error {
 	return nil
 }
 
-func validateReads(name string, c Component) error {
+func (m Manifest) validateReads(name string, c Component) error {
 	if len(c.Reads) > 0 && c.Repo == "" {
 		return fmt.Errorf("%s: reads names files of its repository, and it has no repo", name)
+	}
+	if len(c.Reads) > 0 && m.Mode == "local" && m.Repositories[c.Repo].Path == "" {
+		return fmt.Errorf("%s: reads needs a clone of %s in local mode: give the repository its path", name, c.Repo)
 	}
 	if err := filesOK(c.Reads); err != nil {
 		return fmt.Errorf("%s: reads: %w", name, err)

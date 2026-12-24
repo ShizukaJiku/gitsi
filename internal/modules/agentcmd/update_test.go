@@ -10,6 +10,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -42,6 +43,7 @@ func TestOpenChangesVersionBetweenCommands(t *testing.T) {
 func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	onUpdate(t)
 	oldLoad, oldFirst, oldCheck := liveConfig, retryFirst, checkEvery
+	role := config.RoleEdge
 	now := "" // the hub in the configuration on disk
 	oldTerm := isTerminal
 	isTerminal = func(io.Reader) bool { return true }
@@ -49,6 +51,7 @@ func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	liveConfig = func() (*config.Config, error) {
 		cfg := config.Default()
 		cfg.Policy.AllowAgentExec, cfg.Hub.Host = true, now
+		cfg.Role = role
 		return cfg, nil
 	}
 	retryFirst, checkEvery = time.Millisecond, 5*time.Millisecond
@@ -71,10 +74,24 @@ func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	}
 	// watch, or another command of this machine, had followed it before
 	env.Follow = func(context.Context, *config.Config, error) (string, error) { return "", nil }
-	now = "laptop"
-	if err := openCmd(t.Context(), env, nil); !errors.Is(err, module.ErrRestart) {
+	env.Config.Hub.Host, now = "desk", "laptop"
+	if _, err := hubNow(env, machines.Mandate{}); err == nil || !strings.Contains(err.Error(), "paired with another hub, laptop") {
+		t.Fatalf("a hub paired by hand got the session of another: %v", err)
+	}
+	if err := openCmd(t.Context(), env, nil); err == nil || errors.Is(err, module.ErrRestart) {
 		t.Fatalf("%v", err)
 	}
+	if _, err := machines.KeepMandate(machines.Mandate{Term: 7, Hub: machines.Machine{ID: strings.Repeat("a", 32)}}); err != nil {
+		t.Fatal(err)
+	}
+	if hub, err := hubNow(env, machines.Mandate{Term: 6}); hub != "laptop" || err != nil {
+		t.Fatalf("%q %v", hub, err)
+	}
+	role = config.RoleHub
+	if _, err := hubNow(env, machines.Mandate{}); err == nil || !strings.Contains(err.Error(), "is the hub now") {
+		t.Fatalf("%v", err)
+	}
+	role, env.Config.Hub.Host = config.RoleEdge, ""
 	now = ""
 	env.Follow = nil // and the idle limit goes on while it waits
 	if err := openCmd(t.Context(), env, []string{"-idle", "50ms"}); err != nil || !strings.Contains(out.String(), "without commands") {
