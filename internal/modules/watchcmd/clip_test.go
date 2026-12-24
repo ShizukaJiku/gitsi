@@ -296,7 +296,7 @@ func TestHotkeyTakenIsReported(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	watchCmd(ctx, env, nil)
-	if !strings.Contains(out.String(), "the hotkey does not work") || len(u.notes) != 1 {
+	if !strings.Contains(out.String(), "a hotkey does not work") || len(u.notes) != 1 {
 		t.Fatalf("%v\n%s", u.notes, out)
 	}
 }

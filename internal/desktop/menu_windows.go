@@ -3,6 +3,8 @@ package desktop
 import (
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -50,6 +52,11 @@ const (
 	wmMeasureItem = 0x002C
 	odtMenu       = 1
 	odsSelected   = 0x0001
+	odsNoAccel    = 0x0100
+	mfByPosition  = 0x0400
+	mfHilite      = 0x0080
+	mncExecute    = 2
+	mncSelect     = 3
 	mfOwnerDraw   = 0x0100
 	mimBackground = 0x0002
 	spiGetNCM     = 0x0029
@@ -157,6 +164,7 @@ type entry struct {
 type menuBuild struct {
 	actions []func()
 	entries []entry
+	rows    map[uintptr][]int // each menu's entries by position (indexes of entries)
 	bitmaps []uintptr
 	state   IconState
 	pal     palette
@@ -228,6 +236,10 @@ func (b *menuBuild) build(items []MenuItem) uintptr {
 		}
 		data := uintptr(len(b.entries))
 		b.entries = append(b.entries, e)
+		if b.rows == nil {
+			b.rows = map[uintptr][]int{}
+		}
+		b.rows[menu] = append(b.rows[menu], int(data))
 		flags := uintptr(mfOwnerDraw)
 		if it.Label == "" {
 			procAppendMenuW.Call(menu, flags|mfSeparator, 0, data)
@@ -313,17 +325,60 @@ func (b *menuBuild) entry(data uintptr) (entry, bool) {
 	return b.entries[data], true
 }
 
+// choice reports whether an entry can be chosen (not a separator, the title or a disabled one).
+func (e entry) choice() bool { return e.label != "" && !e.it.Disabled && !e.it.Default }
+
+// highlighted is the position of the entry under the highlight, -1 when there is none (a variable in tests).
+var highlighted = func(menu uintptr, n int) int {
+	for i := range n {
+		if st, _, _ := procGetMenuState.Call(menu, uintptr(i), mfByPosition); uint32(st) != ^uint32(0) && st&mfHilite != 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// menuChar answers WM_MENUCHAR, which Windows sends because it cannot read the entries gitsi draws. As in Windows' own menus, the
+// first letter of an entry runs it (or opens its submenu); when several share it, it goes to the next one.
+func (b *menuBuild) menuChar(c rune, menu uintptr) uintptr {
+	rows := b.rows[menu]
+	from := highlighted(menu, len(rows))
+	next, matches := 0, 0
+	for i := range rows {
+		pos := (from + 1 + i) % len(rows)
+		e := b.entries[rows[pos]]
+		if first, _ := utf8.DecodeRuneInString(e.label); !e.choice() || unicode.ToLower(first) != unicode.ToLower(c) {
+			continue
+		}
+		if matches == 0 {
+			next = pos
+		}
+		matches++
+	}
+	switch matches {
+	case 0:
+		return 0 // MNC_IGNORE
+	case 1:
+		return mncExecute<<16 | uintptr(next)
+	}
+	return mncSelect<<16 | uintptr(next)
+}
+
 // textWidth measures a text in a font.
-func textWidth(hdc, font uintptr, s string) int32 {
+func textWidth(hdc, font uintptr, s string) int32 { return textSize(hdc, font, s).cx }
+
+func textHeight(hdc, font uintptr) int32 { return textSize(hdc, font, "A").cy }
+
+func textSize(hdc, font uintptr, s string) winSize {
 	if s == "" {
-		return 0
+		return winSize{}
 	}
 	u := utf16z(s)
 	old, _, _ := procSelectObject.Call(hdc, font)
 	var sz winSize
 	procGetTextExtentPoint32W.Call(hdc, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&sz)))
 	procSelectObject.Call(hdc, old)
-	return sz.cx
+	return sz
 }
 
 // badgeWidth is a badge's pill: at least round, wider for longer counts.
@@ -435,6 +490,12 @@ func (b *menuBuild) draw(d *drawItem) {
 		return
 	}
 	b.text(hdc, font, color, e.label, winRect{x, rc.top, right, rc.bottom}, 0)
+	if d.itemState&odsNoAccel == 0 && e.choice() { // the letter that chooses it, when the menu is used with the keyboard
+		_, n := utf8.DecodeRuneInString(e.label)
+		y := mid + textHeight(hdc, font)/2 - 1
+		line := winRect{x, y, x + textWidth(hdc, font, e.label[:n]), y + 1}
+		procFillRect.Call(hdc, uintptr(unsafe.Pointer(&line)), b.brush(color))
+	}
 }
 
 func (b *menuBuild) text(hdc, font uintptr, color uint32, s string, r winRect, align uintptr) {

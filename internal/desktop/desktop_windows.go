@@ -44,6 +44,8 @@ var (
 	procAppendMenuW                   = user32.NewProc("AppendMenuW")
 	procTrackPopupMenu                = user32.NewProc("TrackPopupMenu")
 	procDestroyMenu                   = user32.NewProc("DestroyMenu")
+	procEndMenu                       = user32.NewProc("EndMenu")
+	procGetMenuState                  = user32.NewProc("GetMenuState")
 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
 	procLoadIconW                     = user32.NewProc("LoadIconW")
@@ -78,6 +80,7 @@ const (
 	wmDestroy         = 0x0002
 	wmClose           = 0x0010
 	wmCommand         = 0x0111
+	wmMenuChar        = 0x0120
 	wmHotkey          = 0x0312
 	wmClipboardUpdate = 0x031D
 	wmLButtonUp       = 0x0202
@@ -121,6 +124,7 @@ const (
 	mbTopmost           = 0x40000
 	idYes               = 6
 	hotkeyID            = 1
+	menuHotkeyID        = 2
 	errorAlreadyExists  = 183
 
 	cfBitmap      = 2
@@ -233,7 +237,7 @@ type osVersionInfo struct {
 // Desktop is a running message loop with its window, hotkey, clipboard listener and tray icon.
 type Desktop struct {
 	opt Options
-	// HotkeyErr says why the hotkey could not be registered (another program holds it); the rest keeps working.
+	// HotkeyErr says why a hotkey could not be registered (another program holds it); the rest keeps working.
 	HotkeyErr error
 
 	hwnd           uintptr
@@ -311,14 +315,8 @@ func (d *Desktop) loop(ready chan<- error) {
 	r, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(tc)))
 	d.taskbarCreated = uint32(r)
 
-	if d.opt.Hotkey != "" {
-		mods, vk, perr := ParseHotkey(d.opt.Hotkey)
-		if perr != nil {
-			d.HotkeyErr = perr
-		} else if ok, _, err := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(mods|modNoRepeat), uintptr(vk)); ok == 0 {
-			d.HotkeyErr = fmt.Errorf("%s is already used by another program (%v): choose another one with gitsi config set clip.hotkey <keys>", HotkeyLabel(d.opt.Hotkey), err)
-		}
-	}
+	d.HotkeyErr = errors.Join(registerHotkey(hwnd, hotkeyID, d.opt.Hotkey, "clip.hotkey"),
+		registerHotkey(hwnd, menuHotkeyID, d.opt.MenuHotkey, "watch.menu_hotkey"))
 	if d.opt.Clipboard {
 		if ok, _, err := procAddClipboardFormatListener.Call(hwnd); ok == 0 {
 			procDestroyWindow.Call(hwnd)
@@ -339,6 +337,21 @@ func (d *Desktop) loop(ready chan<- error) {
 		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(m)), 0, 0, 0)
 		return int32(r)
 	}, func(m *msg) { procTranslateMessage.Call(uintptr(unsafe.Pointer(m))) }, func(m *msg) { procDispatchMessageW.Call(uintptr(unsafe.Pointer(m))) })
+}
+
+// registerHotkey asks Windows for a global hotkey ("" = none); key is the setting that changes it.
+func registerHotkey(hwnd, id uintptr, hotkey, key string) error {
+	if hotkey == "" {
+		return nil
+	}
+	mods, vk, err := ParseHotkey(hotkey)
+	if err != nil {
+		return err
+	}
+	if ok, _, err := procRegisterHotKey.Call(hwnd, id, uintptr(mods|modNoRepeat), uintptr(vk)); ok == 0 {
+		return fmt.Errorf("%s is already used by another program (%v): choose another one with gitsi config set %s <keys>", HotkeyLabel(hotkey), err, key)
+	}
+	return nil
 }
 
 func runMessagePump(get func(*msg) int32, translate, dispatch func(*msg)) {
@@ -369,10 +382,19 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 func dispatchWindowMessage(d *Desktop, message, wParam, lParam uintptr, defaultProc func() uintptr, destroy func(), quit func(), addTray func() error) uintptr {
 	switch uint32(message) {
 	case wmHotkey:
-		if wParam == hotkeyID && d.opt.OnHotkey != nil {
+		switch {
+		case wParam == hotkeyID && d.opt.OnHotkey != nil:
 			d.opt.OnHotkey()
+		case wParam == menuHotkeyID && d.drawing != nil: // the open menu runs its own message loop, which brings this one here
+			endMenu()
+		case wParam == menuHotkeyID:
+			d.popup()
 		}
 		return 0
+	case wmMenuChar:
+		if d.drawing != nil {
+			return d.drawing.menuChar(rune(wParam&0xffff), lParam)
+		}
 	case wmClipboardUpdate:
 		if d.opt.OnClipboard != nil {
 			d.opt.OnClipboard()
@@ -526,6 +548,7 @@ var (
 		return b, b.build(items)
 	}
 	destroyPopupMenu = func(menu uintptr) { procDestroyMenu.Call(menu) }
+	endMenu          = func() { procEndMenu.Call() }
 	trackPopupMenu   = func(hwnd, menu uintptr, actions []func()) uintptr {
 		var p point
 		procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
@@ -653,9 +676,8 @@ func allowDarkMenusWith(version func() (uintptr, osVersionInfo), load func(*uint
 }
 
 func (d *Desktop) teardown() {
-	if d.opt.Hotkey != "" && d.HotkeyErr == nil {
-		procUnregisterHotKey.Call(d.hwnd, hotkeyID)
-	}
+	procUnregisterHotKey.Call(d.hwnd, hotkeyID) // one that is not registered only fails
+	procUnregisterHotKey.Call(d.hwnd, menuHotkeyID)
 	if d.opt.Clipboard {
 		procRemoveClipboardFormatListener.Call(d.hwnd)
 	}

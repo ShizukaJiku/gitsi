@@ -47,12 +47,13 @@ const (
 
 // Options configures Start.
 type Options struct {
-	Hotkey    string // "" = no hotkey; otherwise parsed with ParseHotkey
-	Clipboard bool   // be told of every clipboard change (auto mode)
-	Tray      bool   // show the tray icon
-	Tooltip   string
-	Icon      IconState
-	Menu      []MenuItem
+	Hotkey     string // "" = no hotkey; otherwise parsed with ParseHotkey
+	MenuHotkey string // opens the menu, and closes it when it is open; "" = none
+	Clipboard  bool   // be told of every clipboard change (auto mode)
+	Tray       bool   // show the tray icon
+	Tooltip    string
+	Icon       IconState
+	Menu       []MenuItem
 
 	OnHotkey    func()
 	OnClipboard func()

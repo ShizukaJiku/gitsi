@@ -3,6 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.3] - 2026-12-23
+
+### Added
+- The tray menu works with the keyboard: Ctrl+Shift+Alt+G opens it from any program (`gitsi config set watch.menu_hotkey <keys>` changes
+  it), and the first letter of an entry chooses it. (#275, #276)
+
 ## [5.0.2] - 2026-12-23
 
 ### Fixed

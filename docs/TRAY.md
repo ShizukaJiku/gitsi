@@ -33,13 +33,17 @@ Edges (hub)      1 listening >  who listens with watch; publish this version to 
 ------------------------------------------
 Check the connection (hub: Check this hub)      the report of gitsi check in a dialog
 Settings                   >  send every copy; update automatically, keep origin mirrors up to date (edge) /
-                               start when I log on (hub); hotkey;
+                               start when I log on (hub); the hotkeys;
                                Features > send, take, services, exec, clip (hub: clip);
                                open the configuration file
 Open the log
 ------------------------------------------
 Quit
 ```
+
+**Keys.** Ctrl+Shift+Alt+G (`watch.menu_hotkey`) opens the menu at the pointer from any program, and closes it. In the menu, the arrows,
+Enter and Esc, and the first letter of an entry, which runs it or opens its submenu; when several share the letter, each press goes to
+the next one and Enter chooses. Windows underlines the letters when the menu is used with the keyboard.
 
 The icon is gitsi's mark with a dot for the state: green connected, amber retrying, blue on the hub. The menu is a native popup
 menu (keyboard, submenus, closing on a click elsewhere, Windows 11's rounded border and shadow) whose entries gitsi draws itself
@@ -79,7 +83,7 @@ Each action's result appears as a notification (gitsi's last line); a failure, a
 
 ## 5. Tests
 
-- `internal/desktop`: the icon's and glyphs' pixels, a real icon per state, submenus with each action at its id, glyph bitmaps
+- `internal/desktop`: the letters and the menu's hotkey (`GITSI_TEST_TRAY_MENU=1` presses them in a real menu), the icon's and glyphs' pixels, a real icon per state, submenus with each action at its id, glyph bitmaps
   created and freed, the struct layouts, and the executable's resource (`cmd/gitsi` checks the committed `.syso` is current).
 - `internal/procx`: a tree stopped ends its grandchildren (cmd.exe and its ping.exe).
 - `internal/workdirs`: record, forget missing folders, keep the newest, replace a damaged file; `internal/modules/repo` checks

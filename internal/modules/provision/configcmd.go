@@ -157,19 +157,14 @@ func settings() []setting {
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Notify, v) }, false, false},
 		{"watch.mirror", "(edge) watch keeps the origin branches mirrored on the bridge up to date: on | off", func(c *config.Config) string { return progress.OnOff(c.Watch.Mirror) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Watch.Mirror, v) }, false, false},
+		{"watch.menu_hotkey", "hotkey that opens the tray menu of watch -tray (e.g. ctrl+shift+alt+g)", func(c *config.Config) string { return c.Watch.MenuHotkeyOrDefault() },
+			func(c *config.Config, v string) error {
+				return setHotkey(&c.Watch.MenuHotkey, v, config.DefaultMenuHotkey)
+			}, false, false},
 		{"mailbox.shared", "(hub) what any machine sends reaches every other one (or those given with send -to), and each takes it for itself: on | off", func(c *config.Config) string { return progress.OnOff(c.Mailbox.Shared) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Mailbox.Shared, v) }, false, false},
 		{"clip.hotkey", "hotkey that sends what is copied to the other machine (e.g. ctrl+shift+alt+c)", func(c *config.Config) string { return c.Clip.HotkeyOrDefault() },
-			func(c *config.Config, v string) error {
-				if _, _, err := desktop.ParseHotkey(v); err != nil {
-					return err
-				}
-				c.Clip.Hotkey = strings.ToLower(strings.ReplaceAll(v, " ", ""))
-				if c.Clip.Hotkey == config.DefaultClipHotkey {
-					c.Clip.Hotkey = ""
-				}
-				return nil
-			}, false, false},
+			func(c *config.Config, v string) error { return setHotkey(&c.Clip.Hotkey, v, config.DefaultClipHotkey) }, false, false},
 		{"clip.auto", "send every copy to the other machine, not only on the hotkey: on | off", func(c *config.Config) string { return progress.OnOff(c.Clip.Auto) },
 			func(c *config.Config, v string) error { return setOnOff(&c.Clip.Auto, v) }, false, false},
 		{"clip.max_size_mb", fmt.Sprintf("largest clipboard item sent or accepted, in MB (1-%d)", config.MaxClipSizeMB),
@@ -191,6 +186,18 @@ func settings() []setting {
 				return nil
 			}, false, false},
 	}
+}
+
+// setHotkey keeps a valid hotkey; the default one is stored as "".
+func setHotkey(to *string, v, def string) error {
+	if _, _, err := desktop.ParseHotkey(v); err != nil {
+		return err
+	}
+	*to = strings.ToLower(strings.ReplaceAll(v, " ", ""))
+	if *to == def {
+		*to = ""
+	}
+	return nil
 }
 
 func findSetting(name string) (setting, bool) {

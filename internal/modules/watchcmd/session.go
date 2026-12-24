@@ -236,6 +236,10 @@ func (s *session) startUI(ctx context.Context) error {
 		return nil
 	}
 	o := desktop.Options{Tray: s.tray, Tooltip: s.tooltip(), Icon: s.icon(), Menu: s.menu(ctx), OnOpen: func() { s.background(func() { s.onOpen(ctx) }) }}
+	if s.tray {
+		o.MenuHotkey = s.env.Config.Watch.MenuHotkeyOrDefault()
+		s.printf("%s opens the tray menu.", desktop.HotkeyLabel(o.MenuHotkey))
+	}
 	if s.clipOn {
 		o.Hotkey, o.Clipboard = s.env.Config.Clip.HotkeyOrDefault(), true
 		o.OnHotkey = func() { go func() { _ = s.sharer.Share(ctx, false) }() }
@@ -262,8 +266,8 @@ func (s *session) startUI(ctx context.Context) error {
 		s.sharer.Notify = func(title, msg string) { u.Notify(title, msg, true) }
 	}
 	if hotkeyErr != nil {
-		s.printf("the hotkey does not work: %v", hotkeyErr)
-		u.Notify("gitsi: clipboard", "The hotkey does not work: "+hotkeyErr.Error(), true)
+		s.printf("a hotkey does not work: %v", hotkeyErr)
+		u.Notify("gitsi", "A hotkey does not work: "+hotkeyErr.Error(), true)
 	}
 	return nil
 }

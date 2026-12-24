@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -203,7 +204,7 @@ type Agent struct {
 	Hosts []string `json:"hosts,omitempty"`
 }
 
-// Watch holds the automatic reactions of 'gitsi watch' on the edge (all off by default; docs/WATCH.md).
+// Watch holds the automatic reactions of 'gitsi watch' on the edge (all off by default; docs/WATCH.md) and the tray's hotkey.
 type Watch struct {
 	AutoUpdate bool   `json:"auto_update,omitempty"` // install the new version the hub publishes on its own
 	AutoTake   string `json:"auto_take,omitempty"`   // folder to receive whatever arrives in the outbox ("" = no)
@@ -211,7 +212,14 @@ type Watch struct {
 	AutoFetch  bool   `json:"auto_fetch,omitempty"`  // git fetch the repo of watch's folder when it changes on the bridge
 	Notify     bool   `json:"notify,omitempty"`      // show devstack and proxy notices as tray notifications (watch -tray)
 	Mirror     bool   `json:"mirror,omitempty"`      // keep the origin mirrors (Config.Mirror) up to date while watch runs
+	MenuHotkey string `json:"menu_hotkey,omitempty"` // opens the tray menu, on both machines; "" = DefaultMenuHotkey
 }
+
+// DefaultMenuHotkey opens the tray menu.
+const DefaultMenuHotkey = "ctrl+shift+alt+g"
+
+// MenuHotkeyOrDefault returns the configured hotkey or the default one.
+func (w Watch) MenuHotkeyOrDefault() string { return cmp.Or(w.MenuHotkey, DefaultMenuHotkey) }
 
 // Mirror lists the origin branches this edge keeps mirrored on the bridge. Only the edge decides it: the hub never supplies
 // or changes a URL to follow.
