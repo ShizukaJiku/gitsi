@@ -21,6 +21,13 @@ func (e Engine) generatedOverride(group string) []byte {
 		Volumes     []string          `json:"volumes,omitempty"`
 	}
 	services := map[string]service{}
+	if t := e.Manifest.Trust; t != nil {
+		for _, consumer := range e.remoteConsumers() {
+			if c := e.Manifest.Components[consumer]; c.Group == group && c.Service != "" {
+				services[c.Service] = service{t.env(consumer), []string{filepath.ToSlash(t.folder(e.Work)) + ":" + trustMount + ":ro"}}
+			}
+		}
+	}
 	for _, name := range sortedKeys(targets) {
 		bindings := targets[name].Bindings
 		for _, consumer := range sortedKeys(bindings) {
@@ -70,6 +77,9 @@ func (e Engine) generatedFile(group string) string {
 	content := e.generatedOverride(group)
 	if content == nil || e.Work == "" {
 		return ""
+	}
+	if t := e.Manifest.Trust; t != nil {
+		_ = t.write(e.Work)
 	}
 	path := filepath.Join(e.Work, "generated", group+"."+e.Env+".yml")
 	if old, err := os.ReadFile(path); err != nil || !bytes.Equal(old, content) {

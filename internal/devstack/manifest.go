@@ -74,7 +74,10 @@ func Read(ctx context.Context, run Runner, filename string) (Manifest, error) {
 	}
 	m.deriveRequired()
 	m.defaultProtocols()
-	return m, m.validate()
+	if err := m.validate(); err != nil {
+		return m, err
+	}
+	return m, m.Trust.load(filepath.Dir(filename), m)
 }
 
 // defaultProtocols fills the protocol label a target leaves out: the check kind, upper-cased, or TCP. It is only shown to the
@@ -142,6 +145,9 @@ func (m Manifest) ProjectFiles() []string {
 	}
 	if m.Routing != nil && m.Routing.GatewayCompose != nil {
 		all = append(all, m.Routing.GatewayCompose.File)
+	}
+	if m.Trust != nil {
+		all = append(all, m.Trust.File)
 	}
 	slices.Sort(all)
 	return slices.Compact(all)

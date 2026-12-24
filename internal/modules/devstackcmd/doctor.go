@@ -2,7 +2,10 @@ package devstackcmd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -127,12 +131,13 @@ func doctor(env *module.Env, e devstack.Engine, findings []devstack.Finding, pro
 
 // edgeFindings is the preflight shared by `doctor` and `up` on an edge: this machine's values (and, with reach, the
 // destinations) plus what the hub reports for the registered revision. A hub that cannot answer is a warning, not a block.
-func edgeFindings(ctx context.Context, env *module.Env, e devstack.Engine, p devstack.Plan, req request, revision string, reach bool) []devstack.Finding {
-	findings := e.DiagnoseEdge(ctx, p, reach)
+func edgeFindings(ctx context.Context, env *module.Env, e *devstack.Engine, p devstack.Plan, req request, revision string, reach bool) []devstack.Finding {
+	findings, roots := e.DiagnoseEdge(ctx, p, reach)
+	e.CheckedRoots = roots
 	if revision == "" {
 		return append(findings, devstack.Finding{Side: "hub", Level: "warning", Message: "the hub was not asked: a project given with --manifest is checked by the hub when `up` sends it"})
 	}
-	req.Verb, req.TLSNames = "doctor", e.CheckedNames(p)
+	req.Verb, req.TLSNames, req.Authorities = "doctor", e.CheckedNames(p), roots
 	var reply struct {
 		Findings []devstack.Finding `json:"findings"`
 	}
@@ -147,6 +152,31 @@ func edgeFindings(ctx context.Context, env *module.Env, e devstack.Engine, p dev
 type fixMode struct {
 	on, ask bool
 	file    string
+	// authorities is the file doctor writes the certificate authorities of the destinations to (-ca-out)
+	authorities string
+}
+
+// writeAuthorities leaves in file, as PEM, the authorities the edge verified the destinations with: they are public data. It
+// replaces the file, which is how it is kept up to date.
+func writeAuthorities(file string, roots map[string][]byte) error {
+	var text bytes.Buffer
+	var seen []string
+	for _, name := range slices.Sorted(maps.Keys(roots)) {
+		if slices.Contains(seen, string(roots[name])) {
+			continue
+		}
+		seen = append(seen, string(roots[name]))
+		if err := pem.Encode(&text, &pem.Block{Type: "CERTIFICATE", Bytes: roots[name]}); err != nil {
+			return err
+		}
+	}
+	if text.Len() == 0 {
+		return errors.New("no authority to write: no destination was reached with a check that speaks TLS")
+	}
+	if old, err := os.ReadFile(file); err == nil && !bytes.HasPrefix(bytes.TrimSpace(old), []byte("-----BEGIN CERTIFICATE-----")) {
+		return fmt.Errorf("%s exists and is not a file of certificates: name another one", file)
+	}
+	return fsx.WriteFileAtomic(file, text.Bytes(), 0o644)
 }
 
 func interactive(env *module.Env) bool {
@@ -223,7 +253,7 @@ func fixValues(ctx context.Context, env *module.Env, e devstack.Engine, edge boo
 // checkEdge is the preflight `doctor` and `up` share on an edge. When the mode allows it, it fixes what is missing, stores it and
 // checks once more, so `up` goes on when the answers were enough.
 func checkEdge(ctx context.Context, env *module.Env, e *devstack.Engine, p devstack.Plan, req request, revision string, mode fixMode) ([]devstack.Finding, error) {
-	findings := edgeFindings(ctx, env, *e, p, req, revision, true)
+	findings := edgeFindings(ctx, env, e, p, req, revision, true)
 	if !devstack.Blocks(findings) || !slices.ContainsFunc(findings, func(f devstack.Finding) bool { return f.Level == "blocking" && f.Key != "" }) {
 		return findings, nil
 	}
@@ -243,5 +273,5 @@ func checkEdge(ctx context.Context, env *module.Env, e *devstack.Engine, p devst
 	if err := e.LoadEdgeValues(); err != nil {
 		return nil, err
 	}
-	return edgeFindings(ctx, env, *e, p, req, revision, true), nil
+	return edgeFindings(ctx, env, e, p, req, revision, true), nil
 }

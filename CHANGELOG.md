@@ -13,6 +13,14 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `up`, `status` and `doctor` warn when a project's gateway container runs another gitsi than the hub. (#300)
 - `gitsi devstack stop --service X` is remembered: `up` and `plan` leave X off and say so, until `up --service X` starts it again. (#303)
 
+- `trust` in the manifest: a file of certificate authorities that gitsi mounts in every consumer of a remote destination, as PEM and as
+  a Java truststore, with the variable that makes each technology read it. (#302)
+- `doctor` and `up` warn, by name, of a destination whose certificate comes from an authority that is not public, and
+  `gitsi devstack doctor -ca-out <file>` writes the authorities from the edge that reaches them. (#302)
+
+### Changed
+- The warning about a missing truststore covers any variable that names a certificate file in a bind mount, not only `JAVA_TOOL_OPTIONS`.
+
 ### Fixed
 - The hub's gateway that `up` starts from an edge no longer ends with the SSH session that started it.
 - `gitsi devstack stop --service X` no longer stops what `always` includes in every selection.

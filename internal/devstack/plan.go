@@ -57,6 +57,8 @@ type Engine struct {
 	Verbose bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
+	// CheckedRoots are the authorities (DER) the edge verified each destination's certificate with.
+	CheckedRoots map[string][]byte
 	// Transient: Source is a temporary copy of a revision, outside the workspace.
 	Transient  bool
 	images     map[string]string // image IDs read at once, while nothing is built

@@ -17,6 +17,7 @@ type Manifest struct {
 	Setup        []Step                 `json:"setup"`
 	Routing      *Routing               `json:"routing"`
 	Dependencies map[string]Dependency  `json:"dependencies,omitempty"`
+	Trust        *Trust                 `json:"trust,omitempty"`
 	// Always lists components that every selection includes (observability, for example), so no component repeats them.
 	Always []string `json:"always,omitempty"`
 	// FailurePatterns are the log lines that explain why a service of this project failed, best first.

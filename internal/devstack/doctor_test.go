@@ -7,10 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
-func TestMissingTrustStoreWarnsOnlyForABindMountedMissingFile(t *testing.T) {
+func TestMissingCertificatesWarnsOnlyForABindMountedMissingFile(t *testing.T) {
 	dir := t.TempDir()
 	present := filepath.Join(dir, "there.jks")
 	if err := os.WriteFile(present, []byte("x"), 0o600); err != nil {
@@ -21,20 +22,28 @@ func TestMissingTrustStoreWarnsOnlyForABindMountedMissingFile(t *testing.T) {
 		return []byte(`{"services":{"app":{"environment":{"JAVA_TOOL_OPTIONS":` + jsonString(opts) +
 			`},"volumes":[{"type":"bind","source":` + string(src) + `,"target":"` + target + `"}]}}}`)
 	}
+	missing := func(model []byte, service string) string {
+		return strings.TrimPrefix(strings.Join(missingCertificates(model, service), "; "), "JAVA_TOOL_OPTIONS points to a certificate file that is not on the hub: ")
+	}
 	// Mounted dir, file missing inside it: warn with the host path.
-	if got := missingTrustStore(model("-Djavax.net.ssl.trustStore=/trust/missing.jks", "/trust"), "app"); got != filepath.Join(dir, "missing.jks") {
+	if got := missing(model("-Djavax.net.ssl.trustStore=/trust/missing.jks", "/trust"), "app"); got != filepath.Join(dir, "missing.jks") {
 		t.Errorf("missing file in a bind mount: got %q", got)
 	}
 	// The file is there: no warning.
-	if got := missingTrustStore(model("-Djavax.net.ssl.trustStore=/trust/there.jks", "/trust"), "app"); got != "" {
+	if got := missing(model("-Djavax.net.ssl.trustStore=/trust/there.jks", "/trust"), "app"); got != "" {
 		t.Errorf("present truststore must not warn: %q", got)
 	}
 	// Truststore path is not under any bind mount (baked into the image): not ours to check.
-	if got := missingTrustStore(model("-Djavax.net.ssl.trustStore=/opt/java/cacerts", "/trust"), "app"); got != "" {
+	if got := missing(model("-Djavax.net.ssl.trustStore=/opt/java/cacerts", "/trust"), "app"); got != "" {
 		t.Errorf("path outside a bind mount must not warn: %q", got)
 	}
+	// Any technology: what counts is that a variable names a certificate file.
+	node := []byte(`{"services":{"app":{"environment":{"NODE_EXTRA_CA_CERTS":"/trust/corp.pem","LOG":"/trust/app.log"},"volumes":[{"type":"bind","source":` + string(src) + `,"target":"/trust"}]}}}`)
+	if got := missingCertificates(node, "app"); len(got) != 1 || !strings.HasPrefix(got[0], "NODE_EXTRA_CA_CERTS ") {
+		t.Errorf("%q", got)
+	}
 	// No JAVA_TOOL_OPTIONS at all.
-	if got := missingTrustStore([]byte(`{"services":{"app":{}}}`), "app"); got != "" {
+	if got := missing([]byte(`{"services":{"app":{}}}`), "app"); got != "" {
 		t.Errorf("no options, no warning: %q", got)
 	}
 }

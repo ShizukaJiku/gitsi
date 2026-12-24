@@ -82,10 +82,12 @@ func blocking(side string, err error) Finding {
 }
 
 // DiagnoseEdge reports every problem the edge has with the plan's remote destinations: values that are missing or invalid and
-// destinations it cannot reach (only when reach is set). It only opens connections. Load the edge values first.
-func (e Engine) DiagnoseEdge(ctx context.Context, p Plan, reach bool) []Finding {
+// destinations it cannot reach (only when reach is set). It only opens connections. Load the edge values first. The second result
+// is the authority behind each certificate it verified, by destination.
+func (e Engine) DiagnoseEdge(ctx context.Context, p Plan, reach bool) ([]Finding, map[string][]byte) {
 	env := e.Manifest.Environments[e.Env]
 	found := make([]*Finding, len(p.Components))
+	verified := make([][]byte, len(p.Components))
 	_ = par.Each(ctx, 8, len(p.Components), func(ctx context.Context, i int) error {
 		item := p.Components[i]
 		if item.Kind != "remote" {
@@ -96,7 +98,8 @@ func (e Engine) DiagnoseEdge(ctx context.Context, p Plan, reach bool) []Finding 
 			f := blocking("edge", componentFailure(item.Name, err))
 			found[i] = &f
 		} else if reach {
-			if err := e.CheckTarget(ctx, target); err != nil {
+			root, err := e.CheckTarget(ctx, target)
+			if verified[i] = root; err != nil {
 				found[i] = &Finding{Side: "edge", Level: "blocking", Subject: item.Name, Message: err.Error()}
 			}
 		}
@@ -108,7 +111,13 @@ func (e Engine) DiagnoseEdge(ctx context.Context, p Plan, reach bool) []Finding 
 			out = append(out, *f)
 		}
 	}
-	return out
+	roots := map[string][]byte{}
+	for i, root := range verified {
+		if root != nil {
+			roots[p.Components[i].Name] = root
+		}
+	}
+	return out, roots
 }
 
 // DiagnoseHub reports every problem the hub has with the selection: Docker or tools missing, selection ownership, required
@@ -135,6 +144,7 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		out = append(out, blocking("hub", problem))
 	}
 	out = append(out, e.wrongTLSNames(ctx, p)...)
+	out = append(out, e.untrusted(p)...)
 	for _, message := range e.outsideHosts(p) {
 		out = append(out, Finding{Side: "hub", Level: "warning", Message: message,
 			Fix: "override the variable in the Compose files of the stack, or declare that host as a dependency"})
@@ -174,9 +184,8 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
 				Message: item.Name + ": bind mount source " + source + " does not exist on the hub; Docker would create an empty directory owned by root"})
 		}
-		if host := missingTrustStore(model, c.Service); host != "" {
-			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
-				Message: item.Name + ": JAVA_TOOL_OPTIONS points to a truststore not on the hub: " + host + "; the JVM would fail to start"})
+		for _, missing := range missingCertificates(model, c.Service) {
+			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name, Message: item.Name + ": " + missing})
 		}
 	}
 	return out
@@ -209,13 +218,13 @@ func (e Engine) unbackedRoute(p Plan, name string) bool {
 	return true
 }
 
-var trustStoreOption = regexp.MustCompile(`-Djavax\.net\.ssl\.trustStore=(\S+)`)
+// certificateFile finds, in a variable's value, the absolute paths that are named like certificates or stores of them.
+var certificateFile = regexp.MustCompile(`(?:^|[=\s:;,"'])(/[^\s=:;,"']+\.(?:pem|crt|cer|ca|key|jks|p12|pfx))\b`)
 
-// missingTrustStore returns the host file a service's JAVA_TOOL_OPTIONS truststore resolves to when it is bind-mounted and that
-// file does not exist, or "" when there is nothing to warn about. It only warns when the truststore path falls inside a bind
-// mount, so the file is expected on the hub; a path baked into the image is not ours to check. A missing truststore makes the
-// JVM fail to start with an opaque error, so saying it up front saves a confusing rollback.
-func missingTrustStore(model []byte, service string) string {
+// missingCertificates says which variables of a service point to a certificate file that its bind mount should bring and that does
+// not exist on the hub: what reads it fails to start, or refuses every connection, with an error that does not say so. A path
+// outside the bind mounts is the image's own.
+func missingCertificates(model []byte, service string) []string {
 	var m struct {
 		Services map[string]struct {
 			Environment map[string]*string `json:"environment"`
@@ -227,32 +236,29 @@ func missingTrustStore(model []byte, service string) string {
 		} `json:"services"`
 	}
 	if json.Unmarshal(model, &m) != nil {
-		return ""
+		return nil
 	}
+	var out []string
 	svc := m.Services[service]
-	opts := svc.Environment["JAVA_TOOL_OPTIONS"]
-	if opts == nil {
-		return ""
-	}
-	store := trustStoreOption.FindStringSubmatch(*opts)
-	if store == nil {
-		return ""
-	}
-	for _, v := range svc.Volumes {
-		if v.Type != "bind" || v.Target == "" {
+	for _, key := range sortedKeys(svc.Environment) {
+		if svc.Environment[key] == nil {
 			continue
 		}
-		rel, ok := underPath(v.Target, store[1])
-		if !ok {
-			continue
+		for _, match := range certificateFile.FindAllStringSubmatch(*svc.Environment[key], -1) {
+			for _, v := range svc.Volumes {
+				rel, ok := underPath(v.Target, match[1])
+				if v.Type != "bind" || v.Target == "" || !ok {
+					continue
+				}
+				host := filepath.Join(v.Source, filepath.FromSlash(rel))
+				if _, err := os.Stat(host); errors.Is(err, os.ErrNotExist) {
+					out = append(out, key+" points to a certificate file that is not on the hub: "+host)
+				}
+				break
+			}
 		}
-		host := filepath.Join(v.Source, filepath.FromSlash(rel))
-		if _, err := os.Stat(host); errors.Is(err, os.ErrNotExist) {
-			return host
-		}
-		return "" // the truststore is where it is mounted from
 	}
-	return ""
+	return out
 }
 
 // underPath reports whether file is target or sits inside it (container paths use forward slashes), and returns the remainder.

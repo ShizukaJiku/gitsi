@@ -44,7 +44,8 @@ type request struct {
 	Keep        bool                                 `json:"keep_on_failure,omitempty"`
 	Force       bool                                 `json:"force,omitempty"` // up: roll out what did not change too
 	Verbose     bool                                 `json:"verbose,omitempty"`
-	TLSNames    map[string]string                    `json:"tls_names,omitempty"` // devstack.doctor: what the edge verified
+	TLSNames    map[string]string                    `json:"tls_names,omitempty"`   // devstack.doctor: what the edge verified
+	Authorities map[string][]byte                    `json:"authorities,omitempty"` // devstack.doctor: the authorities it verified it with
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -319,6 +320,12 @@ func (r *edgeRun) doctor(bound context.Context, roots []string, fix fixMode) err
 	if err != nil {
 		return err
 	}
+	if fix.authorities != "" {
+		if err := writeAuthorities(fix.authorities, r.e.CheckedRoots); err != nil {
+			return err
+		}
+		fmt.Fprintf(r.env.Stderr, "Wrote the authorities of the destinations to %s: declare it in trust.file of the manifest.\n", fix.authorities)
+	}
 	return doctor(r.env, r.e, findings, r.req.Project, r.json)
 }
 
@@ -532,7 +539,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		info.Source = devstack.SourceState(work)
 		return info, nil
 	}
-	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy, Verbose: r.Verbose, CheckedTLSNames: r.TLSNames,
+	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy, Verbose: r.Verbose, CheckedTLSNames: r.TLSNames, CheckedRoots: r.Authorities,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	if r.Verb == "up" {
 		e.KeepOnFailure, e.Force = r.Keep, r.Force

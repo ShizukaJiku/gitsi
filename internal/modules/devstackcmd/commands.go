@@ -76,6 +76,9 @@ func (m mod) Commands() []module.Command {
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
+		if def.name == "doctor" {
+			flags = append(flags, "-ca-out")
+		}
 		if def.name == "up" {
 			flags = append(flags, "-update", "-only", "-force", "-keep-on-failure")
 		}
@@ -170,6 +173,9 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 		fs.BoolVar(&o.fix.on, "fix", false, "fix each missing or invalid value (from -values-file, then by asking) and check again")
 		fs.StringVar(&o.fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
 		o.fix.ask = verb == "up"
+	}
+	if verb == "doctor" {
+		fs.StringVar(&o.fix.authorities, "ca-out", "", "on the edge, write to this file (PEM) the certificate authorities of the destinations, for trust.file")
 	}
 	if verb == "up" || verb == "plan" {
 		fs.BoolVar(&o.update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
@@ -371,6 +377,9 @@ func inspectVerb(ctx context.Context, env *module.Env, e devstack.Engine, compon
 }
 
 func doctorVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
+	if o.fix.authorities != "" {
+		return errors.New("-ca-out runs on the edge that reaches the destinations")
+	}
 	findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 	if (o.fix.on || o.fix.file != "") && devstack.Blocks(findings) {
 		n, err := fixValues(ctx, env, e, false, o.project, o.fix.file, findings)

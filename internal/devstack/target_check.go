@@ -191,51 +191,55 @@ func (e Engine) probeCheck(t Target) *gateway.ProbeCheck {
 	return &gateway.ProbeCheck{Send: raw, Expect: expect}
 }
 
-// CheckTarget verifies reachability and the declared application protocol from the edge.
-func (e Engine) CheckTarget(ctx context.Context, t Target) error {
+// CheckTarget verifies reachability and the declared application protocol from the edge. It returns the
+// authority (DER) behind the certificate it verified, if the check speaks TLS.
+func (e Engine) CheckTarget(ctx context.Context, t Target) (root []byte, err error) {
 	o, err := e.targetOptions(t)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if t.Provider != "" { // the edge answers this one itself: what has to work is the provider
 		if host, _, _ := net.SplitHostPort(o.address); host != "127.0.0.1" && host != "localhost" && host != "::1" {
-			return keyError(t.AddressVar, "edge variable %s must be a loopback address: the edge serves this destination", t.AddressVar)
+			return nil, keyError(t.AddressVar, "edge variable %s must be a loopback address: the edge serves this destination", t.AddressVar)
 		}
 		if t.Provider == "azd-token" {
 			_, _, err := gateway.AzdToken(ctx, "")
-			return err
+			return nil, err
 		}
 		if e.Provider != nil {
-			return e.Provider(t.Provider)
+			return nil, e.Provider(t.Provider)
 		}
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", o.address)
 	if err != nil {
-		return fmt.Errorf("edge cannot connect to the configured %s destination (%s)", t.Protocol, dialReason(err))
+		return nil, fmt.Errorf("edge cannot connect to the configured %s destination (%s)", t.Protocol, dialReason(err))
 	}
 	defer conn.Close()
 	if t.Check != nil {
 		deadline, _ := ctx.Deadline()
 		if err := conn.SetDeadline(deadline); err != nil {
-			return errors.New("cannot set destination check deadline")
+			return nil, errors.New("cannot set destination check deadline")
 		}
 		var stream io.ReadWriter = conn
 		if o.tls || requiresTLS(o.kind) {
 			tlsConn := tls.Client(conn, &tls.Config{ServerName: o.tlsName, MinVersion: tls.VersionTLS12})
 			if err := tlsConn.HandshakeContext(ctx); err != nil {
-				return fmt.Errorf("%s TLS verification failed (%s)", t.Protocol, tlsReason(err))
+				return nil, fmt.Errorf("%s TLS verification failed (%s)", t.Protocol, tlsReason(err))
+			}
+			if chains := tlsConn.ConnectionState().VerifiedChains; len(chains) > 0 {
+				root = chains[0][len(chains[0])-1].Raw
 			}
 			stream = tlsConn
 		}
 		if err := checkProtocol(stream, o); err != nil {
-			return fmt.Errorf("%s protocol check failed (%s)", t.Protocol, protocolReason(err))
+			return nil, fmt.Errorf("%s protocol check failed (%s)", t.Protocol, protocolReason(err))
 		}
 	}
-	return nil
+	return root, nil
 }
 
 // The reasons below say what kind of failure it was, never the address, the host name or anything the peer sent.

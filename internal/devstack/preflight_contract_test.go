@@ -120,7 +120,8 @@ func TestEdgeDiagnosticsContract(t *testing.T) {
 		{Name: "mail", Kind: "remote"}, {Name: "db", Kind: "remote"}, {Name: "healthy", Kind: "remote"}, {Name: "local", Kind: "service"},
 	}}
 	got := map[string]string{}
-	for _, finding := range e.DiagnoseEdge(t.Context(), plan, false) {
+	findings, _ := e.DiagnoseEdge(t.Context(), plan, false)
+	for _, finding := range findings {
 		if finding.Level != "blocking" || finding.Side != "edge" {
 			t.Fatalf("unexpected finding %+v", finding)
 		}

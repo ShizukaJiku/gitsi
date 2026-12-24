@@ -36,7 +36,7 @@ func TestDiagnoseHubReportsUnbackedRouteAndMissingHostFiles(t *testing.T) {
 		if finding.Subject == "api" && strings.Contains(finding.Message, "bind mount source") {
 			bindWarned = true
 		}
-		if finding.Subject == "api" && strings.Contains(finding.Message, "truststore not on the hub") {
+		if finding.Subject == "api" && strings.Contains(finding.Message, "certificate file that is not on the hub") {
 			trustWarned = true
 		}
 	}
