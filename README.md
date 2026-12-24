@@ -456,6 +456,7 @@ the mailbox is used or when something is received; at most once an hour on the h
 | Partial `take` downloads | the receiving machine (edge or hub) | after 7 days (recent ones resume) |
 | `take -clip` copies and files received on the shared clipboard | the receiving machine (edge or hub) | after 7 days |
 | The shared clipboard's slot | hub | after 10 minutes |
+| The mailbox a change of hub set aside (`mailbox.before-<date>`) | the machine that was the hub | after 7 days; never one with items that may be only there (`gitsi status` names it) |
 | An edge's mirror report (`mirror ls`) | hub | after 14 days without a cycle |
 | The local copy of a mirror no longer followed | edge | with `gitsi clean`, once a day old (`mirror rm` already removes it) |
 | `watch.log` (watch in the tray) | both | past 1 MiB it becomes `watch.log.1` |

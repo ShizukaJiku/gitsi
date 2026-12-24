@@ -59,6 +59,7 @@ func run(_ context.Context, env *module.Env, args []string) error {
 			keep = append(keep, r.Name)
 		}
 		removed = cleanup.Mirrors(mirror.LocalDir(home), keep, now, *dry)
+		removed = append(removed, cleanup.Aside(layout.ForHub(env.Config, home), now, *dry)...) // it may have been the hub
 	}
 	// 'take' exists on both roles: partial downloads and 'take -clip' copies stay on this machine whatever its role.
 	removed = append(removed, cleanup.Parts(cleanup.ReceiveDir(), now, *dry)...)

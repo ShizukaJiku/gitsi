@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.1] - 2026-12-23
+
+### Fixed
+- Each change of hub left a copy of the mailbox (`mailbox.before-<date>`) on the machine that was the hub, for good. It is removed 7 days
+  later, by itself or with `gitsi clean`. One with items that may be only on that machine stays until you delete it, and `gitsi status`
+  names it.
+
 ## [5.0.0] - 2026-12-23
 
 Any prepared machine can become the hub, and what the edges hold and send survives the change. Update the hub first and then every edge:

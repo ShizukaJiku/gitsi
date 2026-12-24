@@ -463,7 +463,14 @@ func moveHereCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 
 	// nobody uses an edge's mailbox: what it holds is of an earlier time as the hub, and must not be delivered again
-	if err := setAside(filepath.FromSlash(lay.Mailbox)); err != nil {
+	mail := filepath.FromSlash(lay.Mailbox)
+	aside := asideOf(mail)
+	if n, err := waitingMail(mail); n > 0 || err != nil { // it may be only here, so it does not expire (internal/cleanup)
+		if err := (&hubMove{env: env}).kept(aside); err != nil {
+			return fmt.Errorf("nothing was changed: %w", err)
+		}
+	}
+	if err := moveIfThere(mail, aside); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
 	req.Check = false

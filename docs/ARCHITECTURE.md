@@ -45,7 +45,7 @@ internal/
   config             ~/.gitsi/config.json: role, hub, policy, services (atomic writes)
   fault              errors with category, cause and action; exit codes (leaf)
   fsx                atomic file writes and reads with retry (leaf)
-  cleanup            retention rules: hub mailbox and jobs, partial downloads and -clip copies on the receiving machine
+  cleanup            retention rules: hub mailbox and jobs, partial downloads and -clip copies on the receiving machine, the mailbox a change of hub set aside
   safe               validation of names, branches and paths that end up in PowerShell commands (leaf)
   policy             per-feature permissions and the audit log
   prompt             the y/N question of the commands that ask first (leaf)
