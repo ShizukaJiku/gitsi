@@ -3,6 +3,7 @@
 package servecmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,7 +66,7 @@ func (m mod) run(ctx context.Context, env *module.Env, args []string) error {
 		}
 		gone = &proto.ErrorPayload{Message: m.MovedMessage(), Moved: moved}
 	} else if h := env.Config.Hub; env.Config.Role == config.RoleEdge && h.Host != "" { // what an edge left here nobody would read
-		gone = &proto.ErrorPayload{Message: fmt.Sprintf("this machine is not a hub: it is an edge of %s@%s. To use that one: gitsi setup edge -host %s -user %s", h.User, h.Host, h.Host, h.User)}
+		gone = &proto.ErrorPayload{Message: fmt.Sprintf("this machine is not a hub: it is an edge of %s@%s. To use that one: gitsi setup edge -host %s -user %s -port %d", h.User, h.Host, h.Host, h.User, cmp.Or(h.Port, 22))}
 	}
 	home, _ := os.UserHomeDir()
 	cleanup.HubAuto(layout.ForHub(env.Config, home), time.Now()) // the hub's retention; no background processes

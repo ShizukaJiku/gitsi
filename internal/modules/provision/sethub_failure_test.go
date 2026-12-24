@@ -142,7 +142,7 @@ func TestSetupHubRestoresARunningHubWhenTheRestartFails(t *testing.T) {
 		t.Error("the configuration that does not start stayed")
 	}
 	n := len(firewall.scripts)
-	if n == 0 || firewall.scripts[n-1] != "Start-Service sshd" {
+	if n == 0 || firewall.scripts[n-1] != "Restart-Service sshd -Force" {
 		t.Fatalf("sshd was not started again: %q", firewall.scripts)
 	}
 	var last string

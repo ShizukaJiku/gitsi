@@ -607,3 +607,49 @@ func TestARemovedReserveIsTakenOutOfTheRegisterOnRetry(t *testing.T) {
 		})
 	}
 }
+
+// Admitting one more edge changes neither the port nor the user the others log in with.
+func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
+	h := newTestHub(t)
+	if err := h.setup("-port", "2222", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatal(err)
+	}
+	h.sys.scripts = nil
+	h.admit(t, "ana@laptop", "192.0.2.9", keyB)
+	path := filepath.Join(os.Getenv("ProgramData"), "ssh", "sshd_config")
+	if port, user := managedLogin(h.sys.files[path]); port != 2222 || user != "builder" || !strings.Contains(strings.Join(h.sys.scripts, "\n"), "-LocalPort 2222 ") {
+		t.Fatal(port, user, h.sys.scripts)
+	}
+	h.env.Config.Role = config.RoleEdge // a former hub: its edges still log in
+	h.admit(t, "ana@third", "192.0.2.11", keyB)
+	if port, _ := managedLogin(h.sys.files[path]); port != 2222 {
+		t.Fatal(port)
+	}
+	before := h.sys.files[path]
+	if err := h.setup("-user", "other", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "builder") {
+		t.Fatal(err)
+	}
+	h.env.Config.Edges = nil // a hub prepared by gitsi 4: the keys are there, registered by nobody
+	if err := h.setup("-port", "22", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "-port 2222") {
+		t.Fatal(err)
+	}
+	if err := h.edges("ls"); err != nil || strings.Count(h.out.String(), "SHA256:") != 2 { // what the refusal says to run works there
+		t.Fatal(err, h.out)
+	}
+	if h.sys.files[path] != before {
+		t.Fatal("changed although it was refused")
+	}
+	h.sys.files[path] = strings.Replace(before, "AllowUsers builder", "AllowUsers builder ana", 1)
+	h.env.Config.Edges = []config.Edge{{Name: "ana@pc", Key: "SHA256:x"}}
+	if err := h.setup("-port", "22", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "-port 2222") {
+		t.Fatal(err)
+	}
+
+}
+
+func TestHardenSSHDReadsKeywordsInAnyCase(t *testing.T) {
+	got := strings.Join(HardenSSHD([]string{"allowusers bob", "port 2200", "match User ci", "  passwordauthentication yes"}, "ana", 22), "\n")
+	if strings.Contains(got, "bob") || strings.Contains(got, "2200") || !strings.Contains(got, "match User ci\n  passwordauthentication yes") {
+		t.Fatal(got)
+	}
+}

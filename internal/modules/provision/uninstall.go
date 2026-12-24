@@ -197,11 +197,11 @@ Set-Service -Name sshd -StartupType Manual`)
 	}})
 	list = append(list,
 		step{"remove the gitsi-ssh firewall rule", func(ctx context.Context) error {
-			_, err := u.sys.PowerShell(ctx, `Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue | Remove-NetFirewallRule`)
+			_, err := u.sys.PowerShell(ctx, `Get-NetFirewallRule -Name 'gitsi-ssh*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'gitsi-ssh' } | Remove-NetFirewallRule`)
 			return err
 		}},
 		step{"restore SSH's default shell", func(ctx context.Context) error {
-			_, err := u.sys.PowerShell(ctx, `Remove-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -ErrorAction SilentlyContinue`)
+			_, err := u.sys.PowerShell(ctx, `if ((Get-Item -Path 'HKLM:\SOFTWARE\OpenSSH*').Property -contains 'DefaultShell') { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell }`)
 			return err
 		}})
 	self := os.Getenv("USERNAME")

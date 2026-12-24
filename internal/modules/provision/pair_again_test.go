@@ -1,0 +1,152 @@
+package provision
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
+)
+
+// Pairing again with the same hub changes only what is given, and git takes the same way as gitsi.
+func TestPairingAgainKeepsThePortAndTheKey(t *testing.T) {
+	env, out, home := edgeEnv(t)
+	withScanner(t, func(_ context.Context, host string, port int) (string, error) {
+		return transport.HostKeyName(host, port) + " " + edPub, nil
+	})
+	var tr *transport.SSHExec
+	withLogin(t, &tr)
+	key := filepath.Join(home, ".ssh", "own")
+	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "2222", "-key", key, "-hostkey", edFP}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := env.Config.Update(func(c *config.Config) error { c.Hub.PrevKeyFile = key + ".old"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if err := env.Config.Update(func(c *config.Config) error {
+		c.Hub.Port, c.Hub.TunnelHost, c.Hub.TunnelCommand = 0, "ssh.example.com", "proxy %h"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := PinKnownHosts(filepath.Join(home, ".ssh", "known_hosts"), "192.0.2.1 "+edPub); err != nil {
+		t.Fatal(err)
+	}
+	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "22"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if h := env.Config.Hub; !h.Tunneled() || h.PrevKeyFile == "" {
+		t.Fatalf("no port and port 22 are the same hub: %+v", h)
+	}
+	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "2222"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if h := env.Config.Hub; h.Port != 2222 || h.KeyFile != key {
+		t.Fatalf("%+v", h)
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".ssh", "config")); !strings.Contains(string(b), "Port 2222") {
+		t.Fatal(string(b))
+	}
+}
+
+// Another machine may have the hub's address on this network: with the fingerprint, the tunnel decides.
+func TestPairingTriesTheTunnelWhenAnotherMachineHasTheAddress(t *testing.T) {
+	for name, key := range map[string]string{"the hub is behind the tunnel": edPub, "nor does the tunnel lead to it": ""} {
+		t.Run(name, func(t *testing.T) {
+			env, out, home := edgeEnv(t)
+			withScanner(t, func(_ context.Context, host string, port int) (string, error) {
+				return transport.HostKeyName(host, port) + " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g", nil
+			})
+			var asked []string
+			withTunnelScanner(t, key, &asked)
+			var tr *transport.SSHExec
+			withLogin(t, &tr)
+			err := initCmd(t.Context(), env, append(tunnelFlags, "-hostkey", edFP))
+			_, saved := os.Stat(filepath.Join(home, ".gitsi", "config.json"))
+			if key != "" && !readRoute().recent(env.Config.Hub) {
+				t.Fatal("the login would go to the other machine")
+			}
+			if (err == nil) != (key != "") || (saved == nil) != (key != "") || len(asked) != 1 {
+				t.Fatalf("%v, saved %v, asked %v\n%s", err, saved, asked, out)
+			}
+		})
+	}
+}
+
+// A hub that has not admitted this machine does not answer it: also without a terminal, what to run there is said.
+func TestPairingWithoutATerminalSaysWhatToRunOnTheHub(t *testing.T) {
+	env, out, _ := edgeEnv(t)
+	withScanner(t, func(context.Context, string, int) (string, error) { return "", errors.New("timeout") })
+	old := initConnectionCheck
+	initConnectionCheck = func(context.Context, *transport.SSHExec) (transport.Result, error) {
+		return transport.Result{}, &fault.Error{Kind: fault.Unreachable, Msg: "timed out"}
+	}
+	t.Cleanup(func() { initConnectionCheck = old })
+	if err := initCmd(t.Context(), env, []string{"-host", "192.0.2.1", "-user", "ana"}); err == nil || !strings.Contains(out.String(), "gitsi setup hub -host 192.0.2.1 -edge ") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestAnEarlierHostForEveryoneIsSaid(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("no ssh")
+	}
+	dir := t.TempDir()
+	hub := config.Hub{Host: "192.0.2.1", User: "ana", KeyFile: filepath.Join(dir, "k")}
+	for _, c := range []struct{ before, want string }{{"Host *\n  User bob\n", "sets user to bob"}, {"Host * !gitsi-hub\n  User bob\n", ""}, {"", ""}} {
+		if err := os.WriteFile(filepath.Join(dir, "config"), []byte(c.before), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeSSHConfig(dir, &config.Config{Hub: hub}); err != nil {
+			t.Fatal(err)
+		}
+		if got := aliasOverridden(t.Context(), dir, hub); (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%q: %q", c.before, got)
+		}
+	}
+}
+
+func TestSetupHubRefusesFoldersNoEdgeCouldUse(t *testing.T) {
+	h := newTestHub(t)
+	for _, home := range []string{"relative", filepath.Join(t.TempDir(), "a[1]")} {
+		if err := h.setup("-home", home, "-edge-ip", "192.0.2.8", "-public-key", keyA); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
+			t.Error(home, err)
+		}
+	}
+	h.env.Config.Home = "gitsi-data" // saved with config set
+	if err := h.setup("-edge-ip", "192.0.2.8", "-public-key", keyA); err == nil || !strings.Contains(err.Error(), "Nothing was changed") {
+		t.Error(err)
+	}
+	if len(h.sys.scripts) != 0 || h.env.Config.Role == config.RoleHub {
+		t.Fatal("the machine was changed", h.sys.scripts)
+	}
+}
+
+// A machine that stopped being the hub still admits its edges: it can list and remove them.
+func TestAFormerHubListsItsEdges(t *testing.T) {
+	h := newTestHub(t)
+	h.admit(t, "ana@pc", "192.0.2.8", keyA)
+	h.env.Config.Role = config.RoleEdge
+	if err := h.edges("ls"); err != nil || !strings.Contains(h.out.String(), "ana@pc") {
+		t.Fatal(err, h.out)
+	}
+}
+
+func TestAnotherKeyIsNoticedOnALineWithSeveralNames(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(file, []byte("hub,192.0.2.10 ssh-ed25519 AAAAold\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := PinKnownHosts(file, "192.0.2.10 "+edPub); err == nil {
+		t.Fatal("the old key would stay trusted")
+	}
+}

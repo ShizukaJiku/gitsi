@@ -93,14 +93,22 @@ func union(list []string, more ...string) []string {
 	return out
 }
 
-// admitScript replaces gitsi's rule (and OpenSSH's, open to everyone) by one limited to addresses; with none, nobody gets in.
+// sshRules leaves in $rules the firewall rules of ssh that there are, gitsi's and OpenSSH's.
+const sshRules = `$rules = @(Get-NetFirewallRule -Name 'gitsi-ssh*','OpenSSH-Server-In-TCP*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -in 'gitsi-ssh','OpenSSH-Server-In-TCP' })
+`
+
+// admitScript limits gitsi's rule to addresses and removes OpenSSH's, open to everyone; with none, nobody gets in. A rule that exists is
+// changed and not made again: a failure in between would leave every edge out, and forget which they were. It asks for names with *
+// because an exact one that is missing makes powershell.exe exit with 1, also with SilentlyContinue, and then takes only its own.
 func admitScript(port int, addresses []string) string {
-	s := "Get-NetFirewallRule -Name 'gitsi-ssh','OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n"
 	if len(addresses) == 0 {
-		return s
+		return sshRules + "$rules | Remove-NetFirewallRule\n"
 	}
-	return s + fmt.Sprintf("New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' -Direction Inbound -Protocol TCP -LocalPort %d -Action Allow -RemoteAddress '%s' -Profile Any | Out-Null",
-		port, strings.Join(addresses, "','"))
+	rule := fmt.Sprintf("-Direction Inbound -Protocol TCP -LocalPort %d -Action Allow -RemoteAddress '%s' -Profile Any -Enabled True", port, strings.Join(addresses, "','"))
+	return `$ErrorActionPreference = 'Stop'
+` + sshRules + `if ($rules.Name -contains 'gitsi-ssh') { Set-NetFirewallRule -Name 'gitsi-ssh' ` + rule + ` }
+else { New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' ` + rule + ` | Out-Null }
+$rules | Where-Object { $_.Name -eq 'OpenSSH-Server-In-TCP' } | Remove-NetFirewallRule`
 }
 
 // authorizedKeysFile says where sshd looks for User's keys. The group is found by SID, because its name is localized
@@ -254,6 +262,13 @@ func admittedUser(sys System, programData string) (string, error) {
 	return os.Getenv("USERNAME"), nil
 }
 
+// preparedByGitsi says whether this machine's sshd has gitsi's block: it may admit edges, whatever its role is now.
+func preparedByGitsi(sys System) bool {
+	b, err := sys.ReadFile(filepath.Join(hubUserOptions("").ProgramData, "ssh", "sshd_config"))
+	port, _ := managedLogin(string(b))
+	return err == nil && port != 0
+}
+
 // hubEdgesCmd is `setup hub ls` and `setup hub rm <name>`.
 func hubEdgesCmd(ctx context.Context, env *module.Env, args []string) error {
 	return hubEdgesWith(ctx, env, args, runtime.GOOS, IsAdmin, realSystem{out: env.Stdout})
@@ -263,7 +278,7 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 	if platform != "windows" {
 		return errors.New("setup hub ls and rm are only available on a Windows hub: elsewhere, edit ~/.ssh/authorized_keys and the firewall")
 	}
-	if env.Config.Role != config.RoleHub && env.Config.Reserve.Host == "" {
+	if env.Config.Role != config.RoleHub && env.Config.Reserve.Host == "" && len(env.Config.Edges) == 0 && !preparedByGitsi(sys) { // one that was a hub still admits them
 		return errors.New("this machine is not a hub: run it on the hub")
 	}
 	if (args[0] == "ls" && len(args) != 1) || (args[0] == "rm" && len(args) != 2) {

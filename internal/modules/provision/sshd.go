@@ -3,6 +3,7 @@ package provision
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -13,9 +14,27 @@ const (
 
 // managedDirectives are the global directives gitsi controls. Earlier equivalent ones (before the first Match) are removed so
 // ours is the only effective one.
-var managedDirectives = regexp.MustCompile(`^\s*#?\s*(Port|PasswordAuthentication|KbdInteractiveAuthentication|PubkeyAuthentication|PermitRootLogin|AllowUsers|AllowTcpForwarding|GatewayPorts|PermitTunnel|X11Forwarding|ClientAliveInterval|ClientAliveCountMax)\b`)
+var managedDirectives = regexp.MustCompile(`(?i)^\s*#?\s*(Port|PasswordAuthentication|KbdInteractiveAuthentication|PubkeyAuthentication|PermitRootLogin|AllowUsers|AllowTcpForwarding|GatewayPorts|PermitTunnel|X11Forwarding|ClientAliveInterval|ClientAliveCountMax)\b`)
 
-var matchLine = regexp.MustCompile(`^\s*Match\s`)
+var matchLine = regexp.MustCompile(`(?i)^\s*Match\s`)
+
+// managedLogin is the port and the user of gitsi's block in sshd_config; 0 and "" without one.
+func managedLogin(content string) (port int, user string) {
+	_, block, _ := strings.Cut(content, sshdStart)
+	block, _, closed := strings.Cut(block, sshdEnd)
+	if !closed {
+		return 0, ""
+	}
+	for _, l := range strings.Split(block, "\n") {
+		switch f := strings.Fields(l); {
+		case len(f) == 2 && f[0] == "Port":
+			port, _ = strconv.Atoi(f[1])
+		case len(f) == 2 && f[0] == "AllowUsers":
+			user = f[1]
+		}
+	}
+	return port, user
+}
 
 // HardenSSHD returns sshd_config hardened for the hub role:
 //   - public key only (no password), only the given user;

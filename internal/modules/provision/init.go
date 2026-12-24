@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -47,6 +48,16 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	for _, c := range []error{safe.Host(*host), safe.Name("user", *user), safe.Name("alias", *alias)} {
 		if c != nil {
 			return c
+		}
+	}
+	if saved := cfg.Hub; saved.Host == *host && saved.User == *user { // pairing again changes only what is given
+		given := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+		if !given["port"] {
+			*port = saved.Port
+		}
+		if !given["key"] {
+			*key = saved.KeyFile
 		}
 	}
 	if *port < 0 || *port > 65535 {
@@ -103,6 +114,11 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		hk, herr = VerifyHostKey(ctx, tunnelScanner(*tunnelHost, *tunnelCommand, *user), *host, *port, *hostKey, knownHosts)
 		via = " through the tunnel"
 	}
+	if via == "" && herr != nil && *hostKey != "" && tunneled { // another machine may have the hub's address on this network: the key decides
+		if there, err := VerifyHostKey(ctx, tunnelScanner(*tunnelHost, *tunnelCommand, *user), *host, *port, *hostKey, knownHosts); err == nil {
+			hk, herr, via = there, nil, " through the tunnel"
+		}
+	}
 	switch {
 	case via != "" && errors.Is(herr, ErrUnreadableKey):
 		return &fault.Error{Kind: fault.Unreachable, Err: herr,
@@ -122,12 +138,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		return err
 	}
 
-	// 2b. ~/.ssh/config (only gitsi's block is replaced)
 	paired := config.Hub{Host: *host, User: *user, Port: *port, KeyFile: keyFile, Alias: *alias, TunnelHost: *tunnelHost, TunnelCommand: *tunnelCommand}
-	if err := writeSSHConfig(sshDir, &config.Config{Hub: paired}); err != nil {
-		return err
-	}
-	fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
 
 	// 3. gitsi's configuration
 	var hub config.Hub
@@ -139,6 +150,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		now.Addresses = keepAddresses(knownHosts, c.Hub, now, hk.Fingerprint)
 		if !now.Tunneled() && same { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
+		}
+		if same && samePath(now.KeyFile, c.Hub.KeyFile) {
+			now.PrevKeyFile = c.Hub.PrevKeyFile
 		}
 		if now.Pairing = c.Hub.Pairing; !same || pinned == "" || pinned != hk.Fingerprint || wasHub {
 			now.Pairing = rand.Text()
@@ -152,6 +166,22 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if via != "" { // another machine may answer at the hub's address: what follows goes through the tunnel at once
+		_ = writeRoute(route{Hub: routeKey(hub), Tunnel: true, At: routeNow()})
+	}
+	// ~/.ssh/config (only gitsi's block is replaced), from what was saved: it may have kept the tunnel. A failure is returned once
+	// this machine has finished changing its role.
+	sshErr := writeSSHConfig(sshDir, cfg)
+	if sshErr == nil {
+		fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
+		if warning := aliasOverridden(ctx, sshDir, hub); warning != "" {
+			fmt.Fprintln(env.Stdout, "Warning: "+warning)
+		}
+	}
+	if wasHub && (len(cfg.Edges) > 0 || preparedByGitsi(realSystem{})) {
+		fmt.Fprintln(env.Stdout, "Warning: the edges this machine admitted as a hub can still log in here. As Administrator: 'gitsi setup hub ls' lists them, "+
+			"'gitsi setup hub rm <name>' removes one and 'gitsi setup hub -reserve -off' lets nobody in.")
 	}
 	if wasHub {
 		if err := stopHubGateway(ctx); err != nil {
@@ -178,6 +208,10 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if another {
 		fmt.Fprintln(env.Stdout, "Warning: this machine was a reserve of its previous hub, and the machines of that one still log in here. As Administrator, "+
 			"'gitsi setup hub -reserve' follows the new hub and 'gitsi setup hub -reserve -off' lets nobody in.")
+	}
+
+	if sshErr != nil {
+		return fmt.Errorf("gitsi's configuration was saved, but not ~/.ssh/config, which git uses: repeat the command: %w", sshErr)
 	}
 
 	// 4. Test the connection, through the tunnel when the hub's address does not answer. Until the hub admits this machine, its
@@ -207,6 +241,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	// Network, host key or configuration: reported with their cause, action and exit code (the config is already saved).
 	if fe, ok := fault.As(err); ok && fe.Kind != fault.Auth {
+		if awaitsHub(err) && !interactive(env) { // a hub that has not admitted this machine does not answer it
+			printHubCommand(env, err, *host, *port, *user, keyFile)
+		}
 		return fe
 	}
 	// Unregistered key (or no recognized cause): what is missing is pairing this machine with the hub.
@@ -398,4 +435,9 @@ func hostKeyFailure(err error, host string, port int) error {
 		return fe
 	}
 	return err
+}
+
+// pairAgain is the command that pairs an edge with a hub. It always has the port: without it, setup edge keeps the one it had.
+func pairAgain(h config.Hub) string {
+	return fmt.Sprintf("gitsi setup edge -host %s -user %s -port %d", h.Host, h.User, portOr22(h.Port))
 }

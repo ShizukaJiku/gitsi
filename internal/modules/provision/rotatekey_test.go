@@ -198,6 +198,35 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 		t.Fatal("the new one must not be duplicated")
 	}
 
+	// a third key while the first one still logs in: it would be forgotten there
+	_, err = RotateKey(context.Background(), w.deps(t), w.cfg, KeyOptions{SSHDir: w.sshDir, NewKey: filepath.Join(w.sshDir, "third")})
+	if err == nil || !strings.Contains(err.Error(), "-retire-old") || w.cfg.Hub.KeyFile != w.newKey {
+		t.Fatal(err)
+	}
+	if err := os.Rename(w.oldKey+".pub", w.oldKey+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	deps, reached := w.deps(t), errors.New("creating the key") // without its files it cannot be retired: that is said, and the change goes on
+	deps.Keygen = func(context.Context, string) error { return reached }
+	_, err = RotateKey(context.Background(), deps, w.cfg, KeyOptions{SSHDir: w.sshDir, NewKey: filepath.Join(w.sshDir, "third")})
+	if !errors.Is(err, reached) || !strings.Contains(w.out.String(), "is no longer on this machine") {
+		t.Fatal(err, w.out)
+	}
+	same, err := os.ReadFile(w.newKey + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(w.oldKey+".pub", same, 0o600); err != nil { // the previous file holds the key in use: nothing to retire first
+		t.Fatal(err)
+	}
+	_, err = RotateKey(context.Background(), deps, w.cfg, KeyOptions{SSHDir: w.sshDir, NewKey: filepath.Join(w.sshDir, "third")})
+	if !errors.Is(err, reached) {
+		t.Fatal(err)
+	}
+	if err := os.Rename(w.oldKey+".gone", w.oldKey+".pub"); err != nil {
+		t.Fatal(err)
+	}
+
 	// 3. retire the old one (in another run, as the user would). A reserve admits it still
 	w.out.Reset()
 	if err := w.rotate(t, true); err != nil {

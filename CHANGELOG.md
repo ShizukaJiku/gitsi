@@ -3,6 +3,25 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.3]
+
+### Fixed
+- `setup hub` (#326): admitting one more edge keeps the port the hub uses when `-port` is not given, and refuses a `-user` or a `-port` that
+  would lock out the edges already admitted.
+- `uninstall` on a hub does not report as failed the removal of a firewall rule or a shell setting that is not there.
+- The firewall rule is changed in place: a failure no longer leaves every edge out, nor makes the next run forget them.
+- `setup hub` keeps the other settings of OpenSSH in the registry, does not say "Done" with `sshd` on its earlier configuration, replaces
+  the directives of `sshd_config` also in lower case, and refuses folders that no edge could use before changing anything.
+- `gitsi update` on an edge gets the version the hub announces, not an older copy left from when that machine was the hub before.
+- `setup edge` again with the same hub keeps the port and the key that are not given, and git keeps the tunnel. The commands that gitsi
+  prints to pair carry `-port`.
+- Without a terminal, `setup edge` prints what to run on the hub also when it does not answer; and it tries the tunnel when another machine
+  has the hub's address on the network.
+- `setup edge` says when a `Host *` of `~/.ssh/config` would keep git from the hub, and, on a former hub, that its edges can still log in;
+  `setup hub ls` and `rm` work there.
+- `setup key` does not change the key again while the one before the last still logs in to the hub, and a different host key is noticed
+  on a line of `known_hosts` with several names.
+
 ## [5.3.2]
 
 ### Fixed

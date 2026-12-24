@@ -46,7 +46,7 @@ func routePath() (string, error) {
 
 // routeKey names the hub the memory is about, so another hub's tunnel is never used.
 func routeKey(h config.Hub) string {
-	return h.User + "@" + h.Host + ":" + strconv.Itoa(h.Port) + " " + h.TunnelHost
+	return h.User + "@" + h.Host + ":" + strconv.Itoa(portOr22(h.Port)) + " " + h.TunnelHost
 }
 
 func readRoute() route {
@@ -165,7 +165,7 @@ func EdgeTransport(hub config.Hub) *transport.SSHExec {
 		switch {
 		case set.SameHub(h):
 			h = at(set, current)
-		case set.User != h.User || set.Port != h.Port || set.KeyFile != h.KeyFile || !keyKnown(h):
+		case set.User != h.User || portOr22(set.Port) != portOr22(h.Port) || set.KeyFile != h.KeyFile || !keyKnown(h):
 			return h
 		}
 		if set.Host != current { // an address set meanwhile: tried like the others, only with this hub's key

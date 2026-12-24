@@ -10,6 +10,7 @@
 package opsrelay
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,7 +66,9 @@ type cancelFrame struct {
 }
 
 // HubID names the hub an endpoint serves, so a CLI pointed at another hub never uses it.
-func HubID(h config.Hub) string { return h.User + "@" + h.Host + ":" + strconv.Itoa(h.Port) }
+func HubID(h config.Hub) string {
+	return h.User + "@" + h.Host + ":" + strconv.Itoa(cmp.Or(h.Port, 22))
+}
 
 // DefaultDir is where the relay publishes its endpoint: next to the configuration, in the user's own folder.
 func DefaultDir() (string, error) {
