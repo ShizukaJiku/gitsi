@@ -155,13 +155,19 @@ func TestComponentsOfOneImageAreBuiltOnce(t *testing.T) {
 	e.Manifest.Components = map[string]Component{"web": {Image: "shop/app", Build: &Build{}}, "worker": {Image: "shop/app", Build: &Build{}}, "db": {Image: "db"}}
 	s := State{Builds: map[string]string{"db": "k:sha256:db"}}
 	for name, id := range map[string]string{"web": "sha256:1", "worker": "sha256:2"} {
-		if err := e.recordBuild(&s, name, "shop/app", "key-"+name, id); err != nil {
+		if err := e.recordBuild(&s, name, "shop/app", "key-"+name, id, false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_, web, _ := strings.Cut(s.Builds["web"], ":")
 	_, worker, _ := strings.Cut(s.Builds["worker"], ":")
 	if web != worker || !strings.HasPrefix(s.Builds["web"], "key-web:") || s.Builds["db"] != "k:sha256:db" {
+		t.Fatal(s.Builds)
+	}
+	if err := e.recordBuild(&s, "web", "shop/app", "edited", "sha256:debug", true); err != nil { // uncommitted code is not the worker's
+		t.Fatal(err)
+	}
+	if s.Builds["web"] != "edited:sha256:debug" || s.Builds["worker"] != "key-worker:sha256:2" {
 		t.Fatal(s.Builds)
 	}
 }
@@ -178,8 +184,9 @@ func TestWhatAKeptAttemptStartedIsKnownInAnyStage(t *testing.T) {
 func TestWhatAStoppedGatewayKeptIsRetiredLater(t *testing.T) {
 	gone, used := gateway.DevstackListenerName("shop", "db"), gateway.DevstackListenerName("shop", "mq")
 	p := &Plan{Project: "shop", Components: []Planned{{Name: "mq", Kind: "remote"}}}
-	s := State{Orphans: []string{gone, used}}
-	var e Engine
+	running := gateway.DevstackListenerName("shop", "soap") // of a stop that failed: it is still used
+	s := State{Orphans: []string{gone, used, running}, Applied: &Plan{Project: "shop", Components: []Planned{{Name: "soap", Kind: "remote"}}}}
+	e := fixture(t)
 	fail := true
 	var applied gateway.Command
 	e.Gateway = func(_ context.Context, _ Engine, cmd gateway.Command) (json.RawMessage, error) {
@@ -191,12 +198,15 @@ func TestWhatAStoppedGatewayKeptIsRetiredLater(t *testing.T) {
 		}
 		return json.Marshal(map[string]*gateway.DevstackListener{gone: {Port: 1}})
 	}
-	if e.retireOrphans(t.Context(), &s, p); len(s.Orphans) != 2 {
+	if e.retireOrphans(t.Context(), &s, p); len(s.Orphans) != 3 {
 		t.Fatal("forgotten without retiring them")
 	}
 	fail = false
 	e.retireOrphans(t.Context(), &s, p)
-	if after, ok := applied.After[gone]; !ok || after != nil || len(applied.After) != 1 || applied.Before[gone].Port != 1 || len(s.Orphans) != 0 {
-		t.Fatal(applied, s.Orphans)
+	if after, ok := applied.After[gone]; !ok || after != nil || len(applied.After) != 1 || applied.Before[gone].Port != 1 || !slices.Equal(s.Orphans, []string{used, running}) {
+		t.Fatal(applied, s.Orphans) // a rollback may put them back: they are forgotten only with a new selection
+	}
+	if err := e.recordSelection(t.Context(), &s, p, ""); err != nil || len(s.Orphans) != 0 {
+		t.Fatal(err, s.Orphans)
 	}
 }

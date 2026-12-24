@@ -41,7 +41,7 @@ func TestABroughtImageIsNotBuiltAgainWhileItsSourcesAreTheSame(t *testing.T) {
 		t.Error("another value of a variable the recipe names did not build")
 	}
 	s, _ := e.Status()
-	if err := e.recordBuild(&s, "api", "api:local", "own", "sha256:here"); err != nil {
+	if err := e.recordBuild(&s, "api", "api:local", "own", "sha256:here", false); err != nil {
 		t.Fatal(err)
 	}
 	if reason(func(map[string]string) {}) == "" {

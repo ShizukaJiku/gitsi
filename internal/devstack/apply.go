@@ -159,6 +159,11 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 		started := func(name string) bool { return slices.Contains(next.Requested, name) }
 		s.Off, s.Without = slices.DeleteFunc(slices.Clone(s.Off), started), slices.DeleteFunc(slices.Clone(s.Without), started)
 	}
+	if e.stopping == nil && next != nil { // the listeners of both selections were just set or retired
+		used := remoteComponents(prior.Applied)
+		maps.Copy(used, remoteComponents(next))
+		s.Orphans = slices.DeleteFunc(slices.Clone(s.Orphans), func(name string) bool { _, ok := used[name]; return ok })
+	}
 	s.BroughtPlan, s.BroughtTried = nil, false
 	s.Applied, s.Pending, s.Source, s.Fingerprint, s.FingerprintParts = next, nil, e.Source, "", nil
 	if next != nil {

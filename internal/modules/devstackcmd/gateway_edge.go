@@ -372,13 +372,16 @@ func connected(ctx context.Context, env *module.Env, r request, edge edgeGateway
 	}
 	var changed []string
 	for name, status := range state.Destinations {
-		if !available(status) {
+		if !available(status) && !strings.HasPrefix(status, portTaken) {
 			changed = append(changed, name)
 		}
 	}
 	slices.Sort(changed)
 	if len(changed) > 0 {
 		fmt.Fprintf(env.Stderr, "Open, but what runs does not use them yet because they changed: %s. Apply them from another terminal: gitsi devstack up --env %s\n", strings.Join(changed, ", "), r.Environment)
+	}
+	if message := blocked(state.Destinations); message != "" {
+		fmt.Fprintln(env.Stderr, "Warning: "+message)
 	}
 	if state.Applied != nil {
 		fmt.Fprintf(env.Stdout, "For what runs on the hub, %s (%s): %s\n", r.Project, r.Environment, strings.Join(state.Applied.Requested, ", "))

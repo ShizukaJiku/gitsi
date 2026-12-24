@@ -203,6 +203,12 @@ func (e Engine) resume(ctx context.Context, p *Plan, old Engine, s *State, resol
 		e.report("Redeploying, the gateway did not answer: " + firstLine(err))
 		return false
 	}
+	if len(s.Orphans) > 0 {
+		e.retireOrphans(ctx, s, p)
+		if err := e.save(s); err != nil { // they are retired again, which changes nothing
+			e.report("Warning: " + firstLine(err))
+		}
+	}
 	return true
 }
 

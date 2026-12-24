@@ -62,7 +62,8 @@ func (e Engine) buildReason(ctx context.Context, s *State, name, image, key stri
 	}
 }
 
-func (e Engine) recordBuild(s *State, name, image, key, id string) error {
+// recordBuild records what name was built from. local is a build of uncommitted code, which is of that component only.
+func (e Engine) recordBuild(s *State, name, image, key, id string, local bool) error {
 	if id == "" {
 		return fmt.Errorf("%s: build did not produce %s", name, image)
 	}
@@ -71,7 +72,7 @@ func (e Engine) recordBuild(s *State, name, image, key, id string) error {
 	}
 	s.Builds[name] = key + ":" + id
 	for other, c := range e.Manifest.Components { // the tag has one image: the last one built is the one they all run
-		if recorded, _, ok := strings.Cut(s.Builds[other], ":"); ok && c.Build != nil && c.Image == image {
+		if recorded, _, ok := strings.Cut(s.Builds[other], ":"); ok && !local && c.Build != nil && c.Image == image {
 			s.Builds[other] = recorded + ":" + id
 		}
 	}

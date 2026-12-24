@@ -119,11 +119,16 @@ func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *P
 	return append(changes, listenerChange{Before: before, After: after}), nil
 }
 
-// retireOrphans retires what a stop left in a gateway that was not running, except what p uses. It is not worth failing an up for it.
+// retireOrphans retires what a stop left in a gateway that was not running, except what runs or p uses: that stays noted until a
+// selection is recorded, because a rollback puts it back. It is not worth failing an up for it.
 func (e Engine) retireOrphans(ctx context.Context, s *State, p *Plan) {
 	used, before := remoteComponents(p), map[string]*gateway.DevstackListener{}
+	maps.Copy(used, remoteComponents(s.Applied))
+	var kept []string
 	for _, name := range s.Orphans {
-		if _, ok := used[name]; !ok {
+		if _, ok := used[name]; ok {
+			kept = append(kept, name)
+		} else {
 			before[name] = nil
 		}
 	}
@@ -144,7 +149,7 @@ func (e Engine) retireOrphans(ctx context.Context, s *State, p *Plan) {
 			return
 		}
 	}
-	s.Orphans = nil
+	s.Orphans = kept
 }
 
 func (e Engine) changeListeners(ctx context.Context, old Engine, changes []listenerChange, action string) error {
