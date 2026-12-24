@@ -18,6 +18,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - A connection cut in the middle of a line says so, instead of blaming text printed by the remote shell.
 - `devstack` (#321): `up` creates again a container that is unhealthy, also when what changed is what repairs it; a previous image that was
   deleted no longer leaves every later command failing; and `stop` works with the gateway stopped.
+- `devstack status`, `doctor` and `connect` say which port of the hub is taken and by what error, instead of asking to connect the edge again.
 - An initialization job that was cancelled no longer goes on beside the next one.
 - A service waits for what answers behind a `virtual` component it requires.
 - `devstack watch` leaves alone what `up --keep-on-failure` kept, `plan` counts it, and `undo` hides the private values in the logs.

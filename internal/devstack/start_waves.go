@@ -293,7 +293,7 @@ func (e Engine) watchServices(ctx context.Context, group *startGroup, begin time
 	}
 }
 
-// serviceStates says, per service of the group that has a container, whether all of them run and are healthy.
+// groupContainers are the containers of those services of the group, as Compose lists them.
 func (e Engine) groupContainers(ctx context.Context, group *startGroup, services []string) (found []composeContainer, err error) {
 	args := append([]string{"ps", "--all", "--format", "json"}, services...)
 	out, err := e.composeIn(ctx, Component{Group: group.compose}, group.effective, args...)
@@ -310,6 +310,7 @@ func (e Engine) groupContainers(ctx context.Context, group *startGroup, services
 	}
 }
 
+// serviceStates says, per service of the group that has a container, whether all of them run and are healthy.
 func (e Engine) serviceStates(ctx context.Context, group *startGroup) (map[string]bool, error) {
 	services := make([]string, 0, len(group.items))
 	wanted := map[string]bool{}

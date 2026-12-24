@@ -218,7 +218,7 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 			}
 			built++
 			if key != "" {
-				if err := e.recordBuild(s, item.Name, image, key, e.imageID(ctx, image), p.Worktrees[c.Repo].Commit != ""); err != nil {
+				if err := e.recordBuild(s, item.Name, image, key, e.imageID(ctx, image)); err != nil {
 					return err
 				}
 			}
@@ -309,7 +309,7 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 				s.BuildParts = map[string]map[string]string{}
 			}
 			s.BuildParts[item.Name] = job.parts
-			err := e.recordBuild(s, item.Name, c.Image, job.key, id, job.local)
+			err := e.recordBuild(s, item.Name, c.Image, job.key, id)
 			mu.Unlock()
 			if err != nil {
 				return err

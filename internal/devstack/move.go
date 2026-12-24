@@ -180,8 +180,6 @@ func (m *Movable) addValues(work, remoteWork, file string, places map[string]str
 	return nil
 }
 
-// movedFiles lists the regular files of a folder by relative path, without Git's own data: a checkout is copied as plain files.
-// links are the entries that are neither files nor folders (symbolic links, junctions): they are not followed.
 // uses reports whether something already goes to the folder place, also one that has no files to copy.
 func (m *Movable) uses(places map[string]string, place string) bool {
 	for _, to := range places {
@@ -197,6 +195,8 @@ func (m *Movable) uses(places map[string]string, place string) bool {
 	return false
 }
 
+// movedFiles lists the regular files of a folder by relative path, without Git's own data: a checkout is copied as plain files.
+// links are the entries that are neither files nor folders (symbolic links, junctions): they are not followed.
 func movedFiles(root string, info os.FileInfo) (files map[string]string, size int64, links []string, err error) {
 	if !info.IsDir() {
 		return map[string]string{info.Name(): root}, info.Size(), nil, nil

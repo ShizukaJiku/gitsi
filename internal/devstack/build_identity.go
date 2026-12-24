@@ -62,8 +62,7 @@ func (e Engine) buildReason(ctx context.Context, s *State, name, image, key stri
 	}
 }
 
-// recordBuild records what name was built from. local is a build of uncommitted code, which is of that component only.
-func (e Engine) recordBuild(s *State, name, image, key, id string, local bool) error {
+func (e Engine) recordBuild(s *State, name, image, key, id string) error {
 	if id == "" {
 		return fmt.Errorf("%s: build did not produce %s", name, image)
 	}
@@ -71,8 +70,12 @@ func (e Engine) recordBuild(s *State, name, image, key, id string, local bool) e
 		s.Builds = map[string]string{}
 	}
 	s.Builds[name] = key + ":" + id
-	for other, c := range e.Manifest.Components { // the tag has one image: the last one built is the one they all run
-		if recorded, _, ok := strings.Cut(s.Builds[other], ":"); ok && !local && c.Build != nil && c.Image == image {
+	// The tag has one image: the last one built is the one they all run. Not so between committed and edited code: an edited build is
+	// not taken for the commit of another component, nor the other way round.
+	tree := s.BuildParts[name]["worktree"]
+	for other, c := range e.Manifest.Components {
+		recorded, _, ok := strings.Cut(s.Builds[other], ":")
+		if ok && e.Manifest.Components[name].Build != nil && c.Build != nil && c.Image == image && s.BuildParts[other]["worktree"] == tree {
 			s.Builds[other] = recorded + ":" + id
 		}
 	}

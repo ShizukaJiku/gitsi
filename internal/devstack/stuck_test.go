@@ -155,7 +155,7 @@ func TestComponentsOfOneImageAreBuiltOnce(t *testing.T) {
 	e.Manifest.Components = map[string]Component{"web": {Image: "shop/app", Build: &Build{}}, "worker": {Image: "shop/app", Build: &Build{}}, "db": {Image: "db"}}
 	s := State{Builds: map[string]string{"db": "k:sha256:db"}}
 	for name, id := range map[string]string{"web": "sha256:1", "worker": "sha256:2"} {
-		if err := e.recordBuild(&s, name, "shop/app", "key-"+name, id, false); err != nil {
+		if err := e.recordBuild(&s, name, "shop/app", "key-"+name, id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -164,11 +164,24 @@ func TestComponentsOfOneImageAreBuiltOnce(t *testing.T) {
 	if web != worker || !strings.HasPrefix(s.Builds["web"], "key-web:") || s.Builds["db"] != "k:sha256:db" {
 		t.Fatal(s.Builds)
 	}
-	if err := e.recordBuild(&s, "web", "shop/app", "edited", "sha256:debug", true); err != nil { // uncommitted code is not the worker's
-		t.Fatal(err)
-	}
-	if s.Builds["web"] != "edited:sha256:debug" || s.Builds["worker"] != "key-worker:sha256:2" {
-		t.Fatal(s.Builds)
+	// edited code is not taken for the commit of the other, nor the other way round, and two builds of one edited tree are the same
+	for _, step := range []struct{ name, tree, id, web, worker string }{
+		{"web", "edited", "sha256:3", "sha256:3", "sha256:2"},
+		{"worker", "", "sha256:4", "sha256:3", "sha256:4"},
+		{"worker", "edited", "sha256:5", "sha256:5", "sha256:5"},
+	} {
+		if s.BuildParts == nil {
+			s.BuildParts = map[string]map[string]string{}
+		}
+		s.BuildParts[step.name] = map[string]string{"worktree": step.tree}
+		if err := e.recordBuild(&s, step.name, "shop/app", "k", step.id); err != nil {
+			t.Fatal(err)
+		}
+		_, web, _ := strings.Cut(s.Builds["web"], ":")
+		_, worker, _ := strings.Cut(s.Builds["worker"], ":")
+		if web != step.web || worker != step.worker {
+			t.Fatal(step, s.Builds)
+		}
 	}
 }
 
