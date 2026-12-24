@@ -48,28 +48,28 @@ func probeExchange(ctx context.Context, conn io.ReadWriteCloser, c *ProbeCheck) 
 	return nil
 }
 
-// MatchPrefix reads just enough of r to decide whether it starts with one of the prefixes.
+// MatchPrefix reports whether r starts with one of the prefixes, and reads no further than the shortest one that may still match.
 func MatchPrefix(r io.Reader, prefixes []string) bool {
-	shortest, longest := len(prefixes[0]), 0
-	for _, p := range prefixes {
-		shortest, longest = min(shortest, len(p)), max(longest, len(p))
-	}
-	buf := make([]byte, longest)
-	n, err := io.ReadAtLeast(r, buf, shortest)
-	if err != nil {
-		return false
-	}
-	for _, p := range prefixes {
-		if len(p) > n && strings.HasPrefix(p, string(buf[:n])) { // a longer reply is still arriving
-			if m, _ := io.ReadFull(r, buf[n:len(p)]); m == len(p)-n {
-				n = len(p)
+	var got []byte
+	for {
+		next := 0
+		for _, p := range prefixes {
+			switch {
+			case strings.HasPrefix(string(got), p):
+				return true
+			case strings.HasPrefix(p, string(got)) && (next == 0 || len(p) < next):
+				next = len(p)
 			}
 		}
-		if n >= len(p) && string(buf[:len(p)]) == p {
-			return true
+		if next == 0 {
+			return false
 		}
+		more := make([]byte, next-len(got))
+		if _, err := io.ReadFull(r, more); err != nil {
+			return false
+		}
+		got = append(got, more...)
 	}
-	return false
 }
 
 // probeConn adapts a mux stream (a ReadWriteCloser) to net.Conn so crypto/tls can run over it. The deadline and address

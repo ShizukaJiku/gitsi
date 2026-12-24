@@ -20,12 +20,18 @@ type gatewayListener struct {
 	EdgeName   string     `json:"edge_name"`
 	Since      *time.Time `json:"since"`
 	LastServed *time.Time `json:"last_served"`
+	Error      string     `json:"error"` // why nothing listens on its port
 }
+
+// portTaken starts the state of a destination whose port the gateway could not open: no edge can solve that.
+const portTaken = "nothing listens on its port of the hub: "
 
 // state is the line status, doctor and routes show for the destination: the same for all three, from the same answer.
 func (l gatewayListener) state(now time.Time) string {
 	edge := l.who()
 	switch {
+	case l.Error != "":
+		return portTaken + l.Error
 	case l.Ready && l.Since != nil:
 		return servedBy + edge + " since " + when(*l.Since, now)
 	case l.Ready:
@@ -90,12 +96,27 @@ func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) (m
 	return result, old
 }
 
+// blocked is the warning for the destinations whose port on the hub is taken, with the reason of each. Empty when there is none.
+func blocked(destinations map[string]string) string {
+	var taken []string
+	for name, status := range destinations {
+		if why, ok := strings.CutPrefix(status, portTaken); ok {
+			taken = append(taken, name+" ("+why+")")
+		}
+	}
+	if len(taken) == 0 {
+		return ""
+	}
+	slices.Sort(taken)
+	return "the hub's gateway could not open the port of " + strings.Join(taken, ", ") + ": stop what uses it on the hub and it opens by itself"
+}
+
 // disconnected is the warning for the remote destinations of the applied selection that no edge is answering right now: what
 // the stack calls through them fails until an edge holds the gateway again. Empty when they all answer.
 func disconnected(environment string, destinations map[string]string) string {
 	var down []string
 	for name, status := range destinations {
-		if !available(status) {
+		if !available(status) && !strings.HasPrefix(status, portTaken) {
 			down = append(down, name)
 		}
 	}
@@ -117,6 +138,9 @@ func gatewayFindings(ctx context.Context, e devstack.Engine) []devstack.Finding 
 	destinations, old := observeGateway(ctx, e, s)
 	if message := disconnected(e.Env, destinations); message != "" {
 		findings = append(findings, devstack.Finding{Side: "edge", Level: "warning", Subject: "gateway", Message: message})
+	}
+	if message := blocked(destinations); message != "" {
+		findings = append(findings, devstack.Finding{Side: "hub", Level: "warning", Subject: "gateway", Message: message})
 	}
 	if old != "" {
 		findings = append(findings, devstack.Finding{Side: "hub", Level: "warning", Subject: "gateway", Message: old})

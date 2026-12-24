@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -52,6 +53,9 @@ func readValues(root *os.Root, file string) (map[string]string, error) {
 	}
 	return values, nil
 }
+
+// commentedValue is a quoted value with a comment after it.
+var commentedValue = regexp.MustCompile("^(\"[^\"]*\"|'[^']*')\\s+#")
 
 // ParseValues reads a private JSON string map without permitting null values.
 func ParseValues(raw []byte) (map[string]string, error) {
@@ -176,6 +180,9 @@ func ParseValuesInput(raw []byte) (map[string]string, error) {
 		}
 		key, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if quoted := commentedValue.FindStringSubmatch(value); quoted != nil {
+			value = quoted[1]
+		}
 		if !ok {
 			return nil, fmt.Errorf("line %d is not KEY=VALUE", i+1)
 		}

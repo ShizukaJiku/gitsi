@@ -4,10 +4,13 @@ package gateway
 // so that hub-side builds (devstack debug, follow) started by another session can use it. The file lives as long as the session.
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -68,33 +71,54 @@ func ListProxies(directory string) ([]ProxyInfo, error) {
 	}
 	var live []ProxyInfo
 	for _, entry := range entries {
-		path := filepath.Join(directory, "proxy", entry.Name())
-		var info ProxyInfo
-		data, err := os.ReadFile(path)
-		if err == nil {
-			err = json.Unmarshal(data, &info)
-		}
-		if err == nil && ident.Named(info.Edge) && proxyAnswers(info.URL) {
-			live = append(live, info)
+		if filepath.Ext(entry.Name()) != ".json" { // one being written
 			continue
 		}
-		_ = os.Remove(path)
+		path := filepath.Join(directory, "proxy", entry.Name())
+		var info ProxyInfo
+		data, err := fsx.ReadFileRetry(path)
+		if err != nil {
+			continue
+		}
+		answers, gone := false, true
+		if json.Unmarshal(data, &info) == nil && ident.Named(info.Edge) {
+			answers, gone = proxyAnswers(info.URL)
+		}
+		if answers {
+			live = append(live, info)
+		} else if gone {
+			_ = os.Remove(path)
+		}
 	}
 	slices.SortFunc(live, func(a, b ProxyInfo) int { return a.Since.Compare(b.Since) })
 	return live, nil
 }
 
-func proxyAnswers(raw string) bool {
+// proxyAnswers reports whether the proxy of a record is there, and otherwise whether it is gone for good: nothing listens on its port, or
+// another program does (a session that was killed leaves its record).
+func proxyAnswers(raw string) (answers, gone bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() != "127.0.0.1" {
-		return false
+		return false, true
 	}
 	conn, err := net.DialTimeout("tcp", u.Host, time.Second)
 	if err != nil {
-		return false
+		var timeout net.Error
+		return false, !errors.As(err, &timeout) || !timeout.Timeout()
 	}
-	conn.Close()
-	return true
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	// without the password: only the proxy asks for one like this
+	if _, err := io.WriteString(conn, "GET http://gitsi.invalid/ HTTP/1.1\r\nHost: gitsi.invalid\r\nConnection: close\r\n\r\n"); err != nil {
+		return false, false
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return false, false
+	}
+	resp.Body.Close()
+	ours := resp.StatusCode == http.StatusProxyAuthRequired && resp.Header.Get("Proxy-Authenticate") == proxyRealm
+	return ours, !ours
 }
 
 // ResolveProxy picks the proxy a hub-side build uses: the one of edge via, else the only live one, else none (empty URL).

@@ -92,7 +92,7 @@ func empty() configuration {
 
 func loadState(path string) (state, error) {
 	s := state{History: map[uint64]configuration{}, Trusted: map[string]string{}}
-	data, err := os.ReadFile(path)
+	data, err := fsx.ReadFileRetry(path) // a build reads it while the gateway saves it
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
@@ -280,6 +280,8 @@ type Options struct {
 	Token        string
 	IdentityFile string
 	Allowed      func() bool
+	// OwnPort says that Control comes from the edge's ID (a project's gateway), so no setting changes it.
+	OwnPort bool
 	// Providers are, on an edge, the destinations it answers itself, keyed by the loopback address their target declares.
 	// Nothing listens on those addresses.
 	Providers map[string]http.Handler

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -268,11 +269,10 @@ func (r *runtime) edgeSession(c *hubclient.Conn) (string, bool) {
 	}
 	reply, err := r.authenticateChannel(c, message{Type: "register", ID: r.opts.ID, Edge: r.opts.Who})
 	if err != nil || reply.Type != "ready" {
-		reason := reply.Failure
-		if reason == "" && err != nil {
-			reason = err.Error()
+		if reply.Failure == "" { // cut before an answer, which says nothing about this edge
+			return "could not register with the hub's gateway: " + strings.ToValidUTF8(cmp.Or(err, errors.New("unexpected reply")).Error(), ""), false
 		}
-		return refusal(r.opts, reason), true
+		return refusal(r.opts, reply.Failure), true
 	}
 	ctx, stop := context.WithCancel(r.ctx)
 	defer stop()

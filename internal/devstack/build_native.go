@@ -226,7 +226,7 @@ func latestJar(dir string) (string, error) {
 		name := entry.Name()
 		if !entry.Type().IsRegular() || !strings.HasSuffix(name, ".jar") ||
 			strings.HasSuffix(name, "-plain.jar") || strings.HasSuffix(name, "-sources.jar") ||
-			strings.HasSuffix(name, "-javadoc.jar") || strings.HasSuffix(name, ".original.jar") {
+			strings.HasSuffix(name, "-javadoc.jar") || strings.HasSuffix(name, "-tests.jar") || strings.HasSuffix(name, "-test-sources.jar") || strings.HasSuffix(name, ".original.jar") {
 			continue
 		}
 		info, err := entry.Info()

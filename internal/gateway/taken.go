@@ -29,6 +29,9 @@ func Blocked(o Options, err error) error {
 	case errors.Is(err, errOtherGateway):
 		return fmt.Errorf("%w. It is %s: run the command where that gateway keeps its files, or stop it and start this one", err, portOwner(o.Control))
 	case errors.Is(err, errNoGateway):
+		if o.OwnPort {
+			return fmt.Errorf("%w. The port is in use by %s: stop it", err, portOwner(o.Control))
+		}
 		return fmt.Errorf("%w. The port is in use by %s: stop it, or set another one in GITSI_GATEWAY_CONTROL", err, portOwner(o.Control))
 	}
 	return err
@@ -56,7 +59,7 @@ func portTaken(ctx context.Context, o Options, bind string, cause error) error {
 	default:
 		err = fmt.Errorf("%s is in use by %s", bind, portOwner(bind))
 	}
-	if free := nextFree(bind); free != "" && o.Listen == "" {
+	if free := nextFree(bind); free != "" && o.Listen == "" && !o.OwnPort {
 		err = fmt.Errorf("%w. To run this one on another port, set GITSI_GATEWAY_CONTROL=%s for your user and open a new terminal; on a hub every edge then reaches this one", err, free)
 	}
 	return err

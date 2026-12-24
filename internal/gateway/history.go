@@ -134,9 +134,7 @@ func appendLog(directory string, event logEntry) {
 	defer logFile.Unlock()
 	path := filepath.Join(directory, "connections.log")
 	if stat, err := os.Stat(path); err == nil && stat.Size() >= 1<<20 {
-		if err := os.Rename(path, path+".1"); err != nil {
-			return
-		}
+		_ = os.Rename(path, path+".1") // Windows: not while another process reads it; the next event tries again
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err == nil {

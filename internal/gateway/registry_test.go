@@ -3,6 +3,8 @@ package gateway
 import (
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,13 +14,16 @@ import (
 
 func proxyListener(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	return "http://gitsi:AAAA@" + l.Addr().String()
+	srv := httptest.NewServer(aProxy)
+	t.Cleanup(srv.Close)
+	return "http://gitsi:AAAA@" + srv.Listener.Addr().String()
 }
+
+// aProxy asks for the password as the build proxy does.
+var aProxy = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Proxy-Authenticate", proxyRealm)
+	w.WriteHeader(http.StatusProxyAuthRequired)
+})
 
 func TestResolveProxyCases(t *testing.T) {
 	dir := t.TempDir()

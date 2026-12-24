@@ -684,6 +684,9 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 		if message := disconnected(s.Applied.Environment, s.Destinations); message != "" {
 			fmt.Fprintln(env.Stdout, "Warning: "+message)
 		}
+		if message := blocked(s.Destinations); message != "" {
+			fmt.Fprintln(env.Stdout, "Warning: "+message)
+		}
 	}
 	if s.OldGateway != "" {
 		fmt.Fprintln(env.Stdout, "Warning: "+s.OldGateway)

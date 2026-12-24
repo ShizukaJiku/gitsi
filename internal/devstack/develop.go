@@ -223,6 +223,8 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 		if err := e.LoadPrivate(); err != nil {
 			return s, err
 		}
+	} else {
+		_ = e.LoadPrivate() // only to hide them in the log of a service that fails
 	}
 	next := *s.Applied
 	next.Services = maps.Clone(next.Services)

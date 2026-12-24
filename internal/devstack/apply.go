@@ -130,7 +130,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 }
 
 func (s State) legacyPending() (*Plan, string) {
-	if s.Restoration == "" && (s.Stage == "infrastructure and jobs" || s.Stage == "routes" ||
+	if s.Kept || s.Restoration == "" && (s.Stage == "infrastructure and jobs" || s.Stage == "routes" ||
 		s.Stage == "services" || s.Stage == "stop retired services" || s.Stage == "stop") {
 		return s.Pending, s.PendingSource
 	}
@@ -158,6 +158,11 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	} else {
 		started := func(name string) bool { return slices.Contains(next.Requested, name) }
 		s.Off, s.Without = slices.DeleteFunc(slices.Clone(s.Off), started), slices.DeleteFunc(slices.Clone(s.Without), started)
+	}
+	if e.stopping == nil && next != nil { // the listeners of both selections were just set or retired
+		used := remoteComponents(prior.Applied)
+		maps.Copy(used, remoteComponents(next))
+		s.Orphans = slices.DeleteFunc(slices.Clone(s.Orphans), func(name string) bool { _, ok := used[name]; return ok })
 	}
 	s.BroughtPlan, s.BroughtTried = nil, false
 	s.Applied, s.Pending, s.Source, s.Fingerprint, s.FingerprintParts = next, nil, e.Source, "", nil
@@ -233,11 +238,29 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 			return nil
 		}
 		e.report("Running initialization job " + item.Name)
-		if _, err := compose("run", "--rm", "--no-deps", "-T", c.Service); err != nil {
-			return componentFailure(item.Name, fmt.Errorf("initialization job failed: %w", err))
+		// ending the client does not end the container: one left by a cancelled up would work beside this one
+		name := e.composeProject(c.Group) + "-" + c.Service + "-gitsi-job"
+		remove := func() {
+			clean, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer done()
+			// with time to end well: a migration that is killed leaves its lock in the database
+			_, _ = e.Run(clean, e.Source, nil, nil, append(e.docker(), "stop", "-t", "30", name)...)
+			_, _ = e.Run(clean, e.Source, nil, nil, append(e.docker(), "rm", "-f", name)...)
+		}
+		remove()
+		if _, err := compose("run", "--rm", "--name", name, "--no-deps", "-T", c.Service); err != nil {
+			remove()
+			return componentFailure(item.Name, fmt.Errorf("initialization job failed: %w", redactedError{err, redactLog([]byte(err.Error()), e.runtimeEnv())}))
 		}
 		s.Jobs[item.Name] = key
 		return e.save(s)
+	}
+	group := &startGroup{compose: c.Group, effective: effective, items: []Planned{item}}
+	if len(e.unhealthy(ctx, group)) > 0 { // waiting for it as it is would fail, also when what changed is what repairs it
+		preserve = false
+		if err := e.recreate(ctx, group, false); err != nil {
+			return componentFailure(item.Name, err)
+		}
 	}
 	args := []string{"up", "-d", "--no-deps", "--no-build", "--wait", "--wait-timeout", "600"}
 	if preserve {

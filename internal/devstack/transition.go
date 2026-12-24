@@ -354,6 +354,11 @@ func (e Engine) restoreService(ctx context.Context, item Planned, effective stri
 		out, _ := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", image.Reference)...)
 		if strings.TrimSpace(string(out)) != image.ID {
 			if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "tag", image.ID, image.Reference)...); err != nil {
+				if strings.Contains(err.Error(), "No such image") {
+					// nothing brings it back, and failing would leave every later command here
+					e.report("Not restored: " + item.Name + ", whose previous image was deleted; the next up builds it")
+					return nil
+				}
 				return err
 			}
 		}
@@ -386,7 +391,7 @@ func (e Engine) recover(ctx context.Context, s *State) error {
 		return nil
 	}
 	e.report("Restoring the previous devstack selection")
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute+time.Duration(len(change.Touched))*time.Minute)
 	defer cancel()
 	if s.Failure == "" {
 		s.Failure = "interrupted during " + s.Stage

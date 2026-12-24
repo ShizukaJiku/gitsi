@@ -93,7 +93,7 @@ func edgeGatewayOptions(env *module.Env, project string) (gateway.Options, []byt
 	opts.Directory = filepath.Join(opts.Directory, "devstack", project)
 	prefix, _ := hex.DecodeString(id[3:7]) // the id's first two bytes, as the port was always derived
 	port := 20000 + (int(prefix[0])*256+int(prefix[1]))%20000
-	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
+	opts.Control, opts.OwnPort = "127.0.0.1:"+strconv.Itoa(port), true
 	return opts, key, nil
 }
 
@@ -372,13 +372,16 @@ func connected(ctx context.Context, env *module.Env, r request, edge edgeGateway
 	}
 	var changed []string
 	for name, status := range state.Destinations {
-		if !available(status) {
+		if !available(status) && !strings.HasPrefix(status, portTaken) {
 			changed = append(changed, name)
 		}
 	}
 	slices.Sort(changed)
 	if len(changed) > 0 {
 		fmt.Fprintf(env.Stderr, "Open, but what runs does not use them yet because they changed: %s. Apply them from another terminal: gitsi devstack up --env %s\n", strings.Join(changed, ", "), r.Environment)
+	}
+	if message := blocked(state.Destinations); message != "" {
+		fmt.Fprintln(env.Stderr, "Warning: "+message)
 	}
 	if state.Applied != nil {
 		fmt.Fprintf(env.Stdout, "For what runs on the hub, %s (%s): %s\n", r.Project, r.Environment, strings.Join(state.Applied.Requested, ", "))

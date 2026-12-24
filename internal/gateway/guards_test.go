@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -195,14 +197,14 @@ func TestPeerInputRefusals(t *testing.T) {
 	_, err = asking.Open(ctx, "example.com:0")
 	refusedWith(t, "hub side destination", err, "invalid destination")
 
-	listening, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listening.Close()
-	_, port, _ := net.SplitHostPort(listening.Addr().String())
-	if !proxyAnswers("http://127.0.0.1:"+port) || proxyAnswers("http://localhost:"+port) {
-		t.Error("a proxy record is only followed to 127.0.0.1")
+	ours, other := httptest.NewServer(aProxy), httptest.NewServer(http.NotFoundHandler())
+	defer ours.Close()
+	defer other.Close()
+	_, port, _ := net.SplitHostPort(ours.Listener.Addr().String())
+	for url, want := range map[string][2]bool{ours.URL: {true, false}, "http://localhost:" + port: {false, true}, other.URL: {false, true}} {
+		if answers, gone := proxyAnswers(url); answers != want[0] || gone != want[1] {
+			t.Errorf("%s: answers %v, gone %v", url, answers, gone)
+		}
 	}
 }
 

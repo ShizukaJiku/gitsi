@@ -16,9 +16,17 @@ func TestStartRunsAndRemembersInitializationJobs(t *testing.T) {
 	effective := saveModel(t, e, "effective-a", fixtureModel)
 	item := Planned{Name: "api", Kind: "job", Compose: "sample"}
 	var calls int
+	var removed string
 	e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+		if slices.Contains(args, "stop") {
+			return nil, nil
+		}
+		if slices.Equal(args[:3], []string{"docker", "rm", "-f"}) { // what a cancelled up left
+			removed = args[3]
+			return nil, nil
+		}
 		calls++
-		if !slices.Contains(args, "run") || !slices.Contains(args, "--rm") || !slices.Contains(args, "--no-deps") || !slices.Contains(args, "api") {
+		if removed == "" || !slices.Contains(args, removed) || !slices.Contains(args, "run") || !slices.Contains(args, "--rm") || !slices.Contains(args, "--no-deps") || !slices.Contains(args, "api") {
 			t.Fatalf("initialization compose args = %q", args)
 		}
 		return nil, nil

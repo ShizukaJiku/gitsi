@@ -26,6 +26,10 @@ func TestListenerMigrationScopesCutoverAndRestoreToEachGateway(t *testing.T) {
 		command   gateway.Command
 	}
 	var calls []call
+	e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+		return []byte("old\n"), nil // it runs, so not answering is a failure
+	}
+	old.Run = e.Run
 	failRestore := errors.New("old gateway unavailable")
 	e.Gateway = func(_ context.Context, engine Engine, cmd gateway.Command) (json.RawMessage, error) {
 		container := engine.gatewayContainer()

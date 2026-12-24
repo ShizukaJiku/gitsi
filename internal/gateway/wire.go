@@ -122,7 +122,7 @@ func readKey(path string) (string, error) {
 	}
 	value := strings.TrimSpace(string(data))
 	if len(value) < 32 || len(data) > 512 || strings.ContainsAny(value, "\r\n") {
-		return "", errors.New("a gateway key file must contain a single secret of at least 32 characters")
+		return "", fmt.Errorf("%s must contain a single secret of at least 32 characters", path)
 	}
 	return value, nil
 }
@@ -143,18 +143,24 @@ func localKey(dir string, create bool) (string, error) {
 	}
 	key = rand.Text() + rand.Text() + rand.Text()
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if errors.Is(err, os.ErrExist) {
-		return readKey(path)
+	if errors.Is(err, os.ErrExist) { // another process creates it right now
+		for i := 0; ; i++ {
+			if key, err := readKey(path); err == nil || i == 20 {
+				return key, err
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	if err != nil {
 		return "", err
 	}
 	_, writeErr := io.WriteString(f, key+"\n")
 	closeErr := f.Close()
-	if writeErr != nil {
-		return "", writeErr
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = os.Remove(path) // cut short it would be taken for a key
+		return "", err
 	}
-	return key, closeErr
+	return key, nil
 }
 
 // wrongKey is what a gateway answers to a command that does not carry its control.key.
@@ -166,10 +172,11 @@ var ErrNotRunning = errors.New("the gateway is not running on this machine: star
 // Call invokes an authenticated CLI operation on the gateway running on this machine.
 func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) {
 	key, err := localKey(o.Directory, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, ErrNotRunning
-	}
-	if err != nil {
+	wait, keyless := 25*time.Second, errors.Is(err, os.ErrNotExist)
+	if keyless { // it never ran from here, but another one may hold the port (a container's)
+		key, wait = rand.Text()+rand.Text(), 3*time.Second
+		cmd = Command{Verb: "status"} // whoever it is gets nothing of the command, which may carry a token
+	} else if err != nil {
 		return nil, fmt.Errorf("read gateway control key: %w", err)
 	}
 	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", o.Control)
@@ -179,7 +186,7 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	conn.SetDeadline(time.Now().Add(25 * time.Second))
+	conn.SetDeadline(time.Now().Add(wait))
 	if err := write(conn, message{Type: "admin", Key: key, Command: &cmd}); err != nil {
 		return nil, err
 	}
@@ -187,6 +194,9 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
+		}
+		if keyless { // something else has the port, and there is no gateway here to start in its place yet
+			return nil, ErrNotRunning
 		}
 		return nil, fmt.Errorf("%s: %w (%w)", o.Control, errNoGateway, err)
 	}

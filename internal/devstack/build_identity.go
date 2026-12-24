@@ -70,6 +70,15 @@ func (e Engine) recordBuild(s *State, name, image, key, id string) error {
 		s.Builds = map[string]string{}
 	}
 	s.Builds[name] = key + ":" + id
+	// The tag has one image: the last one built is the one they all run. Not so between committed and edited code: an edited build is
+	// not taken for the commit of another component, nor the other way round.
+	tree := s.BuildParts[name]["worktree"]
+	for other, c := range e.Manifest.Components {
+		recorded, _, ok := strings.Cut(s.Builds[other], ":")
+		if ok && e.Manifest.Components[name].Build != nil && c.Build != nil && c.Image == image && s.BuildParts[other]["worktree"] == tree {
+			s.Builds[other] = recorded + ":" + id
+		}
+	}
 	delete(s.restoredTags, image)
 	delete(s.Brought, name)
 	return e.save(s)

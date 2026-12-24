@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
@@ -175,6 +176,12 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 	}
 	dir := ""
 	if buildsSource(a.Action) {
+		// the source has one folder per edge and repository, and Develop reads it until it ends
+		release, err := fsx.Lock(filepath.Join(chosen.project.work, ".source.lock"), 0)
+		if err != nil {
+			return nil, fmt.Errorf("another debug or deploy of %s: %w", chosen.project.Name, err)
+		}
+		defer release()
 		emit(hubop.Event{Type: "progress", Message: "Preparing the edge's source on the hub"})
 		if dir, err = e.PatchedTree(ctx, a.Edge, chosen.item.Repo, a.Base, patch); err != nil {
 			return nil, err

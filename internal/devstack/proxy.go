@@ -194,7 +194,11 @@ func (e Engine) javaTrustStore(ctx context.Context, jdk string) (string, func(),
 		return "", none, err
 	}
 	dest.Close()
-	if err := stageJar(filepath.Join(jdk, "lib", "security", "cacerts"), dest.Name()); err != nil { // a plain byte copy, despite the name
+	store := filepath.Join(jdk, "lib", "security", "cacerts")
+	if _, err := os.Stat(store); err != nil {
+		store = filepath.Join(jdk, "jre", "lib", "security", "cacerts") // Java 8
+	}
+	if err := stageJar(store, dest.Name()); err != nil { // a plain byte copy, despite the name
 		os.Remove(dest.Name())
 		return "", none, fmt.Errorf("copy the JDK trust store: %w", err)
 	}

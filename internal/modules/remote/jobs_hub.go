@@ -45,7 +45,8 @@ type Job struct {
 	Exit    string `json:"exit"`
 	Started string `json:"started"`
 	Exe     string `json:"exe"`
-	Cwd     string `json:"cwd,omitempty"` // hub folder where it runs (empty: the session's starting folder)
+	Cwd     string `json:"cwd,omitempty"`    // hub folder where it runs (empty: the session's starting folder)
+	Commit  string `json:"commit,omitempty"` // of a -repo job: what its working clone was prepared with
 }
 
 // startOf is a job's start time; one without readable meta goes first.

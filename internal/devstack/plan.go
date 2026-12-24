@@ -152,11 +152,7 @@ func (p Plan) ServiceSource(item Planned) ServiceVersion {
 func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan, error) {
 	e.report("Resolving the devstack selection")
 	e = e.LeaveOut(state, roots)
-	if state.Applied != nil && state.Applied.Environment == e.Env {
-		roots = slices.Concat(roots, state.Applied.Requested)
-		slices.Sort(roots)
-		roots = slices.Compact(roots)
-	}
+	roots = state.Roots(e.Env, roots)
 	p, err := e.Resolve(ctx, roots)
 	if err != nil {
 		return p, err

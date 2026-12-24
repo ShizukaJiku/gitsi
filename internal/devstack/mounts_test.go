@@ -179,8 +179,10 @@ func TestGroupDigestIgnoresWhereTheProjectIs(t *testing.T) {
 func TestJobsRunAgainOnlyWhenTheirOwnDefinitionChanges(t *testing.T) {
 	e := fixture(t)
 	runs := 0
-	e.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
-		runs++
+	e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+		if slices.Contains(args, "run") {
+			runs++
+		}
 		return nil, nil
 	}
 	item := Planned{Name: "api", Kind: "job", Compose: "sample/api"}

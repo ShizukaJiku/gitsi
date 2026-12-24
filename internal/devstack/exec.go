@@ -135,6 +135,15 @@ func failureTail(stderr []byte, env map[string]string, keep int) string {
 }
 
 // redactLog is output from outside, with the private values hidden and no control characters.
+// redactedError shows text, without the private values that err has.
+type redactedError struct {
+	err  error
+	text string
+}
+
+func (e redactedError) Error() string { return e.text }
+func (e redactedError) Unwrap() error { return e.err }
+
 func redactLog(out []byte, env map[string]string) string {
 	text := string(out)
 	var private []string

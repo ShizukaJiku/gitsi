@@ -272,19 +272,21 @@ func runOps(list func(context.Context, *module.Env) ([]Job, error), send func(ct
 			if err != nil {
 				return nil, err
 			}
-			dir := workDir(lay, a.Repo)
-			if a.Commit != "" { // no other run may be writing what this one brings
+			dir, commit := workDir(lay, a.Repo), a.Commit
+			if a.Job != "" {
+				j, err := jobWithFolder(ctx, env, list, a.Job)
+				if err != nil {
+					return nil, err
+				}
+				dir, commit = j.Cwd, j.Commit
+			}
+			if commit != "" { // no other run may be writing what this one brings
 				release, err := lockClone(dir)
 				if err != nil {
 					return nil, err
 				}
 				defer release()
-				if err := checkPrepared(dir, a.Commit); err != nil {
-					return nil, err
-				}
-			}
-			if a.Job != "" {
-				if dir, err = jobDir(ctx, env, list, a.Job); err != nil {
+				if err := checkPrepared(dir, commit); err != nil {
 					return nil, err
 				}
 			}
@@ -332,21 +334,21 @@ func checkGetArgs(a getArgs) error {
 	return checkGetPath(a.Path)
 }
 
-// jobDir is the folder a job of this hub ran in, from the job's own record.
-func jobDir(ctx context.Context, env *module.Env, list func(context.Context, *module.Env) ([]Job, error), id string) (string, error) {
+// jobWithFolder is the record of a job of this hub that ran in a folder of its own.
+func jobWithFolder(ctx context.Context, env *module.Env, list func(context.Context, *module.Env) ([]Job, error), id string) (Job, error) {
 	jobs, err := list(ctx, env)
 	if err != nil {
-		return "", err
+		return Job{}, err
 	}
 	for _, j := range jobs {
 		if j.ID == id {
 			if j.Cwd == "" {
-				return "", fmt.Errorf("job %s ran without its own folder", id)
+				return Job{}, fmt.Errorf("job %s ran without its own folder", id)
 			}
-			return j.Cwd, nil
+			return j, nil
 		}
 	}
-	return "", fmt.Errorf("there is no job %s on the hub", id)
+	return Job{}, fmt.Errorf("there is no job %s on the hub", id)
 }
 
 func errText(err error) string {

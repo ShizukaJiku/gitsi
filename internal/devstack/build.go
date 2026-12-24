@@ -1,6 +1,7 @@
 package devstack
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -294,7 +295,7 @@ func (e Engine) build(ctx context.Context, p Plan, s *State) error {
 			e.proxyEnv(env)
 			if limit > 1 {
 				// Maven processes share the local repository: lock it per artifact (Maven 3.9; older ones ignore it)
-				env["MAVEN_ARGS"] = strings.TrimSpace(os.Getenv("MAVEN_ARGS") + " " + mavenLocks)
+				env["MAVEN_ARGS"] = strings.TrimSpace(cmp.Or(env["MAVEN_ARGS"], os.Getenv("MAVEN_ARGS")) + " " + mavenLocks)
 			}
 			if err := e.runBuild(ctx, c.Build, env); err != nil {
 				return componentFailure(item.Name, fmt.Errorf("build of %s failed: %w", c.Image, err))
