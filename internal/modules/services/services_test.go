@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"net"
 	"strings"
 	"testing"
@@ -132,10 +134,16 @@ func env(t *testing.T, tr transport.Transport) (*module.Env, *bytes.Buffer) {
 		LayoutFn: func(context.Context) (layout.Layout, error) { return layout.Layout{Binary: "C:/hub/gitsi.exe"}, nil }}, &out
 }
 
+// freeLocalPort is below the ports the system gives by itself: another process of the machine does not get it between this check
+// and its use.
 func freeLocalPort() int {
-	l, _ := net.Listen("tcp", "127.0.0.1:0")
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	for {
+		port := 10000 + rand.IntN(20000)
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			l.Close()
+			return port
+		}
+	}
 }
 
 // The policy is not checked by the command but by the dispatcher, from what the command declares.
