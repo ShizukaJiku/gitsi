@@ -72,7 +72,7 @@ func TestShortEdgeText(t *testing.T) {
 
 func TestALeavingRunnerRefusesCommands(t *testing.T) {
 	r := &Runner{}
-	if _, busy := r.begin(); busy != "" || r.Leave() {
+	if _, busy := r.begin(); busy != "" || r.Leave(false) {
 		t.Fatalf("it left with a command running (%q)", busy)
 	}
 	if _, busy := r.begin(); busy != "" {
@@ -80,7 +80,7 @@ func TestALeavingRunnerRefusesCommands(t *testing.T) {
 	}
 	r.end()
 	r.end()
-	if !r.Leave() {
+	if !r.Leave(false) {
 		t.Fatal("it did not leave")
 	}
 	if _, busy := r.begin(); busy == "" {

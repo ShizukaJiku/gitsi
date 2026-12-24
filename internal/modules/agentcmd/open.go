@@ -80,12 +80,13 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 		ticker := time.NewTicker(checkEvery)
 		defer ticker.Stop()
 		leaving := false
-		leave := func(cause error) { // once no command runs
+		leave := func(cause error, refuse bool) { // once no command runs
 			if leaving {
 				cancel(closing{cause})
 			}
-			leaving = runner.Leave()
+			leaving = runner.Leave(refuse)
 		}
+		told := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -94,7 +95,10 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 			}
 			_, unpaired := hubNow(opened)
 			if unpaired != nil {
-				leave(unpaired)
+				if leave(unpaired, true); !leaving && !told {
+					told = true
+					scr.printf("%v. No other command starts; the session closes when what is running ends.", unpaired)
+				}
 			}
 			select {
 			case <-updated:
@@ -108,7 +112,7 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 					if leaving {
 						scr.printf("gitsi was updated: this session changes to the new version.")
 					}
-					leave(module.ErrRestart)
+					leave(module.ErrRestart, false)
 				}
 			default:
 			}
@@ -201,15 +205,20 @@ func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, as
 			if err != nil {
 				return nil, err
 			}
-			if hub == "" && env.Follow != nil {
-				hub, err = env.Follow(ctx, env.Config, failed)
-			}
 			if hub != "" && hub == opened.Host { // only the way in changed, such as the key
 				if !ask {
 					scr.printf("The login of this machine on the hub changed: this session opens again with it.")
 					return nil, module.ErrRestart
 				}
-			} else if hub != "" {
+				hub = "" // the previous key works until it is retired
+			}
+			if hub == "" && env.Follow != nil {
+				hub, err = env.Follow(ctx, env.Config, failed)
+				if _, gone := hubNow(opened); gone != nil {
+					return nil, gone
+				}
+			}
+			if hub != "" {
 				if err != nil {
 					scr.printf("%s", agentexec.Printable(err.Error()))
 				}
@@ -246,10 +255,10 @@ func hubNow(opened config.Hub) (string, error) {
 		return "", nil
 	case cfg.Role != config.RoleEdge:
 		return "", errors.New("this machine is the hub now")
+	case cfg.Hub.Pairing != opened.Pairing: // also at the same address: another machine may have it now
+		return "", fmt.Errorf("this machine was paired with another hub, %s: open the session again for that one", agentexec.Printable(cfg.Hub.Host))
 	case cfg.Hub.SameHub(opened):
 		return "", nil
-	case cfg.Hub.Pairing != opened.Pairing:
-		return "", fmt.Errorf("this machine was paired with another hub, %s: open the session again for that one", agentexec.Printable(cfg.Hub.Host))
 	}
 	return cfg.Hub.Host, nil
 }

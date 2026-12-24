@@ -113,12 +113,12 @@ func (r *Runner) handle(session context.Context, conn io.ReadWriteCloser) {
 }
 
 // Leave says whether nothing is running, and then refuses what comes next: the session can end without cutting a command. Whoever asks
-// gives an instant to a refusal on its way.
-func (r *Runner) Leave() bool {
+// gives an instant to a refusal on its way. With refuse nothing else starts from now on, while what runs ends.
+func (r *Runner) Leave(refuse bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.leaving = r.leaving || r.running == 0
-	return r.leaving
+	r.leaving = r.leaving || refuse || r.running == 0
+	return r.running == 0
 }
 
 // begin gives a command its number, or says why it cannot start.

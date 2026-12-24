@@ -88,6 +88,20 @@ func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	}
 	// only the key changed
 	role, pairing, now, key = config.RoleEdge, "", "desk", "new"
+	env.Follow = func(context.Context, *config.Config, error) (string, error) { return "laptop", nil }
+	if err := openCmd(t.Context(), env, []string{"-ask"}); err == nil || !strings.Contains(err.Error(), "laptop now") {
+		t.Fatalf("with another key it does not follow the hub: %v", err)
+	}
+	// following it made this machine the hub
+	key = ""
+	env.Follow = func(context.Context, *config.Config, error) (string, error) {
+		role = config.RoleHub
+		return "this machine", nil
+	}
+	if err := openCmd(t.Context(), env, nil); err == nil || !strings.Contains(err.Error(), "is the hub now") {
+		t.Fatalf("%v", err)
+	}
+	role, key = config.RoleEdge, "new"
 	if err := openCmd(t.Context(), env, nil); !errors.Is(err, module.ErrRestart) || !strings.Contains(out.String(), "The login of this machine on the hub changed") {
 		t.Fatalf("%v", err)
 	}
@@ -118,9 +132,13 @@ func TestOpenClosesWhenThisMachineIsPairedWithAnotherHub(t *testing.T) {
 	o := open(t)
 	env, out, _ := hubEnv()
 	ran := make(chan error, 1)
-	go func() { ran <- agentRun(t, env, "-shell", "sh", "echo one; sleep 1; echo two") }()
+	go func() { ran <- agentRun(t, env, "-shell", "sh", "echo one; sleep 3; echo two") }()
 	waitFor(t, "the command starts", func() bool { return strings.Contains(o.out.String(), "| one") })
 	o.paired.Store(true)
+	waitFor(t, "the notice", func() bool { return strings.Contains(o.out.String(), "No other command starts") })
+	if err := agentRun(t, env, "-shell", "sh", "echo three"); err == nil || strings.Contains(out.String(), "three") {
+		t.Fatalf("the former hub started another command: %v", err)
+	}
 	if err := <-ran; err != nil || out.String() != "one\ntwo\n" {
 		t.Fatalf("it cut the command: %v %q", err, out)
 	}

@@ -328,6 +328,14 @@ func TestSetupEdgeWaitsUntilTheHubAdmitsIt(t *testing.T) {
 			t.Errorf("%s: pairing %q, was %q", user, got, first)
 		}
 	}
+	// another machine at the same address, with its key given
+	first = env.Config.Hub.Pairing
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", "bob", "-port", "2222", "-hostkey", edFP}); err != nil || env.Config.Hub.Pairing == first {
+		t.Errorf("%v: another machine kept the pairing", err)
+	}
 }
 
 func TestSetupEdgeSaysHowToGoOnWhenTheWaitIsCancelled(t *testing.T) {
