@@ -23,9 +23,9 @@ import (
 )
 
 // debugArgs is the request of devstack.develop: an edge asks the hub to build its uncommitted source and replace the service that
-// repository belongs to (debug), or to restore the previous deployment (undo) or the mirror's (follow). Nothing in it is a path or a command: the hub takes every path from its own layout.
+// repository belongs to (debug, or deploy without a debugger), or to restore the previous deployment (undo) or the mirror's (follow). Nothing in it is a path or a command: the hub takes every path from its own layout.
 type debugArgs struct {
-	Action  string   `json:"action,omitempty"` // debug (default), undo or follow
+	Action  string   `json:"action,omitempty"` // debug (default), deploy, undo or follow
 	Project string   `json:"project,omitempty"`
 	Service string   `json:"service,omitempty"`
 	Repos   []string `json:"repos"`           // the names the edge's repository goes by (folder, remotes, gitsi.devstackRepo)
@@ -36,6 +36,9 @@ type debugArgs struct {
 	Via     string   `json:"via,omitempty"`   // edge whose build proxy to use
 	NoProxy bool     `json:"no_proxy,omitempty"`
 	Resolve bool     `json:"resolve,omitempty"` // only choose the service and report what the mirror has
+	Commits []string `json:"commits,omitempty"` // with Resolve: the edge's history from the newest, to find the Base in the mirror
+	Branch  string   `json:"branch,omitempty"`  // the edge's own branch and commit, for the record
+	Head    string   `json:"head,omitempty"`
 }
 
 // debugResult answers devstack.develop. With Candidates the edge must choose one and ask again.
@@ -47,6 +50,7 @@ type debugResult struct {
 	Repo        string           `json:"repo,omitempty"`
 	Branch      string           `json:"branch,omitempty"`
 	Mirror      string           `json:"mirror,omitempty"` // the mirror's commit for the branch (Resolve)
+	Base        string           `json:"base,omitempty"`   // the newest of Commits that the mirror has
 	Port        int              `json:"port,omitempty"`
 	Commit      string           `json:"commit,omitempty"`
 	Dirty       bool             `json:"dirty,omitempty"`
@@ -67,14 +71,18 @@ func (a debugArgs) validate() error {
 	if a.Action == "" {
 		a.Action = "debug"
 	}
-	bad := a.Action != "debug" && a.Action != "undo" && a.Action != "follow" || a.Project != "" && !projectName.MatchString(a.Project) || a.Service != "" && !projectName.MatchString(a.Service) ||
+	bad := !buildsSource(a.Action) && a.Action != "undo" && a.Action != "follow" || a.Project != "" && !projectName.MatchString(a.Project) || a.Service != "" && !projectName.MatchString(a.Service) ||
 		len(a.Repos) == 0 && (a.Project == "" || a.Service == "") || len(a.Repos) > 16 || !ident.Named(a.Edge) ||
 		a.Base != "" && !baseCommit.MatchString(a.Base) || a.Patch != "" && !mailboxID.MatchString(a.Patch) ||
+		len(a.Commits) > maxHistory || a.Head != "" && !baseCommit.MatchString(a.Head) || len(a.Branch) > 255 || watch.Printable(a.Branch, 255) != a.Branch ||
 		a.Port != 0 && (a.Port < 1024 || a.Port > 65535) || a.Via != "" && !ident.Named(a.Via)
 	for _, r := range a.Repos {
 		bad = bad || !repoName.MatchString(r)
 	}
-	if !a.Resolve && a.Action == "debug" && a.Base == "" {
+	for _, c := range a.Commits {
+		bad = bad || !baseCommit.MatchString(c)
+	}
+	if !a.Resolve && buildsSource(a.Action) && a.Base == "" {
 		bad = true
 	}
 	if bad {
@@ -82,6 +90,12 @@ func (a debugArgs) validate() error {
 	}
 	return nil
 }
+
+// buildsSource reports whether an action builds the working copy it is run from.
+func buildsSource(action string) bool { return action == "debug" || action == "deploy" }
+
+// maxHistory is how many of its commits an edge sends to find the one its history shares with the hub's mirror.
+const maxHistory = 1000
 
 // develop chooses the service and, for debug, rebuilds the edge's tree on the hub and deploys it with the JVM debugger.
 func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit func(hubop.Event)) (reply any, err error) {
@@ -91,6 +105,9 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 	}
 	if err := a.validate(); err != nil {
 		return nil, err
+	}
+	if a.Action == "" {
+		a.Action = "debug"
 	}
 	projects, err := loadedProjects(env)
 	if err != nil {
@@ -103,7 +120,7 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 	matches := matchServices(projects, a.Project, a.Service, names, len(names) > 0)
 	switch len(matches) {
 	case 0:
-		return nil, fmt.Errorf("no applied service is built from %s: list them with gitsi devstack projects and pick one with gitsi devstack debug --project P --service S", strings.Join(a.Repos, ", "))
+		return nil, fmt.Errorf("no applied service is built from %s: list them with gitsi devstack projects and pick one with gitsi devstack %s --project P --service S", strings.Join(a.Repos, ", "), a.Action)
 	case 1:
 	default:
 		var result debugResult
@@ -136,17 +153,17 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 	result := debugResult{Project: chosen.project.Name, Environment: chosen.project.Environment, Service: chosen.item.Name,
 		Repo: chosen.item.Repo, Branch: branch, Mirror: mirror}
 	if a.Resolve {
-		return result, nil
-	}
-	if a.Action == "" {
-		a.Action = "debug"
+		if len(a.Commits) > 0 {
+			result.Base, err = e.MirrorBase(ctx, chosen.item.Repo, a.Commits)
+		}
+		return result, err
 	}
 	// like hubRun: Docker's credential store does not open from an SSH session, and a build pulls base images
 	if err := useSessionDockerConfig(env); err != nil {
 		return nil, fmt.Errorf("prepare Docker's configuration for the SSH session: %w", err)
 	}
 	var patch []byte
-	if a.Patch != "" && a.Action == "debug" {
+	if a.Patch != "" && buildsSource(a.Action) {
 		if patch, err = readPatch(&mailbox.Store{Root: filepath.FromSlash(lay.Mailbox)}, a.Patch); err != nil {
 			return nil, err
 		}
@@ -157,19 +174,23 @@ func developOp(ctx context.Context, env *module.Env, raw json.RawMessage, emit f
 		}
 	}
 	dir := ""
-	if a.Action == "debug" {
+	if buildsSource(a.Action) {
 		emit(hubop.Event{Type: "progress", Message: "Preparing the edge's source on the hub"})
 		if dir, err = e.PatchedTree(ctx, a.Edge, chosen.item.Repo, a.Base, patch); err != nil {
 			return nil, err
 		}
-		_ = policy.Audit(env.Config.Policy, "devstack.debug", fmt.Sprintf("%s %s/%s base %s patch %d bytes", a.Edge, result.Project, result.Service, progress.ShortCommit(a.Base), len(patch)))
+		_ = policy.Audit(env.Config.Policy, "devstack."+a.Action, fmt.Sprintf("%s %s/%s base %s patch %d bytes", a.Edge, result.Project, result.Service, progress.ShortCommit(a.Base), len(patch)))
 	} else {
 		_ = policy.Audit(env.Config.Policy, "devstack."+a.Action, fmt.Sprintf("%s %s/%s", a.Edge, result.Project, result.Service))
 	}
 	devstack.Holder = "edge " + a.Edge + ": " + a.Action
 	bound, cancel := context.WithTimeout(ctx, 2*time.Hour)
 	defer cancel()
-	s, err := e.Develop(bound, devstack.Development{Action: a.Action, Service: chosen.item.Name, Repository: chosen.item.Repo, Worktree: dir, Port: a.Port})
+	request := devstack.Development{Action: a.Action, Service: chosen.item.Name, Repository: chosen.item.Repo, Worktree: dir, Port: a.Port}
+	if a.Head != "" {
+		request.From = &devstack.EdgeSource{Edge: a.Edge, Branch: a.Branch, Commit: a.Head}
+	}
+	s, err := e.Develop(bound, request)
 	if err != nil {
 		return nil, err
 	}

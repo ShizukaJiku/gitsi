@@ -24,6 +24,10 @@ func TestDevelopOpValidatesBeforeTouchingAnything(t *testing.T) {
 		"no base":    func(a *debugArgs) { a.Base = "" },
 		"patch id":   func(a *debugArgs) { a.Patch = "../../x" },
 		"low port":   func(a *debugArgs) { a.Port = 80 },
+		"commits":    func(a *debugArgs) { a.Commits = []string{"--all"} },
+		"head":       func(a *debugArgs) { a.Head = "HEAD" },
+		"branch":     func(a *debugArgs) { a.Branch = "feat/\x1b[2J" },
+		"deploy":     func(a *debugArgs) { a.Action, a.Base = "deploy", "" },
 		"via":        func(a *debugArgs) { a.Via = "a b" },
 		"project":    func(a *debugArgs) { a.Project = "Shop" },
 	} {

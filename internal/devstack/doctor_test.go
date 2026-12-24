@@ -11,6 +11,13 @@ import (
 	"testing"
 )
 
+func TestABlockingFindingKeepsTheReasonOfCompose(t *testing.T) {
+	f := blocking("hub", errors.New("api: invalid effective Compose configuration of a.yml (sources: x, y): service \"api\" refers to undefined network shop"))
+	if f.Subject != "api" || f.Message != `invalid effective Compose configuration of a.yml: service "api" refers to undefined network shop` {
+		t.Errorf("%+v", f)
+	}
+}
+
 func TestMissingCertificatesWarnsOnlyForABindMountedMissingFile(t *testing.T) {
 	dir := t.TempDir()
 	present := filepath.Join(dir, "there.jks")
@@ -28,6 +35,10 @@ func TestMissingCertificatesWarnsOnlyForABindMountedMissingFile(t *testing.T) {
 	// Mounted dir, file missing inside it: warn with the host path.
 	if got := missing(model("-Djavax.net.ssl.trustStore=/trust/missing.jks", "/trust"), "app"); got != filepath.Join(dir, "missing.jks") {
 		t.Errorf("missing file in a bind mount: got %q", got)
+	}
+	// The usual name in the JDK has no extension.
+	if got := missing(model("-Djavax.net.ssl.trustStore=/trust/cacerts", "/trust"), "app"); got != filepath.Join(dir, "cacerts") {
+		t.Errorf("a store without extension: got %q", got)
 	}
 	// The file is there: no warning.
 	if got := missing(model("-Djavax.net.ssl.trustStore=/trust/there.jks", "/trust"), "app"); got != "" {

@@ -38,7 +38,8 @@ func (e Engine) startWaves(ctx context.Context, items []Planned, ready map[strin
 		for _, item := range remaining {
 			needs := item.Requires
 			if limit > 0 { // services do not wait for each other, only for what they declare they cannot start without
-				needs = e.Manifest.Components[item.Name].StartsAfter
+				needs = slices.DeleteFunc(slices.Clone(e.Manifest.Components[item.Name].StartsAfter),
+					func(name string) bool { return !slices.Contains(item.Requires, name) }) // left out by stop -force
 			}
 			if slices.ContainsFunc(needs, func(name string) bool { return !ready[name] }) {
 				continue

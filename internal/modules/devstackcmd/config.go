@@ -23,7 +23,7 @@ func configValues(ctx context.Context, env *module.Env, args []string) error {
 	filename := fs.String("manifest", "", "path to the versioned devstack YAML (default devstack.yml)")
 	project := fs.String("project", "", "registered hub project name")
 	profile := fs.String("env", "local", "manifest environment")
-	inputFile := fs.String("file", "", "read import values from a UTF-8 JSON file")
+	inputFile := fs.String("file", "", "read import values from a file: .env or JSON (UTF-8)")
 	outputFile := fs.String("out", "", "write the missing-values template to a new file")
 	format := fs.String("format", "json", "template format: json or env (a .env with each key's help as a comment)")
 	var services selection

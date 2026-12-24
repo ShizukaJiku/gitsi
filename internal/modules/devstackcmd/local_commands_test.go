@@ -69,6 +69,16 @@ func TestLocalDevstackCommandsUseManifestSelectionsAndReportPersistedState(t *te
 		!strings.Contains(stdout.String(), "fixture failure") {
 		t.Fatalf("applied status returned %v: %q", err, stdout.String())
 	}
+	saved = devstack.State{Applied: &plan, Off: []string{"db"}, Without: []string{"db"}}
+	if raw, err = json.Marshal(saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "shop", "state.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("plan"); err != nil || strings.Count(stdout.String()+stderr.String(), "Left off, as it was stopped: db.") != 1 {
+		t.Fatalf("plan must say what stop -force left off: %v %q %q", err, stdout.String(), stderr.String())
+	}
 	if err := run("plan", "--service", "unknown"); err == nil || !strings.Contains(err.Error(), "unknown service or selection") {
 		t.Fatalf("unknown selection returned %v", err)
 	}

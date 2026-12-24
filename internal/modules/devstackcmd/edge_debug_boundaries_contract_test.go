@@ -28,7 +28,7 @@ func TestEdgeDevelopDebugRejectsMissingMirrorCommit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "fetch origin and rebase onto origin/main") {
 		t.Fatalf("missing mirror commit: %v", err)
 	}
-	if len(hub.calls) != 1 {
+	if len(hub.calls) != 2 { // which service, and where the histories meet: nothing is deployed
 		t.Fatalf("hub should only resolve the target before rejecting the mirror: %v", hub.calls)
 	}
 }

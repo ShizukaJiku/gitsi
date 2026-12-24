@@ -76,6 +76,9 @@ func (m mod) Commands() []module.Command {
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
+		if def.name == "stop" {
+			flags = append(flags, "-force")
+		}
 		if def.name == "doctor" {
 			flags = append(flags, "-ca-out")
 		}
@@ -179,7 +182,7 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 	}
 	if verb == "up" || verb == "plan" {
 		fs.BoolVar(&o.update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
-		fs.Var((*selection)(&o.update.only), "only", "with -update, bring new commits only for this service (repeatable)")
+		fs.Var((*selection)(&o.update.only), "only", "with -update, bring new commits only for this service (repeatable); the rest keeps its commits, but what differs from the plan is still deployed")
 	}
 	if verb == "plan" {
 		fs.BoolVar(&o.all, "all", false, "show every selected component, not only the ones that change")
@@ -187,6 +190,9 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 	if verb == "up" {
 		fs.BoolVar(&o.keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
 		fs.BoolVar(&o.force, "force", false, "resolve branches from origin and roll out every component, changed or not")
+	}
+	if verb == "stop" {
+		fs.BoolVar(&o.force, "force", false, "stop what -service names even if what keeps running needs it; it stays off until an up names it")
 	}
 	if verb == "connect" {
 		fs.BoolVar(&o.stopGateway, "stop", false, "close the destinations another terminal of this machine keeps open; the stack keeps running")
@@ -383,6 +389,9 @@ func doctorVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots [
 	if o.fix.authorities != "" {
 		return errors.New("-ca-out runs on the edge that reaches the destinations")
 	}
+	if s, err := e.Status(); err == nil {
+		roots, _ = e.LeaveOff(s, roots, o.update.named)
+	}
 	findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 	if (o.fix.on || o.fix.file != "") && devstack.Blocks(findings) {
 		n, err := fixValues(ctx, env, e, false, o.project, o.fix.file, findings)
@@ -435,12 +444,12 @@ func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []s
 	if err != nil {
 		return err
 	}
-	roots, off := s.LeaveOff(roots, o.update.named)
+	roots, off := e.LeaveOff(s, roots, o.update.named)
 	if err := keepCommits(ctx, &e, roots, s, o.update); err != nil {
 		return err
 	}
 	p, err := e.Preview(ctx, roots, s)
-	p.Warnings = append(p.Warnings, offNotice(p, off)...)
+	p.Warnings = append(p.Warnings, offNotice(p, append(off, e.LeaveOut(s, roots).Without...))...)
 	p.Report(err)
 	if err == nil {
 		e.Progress("Resolving repository revisions")
@@ -463,9 +472,8 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 		if err != nil {
 			return err
 		}
-		roots, _ = prior.LeaveOff(roots, o.update.named)
-		roots = prior.Roots(e.Env, roots)
-		p, err := e.Resolve(bound, roots)
+		roots, _ = e.LeaveOff(prior, roots, o.update.named)
+		p, err := e.LeaveOut(prior, roots).Resolve(bound, prior.Roots(e.Env, roots))
 		if err != nil {
 			return err
 		}
@@ -477,7 +485,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 	if err != nil {
 		return err
 	}
-	roots, _ = prior.LeaveOff(roots, o.update.named) // printState says what stays off
+	roots, _ = e.LeaveOff(prior, roots, o.update.named) // printState says what stays off
 	if err := keepCommits(bound, &e, roots, prior, o.update); err != nil {
 		return err
 	}
@@ -513,7 +521,7 @@ func keepCommits(ctx context.Context, e *devstack.Engine, roots []string, s devs
 	if e.Manifest.Mode != "hub" {
 		return nil
 	}
-	p, err := e.Resolve(ctx, s.Roots(e.Env, roots))
+	p, err := e.LeaveOut(s, roots).Resolve(ctx, s.Roots(e.Env, roots))
 	if err != nil {
 		return nil // reported by what follows
 	}
@@ -568,6 +576,9 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput, all bool) error {
 			fmt.Fprintf(env.Stdout, "    %s/%s @ %s\n", item.Repo, version.Branch, version.Commit)
 			if tree := version.Worktree; tree != nil {
 				fmt.Fprintf(env.Stdout, "    local worktree %s (uncommitted changes: %t)\n", tree.Digest, tree.Dirty)
+				if version.From != nil {
+					fmt.Fprintf(env.Stdout, "    sent from %s\n", sourceLabel(*version.From))
+				}
 			}
 			if version.DebugPort != 0 {
 				fmt.Fprintf(env.Stdout, "    JVM debugger at 127.0.0.1:%d\n", version.DebugPort)
@@ -617,7 +628,7 @@ func printStillRunning(env *module.Env, s devstack.State, roots []string, projec
 	}
 	for _, item := range s.Applied.Components {
 		if slices.Contains(roots, item.Name) {
-			fmt.Fprintf(env.Stdout, "Not stopped: %s, because what keeps running needs it (%s). It stops with the last of them.\n", item.Name, strings.Join(item.Reasons, ", "))
+			fmt.Fprintf(env.Stdout, "Not stopped: %s, because what keeps running needs it (%s). It stops with the last of them, or now, whatever they lose, with -force.\n", item.Name, strings.Join(item.Reasons, ", "))
 		}
 	}
 	left := false
@@ -639,7 +650,7 @@ func printStillRunning(env *module.Env, s devstack.State, roots []string, projec
 
 // offNotice says what was stopped by name and up leaves off; not what runs anyway because something needs it.
 func offNotice(p devstack.Plan, off []string) []string {
-	off = slices.DeleteFunc(slices.Clone(off), func(name string) bool {
+	off = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(off))), func(name string) bool {
 		return slices.ContainsFunc(p.Components, func(c devstack.Planned) bool { return c.Name == name })
 	})
 	if len(off) == 0 {

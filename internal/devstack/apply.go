@@ -77,6 +77,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 		return s, err
 	}
 	if !exact {
+		e = e.LeaveOut(s, roots)
 		roots = s.Roots(e.Env, roots)
 	}
 	p, err := e.Resolve(ctx, roots)
@@ -90,12 +91,15 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	}
 	s.Pending, s.PendingSource, s.Restoration, s.BroughtTried = &p, e.Source, "", s.BroughtPlan != nil
 	p.effectiveGroups = map[string]effectiveGroup{}
+	if err := e.stateStage(&s, "authorities", e.writeTrust); err != nil {
+		return s, err
+	}
 	if err := e.stateStage(&s, "validate", func() error { return e.validate(ctx, &p, roots, old, before) }); err != nil {
 		return s, err
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
 	changed := e.changed(ctx, p, &s)
-	for _, message := range append(e.outsideHosts(p), e.unsentMounts(p)...) {
+	for _, message := range slices.Concat(e.outsideHosts(p), e.unsentMounts(p), e.trustOverridden(p)) {
 		e.report("Warning: " + message)
 	}
 	e.reportElapsed("Resolve", resolveStarted)
@@ -145,18 +149,21 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	if err != nil {
 		return err
 	}
+	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
+	s.effective, s.change, s.Kept = effective, nil, false
+	if e.stopping != nil {
+		s.Off, s.Without = e.stopping.off, e.stopping.without
+	} else if next == nil || s.offEnvironment() != next.Environment {
+		s.Off, s.Without = nil, nil // everything of that environment is stopped: the next up starts from the whole selection
+	} else {
+		started := func(name string) bool { return slices.Contains(next.Requested, name) }
+		s.Off, s.Without = slices.DeleteFunc(slices.Clone(s.Off), started), slices.DeleteFunc(slices.Clone(s.Without), started)
+	}
+	s.BroughtPlan, s.BroughtTried = nil, false
 	s.Applied, s.Pending, s.Source, s.Fingerprint, s.FingerprintParts = next, nil, e.Source, "", nil
 	if next != nil {
 		s.FingerprintParts = next.fingerprintParts
 		s.Fingerprint = next.fingerprint // empty for deployments that are not a plain up (debug, stop): no fast path after them
-	}
-	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
-	s.effective, s.change, s.Kept = effective, nil, false
-	s.BroughtPlan, s.BroughtTried = nil, false
-	if next == nil {
-		s.Off = nil // everything is stopped: the next up starts from the whole selection
-	} else {
-		s.Off = slices.DeleteFunc(slices.Clone(s.Off), func(name string) bool { return slices.Contains(next.Requested, name) })
 	}
 	s.previous = history
 	if next != nil && len(s.stopped) > 0 {

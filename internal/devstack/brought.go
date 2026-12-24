@@ -65,7 +65,8 @@ func AppliedPlan(work string) (*Plan, error) {
 	if err != nil || s.BroughtPlan != nil || s.Applied == nil {
 		return s.BroughtPlan, err
 	}
-	p := &Plan{Project: s.Applied.Project, Environment: s.Applied.Environment, Revisions: s.Applied.Revisions, Worktrees: s.Applied.Worktrees, Services: s.Applied.Services}
+	p := &Plan{Project: s.Applied.Project, Environment: s.Applied.Environment, Revisions: s.Applied.Revisions, Worktrees: s.Applied.Worktrees, Services: s.Applied.Services,
+		Off: s.Off, Without: s.Without}
 	for _, item := range s.Applied.Components {
 		p.Components = append(p.Components, Planned{Name: item.Name, Kind: item.Kind, Repo: item.Repo, Branch: item.Branch})
 	}
@@ -94,6 +95,9 @@ func BringPlan(work string, p *Plan) error {
 		return err
 	}
 	s.BroughtPlan, s.BroughtTried = p, false
+	if p != nil {
+		s.Off, s.Without = p.Off, p.Without
+	}
 	return e.save(&s)
 }
 

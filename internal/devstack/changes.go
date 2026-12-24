@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Change is what an up would do with a component, and why.
@@ -21,6 +22,8 @@ type Change struct {
 type container struct {
 	Project, Service, Hash, Manifest string
 	Image, State, Health             string
+	Exit                             string   // how and when it stopped, when it did
+	Env                              []string // the values it runs with: only names are ever shown
 }
 
 // PlanChanges compares the plan with what Docker runs now, so a container stopped or replaced by hand counts too. What cannot be
@@ -117,7 +120,7 @@ func (e Engine) changes(ctx context.Context, p Plan, s *State) ([]Change, error)
 		case want == "":
 			add("recreate", "Compose could not compare it")
 		case slices.ContainsFunc(running, func(r container) bool { return r.Hash != want }):
-			add("recreate", e.differences(before, service, "its container was not created from the applied configuration"))
+			add("recreate", e.differences(before, service, otherConfiguration(running, service, s.Applied, item.Name)))
 		case slices.ContainsFunc(running, func(r container) bool { return !e.sameImage(ctx, service, r) }):
 			add("recreate", "its image changed")
 		case sharedChanged(applied[c.Group], models[c.Group]):
@@ -174,7 +177,7 @@ func (e Engine) containers(ctx context.Context) (map[string][]container, error) 
 	if len(bytes.TrimSpace(ids)) == 0 {
 		return found, nil
 	}
-	args := append(e.docker(), "inspect", "--format", "{{json .Config.Labels}} {{json .Image}} {{json .State}}")
+	args := append(e.docker(), "inspect", "--format", "{{json .Config.Labels}} {{json .Image}} {{json .State}} {{json .Config.Env}}")
 	out, err := e.Run(ctx, e.Work, nil, nil, append(args, strings.Fields(string(ids))...)...)
 	if err != nil {
 		return nil, errors.New("cannot inspect the Compose containers")
@@ -184,17 +187,31 @@ func (e Engine) containers(ctx context.Context) (map[string][]container, error) 
 		var labels map[string]string
 		var image string
 		var state struct {
-			Status string
-			Health *struct{ Status string }
+			Status     string
+			Health     *struct{ Status string }
+			ExitCode   int
+			OOMKilled  bool
+			FinishedAt time.Time
 		}
-		if err := errors.Join(decoder.Decode(&labels), decoder.Decode(&image), decoder.Decode(&state)); err != nil {
+		var env []string
+		if err := errors.Join(decoder.Decode(&labels), decoder.Decode(&image), decoder.Decode(&state), decoder.Decode(&env)); err != nil {
 			return nil, errors.New("cannot read the state of the Compose containers")
 		}
 		if strings.EqualFold(labels["com.docker.compose.oneoff"], "true") {
 			continue
 		}
 		c := container{Project: labels["com.docker.compose.project"], Service: labels["com.docker.compose.service"],
-			Hash: labels["com.docker.compose.config-hash"], Manifest: labels["com.docker.compose.image"], Image: image, State: state.Status}
+			Hash: labels["com.docker.compose.config-hash"], Manifest: labels["com.docker.compose.image"], Image: image, State: state.Status, Env: env}
+		if state.Status == "exited" && !state.FinishedAt.IsZero() {
+			why := ""
+			switch {
+			case state.OOMKilled:
+				why = ", out of memory"
+			case state.ExitCode == 137 || state.ExitCode == 143:
+				why = ", stopped by a signal such as docker stop"
+			}
+			c.Exit = fmt.Sprintf(" (code %d%s, %s)", state.ExitCode, why, state.FinishedAt.Local().Format("2006-01-02 15:04"))
+		}
 		if state.Health != nil {
 			c.Health = state.Health.Status
 		}
@@ -209,10 +226,35 @@ func allRunning(containers []container) bool {
 	})
 }
 
+// otherConfiguration explains a container that another configuration created although the applied one and the new one are equal: it
+// is from before, by gitsi or by hand. It names the variables that differ in the container itself, never their values.
+func otherConfiguration(running []container, service map[string]json.RawMessage, applied *Plan, name string) string {
+	reason := "its container was not created from the applied configuration"
+	if applied != nil && !slices.ContainsFunc(applied.Components, func(item Planned) bool { return item.Name == name }) {
+		reason = "its container is from an earlier deployment, and is not part of the applied selection"
+	}
+	var want map[string]*string
+	_ = json.Unmarshal(service["environment"], &want)
+	var names []string
+	for _, key := range sortedKeys(want) {
+		if want[key] == nil {
+			continue
+		}
+		value := key + "=" + strings.ReplaceAll(*want[key], "$$", "$") // Compose escapes it in its output
+		if slices.ContainsFunc(running, func(c container) bool { return !slices.Contains(c.Env, value) }) {
+			names = append(names, key)
+		}
+	}
+	if len(names) > 0 {
+		reason += "; variables " + strings.Join(names, ", ")
+	}
+	return reason
+}
+
 func notRunning(containers []container) string {
 	for _, c := range containers {
 		if c.State != "running" {
-			return "its container is " + c.State
+			return "its container is " + c.State + c.Exit
 		}
 		if c.Health != "" && c.Health != "healthy" {
 			return "its container is " + c.Health

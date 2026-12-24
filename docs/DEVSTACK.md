@@ -46,7 +46,7 @@ The same steps, in the same order, for every destination (replace names):
 
 ~~~text
 hub : gitsi devstack register                              # "Unchanged" when nothing differs
-edge: gitsi devstack config import --file values.json      # a key that belongs to the hub is refused, nothing written
+edge: gitsi devstack config import --file .env   # or a JSON; a key that belongs to the hub is refused, nothing written
 hub : gitsi devstack config set SHOP_DEV_REDIS_PASSWORD    # hidden prompt: no file, no chat
 edge: gitsi devstack doctor --project P --env dev --service S
 edge: gitsi devstack up     --project P --env dev --service S
@@ -86,7 +86,8 @@ x-devstack:
 ```
 
 - A profile accepts `address`, `provider`, `port`, `network`, `protocol`, `consumers` and `check`. `port` (the listener on the
-  hub's gateway) is derived from the name when omitted, and `network` from `routing.connect_network`; `protocol` and
+  hub's gateway) is derived from the name when omitted (two projects of one hub that run at once and share a dependency's name need a
+  `port` in one of them), and `network` from `routing.connect_network`; `protocol` and
   `consumers` are derived as for any target.
 - `served_by` names a runtime component that answers the dependency locally: selecting a consumer pulls it in (as a local
   backing), with no effect while the dependency is a remote target.
@@ -107,8 +108,8 @@ x-devstack:
 ### Certificate authorities
 
 A destination whose certificate a company's own authority signs is refused by the containers, although the edge, which knows that
-authority, reaches it. `doctor` and `up` warn of each one with the authority's name (for a registered project, and for checks that speak
-TLS). To make the consumers accept it, write the authorities from the edge, inside the project, and declare the file:
+authority, reaches it. `doctor` and `up` warn of each one with the authority's name (for checks that speak TLS). To make the
+consumers accept it, write the authorities from the edge, inside the project, and declare the file (it adds to a file that already has some):
 
 ```
 gitsi devstack doctor --project my-shop --env dev -ca-out certs/authorities.pem
@@ -250,7 +251,7 @@ turn back once it has compiled, so up to half as many images more can be in prog
 built in turn. The output shows how long each repository, build and stage took.
 
 `devstack up` reports stages, builds and service health checks as they run. Long activities show elapsed time, including
-when the build is running on the hub over SSH. `plan`, `stop`, `debug`, `undo` and `follow` also report progress.
+when the build is running on the hub over SSH. `plan`, `stop`, `debug`, `deploy`, `undo` and `follow` also report progress.
 Progress goes to stderr. Use `gitsi -q devstack ...` to suppress it, or redirect stdout to capture JSON.
 Maven and Docker output for native builds stays in the project's `build-logs` directory on the build host. When a command fails, the error ends with its last
 lines, with the values Gitsi passed to it hidden.
@@ -266,7 +267,7 @@ gitsi devstack config list --project my-shop --env local --service orders
 gitsi devstack config template --project my-shop --env local --service orders --out C:\private\hub-values.json
 ~~~
 
-Fill the template with the authorized values, then import the UTF-8 file.
+Fill the template with the authorized values, then import the UTF-8 file: a JSON object or a `.env`, such as the one you already have.
 
 ~~~powershell
 gitsi devstack config import --project my-shop --env local --file C:\private\hub-values.json
@@ -274,7 +275,8 @@ gitsi devstack config import --project my-shop --env local --file C:\private\hub
 
 The template includes only missing keys for this machine. Each placeholder is `null`, and importing requires strings. An empty
 template means the selected settings are present. `template` writes JSON to standard output by default, and `--out` creates a
-new file. `import` accepts `--file` or standard input and merges the supplied keys into the saved settings.
+new file. `import` accepts a `.env` or a JSON object, with `--file` or from standard input, and merges the
+supplied keys into the saved settings.
 
 `gitsi devstack config set KEY` stores one value typed at a hidden prompt (from a pipe it reads one line): the value is never an
 argument, so it stays out of shell history, the process list and any chat; `config list` and its JSON show only `configured` or
@@ -330,9 +332,14 @@ set `address` and the gateway's own networks (`GITSI_GATEWAY_NETWORKS` in [GATEW
 A project can use a gateway container instead, with `routing.gateway` and an optional start command or `routing.gateway_compose`.
 `gitsi update` does not reach it: `up`, `status` and `doctor` warn when it runs another version than the hub.
 
+To move a project from its container to the hub's own gateway, take `gateway`, `gateway_compose`, `address`, `connect_network` and
+the `network` of each dependency out of the manifest, run `docker stop <container>` on the hub, and then `up`: both listen on the same
+port, so they cannot run at once. The destinations are cut from the stop until that `up` ends. Remove the container afterwards.
+
 To use less of the hub, `gitsi devstack status` shows the memory and CPU of each component and of the whole stack, and
 `gitsi devstack stop --service <component or selection>` turns off what is not needed now. It stays off: the next `up` leaves it off and
-says so, until `up --service` names it again or the whole stack is stopped. What another selected service requires keeps running.
+says so, until `up --service` names it again or the whole stack is stopped. What another selected service requires keeps running, unless `stop`
+takes `-force`: then it stops too, with a warning that names what needed it.
 
 A successful `up` adds roots to the applied selection in the same environment. In a different environment it applies the new
 selection to the project's one active workspace. The existing selection serves while the hub builds the candidate, starts its
@@ -396,6 +403,21 @@ While that session lives, the hub records the proxy in a private file next to it
 none means a build without proxy, and several make the command stop and list them; `--via <edge>` picks one and `--no-proxy`
 skips it. The file goes away when the session closes, and records whose port no longer answers are deleted.
 
+### Deploy a local branch from an edge
+
+From the service's repository, on any edge:
+
+~~~powershell
+gitsi devstack deploy --project my-shop --service orders-api
+~~~
+
+The hub builds what you have, commits that were never pushed and uncommitted changes included, and replaces that service. Nothing is
+pushed to the origin, no port is opened and no tunnel stays. It works for a service of any technology. It needs what `debug` needs: a
+stack that ran `up` once, a branch that starts from a commit the hub's mirror has, and the features `exec` and `send`. Your copy does not have to be up to date with the mirror, so an edge without access to the origin can use it.
+
+`gitsi devstack status` marks the service as `(local copy)` with your branch, commit and machine, and an `up` leaves it as it is.
+`gitsi devstack undo` restores the previous deployment and `gitsi devstack follow` returns the service to the shared branch.
+
 ### Debug from an edge
 
 `gitsi devstack debug`, `undo` and `follow` also run on an edge, from the service's repository (or with `--project` and
@@ -407,7 +429,8 @@ skips it. The file goes away when the session closes, and records whose port no 
    everything else (commits after it, staged and unstaged changes, new files that are not ignored; the index of your repository is
    not touched). It goes to the hub's mailbox (at most 32 MiB, feature `send`).
 3. The hub recreates that commit from its mirror in `patches/<edge>/<repo>`, applies the patch, builds it and replaces the
-   service, with `--via`/`--no-proxy` as above. If the commit is not in the mirror it says to rebase onto `origin/<branch>`.
+   service, with `--via`/`--no-proxy` as above. If your history shares no commit with the mirror it says to rebase onto
+   `origin/<branch>`.
 
 4. The edge opens a tunnel from `127.0.0.1:<port>` on its own machine to the debugger's loopback port on the hub (the same port
    when it is free here, else the next one the system gives; it is printed). The IntelliJ Remote JVM Debug configuration is written
@@ -449,7 +472,7 @@ What is deployed keeps its commit: editing a value or a file never brings other 
 ~~~powershell
 gitsi devstack up                             # only your changes; each repository keeps its commit
 gitsi devstack up -update                     # also the new commits of every branch
-gitsi devstack up -update -only orders-api    # the new commits of this service's repository only
+gitsi devstack up -update -only orders-api    # the new commits of this service's repository only; -service says what is deployed
 gitsi devstack plan -update                   # what that would change
 ~~~
 
@@ -495,7 +518,7 @@ An initialization job runs again when its own definition (its values and mounts 
 
 ### One operation per project
 
-A project's workspace takes one operation at a time (`up`, `debug`, `undo`, `stop`, `follow`...). A second one stops at once with
+A project's workspace takes one operation at a time (`up`, `debug`, `deploy`, `undo`, `stop`, `follow`...). A second one stops at once with
 "another operation is deploying <project> (<who>, since <time>)"; run it again when the first one finishes.
 
 ### Build edits from the hub
@@ -559,7 +582,7 @@ The hub checks the selected mirror refs every 15 seconds. When a ref advances, i
 using the saved Compose configuration. A failed build or healthcheck keeps the previous selection. The watcher tries a new mirror
 revision when it arrives. Restart the watcher to retry a failed revision after fixing its prerequisites.
 
-An applied build from `debug` or `--worktree` stays active when its configured mirror branch advances. The watcher prints the new
+An applied build from `debug`, `deploy` or `--worktree` stays active when its configured mirror branch advances. The watcher prints the new
 commit and records it in `devstack status`, including advances that arrive between deployment and the first poll. Updates to
 other selected services continue to apply. Use `follow` to release an individual service back to the mirror.
 

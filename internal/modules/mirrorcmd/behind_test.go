@@ -1,11 +1,15 @@
 package mirrorcmd
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
 // A hub that changed machine with an older copy lacks what this edge had pushed: the next cycle pushes it again.
@@ -63,5 +67,36 @@ func TestADeletedBranchDoesNotStopTheOthers(t *testing.T) {
 	}
 	if got := r.bridgeRef("app", "refs/gitsi/mirror/main"); got != tip {
 		t.Fatalf("main stays at %s, want %s: %v\n%s", got, tip, err, r.out)
+	}
+}
+
+// The cycle that hears of the new hub may be about one branch (devstack up): what the hub lacks of the others is noticed too.
+func TestACycleOfOneBranchDoesNotHideTheOthersFromANewHub(t *testing.T) {
+	r := newRig(t)
+	r.origin("app", "main", "develop")
+	if err := r.do(add, "app", "https://origin.test/app.git", "-branch", "main", "-branch", "develop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.do(syncCmd); err != nil {
+		t.Fatal(err)
+	}
+	tip := r.bridgeRef("app", "refs/gitsi/mirror/develop")
+	run(t, filepath.Join(r.repos, "app.git"), "update-ref", "-d", "refs/gitsi/mirror/develop")
+	if _, err := machines.KeepMandate(machines.Mandate{Term: 2, Hub: machines.Machine{ID: strings.Repeat("a", 32)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.do(func(ctx context.Context, env *module.Env, _ []string) error {
+		if rr := syncRepo(ctx, config.MirrorRepo{Name: "app", URL: "https://origin.test/app.git", Branches: []string{"main"}}, bridgeFor(env)); rr.Error != "" {
+			return errors.New(rr.Error)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.do(syncCmd); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.bridgeRef("app", "refs/gitsi/mirror/develop"); got != tip {
+		t.Fatalf("the hub keeps %q, want %s\n%s", got, tip, r.out)
 	}
 }

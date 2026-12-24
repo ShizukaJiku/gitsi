@@ -43,4 +43,22 @@ func TestCheckoutReusesMatchingCommitAndCleansDestination(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dest, "untracked.txt")); !os.IsNotExist(err) {
 		t.Fatalf("checkout reuse left untracked file behind: %v", err)
 	}
+
+	// a git killed halfway (up cancelled) leaves its lock files: the next up must not trip over them for ever
+	for _, unfinished := range []bool{false, true} {
+		if unfinished {
+			git(dest, "update-ref", "-d", "--no-deref", "HEAD")
+		}
+		for _, name := range []string{"index.lock", "HEAD.lock"} {
+			if err := os.WriteFile(filepath.Join(dest, ".git", name), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := e.checkout(ctx, "sample", commit); err != nil {
+			t.Fatalf("checkout after an interrupted one (unfinished: %v): %v", unfinished, err)
+		}
+		if head := git(dest, "rev-parse", "HEAD"); head != commit {
+			t.Fatalf("HEAD = %s, want %s", head, commit)
+		}
+	}
 }

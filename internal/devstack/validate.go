@@ -58,15 +58,16 @@ func (e Engine) Check(ctx context.Context, roots []string) error {
 			return err
 		}
 		e.report("Resolving selected components and required dependencies")
+		s, unread := e.Status()
+		e := e.LeaveOut(s, roots)
 		p, err := e.Resolve(ctx, roots)
 		if err != nil {
 			return err
 		}
-		e.report(fmt.Sprintf("Resolved %d components in %s", len(p.Components), time.Since(started).Round(time.Millisecond)))
-		s, err := e.Status()
-		if err != nil {
-			return err
+		if unread != nil {
+			return unread
 		}
+		e.report(fmt.Sprintf("Resolved %d components in %s", len(p.Components), time.Since(started).Round(time.Millisecond)))
 		old, err := e.forPlan(ctx, s.Applied, s.Source)
 		if err != nil {
 			return err
@@ -153,7 +154,8 @@ func (e Engine) ValidateValues(ctx context.Context, p Plan) error {
 			result = config(c, []string{c.Service})
 		}
 		if result.runErr != nil {
-			problems = append(problems, componentFailure(item.Name, fmt.Errorf("invalid effective Compose configuration (sources: %s): %w", sources, result.runErr)))
+			problems = append(problems, componentFailure(item.Name, fmt.Errorf("invalid effective Compose configuration of %s (sources: %s): %w",
+				strings.Join(slices.Concat(e.Manifest.Compose[c.Group].Files, e.Manifest.Environments[e.Env].Overrides[c.Group]), ", "), sources, result.runErr)))
 			continue
 		}
 		keys := slices.Concat(c.Required, e.Manifest.Environments[e.Env].Required[item.Name])

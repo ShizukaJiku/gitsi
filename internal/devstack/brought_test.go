@@ -94,3 +94,46 @@ func TestAppliedPlanPrefersTheBroughtCommits(t *testing.T) {
 		t.Errorf("%+v %v", p, err)
 	}
 }
+
+func TestWhatWasStoppedByNameStaysOffOnTheNextHub(t *testing.T) {
+	from, to := fixture(t), fixture(t)
+	for _, e := range []Engine{from, to} {
+		if err := os.MkdirAll(e.Work, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := from.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Applied, s.Off, s.Without = &Plan{Environment: "dev"}, []string{"reports"}, []string{"mq"}
+	if err := from.save(&s); err != nil {
+		t.Fatal(err)
+	}
+	p, err := AppliedPlan(from.Work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := BringPlan(to.Work, p); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = to.Status(); err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{Env: "dev"}
+	if on, off := e.LeaveOff(s, []string{"api", "reports"}, nil); len(on) != 1 || len(off) != 1 || off[0] != "reports" {
+		t.Errorf("on %v off %v", on, off)
+	}
+	if got := e.LeaveOut(s, nil).Without; len(got) != 1 || got[0] != "mq" {
+		t.Errorf("without %v", got)
+	}
+	to.Run = func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+		return nil, nil
+	}
+	if err := to.recordSelection(t.Context(), &s, &Plan{Environment: "dev", Requested: []string{"api"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Off) != 1 || len(s.Without) != 1 {
+		t.Errorf("the first up here forgot them: %v %v", s.Off, s.Without)
+	}
+}

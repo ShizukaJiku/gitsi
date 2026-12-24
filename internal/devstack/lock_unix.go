@@ -18,7 +18,7 @@ func lockOS(work string) (func(), error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, errBusy
+		return nil, ErrBusy
 	}
 	return func() { f.Close() }, nil
 }

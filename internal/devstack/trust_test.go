@@ -131,3 +131,33 @@ func TestUntrustedNamesTheAuthorityUntilItIsDeclared(t *testing.T) {
 		t.Fatalf("its consumers mount their own: %+v", got)
 	}
 }
+
+func TestTrustSaysWhenADependencyReplacesItsVariableAndWhenItCannotBeWritten(t *testing.T) {
+	root := authority(t, "Example Corp Root")
+	text := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})
+	m, err := readTrusting(t, `{"file":"corp.pem","env":{"JAVA_OPTS":"-Dstore={truststore}"}}`, map[string][]byte{"corp.pem": text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{Manifest: m, Env: "dev", Work: t.TempDir()}
+	p := Plan{Components: []Planned{{Name: "app"}}}
+	if got := e.trustOverridden(p); got != nil {
+		t.Errorf("%q", got)
+	}
+	mq := m.Environments["dev"].Targets["mq"]
+	mq.Bindings = map[string]Binding{"app": {Env: map[string]string{"JAVA_OPTS": "-Dmq=1"}}}
+	m.Environments["dev"].Targets["mq"] = mq
+	if got := e.trustOverridden(p); len(got) != 1 || !strings.Contains(got[0], "dependency mq sets JAVA_OPTS") {
+		t.Errorf("%q", got)
+	}
+	if err := e.writeTrust(); err != nil {
+		t.Fatal(err)
+	}
+	e.Work = filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(e.Work, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.writeTrust(); err == nil {
+		t.Error("up must not start anything without the authorities")
+	}
+}

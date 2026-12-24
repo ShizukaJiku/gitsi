@@ -52,9 +52,7 @@ func TestHubRunDoctorDiagnosesThePinnedProjectAndReportsStaleSource(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply, ok := got.(struct {
-		Findings []devstack.Finding `json:"findings"`
-	})
+	reply, ok := got.(doctorReply)
 	if !ok {
 		t.Fatalf("doctor reply type %T", got)
 	}

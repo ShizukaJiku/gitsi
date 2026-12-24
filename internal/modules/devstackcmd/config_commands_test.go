@@ -172,7 +172,7 @@ func TestEdgeDoctorImportsOnlyMissingValuesAndRechecks(t *testing.T) {
 	env.Stdin = strings.NewReader("")
 	const revision = "0123456789abcdef"
 	req := request{Project: "shop", Environment: "dev", Revision: revision}
-	findings, err := checkEdge(t.Context(), env, &e, devstack.Plan{}, req, revision, fixMode{file: from})
+	findings, err := checkEdge(t.Context(), env, &e, devstack.Plan{}, req, revision, "", fixMode{file: from})
 	if err != nil || len(findings) != 0 || !fixed {
 		t.Fatalf("doctor recheck returned %+v, error %v", findings, err)
 	}

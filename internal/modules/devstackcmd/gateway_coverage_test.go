@@ -146,7 +146,7 @@ func TestGatewayControlSupervisionAndObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	unlock, err := waitEdgeSelectionLock(t.Context(), "sample")
+	unlock, err := waitEdgeSelectionLock(t.Context(), io.Discard, "sample")
 	if err != nil {
 		t.Fatal(err)
 	}

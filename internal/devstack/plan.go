@@ -57,13 +57,19 @@ type Engine struct {
 	Verbose bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
+	// Without are the components left out of every selection although others require them (stop -force).
+	Without []string
 	// CheckedRoots are the authorities (DER) the edge verified each destination's certificate with.
 	CheckedRoots map[string][]byte
 	// Transient: Source is a temporary copy of a revision, outside the workspace.
 	Transient  bool
 	images     map[string]string // image IDs read at once, while nothing is built
 	buildSlots chan struct{}     // the turns of what compiles while images are built; nil: no limit
+	stopping   *stoppedNames     // what a stop leaves off, recorded only with the selection it leaves
 }
+
+// stoppedNames are State's Off and Without after a stop.
+type stoppedNames struct{ off, without []string }
 
 func (e Engine) report(message string) {
 	if e.Progress != nil {
@@ -87,6 +93,8 @@ type Plan struct {
 	Errors           []string                   `json:"errors,omitempty"`
 	Warnings         []string                   `json:"warnings,omitempty"`
 	Changes          []Change                   `json:"changes,omitempty"` // only in a plan: what an up would do
+	Off              []string                   `json:"off,omitempty"`     // only in what another hub deployed: State's Off and Without
+	Without          []string                   `json:"without,omitempty"`
 	effectiveGroups  map[string]effectiveGroup
 	buildInputs      map[string]string
 	worktreeRefs     map[string]MirrorRef
@@ -115,6 +123,15 @@ type ServiceVersion struct {
 	Worktree  *WorktreeVersion `json:"worktree,omitempty"`
 	DebugPort int              `json:"debug_port,omitempty"`
 	Hold      bool             `json:"hold,omitempty"`
+	From      *EdgeSource      `json:"from,omitempty"`
+}
+
+// EdgeSource is where a source sent by an edge comes from: that machine, and the branch and commit it was on. They may exist
+// only there; ServiceVersion's own are the mirrored ones the changes were applied to.
+type EdgeSource struct {
+	Edge   string `json:"edge"`
+	Branch string `json:"branch,omitempty"` // empty: a detached HEAD
+	Commit string `json:"commit"`
 }
 
 // ServiceSource resolves an individual service's version before falling back to its repository.
@@ -134,6 +151,7 @@ func (p Plan) ServiceSource(item Planned) ServiceVersion {
 // host. The caller can independently validate edge inputs and Git references.
 func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan, error) {
 	e.report("Resolving the devstack selection")
+	e = e.LeaveOut(state, roots)
 	if state.Applied != nil && state.Applied.Environment == e.Env {
 		roots = slices.Concat(roots, state.Applied.Requested)
 		slices.Sort(roots)
@@ -163,7 +181,7 @@ func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan,
 	} else {
 		p.effectiveGroups = map[string]effectiveGroup{}
 		p.Report(e.ValidateValues(ctx, p))
-		p.Warnings = append(e.outsideHosts(p), e.unsentMounts(p)...)
+		p.Warnings = slices.Concat(e.outsideHosts(p), e.unsentMounts(p), e.trustOverridden(p))
 	}
 	return p, nil
 }
@@ -236,7 +254,11 @@ func (e Engine) graph(ctx context.Context) (graph, error) {
 	if err != nil {
 		return graph{}, err
 	}
-	return e.buildGraph(models)
+	g, err := e.buildGraph(models)
+	for name := range g.requires {
+		g.requires[name] = slices.DeleteFunc(g.requires[name], func(dep string) bool { return slices.Contains(e.Without, dep) })
+	}
+	return g, err
 }
 
 // buildGraph joins the manifest with Compose models already loaded. It does no I/O, so tests drive it in memory.

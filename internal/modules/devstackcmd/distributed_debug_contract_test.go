@@ -148,7 +148,7 @@ func TestDistributedDoctorChecksAnUnregisteredManifestLocally(t *testing.T) {
 	if len(hub.calls) != 0 {
 		t.Fatalf("a manifest-only doctor unexpectedly called the hub: %v", hub.calls)
 	}
-	if !strings.Contains(stdout.String(), "the hub was not asked") {
+	if !strings.Contains(stdout.String(), "The hub was NOT checked") {
 		t.Fatalf("doctor omitted its manifest-only scope note: %q", stdout.String())
 	}
 }

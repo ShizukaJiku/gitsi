@@ -234,3 +234,84 @@ func TestDistributedUpAsksTheOriginOnlyInTheMirrorSync(t *testing.T) {
 		t.Errorf("repositories synchronized: %d", synced)
 	}
 }
+
+// A project given with --manifest is checked by the hub too: it gets a copy, and an older hub that ignores it is said first.
+func TestDoctorSendsTheHubAProjectThatIsNotRegistered(t *testing.T) {
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	source := filepath.Join(t.TempDir(), "devstack.yml")
+	const content = `{"x-devstack":{"version":1,"project":"shop","mode":"hub","environments":{"dev":{}},"components":{"api":{"kind":"virtual"}},"selections":{"default":["api"]}}}`
+	if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := devstack.Read(t.Context(), nil, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		bundle bool
+		first  string
+	}{{"current hub", true, "On the hub: undefined network"}, {"older hub", false, "The hub was NOT checked"}} {
+		t.Run(c.name, func(t *testing.T) {
+			h := &hubFake{ops: map[string]hubop.Handler{
+				"devstack.status": answer(devstack.State{Stage: "idle"}),
+				"devstack.doctor": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+					var req request
+					if err := json.Unmarshal(raw, &req); err != nil || req.Item == "" || req.Revision != "" {
+						t.Errorf("doctor request = %+v %v", req, err)
+					}
+					return map[string]any{"bundle": c.bundle, "findings": []devstack.Finding{{Side: "hub", Level: "blocking", Message: "undefined network"}}}, nil
+				},
+			}}
+			env, stdout, _ := edgeEnv(h)
+			env.Quiet, env.Config.Policy.Audit, env.Config.Policy.AllowSend = true, false, true
+			env.Transport = bundleTransport{hubFake: h, store: &mailbox.Store{Root: t.TempDir()}}
+			err := (mod{}).distributed(t.Context(), env, "doctor", source, "", devstack.Engine{Env: "dev", Manifest: manifest}, []string{"api"}, false, fixMode{}, updateMode{}, false, false, false)
+			if (err != nil) != c.bundle || !strings.HasPrefix(stdout.String(), c.first) {
+				t.Fatalf("%v\n%s", err, stdout)
+			}
+		})
+	}
+}
+
+// With send off nothing leaves the machine, and what the hub lacks does not stop the edge from storing its own values.
+func TestDoctorOfAProjectNotRegisteredKeepsToThisMachine(t *testing.T) {
+	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
+	source := filepath.Join(t.TempDir(), "devstack.yml")
+	const content = `{"x-devstack":{"version":1,"project":"shop","mode":"hub","compose":{"g":{"files":["compose.yml"]}},"routing":{"proxy":"proxy","routes":{}},"environments":{"dev":{"targets":{"db":{"address_var":"DB_ADDR","port":19001}}}},"components":{"api":{"kind":"virtual","requires":["db"]},"db":{"kind":"virtual"},"proxy":{"kind":"infra","group":"g","service":"proxy"}},"selections":{"default":["api"]}}}`
+	if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(source), "compose.yml"), []byte(`{"services":{"proxy":{"image":"proxy:1"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := &hubFake{ops: map[string]hubop.Handler{"devstack.doctor": answer(doctorReply{Bundle: true,
+		Findings: []devstack.Finding{{Side: "hub", Level: "blocking", Subject: "api", Key: "DB_PASSWORD", Message: "missing"},
+			{Side: "edge", Level: "blocking", Subject: "db", Key: "DB_ADDR", Message: "missing"}}}),
+		"devstack.setvalues": func(context.Context, json.RawMessage, func(hubop.Event)) (any, error) {
+			return nil, errors.New("no project shop is registered")
+		}}}
+	env, _, _ := edgeEnv(h)
+	env.Quiet, env.Config.Policy.Audit, env.Config.Policy.AllowSend = true, false, true
+	store := &mailbox.Store{Root: t.TempDir()}
+	env.Transport = bundleTransport{hubFake: h, store: store}
+	manifest, err := devstack.Read(t.Context(), nil, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := devstack.Engine{Env: "dev", Manifest: manifest, Work: t.TempDir()}
+	values := filepath.Join(t.TempDir(), ".env")
+	if err := os.WriteFile(values, []byte("DB_PASSWORD=x\nDB_ADDR=db.example.test:5432\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	findings, err := checkEdge(t.Context(), env, &e, devstack.Plan{}, request{Project: "shop"}, "", source, fixMode{file: values})
+	if err != nil || !devstack.Blocks(findings) || !slices.Equal(h.calls, []string{"devstack.doctor", "devstack.setvalues", "devstack.doctor"}) || e.EdgeValue("DB_ADDR") != "db.example.test:5432" {
+		t.Fatalf("%+v %v calls %v", findings, err, h.calls)
+	}
+	h.calls = nil
+	env.Config.Policy.AllowSend = false
+	findings = edgeFindings(t.Context(), env, &e, devstack.Plan{}, request{Project: "shop"}, "", source, true)
+	if len(findings) != 1 || findings[0].Subject != hubUnchecked || len(h.calls) != 0 {
+		t.Fatalf("%+v calls %v", findings, h.calls)
+	}
+}

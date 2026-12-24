@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -96,6 +97,47 @@ func TestListenerPreparationRejectsIncompleteSnapshotsAndInvalidCandidates(t *te
 		}
 		if _, err := e.prepareListeners(t.Context(), e, nil, plan, false); err == nil || !strings.Contains(err.Error(), tc.message) {
 			t.Fatalf("prepare with %s returned %v", tc.reply, err)
+		}
+	}
+}
+
+// The container has to be stopped before the hub's own gateway can listen, so by then it does not answer.
+func TestAStoppedGatewayHasNoListenerToRetire(t *testing.T) {
+	const name = "db"
+	plan := &Plan{Project: "shop", Components: []Planned{{Name: name, Kind: "remote", Port: 9100, Network: "loopback"}}}
+	key := gateway.DevstackListenerName("shop", name)
+	e := Engine{Manifest: Manifest{Routing: &Routing{}}, Candidates: map[string]*gateway.DevstackListener{key: {Port: 9100, Network: "loopback", Edge: "laptop", Revision: 2}}}
+	silent := errors.New("container is not running")
+	e.Gateway = func(_ context.Context, engine Engine, _ gateway.Command) (json.RawMessage, error) {
+		if engine.gatewayContainer() == "old" {
+			return nil, silent
+		}
+		return json.Marshal(map[string]*gateway.DevstackListener{key: nil})
+	}
+	own := e // from the hub's own gateway to a container: only one that does not run has nothing to retire
+	own.Manifest.Routing = &Routing{Gateway: "new"}
+	for failure, gone := range map[error]bool{gateway.ErrNotRunning: true, errors.New("timed out"): false} {
+		own.Gateway = func(_ context.Context, engine Engine, _ gateway.Command) (json.RawMessage, error) {
+			if engine.gatewayContainer() == "" {
+				return nil, failure
+			}
+			return json.Marshal(map[string]*gateway.DevstackListener{key: nil})
+		}
+		if _, err := own.prepareListeners(t.Context(), Engine{Manifest: Manifest{Routing: &Routing{}}}, plan, plan, false); (err == nil) != gone {
+			t.Errorf("%v: %v", failure, err)
+		}
+	}
+	for _, c := range []struct {
+		running string
+		docker  error
+		changes int
+	}{{"", nil, 1}, {"old\n", nil, 0}, {"", errors.New("docker is down"), 0}} {
+		old := Engine{Manifest: Manifest{Routing: &Routing{Gateway: "old"}}, Run: func(context.Context, string, map[string]string, io.Reader, ...string) ([]byte, error) {
+			return []byte(c.running), c.docker
+		}}
+		changes, err := e.prepareListeners(t.Context(), old, plan, plan, false)
+		if len(changes) != c.changes || (err == nil) != (c.changes == 1) || err != nil && !errors.Is(err, silent) {
+			t.Errorf("%+v: %+v, %v", c, changes, err)
 		}
 	}
 }

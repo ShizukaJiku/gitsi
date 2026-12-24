@@ -149,6 +149,9 @@ func detail(p devstack.Plan, c devstack.Planned, destinations map[string]string)
 		}
 		if v.Worktree != nil {
 			text += " (local copy)"
+			if v.From != nil {
+				text += " from " + sourceLabel(*v.From)
+			}
 		}
 		if v.DebugPort != 0 {
 			text += fmt.Sprintf(" debug:%d", v.DebugPort)

@@ -18,6 +18,7 @@ import (
 type Development struct {
 	Action, Service, Repository, Worktree string
 	Port                                  int
+	From                                  *EdgeSource // the edge's own branch and commit, when the source came from one
 }
 
 // Keep scoped debug and undo deployments on a same-profile apply. A worktree
@@ -153,16 +154,19 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 	}
 	build := Plan{Components: []Planned{item}, Revisions: map[string]string{item.Repo: ""}}
 	switch d.Action {
-	case "debug":
-		if c.Debug != "jvm" {
+	case "debug", "deploy": // deploy is debug without the debugger: any technology, no port
+		if d.Action == "debug" && c.Debug != "jvm" {
 			return s, fmt.Errorf("%s does not declare JVM debugging in the applied manifest", item.Name)
 		}
 		e.Worktrees = map[string]string{item.Repo: d.Worktree}
 		if err := e.ResolveVersions(ctx, &build); err != nil {
 			return s, err
 		}
-		port := version.DebugPort
-		if d.Port != 0 || port == 0 {
+		port := 0
+		if d.Action == "debug" {
+			port = version.DebugPort
+		}
+		if d.Action == "debug" && (d.Port != 0 || port == 0) {
 			port, err = availableDebugPort(d.Port, version.DebugPort)
 			if err != nil {
 				return s, err
@@ -172,7 +176,7 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 			return s, err
 		}
 		tree := build.Worktrees[item.Repo]
-		version = ServiceVersion{Commit: tree.Commit, Branch: tree.Branch, Worktree: &tree, DebugPort: port, Hold: true}
+		version = ServiceVersion{Commit: tree.Commit, Branch: tree.Branch, Worktree: &tree, DebugPort: port, Hold: true, From: d.From}
 	case "follow":
 		if e.Bridge == "" {
 			return s, errors.New("following a branch requires the hub's mirror directory")

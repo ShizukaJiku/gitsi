@@ -63,6 +63,33 @@ func (e Engine) MirrorHead(ctx context.Context, repo string) (branch, commit str
 	return r.Branch, strings.TrimSpace(string(out)), nil
 }
 
+// MirrorBase returns the first of commits, an edge's history from the newest, that the hub's mirror of repo has in its branch
+// ("" when none is).
+func (e Engine) MirrorBase(ctx context.Context, repo string, commits []string) (string, error) {
+	e, err := e.appliedEngine()
+	if err != nil {
+		return "", err
+	}
+	if _, err := e.mirrored(repo); err != nil {
+		return "", err
+	}
+	dir, ref := e.mirrorLocation(repo)
+	out, err := e.worktreeGit(ctx, dir, "rev-list", ref)
+	if err != nil {
+		return "", err
+	}
+	has := map[string]bool{}
+	for commit := range strings.FieldsSeq(string(out)) {
+		has[commit] = true
+	}
+	for _, commit := range commits {
+		if has[commit] {
+			return commit, nil
+		}
+	}
+	return "", nil
+}
+
 // PatchedTree recreates, under the workspace, the tree of repo as the hub's mirror has it at base with the edge's uncommitted
 // changes (a git diff, possibly empty) applied, and returns its directory. Nothing outside the workspace is touched, and the
 // previous tree of that edge and repository is replaced.

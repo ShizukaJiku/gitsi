@@ -155,7 +155,7 @@ func toolChecks(ctx context.Context, d Deps, rs *[]Result, tools ...string) {
 			add(rs, Fail, "tool "+t, "not found on the PATH")
 			continue
 		}
-		if (t == "ssh" || t == "scp") && !strings.Contains(strings.ToLower(p), `\system32\openssh\`) {
+		if transport.IsWindows(hostOS) && (t == "ssh" || t == "scp") && !strings.Contains(strings.ToLower(p), `\system32\openssh\`) {
 			add(rs, Warn, "tool "+t, "%s is not Windows' OpenSSH (System32\\OpenSSH); gitsi is tested with that one", p)
 			continue
 		}

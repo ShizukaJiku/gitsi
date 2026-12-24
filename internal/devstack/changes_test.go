@@ -78,7 +78,8 @@ func newPlanned(t *testing.T) *planned {
 				oneoff := fmt.Sprint(c["oneoff"] == true)
 				labels, _ := json.Marshal(map[string]any{"com.docker.compose.project": "example-sample", "com.docker.compose.service": c["service"],
 					"com.docker.compose.config-hash": c["hash"], "com.docker.compose.image": "m-" + fmt.Sprint(c["image"]), "com.docker.compose.oneoff": oneoff})
-				fmt.Fprintf(&out, "%s %q {\"Status\":%q,\"Health\":{\"Status\":%q}}\n", labels, c["image"], c["state"], c["health"])
+				env, _ := json.Marshal(c["env"])
+				fmt.Fprintf(&out, "%s %q {\"Status\":%q,\"Health\":{\"Status\":%q},\"ExitCode\":143,\"FinishedAt\":\"2026-01-02T03:04:05Z\"} %s\n", labels, c["image"], c["state"], c["health"], env)
 			}
 			return out.Bytes(), nil
 		}
@@ -115,11 +116,20 @@ func TestPlanSaysWhatAnUpWouldTouch(t *testing.T) {
 			f.model = strings.NewReplacer(`"source":"d"`, `"source":"e"`, `"api:1"`, `"api:2"`).Replace(f.model)
 			f.hashes = strings.Replace(f.hashes, "h-api", "h-new", 1)
 		}, map[string]string{"api": "recreate image; mounts /data"}},
-		"replaced by hand":   {func(f *planned) { f.containers[1]["hash"] = "other" }, map[string]string{"api": "recreate its container was not created"}},
-		"stopped by hand":    {func(f *planned) { f.containers[1]["state"] = "exited" }, map[string]string{"api": "start its container is exited"}},
-		"unhealthy":          {func(f *planned) { f.containers[0]["health"] = "unhealthy" }, map[string]string{"db": "start its container is unhealthy"}},
-		"removed":            {func(f *planned) { f.containers = f.containers[:1] }, map[string]string{"api": "start it has no container"}},
-		"one replica is old": {func(f *planned) { f.containers = append(f.containers, running("api", "old", "id-api")) }, map[string]string{"api": "recreate"}},
+		"replaced by hand": {func(f *planned) { f.containers[1]["hash"] = "other" }, map[string]string{"api": "recreate its container was not created"}},
+		"replaced by hand, with another value": {func(f *planned) {
+			f.containers[1]["hash"], f.containers[1]["env"] = "other", []string{"KEY=x", "SAME=1"}
+		},
+			map[string]string{"api": "recreate its container was not created from the applied configuration; variables KEY"}},
+		"from before the applied selection": {func(f *planned) {
+			f.containers[1]["hash"], f.s.Applied.Components = "other", f.s.Applied.Components[:1]
+			f.containers[1]["env"] = []string{"KEY=old-secret", "SAME=1"}
+		}, map[string]string{"api": "recreate its container is from an earlier deployment, and is not part of the applied selection"}},
+		"stopped by a signal": {func(f *planned) { f.containers[1]["state"] = "exited" }, map[string]string{"api": "start its container is exited (code 143, stopped by a signal such as docker stop, 2026-01-0"}},
+		"stopped by hand":     {func(f *planned) { f.containers[1]["state"] = "exited" }, map[string]string{"api": "start its container is exited"}},
+		"unhealthy":           {func(f *planned) { f.containers[0]["health"] = "unhealthy" }, map[string]string{"db": "start its container is unhealthy"}},
+		"removed":             {func(f *planned) { f.containers = f.containers[:1] }, map[string]string{"api": "start it has no container"}},
+		"one replica is old":  {func(f *planned) { f.containers = append(f.containers, running("api", "old", "id-api")) }, map[string]string{"api": "recreate"}},
 		"a leftover of compose": {func(f *planned) {
 			c := running("api", "old", "x")
 			c["oneoff"] = true

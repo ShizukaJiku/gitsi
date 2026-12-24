@@ -39,6 +39,19 @@ func TestEdgeChecksOfAUnixHub(t *testing.T) {
 	}
 }
 
+// On an edge with Linux or macOS the diagnosis neither asks for Windows' OpenSSH nor vouches for ports it cannot read.
+func TestEdgeChecksOnUnix(t *testing.T) {
+	old := hostOS
+	hostOS = "linux"
+	defer func() { hostOS = old }()
+	d := deps(nil, netstatSample)
+	d.LookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	l := levels(EdgeChecks(t.Context(), cfg(), fakeTr{}, d, Options{Layout: annLayout}))
+	if _, vouched := l["edge client only"]; vouched || l["tool ssh"] != Pass || l["tool scp"] != Pass || l["listening ports"] != Info {
+		t.Fatalf("%v", l)
+	}
+}
+
 func TestHubChecksOnUnixRunNoPowerShell(t *testing.T) {
 	old := hostOS
 	hostOS = "linux"

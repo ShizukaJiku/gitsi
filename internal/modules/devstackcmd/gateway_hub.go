@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -60,8 +61,8 @@ func hubGateway(ctx context.Context, e devstack.Engine, cmd gateway.Command) (js
 	}
 	status := gateway.Command{Verb: "status"}
 	if raw, err := call(ctx, status); err == nil {
-		if routing != nil && routing.Gateway != "" || gatewayVersion(raw) == version.Version {
-			return raw, nil
+		if routing != nil && !routing.OwnGateway() || gatewayVersion(raw) == version.Version {
+			return raw, nil // the project's own, or one the user runs with their settings: not replaced
 		}
 		if _, err := call(ctx, gateway.Command{Verb: "down"}); err != nil { // the one from before an update
 			return nil, fmt.Errorf("stop the gateway of another gitsi version: %w", err)
@@ -75,6 +76,8 @@ func hubGateway(ctx context.Context, e devstack.Engine, cmd gateway.Command) (js
 		if err := e.EnsureGateway(ctx); err != nil {
 			return nil, fmt.Errorf("start project gateway: %w", err)
 		}
+	} else if err := portFree(ctx, e, opts.Control); err != nil {
+		return nil, err
 	} else if err := startHub(ctx); err != nil {
 		return nil, err
 	}
@@ -92,9 +95,9 @@ func gatewayVersion(status json.RawMessage) string {
 	return s.Version
 }
 
-// oldGateway is the warning for a project gateway container that runs another gitsi than this one: `gitsi update` does not reach it.
+// oldGateway is the warning for a gateway of the project or of the user that runs another gitsi than this one: `gitsi update` does not reach it.
 func oldGateway(r *devstack.Routing, status json.RawMessage) string {
-	if r == nil || r.Gateway == "" {
+	if r == nil || r.OwnGateway() {
 		return ""
 	}
 	running := gatewayVersion(status)
@@ -104,8 +107,31 @@ func oldGateway(r *devstack.Routing, status json.RawMessage) string {
 	if running == "" {
 		running = "older than 5.1.0"
 	}
+	if r.Gateway == "" {
+		return fmt.Sprintf("the gateway of the hub runs gitsi %s and this machine %s: restart it, or take address out of routing so that gitsi starts and updates it", running, version.Version)
+	}
 	return fmt.Sprintf("the gateway container %s runs gitsi %s and this machine %s: build its image again and remove the container (up creates it), or take gateway, its compose and address out of routing to use the gitsi of the hub",
 		r.Gateway, running, version.Version)
+}
+
+// portFree refuses to start the hub's gateway where something else listens, usually the container a project used until now: it would
+// fail out of sight, and stopping that container cuts what runs through it, which is for the person to decide.
+func portFree(ctx context.Context, e devstack.Engine, control string) error {
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", control)
+	if err != nil {
+		return nil
+	}
+	conn.Close()
+	_, port, _ := net.SplitHostPort(control)
+	args := []string{"docker"}
+	if e.DockerContext != "" {
+		args = append(args, "--context", e.DockerContext)
+	}
+	out, _ := e.Run(ctx, e.Source, nil, nil, append(args, "ps", "--filter", "publish="+port, "--format", "{{.Names}}")...)
+	if name := strings.TrimSpace(string(out)); name != "" {
+		return fmt.Errorf("the container %s holds %s, where the gitsi of the hub has to listen: run `docker stop %s` on the hub (it cuts what is connected through it) and then this command again", name, control, name)
+	}
+	return fmt.Errorf("another program holds %s, where the gitsi of the hub has to listen: close it and run this command again", control)
 }
 
 // startHub starts the hub's gateway on its own: it goes on after the ssh session of the up that needed it.

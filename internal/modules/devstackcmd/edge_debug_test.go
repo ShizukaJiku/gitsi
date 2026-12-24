@@ -96,13 +96,23 @@ func TestWorkingPatchCoversEveryChangeAndLeavesTheIndexAlone(t *testing.T) {
 func TestPatchBaseIsWhereTheHistoriesMeet(t *testing.T) {
 	dir, first, git := edgeRepo(t)
 	head := git("rev-parse", "HEAD")
-	if got, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: first}); err != nil || got != first {
+	if got, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: first}, nil); err != nil || got != first {
 		t.Fatalf("mirror behind: %q %v", got, err)
 	}
-	if got, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: head}); err != nil || got != head {
+	if got, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: head}, nil); err != nil || got != head {
 		t.Fatalf("same commit: %q %v", got, err)
 	}
-	if _, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: strings.Repeat("b", 40)}); err == nil || !strings.Contains(err.Error(), "fetch origin") {
+	var sent []string
+	ahead := func(base string) func([]string) (string, error) {
+		return func(commits []string) (string, error) { sent = commits; return base, nil }
+	}
+	if got, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: strings.Repeat("b", 40)}, ahead(first)); err != nil || got != first {
+		t.Fatalf("a mirror ahead of this repository: the hub says where they meet: %q %v", got, err)
+	}
+	if len(sent) != 2 || sent[0] != head || sent[1] != first {
+		t.Fatalf("the history goes from the newest: %v", sent)
+	}
+	if _, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: strings.Repeat("b", 40)}, ahead("")); err == nil || !strings.Contains(err.Error(), "fetch origin") {
 		t.Fatalf("a mirror commit this repository lacks: %v", err)
 	}
 }
@@ -155,6 +165,37 @@ func TestEdgeDebugAsksTheHubAndSendsTheBase(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "JVM debugger at 127.0.0.1:5005 on the hub") {
 		t.Fatalf("output: %q", stdout.String())
+	}
+}
+
+func TestEdgeDeploySaysWhereTheSourceComesFromAndOpensNothing(t *testing.T) {
+	dir, _, git := edgeRepo(t)
+	git("switch", "--quiet", "--create", "feat/local-only")
+	head := git("rev-parse", "HEAD")
+	t.Chdir(dir)
+	var last debugArgs
+	hub := &hubFake{ops: map[string]hubop.Handler{"devstack.develop": func(_ context.Context, raw json.RawMessage, _ func(hubop.Event)) (any, error) {
+		last = debugArgs{}
+		err := json.Unmarshal(raw, &last)
+		return debugResult{Project: "shop", Service: "web", Environment: "local", Branch: "development", Mirror: head, Commit: head}, err
+	}}}
+	env, stdout, _ := edgeEnv(hub)
+	env.Quiet = true
+	if err := edgeDevelop(t.Context(), env, "deploy", developOptions{project: "shop", service: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	if last.Action != "deploy" || last.Head != head || last.Branch != "feat/local-only" || last.Base != head || last.validate() != nil {
+		t.Fatalf("request: %+v (%v)", last, last.validate())
+	}
+	if out := stdout.String(); !strings.Contains(out, "feat/local-only@") || strings.Contains(out, "debugger") {
+		t.Fatalf("output: %q", out)
+	}
+	old := &hubFake{ops: map[string]hubop.Handler{"devstack.develop": func(context.Context, json.RawMessage, func(hubop.Event)) (any, error) {
+		return nil, invalidRequest("invalid devstack debug request")
+	}}}
+	env, _, _ = edgeEnv(old)
+	if err := edgeDevelop(t.Context(), env, "deploy", developOptions{project: "shop", service: "web"}); err == nil || !strings.Contains(err.Error(), "gitsi update") {
+		t.Fatalf("a hub that does not know deploy: %v", err)
 	}
 }
 

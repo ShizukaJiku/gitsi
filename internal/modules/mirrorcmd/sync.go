@@ -277,6 +277,16 @@ func followHub(ctx context.Context, g *gitx.Git, dir, name string, branches []st
 	if err != nil {
 		return err
 	}
+	all, err := refs(ctx, g) // the term is of the whole repository, and this cycle may be about one branch only
+	if err != nil {
+		return err
+	}
+	branches = slices.Clone(branches)
+	for name := range all {
+		if b, ok := strings.CutPrefix(name, pushedNS); ok && !slices.Contains(branches, b) {
+			branches = append(branches, b)
+		}
+	}
 	if err := relearn(ctx, g, url, branches); err != nil {
 		return fmt.Errorf("the hub changed machine and what it has could not be read: %w", err)
 	}

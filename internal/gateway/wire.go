@@ -202,6 +202,9 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	return result.Data, nil
 }
 
+// Absent says that err means that the gateway asked does not run: nothing listens there, or the gateway of someone else does.
+func Absent(err error) bool { return errors.Is(err, ErrNotRunning) || errors.Is(err, errOtherGateway) }
+
 // CheckSSHFrame separates the remote SSH bridge from private CLI control.
 func CheckSSHFrame(frame proto.Frame) error {
 	var first message

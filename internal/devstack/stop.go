@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 )
 
-// Stop removes the requested roots and stops services outside the remaining dependency closure.
+// Stop removes the requested roots and stops services outside the remaining dependency closure; with Force, also what that closure
+// needs of them.
 func (e Engine) Stop(ctx context.Context, roots []string) (s State, err error) {
 	release, err := lock(e.Work)
 	if err != nil {
@@ -43,9 +45,28 @@ func (e Engine) Stop(ctx context.Context, roots []string) (s State, err error) {
 	if s.Applied != nil {
 		e.Versions = s.Applied.Revisions
 	}
+	var off, without []string // of this environment: what another hub brought may be about another one
+	if s.offEnvironment() == e.Env {
+		off, without = s.Off, s.Without
+	}
+	e.Without = without
+	var forced []string
+	if e.Force && len(roots) > 0 {
+		if forced, err = e.neededBy(ctx, keep, roots); err != nil {
+			return s, err
+		}
+		e.Without = slices.Concat(without, forced)
+	}
 	next, err := e.Resolve(ctx, keep)
 	if err != nil {
 		return s, err
+	}
+	if e.Force {
+		for _, item := range next.Components {
+			if slices.Contains(roots, item.Name) { // only the routing proxy: the routes need it, not a component
+				return s, fmt.Errorf("%s cannot be stopped while the destinations it routes stay (%s): stop them too", item.Name, strings.Join(item.Reasons, ", "))
+			}
+		}
 	}
 	if s.Applied != nil {
 		for i := range next.Components {
@@ -120,11 +141,40 @@ func (e Engine) Stop(ctx context.Context, roots []string) (s State, err error) {
 		err = e.commitSelection(ctx, &s, nil, "")
 	} else {
 		for _, name := range roots {
-			if slices.Contains(s.Applied.Requested, name) && !slices.Contains(s.Off, name) {
-				s.Off = append(s.Off, name)
+			if (slices.Contains(forced, name) || slices.Contains(s.Applied.Requested, name)) && !slices.Contains(off, name) {
+				off = append(slices.Clone(off), name)
 			}
 		}
+		e.stopping = &stoppedNames{off, e.Without}
 		err = e.commitSelection(ctx, &s, &next, s.effective)
 	}
 	return s, err
+}
+
+// neededBy returns, of names, what a component that keeps running with keep requires, and warns about each: those are the ones to
+// leave out. What only another of names requires comes back with it.
+func (e Engine) neededBy(ctx context.Context, keep, names []string) ([]string, error) {
+	whole, err := e.Resolve(ctx, keep)
+	if err != nil {
+		return nil, err
+	}
+	e.Without = slices.Concat(e.Without, names)
+	left, err := e.Resolve(ctx, keep)
+	if err != nil {
+		return nil, err
+	}
+	var needed []string
+	for _, name := range names {
+		var by []string
+		for _, item := range whole.Components {
+			if slices.Contains(item.Requires, name) && slices.ContainsFunc(left.Components, func(c Planned) bool { return c.Name == item.Name }) {
+				by = append(by, item.Name)
+			}
+		}
+		if len(by) > 0 {
+			needed = append(needed, name)
+			e.report(fmt.Sprintf("Warning: stopping %s although it is required by %s", name, strings.Join(by, ", ")))
+		}
+	}
+	return needed, nil
 }

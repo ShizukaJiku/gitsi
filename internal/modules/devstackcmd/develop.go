@@ -28,6 +28,7 @@ func developmentCommands() []module.Command {
 	commands := []module.Command{{Group: "devstack", Name: "projects", JSON: true, Summary: "List registered and applied devstacks on the hub", Roles: module.Hub, Run: listProjects}}
 	for _, def := range []struct{ name, summary string }{
 		{"debug", "Build the working copy and replace its service with a JVM debugger"},
+		{"deploy", "Build the working copy and replace its service, without pushing the branch"},
 		{"undo", "Restore the previous deployment of the selected service"},
 		{"follow", "Deploy the latest mirror revision and resume automatic updates"},
 		{"test", "Run the Maven tests of the working copy; deploys nothing"},
@@ -36,7 +37,7 @@ func developmentCommands() []module.Command {
 		if def.name == "debug" {
 			flags = append(flags, "-port", "-idea", "-no-tunnel")
 		}
-		if def.name == "debug" || def.name == "follow" {
+		if buildsSource(def.name) || def.name == "follow" {
 			flags = append(flags, "-via", "-no-proxy")
 		}
 		if def.name == "test" {
@@ -232,7 +233,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 	var port int
 	var idea, noProxy, noTunnel bool
 	var filter, via string
-	if action == "debug" || action == "follow" {
+	if buildsSource(action) || action == "follow" {
 		fs.StringVar(&via, "via", "", "edge whose build proxy the hub's build uses (default: the only one open)")
 		fs.BoolVar(&noProxy, "no-proxy", false, "build without a proxy from an edge")
 	}
@@ -261,7 +262,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 		return edgeDevelop(ctx, env, action, developOptions{project: *project, service: *service, port: port, via: via, noProxy: noProxy,
 			noTunnel: noTunnel, idea: idea, explicitIdea: explicitIdea(fs)})
 	}
-	fromRepo := action == "debug" || action == "test" || *project == "" || *service == ""
+	fromRepo := buildsSource(action) || action == "test" || *project == "" || *service == ""
 	dir, repos := "", map[string]bool{}
 	if fromRepo {
 		dir, repos, err = repoContext(ctx)
@@ -283,7 +284,7 @@ func develop(ctx context.Context, env *module.Env, action string, args []string)
 		return err
 	}
 	e := devstack.Engine{Work: chosen.project.work, Run: devstack.ExecOn("hub"), DockerContext: "default", Gateway: hubGateway, Bridge: filepath.FromSlash(lay.Repos)}
-	if (action == "debug" || action == "follow") && !noProxy {
+	if (buildsSource(action) || action == "follow") && !noProxy {
 		if e.Proxy, err = hubProxy(machines.Of(env.Config).Name(via)); err != nil {
 			return err
 		}

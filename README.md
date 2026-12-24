@@ -206,7 +206,7 @@ the machine where it runs, and ends by naming the program file to delete.
 | `gateway` | CLI-managed TCP routing | `up` `down` `status` `listener` `profile` `switch` `edge` `target` `check` `config` `revision` `connection` `logs` |
 | `job` | long jobs on the hub | `start` `ls` `logs` `stop` `get` |
 | `agent` | an agent that uses the other machine: commands on an edge that keeps a session open, or a way out through the hub | `open` `chat` `install` (edge) `run` `ls` `host` (hub) |
-| `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `connect` (edge) `stop` `test` `debug` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
+| `devstack` | a versioned Compose selection on the hub | `doctor` `inspect` `plan` `up` `status` `routes` `connect` (edge) `stop` `test` `debug` `deploy` `undo` `follow` `watch` `register` `projects` `checkout` `config` `proxy` (edge) `proxies` (hub) (see [the guide](#guide-compose-devstack-devstack)) |
 | (top level) | | `send` `take` (mailbox, on both machines), `status`, `check` (`--active`), `config`, `connect`, `run`, `update`, `policy`, `watch`, `machines`, `clean`, `docker`, `uninstall`, `version` |
 
 Daily shortcuts: `status`, `share`, `sync`, `publish`, `send`, `take`. `gitsi <group>` lists the group's commands and
@@ -374,12 +374,14 @@ stops a selection and keeps its volumes. See the [devstack guide](docs/DEVSTACK.
 `gitsi devstack checkout` creates an editable clone from a mirrored branch on the hub.
 `gitsi devstack projects` lists registered and applied projects. From a service repository, on the hub or on any paired edge,
 `gitsi devstack debug` builds your uncommitted source on the hub and attaches a JVM debug port to that service (from an edge it
-sends the changes as a patch; the `send` and `exec` features must be on), `gitsi devstack undo` restores its previous deployment, and
+sends the changes as a patch; the `send` and `exec` features must be on), `gitsi devstack deploy` does the same without the debugger,
+for a service of any technology and a branch that is only on your machine, `gitsi devstack undo` restores its previous deployment, and
 `gitsi devstack follow` returns it to the mirror. `gitsi devstack test` runs the working copy's Maven tests without deploying
 anything (`--test` narrows them). On the VPN edge, `gitsi devstack proxy` keeps a build proxy open for the hub's builds, and
 `gitsi devstack proxies` lists the open ones. Use `gitsi devstack watch` to follow mirror changes on the hub.
-`gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a JSON object
-from standard input into the current machine's private configuration; `gitsi devstack config set KEY` stores one value typed at a hidden prompt.
+`gitsi devstack config list` shows required values on the current machine. `gitsi devstack config import` merges a `.env`
+or a JSON object (`--file`, or standard input) into the current
+machine's private configuration; `gitsi devstack config set KEY` stores one value typed at a hidden prompt.
 
 ### Guide: debug a hub service from a second edge
 
@@ -395,6 +397,9 @@ the VPN, keeps a proxy open for builds that need the company's network. Each edg
 4. It prints the local port of the debugger and, with an `.idea` folder, writes the IntelliJ Remote JVM Debug configuration.
    Attach the IDE to `127.0.0.1:<port>`. Ctrl+C closes only the tunnel; `gitsi devstack undo` restores the previous deployment
    and `gitsi devstack follow` returns the service to the mirror.
+
+To only try a change, `gitsi devstack deploy` takes the place of step 3: no debugger, no port and no tunnel, and the terminal is free
+when it ends. The branch is not pushed anywhere.
 
 See [DEVSTACK.md](docs/DEVSTACK.md) for what travels and what the hub keeps.
 

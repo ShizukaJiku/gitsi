@@ -153,6 +153,29 @@ func TestApplyFailureAndStopPreserveOtherRoots(t *testing.T) {
 	if err != nil || bytes.Contains(b, []byte("fixture-secret")) {
 		t.Fatalf("state leaked private configuration: %v", err)
 	}
+	// What a selected service needs stops only with Force, and then stays off until an up names it.
+	runs := func(s State) (names []string) {
+		for _, c := range s.Applied.Components {
+			names = append(names, c.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	stopped = nil
+	if state, err = e.Stop(t.Context(), []string{"db"}); err != nil || len(stopped) != 0 || !slices.Equal(runs(state), []string{"db", "worker"}) {
+		t.Fatalf("without force: stopped=%v runs=%v err=%v", stopped, runs(state), err)
+	}
+	e.Force = true
+	if state, err = e.Stop(t.Context(), []string{"db"}); err != nil || !slices.Equal(stopped, []string{"db"}) || !slices.Equal(runs(state), []string{"worker"}) {
+		t.Fatalf("with force: stopped=%v runs=%v err=%v", stopped, runs(state), err)
+	}
+	e.Force = false
+	if state, err = e.Apply(t.Context(), []string{"worker"}, false); err != nil || !slices.Equal(runs(state), []string{"worker"}) || !slices.Equal(state.Off, []string{"api", "db"}) {
+		t.Fatalf("up must leave it off: runs=%v off=%v err=%v", runs(state), state.Off, err)
+	}
+	if state, err = e.Apply(t.Context(), []string{"db"}, false); err != nil || !slices.Equal(runs(state), []string{"db", "worker"}) || !slices.Equal(state.Off, []string{"api"}) || len(state.Without) != 0 {
+		t.Fatalf("up naming it: runs=%v off=%v err=%v", runs(state), state.Off, err)
+	}
 }
 
 func TestInvalidReloadRestoresRoutes(t *testing.T) {
