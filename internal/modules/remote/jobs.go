@@ -24,7 +24,11 @@ import (
 type listed struct {
 	Hub config.Hub `json:"hub"`
 	IDs []string   `json:"ids"`
+	At  time.Time  `json:"at"`
 }
+
+// listedFor is how long a person may still be looking at the list; after that, a number is the one of the list there is now.
+const listedFor = time.Hour
 
 func listedPath() (string, error) {
 	p, err := config.Path()
@@ -37,7 +41,7 @@ func login(h config.Hub) config.Hub {
 }
 
 func numberJobs(env *module.Env, jobs []Job) {
-	l := listed{Hub: login(env.Config.Hub)}
+	l := listed{Hub: login(env.Config.Hub), At: time.Now()}
 	for _, j := range jobs {
 		l.IDs = append(l.IDs, j.ID)
 	}
@@ -49,6 +53,7 @@ func numberJobs(env *module.Env, jobs []Job) {
 		}
 	}
 	if err != nil {
+		_ = os.Remove(p) // the numbers of an older list would be taken for these
 		fmt.Fprintf(env.Stderr, "warning: these numbers could not be saved, use the ids: %v\n", err)
 	}
 }
@@ -61,14 +66,13 @@ func resolveJob(ctx context.Context, env *module.Env, arg string) (string, error
 	}
 	if p, err := listedPath(); err == nil {
 		var l listed
-		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &l) == nil {
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &l) == nil && time.Since(l.At) < listedFor {
 			if !l.Hub.SameHub(env.Config.Hub) {
 				return "", errors.New("the last list of jobs was of another hub, or of this one on another machine: run gitsi job ls to number this one's")
 			}
-			if n > len(l.IDs) {
-				return "", fmt.Errorf("there is no job number %d in the last list, which had %d: run gitsi job ls again", n, len(l.IDs))
+			if n <= len(l.IDs) { // otherwise one started since
+				return l.IDs[n-1], checkID(l.IDs[n-1])
 			}
-			return l.IDs[n-1], checkID(l.IDs[n-1])
 		}
 	}
 	jobs, err := hubJobs(ctx, env)

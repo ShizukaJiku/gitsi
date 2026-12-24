@@ -266,6 +266,8 @@ func TestARevisionAContainerWroteInIsKept(t *testing.T) {
 			t.Fatal(err)
 		}
 		folder := filepath.Join(e.Work, "snapshots", id)
+		writeFile(t, filepath.Join(e.Work, id+writableRecord), "data\nnot there\n")
+		writeFile(t, filepath.Join(folder, "generated.env"), "by a setup step: no container")
 		writeFile(t, filepath.Join(folder, "devstack.yml"), "x")
 		if i == 0 {
 			writeFile(t, filepath.Join(folder, "data", "rows"), "written")
@@ -313,6 +315,11 @@ func TestARevisionAContainerWroteInIsKept(t *testing.T) {
 	var said []string
 	e.Progress = func(line string) { said = append(said, line) }
 	e = registered(t, e, strings.Repeat("e", 64), nil)
+	defer func() {
+		if raw, _ := os.ReadFile(filepath.Join(e.Work, "registry", strings.Repeat("e", 64)+writableRecord)); string(raw) != "data\n" {
+			t.Errorf("recorded %q", raw)
+		}
+	}()
 	for _, place := range []bool{false, true} {
 		if _, err := e.contentMounts(mountingModel(t, e.Source, t.TempDir()), place); err != nil {
 			t.Fatal(err)

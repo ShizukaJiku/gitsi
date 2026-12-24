@@ -273,7 +273,7 @@ func olderGateway(address string) bool {
 
 // Absent says that err means that the gateway asked does not run: nothing listens there, or the gateway of someone else does.
 func Absent(err error) bool {
-	return errors.Is(err, ErrNotRunning) || errors.Is(err, errOtherGateway)
+	return errors.Is(err, ErrNotRunning) || errors.Is(err, errOtherGateway) || errors.Is(err, errOldGateway)
 }
 
 // CheckSSHFrame separates the remote SSH bridge from private CLI control.

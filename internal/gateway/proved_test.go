@@ -68,7 +68,7 @@ func TestCallTellsNothingToAnUnprovedListener(t *testing.T) {
 			if !errors.Is(err, c.want) {
 				t.Errorf("%v, want %v", err, c.want)
 			}
-			if Absent(err) != (c.want == errOtherGateway) {
+			if Absent(err) != (c.want != errNoGateway) {
 				t.Errorf("absent: %v", err)
 			}
 			for len(got) > 0 {

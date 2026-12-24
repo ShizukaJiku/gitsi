@@ -69,54 +69,59 @@ func oldSnapshots(dir string) []string {
 	return digests[min(keptSnapshots, len(digests)):]
 }
 
-var (
-	errWritten   = errors.New("a container wrote here")
-	errNoArchive = errors.New("the archive of this revision is not kept")
-)
+var errWritten = errors.New("a container wrote here")
 
-// writtenSince says whether a project snapshot has something that its archive does not: a container wrote it there, and it is nowhere
-// else. That is told once, and remembered in <digest>.written. When it cannot be known it counts as written, until the next time.
+// writtenSince says whether a container wrote something in a project snapshot, which is nowhere else: it is looked for where the services
+// may write, against the archive. That is told once, and remembered in <digest>.written. When it cannot be known it counts as written,
+// until the next time.
 func (e Engine) writtenSince(dir, digest string) bool {
 	mark, root := filepath.Join(dir, digest+writtenMark), filepath.Join(dir, "snapshots", digest)
 	if _, err := os.Stat(mark); err == nil {
 		return true
 	}
-	err := comparedToArchive(root, filepath.Join(dir, digest+".tar.gz"))
-	why := ""
-	switch {
-	case errors.Is(err, errWritten):
-		why = "a container wrote in it"
-	case errors.Is(err, errNoArchive): // installed by 5.3 or earlier
-		why = "a container may have written in it, and there is no copy to compare it with"
+	writable, err := readOptional(filepath.Join(dir, digest+writableRecord))
+	if err == nil && len(writable) == 0 {
+		return false
 	}
-	if why != "" {
+	if err == nil {
+		err = comparedToArchive(root, filepath.Join(dir, digest+".tar.gz"), strings.Split(strings.TrimSpace(string(writable)), "\n"))
+	}
+	if errors.Is(err, errWritten) {
 		_ = os.WriteFile(mark, nil, 0o600)
-		e.report("Kept " + filepath.ToSlash(root) + ", an older revision of the project: " + why + ". gitsi does not delete it: do so when you do not need that data")
+		e.report("Warning: kept " + filepath.ToSlash(root) + ", an older revision of the project: a container wrote in it. gitsi does not delete it: do so when you do not need that data")
 	}
 	return err != nil
 }
 
-// comparedToArchive returns errWritten when root has a file that archived, which it was unpacked from, does not have like that.
-func comparedToArchive(root, archived string) error {
-	if entries, err := os.ReadDir(root); err == nil && len(entries) == 0 {
-		return nil
-	}
+// comparedToArchive returns errWritten when one of the paths of root has a file that archived, which root was unpacked from, does not
+// have like that.
+func comparedToArchive(root, archived string, paths []string) error {
 	pristine, err := os.MkdirTemp("", "gitsi-snapshot-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(pristine)
 	f, err := os.Open(archived)
-	if errors.Is(err, fs.ErrNotExist) {
-		return errNoArchive
-	} else if err != nil {
+	if err != nil {
 		return err
 	}
 	defer f.Close()
 	if err := archive.UnpackGzip(f, pristine, mailbox.DefaultMaxSize); err != nil {
 		return err
 	}
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, unread error) error {
+	for _, name := range paths {
+		if err := comparedTree(root, pristine, filepath.Join(root, filepath.FromSlash(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func comparedTree(root, pristine, start string) error {
+	return filepath.WalkDir(start, func(path string, entry fs.DirEntry, unread error) error {
+		if errors.Is(unread, fs.ErrNotExist) {
+			return unread
+		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
@@ -150,7 +155,10 @@ func comparedToArchive(root, archived string) error {
 	})
 }
 
-const writtenMark = ".written"
+const (
+	writtenMark    = ".written"
+	writableRecord = ".writable" // the paths of a snapshot that a service mounts to write in, one in each line
+)
 
 func removeSnapshot(dir, digest string) {
 	if os.RemoveAll(filepath.Join(dir, "snapshots", digest)) != nil {
@@ -158,6 +166,7 @@ func removeSnapshot(dir, digest string) {
 	}
 	_ = os.Remove(filepath.Join(dir, digest+".tar.gz"))
 	_ = os.Remove(filepath.Join(dir, digest+writtenMark))
+	_ = os.Remove(filepath.Join(dir, digest+writableRecord))
 }
 
 func (e Engine) pruneSnapshots(ctx context.Context) {

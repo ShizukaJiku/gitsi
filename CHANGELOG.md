@@ -11,7 +11,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `devstack up` warns when a service writes in a folder of the project: what it writes stays in that revision, and the next edit of the
   project starts without it. A named volume keeps it. A revision where a container wrote something is no longer deleted (#321).
 - On a Linux or macOS hub, a job lasts while anything it started goes on, as on Windows, and `job stop` ends all of it (#319).
-- `job logs 2`, `job get 2` and `job stop 2` are the job that the last `job ls` showed as 2, although the hub deleted another one since (#319).
+- `job logs 2`, `job get 2` and `job stop 2` are the job that the last `job ls` showed as 2, for an hour, although the hub deleted another one since (#319).
 
 ### Fixed
 - `watch`: a long reaction (`auto_take`, `auto_update`) no longer stops the shared clipboard, and one left undone when watch stops is done by
