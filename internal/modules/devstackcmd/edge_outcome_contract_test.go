@@ -115,7 +115,7 @@ func TestPatchBaseRejectsUnrelatedRepositoryHistory(t *testing.T) {
 	otherGit("commit", "-qm", "isolated root")
 	commit := otherGit("rev-parse", "HEAD")
 	git("fetch", other, commit)
-	if _, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: commit}); err == nil || !strings.Contains(err.Error(), "shares no history") {
+	if _, err := patchBase(t.Context(), dir, debugResult{Branch: "development", Mirror: commit}, nil); err == nil || !strings.Contains(err.Error(), "shares no history") {
 		t.Fatalf("patchBase with unrelated history = %v", err)
 	}
 }

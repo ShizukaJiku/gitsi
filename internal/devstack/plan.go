@@ -117,6 +117,15 @@ type ServiceVersion struct {
 	Worktree  *WorktreeVersion `json:"worktree,omitempty"`
 	DebugPort int              `json:"debug_port,omitempty"`
 	Hold      bool             `json:"hold,omitempty"`
+	From      *EdgeSource      `json:"from,omitempty"`
+}
+
+// EdgeSource is where a source sent by an edge comes from: that machine, and the branch and commit it was on. They may exist
+// only there; ServiceVersion's own are the mirrored ones the changes were applied to.
+type EdgeSource struct {
+	Edge   string `json:"edge"`
+	Branch string `json:"branch,omitempty"` // empty: a detached HEAD
+	Commit string `json:"commit"`
 }
 
 // ServiceSource resolves an individual service's version before falling back to its repository.

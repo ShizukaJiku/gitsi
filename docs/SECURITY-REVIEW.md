@@ -62,10 +62,10 @@ is open, the hub runs commands there with that user's rights.
   **the hub** dials them, so for those hosts the edge's network sees only SSH toward the hub; every other connection the program
   asks for is dialed from the edge. TLS stays end to end and gitsi does not read the content. The proxy closes with the program, and
   `audit.log` records that it was started. See [`AGENT.md`](AGENT.md).
-- `gitsi devstack debug` from an edge (needs `exec` and, to send uncommitted changes, `send`): the edge runs `git` on its own
+- `gitsi devstack debug` and `deploy` from an edge (need `exec` and, to send uncommitted changes, `send`): the edge runs `git` on its own
   repository with a private index (the repository's index is untouched), sends the resulting patch through the mailbox (at most
   32 MiB) and asks the hub's gitsi to build and deploy it. The hub applies it in an isolated clone under the project's workspace
-  and never sends a script. Afterwards the edge opens a `-L` tunnel from `127.0.0.1` to the debugger's loopback port on the hub, in
+  and never sends a script. After `debug`, and not after `deploy`, the edge opens a `-L` tunnel from `127.0.0.1` to the debugger's loopback port on the hub, in
   the foreground, until Ctrl+C. `gitsi devstack proxy` (optional, `gateway` policy) keeps an outbound session open over which the hub
   reaches only the exact destinations the edge approved; the hub records that proxy's address in a 0600 file while the session
   lives. Uses are in `audit.log`.

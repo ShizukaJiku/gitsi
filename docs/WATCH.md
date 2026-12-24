@@ -60,7 +60,7 @@ dies with the session.
 | `outbox.item` | id, kind, name, size | a new item appears in the outbox |
 | `job.finished` | id, exit code | a job started with `job start` ends |
 | `repo.updated` | repo, branch, commit | a bridge branch changes or appears (e.g. an agent on the hub pushed `feature/x`) |
-| `devstack.done`, `devstack.failed` | project/service, reason | a `devstack debug`, `undo` or `follow` this edge asked for ended (the hub's operation leaves a short-lived note; only the edge it names receives it) |
+| `devstack.done`, `devstack.failed` | project/service, reason | a `devstack debug`, `deploy`, `undo` or `follow` this edge asked for ended (the hub's operation leaves a short-lived note; only the edge it names receives it) |
 | `hub.reserves` | the machines that may become the hub: id, alias, name, address, user, host key, tunnel host | on connection, and when the list changes. The edge keeps it in `~/.gitsi/reserves.json` and prints and audits only what changed |
 | `proxy.lost` | - | the build proxy session this edge kept open with `devstack proxy` ended |
 | `hello` | hub version, time | on connection (to show which hub is talking) |

@@ -138,6 +138,20 @@ CMD ["sh", "-c", "exec java $JAVA_OPTS Orders"]
 		t.Fatal(err)
 	}
 	endpoint("shared baseline")
+
+	// deploy: the same source without the debugger, and it says where it came from
+	from := &EdgeSource{Edge: "dev@laptop", Branch: "feat/local", Commit: editable.Commit}
+	state, err = e.Develop(ctx, Development{Action: "deploy", Service: "api", Repository: "app", Worktree: editable.Path, From: from})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint("uncommitted edit")
+	if v := state.Applied.Services["api"]; v.DebugPort != 0 || !v.Hold || v.From == nil || *v.From != *from {
+		t.Fatalf("deployed version: %+v", v)
+	}
+	if out, err := e.compose(ctx, service, "port", "api", "5005"); err == nil && strings.TrimSpace(string(out)) != "" && !strings.HasSuffix(strings.TrimSpace(string(out)), ":0") {
+		t.Fatalf("deploy published the debugger: %s", out)
+	}
 }
 
 const jvmFixture = `

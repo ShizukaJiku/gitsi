@@ -78,4 +78,8 @@ func TestDevelopResolveReturnsCandidatesThenPinnedMirror(t *testing.T) {
 		result.Repo != "orders" || result.Branch != "main" || result.Mirror != tip {
 		t.Fatalf("resolved %+v, expected mirror %s", result, tip)
 	}
+	args.Commits = []string{strings.Repeat("c", 40), tip} // the newest is only on the edge
+	if result := call(args); result.Base != tip {
+		t.Fatalf("base %q, want the newest commit the mirror has, %s", result.Base, tip)
+	}
 }

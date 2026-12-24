@@ -573,6 +573,9 @@ func printPlan(env *module.Env, p devstack.Plan, jsonOutput, all bool) error {
 			fmt.Fprintf(env.Stdout, "    %s/%s @ %s\n", item.Repo, version.Branch, version.Commit)
 			if tree := version.Worktree; tree != nil {
 				fmt.Fprintf(env.Stdout, "    local worktree %s (uncommitted changes: %t)\n", tree.Digest, tree.Dirty)
+				if version.From != nil {
+					fmt.Fprintf(env.Stdout, "    sent from %s\n", sourceLabel(*version.From))
+				}
 			}
 			if version.DebugPort != 0 {
 				fmt.Fprintf(env.Stdout, "    JVM debugger at 127.0.0.1:%d\n", version.DebugPort)

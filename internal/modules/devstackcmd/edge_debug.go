@@ -3,12 +3,14 @@ package devstackcmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,12 +33,12 @@ type developOptions struct {
 	idea, explicitIdea bool
 }
 
-// edgeDevelop is debug, undo and follow started from an edge: the hub builds and deploys; the edge only says which repository
-// it is in and, for debug, sends its uncommitted changes as a patch relative to a commit the hub's mirror has.
+// edgeDevelop is debug, deploy, undo and follow started from an edge: the hub builds and deploys; the edge only says which repository
+// it is in and, for debug and deploy, sends its uncommitted changes as a patch relative to a commit the hub's mirror has.
 func edgeDevelop(ctx context.Context, env *module.Env, action string, o developOptions) error {
 	req := debugArgs{Action: action, Project: o.project, Service: o.service, Edge: localEdge(), Port: o.port, Via: o.via, NoProxy: o.noProxy, Resolve: true}
 	dir := ""
-	if action == "debug" || o.project == "" || o.service == "" {
+	if buildsSource(action) || o.project == "" || o.service == "" {
 		var names map[string]bool
 		var err error
 		if dir, names, err = repoContext(ctx); err != nil {
@@ -53,6 +55,9 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 	defer cancel()
 	var found debugResult
 	if err := env.CallHub(bound, "devstack.develop", req, &found, nil); err != nil {
+		if refused := (*hubop.Error)(nil); action == "deploy" && errors.As(err, &refused) && refused.Code == hubop.CodeInvalid {
+			return fmt.Errorf("the hub's gitsi may be older than devstack deploy: update it with gitsi update on the hub: %w", err)
+		}
 		return err
 	}
 	if len(found.Candidates) > 0 {
@@ -71,8 +76,17 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 		}
 	}
 	req.Project, req.Service, req.Resolve = found.Project, found.Service, false
-	if action == "debug" {
-		base, err := patchBase(bound, dir, found)
+	var err error
+	if buildsSource(action) {
+		if req.Head, req.Branch, err = localSource(bound, dir); err != nil {
+			return err
+		}
+		base, err := patchBase(bound, dir, found, func(commits []string) (string, error) {
+			ask, answer := req, debugResult{}
+			ask.Resolve, ask.Commits = true, commits
+			err := env.CallHub(bound, "devstack.develop", ask, &answer, nil)
+			return answer.Base, err
+		})
 		if err != nil {
 			return err
 		}
@@ -83,7 +97,7 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 		}
 		switch {
 		case len(patch) == 0:
-			fmt.Fprintf(env.Stderr, "No uncommitted changes: debugging the source of %s.\n", progress.ShortCommit(base))
+			fmt.Fprintf(env.Stderr, "No changes to send: the hub builds %s from its mirror.\n", progress.ShortCommit(base))
 		case len(patch) > devstack.MaxPatch:
 			return fmt.Errorf("the changes are %s; the limit is %s: commit or ignore generated files", progress.Bytes(int64(len(patch))), progress.Bytes(devstack.MaxPatch))
 		default:
@@ -96,11 +110,11 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 			}
 		}
 	}
-	label := map[string]string{"debug": "Building your source on the hub", "undo": "Restoring the previous deployment on the hub", "follow": "Returning the service to the mirror on the hub"}[action]
+	label := map[string]string{"debug": "Building your source on the hub", "deploy": "Building your source on the hub", "undo": "Restoring the previous deployment on the hub", "follow": "Returning the service to the mirror on the hub"}[action]
 	report, stop := env.Progress().Track(label)
 	defer stop()
 	var done debugResult
-	err := env.CallHub(bound, "devstack.develop", req, &done, func(e hubop.Event) {
+	err = env.CallHub(bound, "devstack.develop", req, &done, func(e hubop.Event) {
 		if e.Type == "progress" {
 			report(e.Message)
 		}
@@ -113,6 +127,10 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 		return env.PrintJSON(done)
 	}
 	fmt.Fprintf(env.Stdout, "%s/%s (%s) @ %s\n", done.Project, done.Service, done.Environment, progress.ShortCommit(done.Commit))
+	if action == "deploy" {
+		fmt.Fprintf(env.Stdout, "Deployed from %s. It stays until gitsi devstack undo (the previous deployment) or follow (the mirror).\n",
+			sourceLabel(devstack.EdgeSource{Edge: req.Edge, Branch: req.Branch, Commit: req.Head}))
+	}
 	if done.Port == 0 || action != "debug" {
 		return nil
 	}
@@ -138,14 +156,43 @@ func edgeDevelop(ctx context.Context, env *module.Env, action string, o developO
 	return nil
 }
 
+// localSource is the commit and branch this working copy is on; without a branch (a detached HEAD) that is empty.
+func localSource(ctx context.Context, dir string) (head, branch string, err error) {
+	out, err := devstack.Exec(ctx, dir, nil, nil, "git", "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", "", fmt.Errorf("read the working copy: %w", err)
+	}
+	if name, err := devstack.Exec(ctx, dir, nil, nil, "git", "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		branch = strings.TrimSpace(string(name))
+	}
+	return strings.TrimSpace(string(out)), branch, nil
+}
+
+// sourceLabel writes an edge's source: branch@commit of user@machine.
+func sourceLabel(from devstack.EdgeSource) string {
+	text := progress.ShortCommit(from.Commit)
+	if from.Branch != "" {
+		text = from.Branch + "@" + text
+	}
+	return text + " of " + from.Edge
+}
+
 // patchBase is the commit of the mirrored branch this repository's history shares with the hub's mirror: the point the hub
-// recreates the tree at, and the diff is taken from.
-func patchBase(ctx context.Context, dir string, found debugResult) (string, error) {
+// recreates the tree at, and the diff is taken from. When the mirror is ahead of this repository, which may have no access to the
+// origin to catch up, ask gives the hub this history and gets the newest commit the mirror has.
+func patchBase(ctx context.Context, dir string, found debugResult, ask func([]string) (string, error)) (string, error) {
 	git := func(args ...string) (string, error) {
 		out, err := devstack.Exec(ctx, dir, nil, nil, append([]string{"git"}, args...)...)
 		return strings.TrimSpace(string(out)), err
 	}
 	if _, err := git("cat-file", "-e", found.Mirror+"^{commit}"); err != nil {
+		history, err := git("rev-list", "--max-count="+strconv.Itoa(maxHistory), "HEAD")
+		if err != nil {
+			return "", err
+		}
+		if base, err := ask(strings.Fields(history)); err != nil || base != "" {
+			return base, err
+		}
 		return "", fmt.Errorf("the hub's mirror of %s is at %s, which this repository does not have: fetch origin and rebase onto origin/%s", found.Branch, progress.ShortCommit(found.Mirror), found.Branch)
 	}
 	base, err := git("merge-base", "HEAD", found.Mirror)

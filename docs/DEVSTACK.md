@@ -251,7 +251,7 @@ turn back once it has compiled, so up to half as many images more can be in prog
 built in turn. The output shows how long each repository, build and stage took.
 
 `devstack up` reports stages, builds and service health checks as they run. Long activities show elapsed time, including
-when the build is running on the hub over SSH. `plan`, `stop`, `debug`, `undo` and `follow` also report progress.
+when the build is running on the hub over SSH. `plan`, `stop`, `debug`, `deploy`, `undo` and `follow` also report progress.
 Progress goes to stderr. Use `gitsi -q devstack ...` to suppress it, or redirect stdout to capture JSON.
 Maven and Docker output for native builds stays in the project's `build-logs` directory on the build host. When a command fails, the error ends with its last
 lines, with the values Gitsi passed to it hidden.
@@ -398,6 +398,21 @@ While that session lives, the hub records the proxy in a private file next to it
 none means a build without proxy, and several make the command stop and list them; `--via <edge>` picks one and `--no-proxy`
 skips it. The file goes away when the session closes, and records whose port no longer answers are deleted.
 
+### Deploy a local branch from an edge
+
+From the service's repository, on any edge:
+
+~~~powershell
+gitsi devstack deploy --project my-shop --service orders-api
+~~~
+
+The hub builds what you have, commits that were never pushed and uncommitted changes included, and replaces that service. Nothing is
+pushed to the origin, no port is opened and no tunnel stays. It works for a service of any technology. It needs what `debug` needs: a
+stack that ran `up` once, a branch that starts from a commit the hub's mirror has, and the features `exec` and `send`. Your copy does not have to be up to date with the mirror, so an edge without access to the origin can use it.
+
+`gitsi devstack status` marks the service as `(local copy)` with your branch, commit and machine, and an `up` leaves it as it is.
+`gitsi devstack undo` restores the previous deployment and `gitsi devstack follow` returns the service to the shared branch.
+
 ### Debug from an edge
 
 `gitsi devstack debug`, `undo` and `follow` also run on an edge, from the service's repository (or with `--project` and
@@ -409,7 +424,8 @@ skips it. The file goes away when the session closes, and records whose port no 
    everything else (commits after it, staged and unstaged changes, new files that are not ignored; the index of your repository is
    not touched). It goes to the hub's mailbox (at most 32 MiB, feature `send`).
 3. The hub recreates that commit from its mirror in `patches/<edge>/<repo>`, applies the patch, builds it and replaces the
-   service, with `--via`/`--no-proxy` as above. If the commit is not in the mirror it says to rebase onto `origin/<branch>`.
+   service, with `--via`/`--no-proxy` as above. If your history shares no commit with the mirror it says to rebase onto
+   `origin/<branch>`.
 
 4. The edge opens a tunnel from `127.0.0.1:<port>` on its own machine to the debugger's loopback port on the hub (the same port
    when it is free here, else the next one the system gives; it is printed). The IntelliJ Remote JVM Debug configuration is written
@@ -497,7 +513,7 @@ An initialization job runs again when its own definition (its values and mounts 
 
 ### One operation per project
 
-A project's workspace takes one operation at a time (`up`, `debug`, `undo`, `stop`, `follow`...). A second one stops at once with
+A project's workspace takes one operation at a time (`up`, `debug`, `deploy`, `undo`, `stop`, `follow`...). A second one stops at once with
 "another operation is deploying <project> (<who>, since <time>)"; run it again when the first one finishes.
 
 ### Build edits from the hub
@@ -561,7 +577,7 @@ The hub checks the selected mirror refs every 15 seconds. When a ref advances, i
 using the saved Compose configuration. A failed build or healthcheck keeps the previous selection. The watcher tries a new mirror
 revision when it arrives. Restart the watcher to retry a failed revision after fixing its prerequisites.
 
-An applied build from `debug` or `--worktree` stays active when its configured mirror branch advances. The watcher prints the new
+An applied build from `debug`, `deploy` or `--worktree` stays active when its configured mirror branch advances. The watcher prints the new
 commit and records it in `devstack status`, including advances that arrive between deployment and the first poll. Updates to
 other selected services continue to apply. Use `follow` to release an individual service back to the mirror.
 

@@ -6,10 +6,14 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `gitsi devstack deploy` builds on the hub the branch you have on your machine, pushed or not, with its uncommitted changes, and
+  replaces its service: `debug` without the debugger, its port and its tunnel, for any technology. `status` says which branch, commit
+  and machine it came from. (#309)
 - `gitsi devstack stop --service X -force` stops X although something that keeps running needs it, says what, and leaves it off until an
   `up` names it. (#285)
 
 ### Fixed
+- `gitsi devstack debug` from an edge whose copy is behind the hub's mirror works without fetching the origin first.
 - Two devstack projects that need the same gateway port say how to solve it instead of only "duplicate listener address".
 - Cancelling `devstack up` or `run -repo` while git wrote the hub's working copy no longer makes every later one fail with
   "Unable to create index.lock: File exists".
