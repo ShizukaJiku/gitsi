@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,6 +67,15 @@ func (p *agentPair) hub(t *testing.T, args ...string) (code int, stdout, stderr 
 		t.Fatal(err)
 	}
 	return cmd.ProcessState.ExitCode(), out.String(), errb.String()
+}
+
+func waitScreen(t *testing.T, screen *lockedBuf, text string) {
+	t.Helper()
+	for deadline := time.Now().Add(60 * time.Second); !strings.Contains(screen.String(), text); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%q never appeared:\n%s", text, screen.String())
+		}
+	}
 }
 
 // TestAgentExecThroughRealOpenSSH drives an agent session with the real binary on both sides: what the hub's `agent run` asks for
@@ -139,6 +149,35 @@ func TestAgentExecThroughRealOpenSSH(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(dest, "nota.txt")); err != nil || !strings.Contains(string(data), "áé") {
 		t.Fatalf("%q %v", data, err)
 	}
+
+	// gitsi is updated on the edge while a command runs: the command ends, and the session goes on with the new version
+	slow := make(chan string, 1)
+	go func() {
+		code, out, errb := p.hub(t, "agent", "run", "-shell", "powershell", "Start-Sleep 35; 'whole'")
+		slow <- fmt.Sprintf("%d %q %q", code, out, errb)
+	}()
+	waitScreen(t, &screen, "Start-Sleep 35")
+	if err := os.Rename(p.bin, p.bin+".old"); err != nil {
+		t.Fatal(err)
+	}
+	buildGitsiVersion(t, p.bin, "99.0.0")
+	if got := <-slow; got != `0 "whole\n" ""` {
+		t.Fatalf("the update cut the command: %s", got)
+	}
+	waitScreen(t, &screen, "this session changes to the new version")
+	for changed := time.Now(); ; time.Sleep(200 * time.Millisecond) {
+		if _, out, _ := p.hub(t, "--json", "agent", "ls"); strings.Contains(out, "99.0.0") {
+			t.Logf("open with the new version %s after the notice", time.Since(changed).Round(100*time.Millisecond))
+			break
+		}
+		if time.Since(changed) > 40*time.Second {
+			t.Fatalf("the session did not open again:\n%s", screen.String())
+		}
+	}
+	if code, out, errb := p.hub(t, "agent", "run", "--", "git", "--version"); code != 0 || !strings.HasPrefix(out, "git version ") {
+		t.Fatalf("%d %q %q", code, out, errb)
+	}
+	deadline = time.Now().Add(40 * time.Second)
 
 	// the edge goes away in the middle of a command
 	ended := make(chan int, 1)
