@@ -3,6 +3,13 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.0]
+
+### Added
+- After `gitsi update`, `gitsi agent open` starts again by itself with the new version, in the same terminal, as soon as no command is
+  running: nothing is cut and there is no need to open it again. With `-ask` it only says so.
+- The window of `devstack up` or `connect` and `devstack proxy` say when gitsi was updated and how to change version when it suits you.
+
 ## [5.2.0]
 
 ### Added
