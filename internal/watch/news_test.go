@@ -79,12 +79,12 @@ func TestJobsAreNotForgottenWhileTheirFolderIsAway(t *testing.T) {
 
 func TestWhatIsKnownIsOfOneHub(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	save := &Client{StatePath: path, Hub: "one"}
+	save := &Client{StatePath: path}
 	save.save(state{Heads: map[string]string{"shop.git main": "1"}}) // by 5.3.0
 	for _, c := range []struct {
 		hub   string
 		first bool
-	}{{"one", false}, {"two", true}} {
+	}{{"", false}, {"two", true}} {
 		st, first := (&Client{StatePath: path, Hub: c.hub}).load()
 		if first != c.first || st.Hub != c.hub {
 			t.Errorf("%s: %+v %v", c.hub, st, first)

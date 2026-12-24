@@ -41,6 +41,7 @@ func ValidMachine(s string) bool { return s == Hub || ident.Valid(s) }
 // destination is the box an upload goes to, and its addressing.
 func (h *Handler) destination(req PutBeginReq) (Box, Item, error) {
 	it := req.Item
+	it.uploader = req.Who
 	it.From, it.To, it.TakenBy = "", nil, nil // the addressing is the request's, never the item's
 	if h.Resolve != nil {
 		for i, to := range req.To {

@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -15,13 +16,14 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 )
 
-// PartName names a half-done upload for Append and Commit: the item's id and, in the shared mailbox, who sends it and to whom, so that
-// two machines that upload the same content do not meet.
+// PartName names a half-done upload for Append and Commit: the item's id and, who sends it and to whom, so that two
+// machines that upload the same content do not meet.
 func PartName(it Item) string {
-	if it.From == "" && len(it.To) == 0 {
+	from := cmp.Or(it.From, it.uploader)
+	if from == "" && len(it.To) == 0 {
 		return it.ID
 	}
-	sum := sha256.Sum256([]byte(it.From + "\n" + strings.Join(it.To, "\n")))
+	sum := sha256.Sum256([]byte(from + "\n" + strings.Join(it.To, "\n")))
 	return it.ID + "-" + hex.EncodeToString(sum[:4])
 }
 
@@ -40,12 +42,13 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 		return 0, false, err
 	}
 	defer release()
+	part := PartName(it)
 	if _, err := s.readdress(b, it.ID, it.From, it.To); err == nil {
-		return it.Size, true, nil // already received: nothing to upload
+		_ = os.RemoveAll(s.part(b, part)) // cut before somebody else sent the same
+		return it.Size, true, nil         // already received: nothing to upload
 	} else if !errors.Is(err, ErrNotFound) {
 		return 0, false, err
 	}
-	part := PartName(it)
 	s.pruneParts(b, part)
 	pd := s.part(b, part)
 	if st, err := os.Stat(filepath.Join(pd, "data")); err == nil {
@@ -156,11 +159,18 @@ func (s *Store) Commit(b Box, part string) (Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pd := s.part(b, part)
+	id, _, _ := strings.Cut(part, "-")
 	it, err := readMeta(pd)
+	if errors.Is(err, ErrNotFound) {
+		return complete(s.dir(b, id)) // an earlier session of the same machine, cut but alive, finished it
+	}
 	if err != nil {
 		return Item{}, err
 	}
 	sum, size, err := hashFile(filepath.Join(pd, "data"))
+	if errors.Is(err, os.ErrNotExist) {
+		return complete(s.dir(b, id))
+	}
 	if err != nil {
 		return Item{}, err
 	}
@@ -196,7 +206,7 @@ func (s *Store) Commit(b Box, part string) (Item, error) {
 	if err := os.RemoveAll(s.dir(b, it.ID)); err != nil {
 		return Item{}, err
 	}
-	if err := os.Rename(pd, s.dir(b, it.ID)); err != nil {
+	if err := fsx.RenameRetry(pd, s.dir(b, it.ID)); err != nil {
 		return Item{}, err
 	}
 	return it, nil

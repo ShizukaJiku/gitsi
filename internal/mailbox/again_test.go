@@ -124,6 +124,9 @@ func TestSeveralUploadTheSame(t *testing.T) {
 	if !slices.Equal(got.To, []string{"c@pc", "d@pc", "e@pc"}) {
 		t.Fatal(got.To)
 	}
+	if again, err := a.Commit(Outbox, PartName(first)); err != nil || again.N != got.N { // a session cut and still alive
+		t.Fatal(again, err)
+	}
 	if left, _ := filepath.Glob(filepath.Join(root, "outbox", ".part-*")); len(left) > 0 {
 		t.Fatal(left)
 	}

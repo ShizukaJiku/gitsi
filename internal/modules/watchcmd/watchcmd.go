@@ -5,7 +5,6 @@
 package watchcmd
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -280,7 +279,7 @@ func (s *session) runEdge(ctx context.Context) error {
 			return r.react(ctx, e)
 		},
 		StatePath:  filepath.Join(home, ".gitsi", "watch-state.json"),
-		Hub:        cmp.Or(env.Config.Hub.Pairing, "first"), // an edge paired by an earlier version has no value
+		Hub:        env.Config.Hub.Pairing,
 		AutoUpdate: r.autoUpdate,
 		Out:        s.out,
 		Audit:      s.audit,

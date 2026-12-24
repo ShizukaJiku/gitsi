@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -422,13 +423,16 @@ func appendCapped(ids []string, id string) []string {
 	return ids
 }
 
+// firstHub stands for no name: an edge that has not been paired since its configuration tells one hub from another.
+const firstHub = "first"
+
 func (c *Client) load() (state, bool) {
 	var st state
 	b, err := fsx.ReadFileRetry(c.StatePath)
 	if err != nil || json.Unmarshal(b, &st) != nil {
 		return state{Hub: c.Hub}, true // no state (or unreadable): ask for a baseline
 	}
-	if st.Hub != "" && st.Hub != c.Hub { // version 5.3.0 and earlier saved none
+	if cmp.Or(st.Hub, firstHub) != cmp.Or(c.Hub, firstHub) { // version 5.3.0 and earlier saved none
 		return state{Hub: c.Hub, Tried: st.Tried}, true
 	}
 	st.Hub = c.Hub

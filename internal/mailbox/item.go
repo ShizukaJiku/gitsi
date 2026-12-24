@@ -61,6 +61,8 @@ type Item struct {
 	TakenBy []string `json:"taken_by,omitempty"`
 	// Box is the box the item was listed from; it is not stored.
 	Box Box `json:"-"`
+	// uploader is the edge that uploads it, also when the item does not say so (From): it tells one upload from another.
+	uploader string
 }
 
 // Hub is the name the hub has as sender or recipient in the shared mailbox; edges are user@machine.
