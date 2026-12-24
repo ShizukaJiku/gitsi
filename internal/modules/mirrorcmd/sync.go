@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/gitx"
+	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/par"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
@@ -24,6 +27,7 @@ type branchResult struct {
 	Tip       string    `json:"tip,omitempty"`
 	Changed   bool      `json:"changed"`
 	ChangedAt time.Time `json:"changed_at,omitzero"`
+	Error     string    `json:"error,omitempty"` // this branch's alone
 }
 
 type repoResult struct {
@@ -158,6 +162,9 @@ func record(env *module.Env, st state, r config.MirrorRepo, rr repoResult, at ti
 			if res.Branch != b {
 				continue
 			}
+			if s.Error = res.Error; s.Error != "" {
+				continue // the last tip known stays
+			}
 			s.Tip = res.Tip
 			if res.Changed {
 				s.ChangedAt = at
@@ -189,22 +196,41 @@ func syncRepo(ctx context.Context, r config.MirrorRepo, bridgeURL func(context.C
 		return fail(fmt.Errorf("its local copy is missing (%s): run gitsi mirror add %s %s -branch %s again", dir, r.Name, r.URL, r.Branches[0]))
 	}
 	g := newGit(dir)
-	args := append(slices.Clone(originConfig), "fetch", "--no-tags", "--quiet", r.URL)
-	for _, b := range r.Branches {
-		args = append(args, "+refs/heads/"+b+":refs/heads/"+b)
+	followed := slices.Clone(r.Branches)
+	for {
+		args := append(slices.Clone(originConfig), "fetch", "--no-tags", "--quiet", r.URL)
+		for _, b := range followed {
+			args = append(args, "+refs/heads/"+b+":refs/heads/"+b)
+		}
+		_, err := g.Out(ctx, args...)
+		if err == nil {
+			break
+		}
+		gone := slices.Index(followed, missingBranch(err))
+		if gone < 0 {
+			return fail(err)
+		}
+		// git fetches nothing when one is missing: the others go on without it
+		b := followed[gone]
+		why := fmt.Sprintf("the origin has no branch %s any more: gitsi mirror rm %s -branch %s", b, r.Name, b)
+		rr.Branches = append(rr.Branches, branchResult{Branch: b, Error: why})
+		rr.Error = why
+		if followed = slices.Delete(followed, gone, gone+1); len(followed) == 0 {
+			return rr
+		}
 	}
-	if _, err := g.Out(ctx, args...); err != nil {
+	if err := followHub(ctx, g, dir, r.Name, followed, bridgeURL); err != nil {
 		return fail(err)
 	}
 	all, err := refs(ctx, g)
 	if err != nil {
 		return fail(err)
 	}
-	dropSeed(ctx, g, r.Branches, all)
+	dropSeed(ctx, g, followed, all)
 
 	tips := map[string]string{}
 	var changed []string
-	for _, b := range r.Branches {
+	for _, b := range followed {
 		tips[b] = all["refs/heads/"+b]
 		if tips[b] != all[pushedNS+b] {
 			changed = append(changed, b)
@@ -219,11 +245,42 @@ func syncRepo(ctx context.Context, r config.MirrorRepo, bridgeURL func(context.C
 			return fail(err)
 		}
 	}
-	for _, b := range r.Branches {
+	for _, b := range followed {
 		br := branchResult{Branch: b, Tip: tips[b], Changed: slices.Contains(changed, b)}
 		rr.Branches = append(rr.Branches, br)
 	}
 	return rr
+}
+
+// missingBranch is the branch a fetch did not find in the origin, "" when it failed for another reason. gitx fixes git's language.
+func missingBranch(err error) string {
+	_, rest, ok := strings.Cut(err.Error(), "couldn't find remote ref refs/heads/")
+	if f := strings.Fields(rest); ok && len(f) > 0 {
+		return f[0]
+	}
+	return ""
+}
+
+// followHub reads again what the bridge has when the hub changed machine since the last cycle: the new one may have started from an
+// older copy, and what this edge remembers having pushed would hide it until the origin moves.
+func followHub(ctx context.Context, g *gitx.Git, dir, name string, branches []string, bridgeURL func(context.Context, string) (string, error)) error {
+	known, err := machines.KnownMandate()
+	if err != nil {
+		return err
+	}
+	file, term := filepath.Join(dir, "gitsi-hub-term"), strconv.Itoa(known.Term)
+	seen, err := os.ReadFile(file)
+	if string(seen) == term || known.Term == 0 && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	url, err := bridgeURL(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := relearn(ctx, g, url, branches); err != nil {
+		return fmt.Errorf("the hub changed machine and what it has could not be read: %w", err)
+	}
+	return fsx.WriteFileAtomic(file, []byte(term), 0o600)
 }
 
 // push sends the branches to their hidden refs on the bridge. Each one carries an explicit lease (what this edge last saw there):

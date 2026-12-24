@@ -76,9 +76,12 @@ func dockerServices(ctx context.Context, env *module.Env) ([]config.Service, err
 	return svcs, nil
 }
 
+// maxRange is how many consecutive ports of a container become tunnels: more is a passive range (FTP, RTP), not services.
+const maxRange = 32
+
 // parseDockerPorts interprets the hub's `docker ps` output. From each container it takes the TCP ports published on the hub
-// ("0.0.0.0:5432->5432/tcp", "[::]:5432->5432/tcp", "127.0.0.1:8080->80/tcp"); unpublished ones ("5432/tcp"), UDP and ranges
-// are skipped. A port that shows up for IPv4 and IPv6 counts once. A name that does not pass safe.Name is skipped.
+// ("0.0.0.0:5432->5432/tcp", "[::]:5432->5432/tcp", "127.0.0.1:8080->80/tcp"); "0.0.0.0:9000-9001->9000-9001/tcp"); unpublished ones ("5432/tcp"), UDP
+// and ranges of more than maxRange ports are skipped. A port that shows up for IPv4 and IPv6 counts once. A name that does not pass safe.Name is skipped.
 func parseDockerPorts(out string) []config.Service {
 	seen := map[int]bool{}
 	var svcs []config.Service
@@ -94,12 +97,21 @@ func parseDockerPorts(out string) []config.Service {
 			if !ok || !strings.HasSuffix(target, "/tcp") {
 				continue
 			}
-			port, err := strconv.Atoi(host[strings.LastIndex(host, ":")+1:])
-			if err != nil || port <= 0 || port > 65535 || seen[port] {
+			first, last, isRange := strings.Cut(host[strings.LastIndex(host, ":")+1:], "-") // docker joins consecutive ports
+			if !isRange {
+				last = first
+			}
+			from, err := strconv.Atoi(first)
+			to, err2 := strconv.Atoi(last)
+			if err != nil || err2 != nil || from <= 0 || to > 65535 || to-from >= maxRange {
 				continue
 			}
-			seen[port] = true
-			mine = append(mine, port)
+			for port := from; port <= to; port++ {
+				if !seen[port] {
+					seen[port] = true
+					mine = append(mine, port)
+				}
+			}
 		}
 		sort.Ints(mine)
 		for i, port := range mine {

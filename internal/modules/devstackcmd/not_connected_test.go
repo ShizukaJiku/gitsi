@@ -29,3 +29,19 @@ func TestNotConnectedSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+// The query the deadline cuts must not hide the reason the ones before it gave.
+func TestWaitGatewayKeepsTheReasonWhenTheDeadlineCutsAQuery(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	queries := 0
+	err := waitGateway(ctx, nil, func(ctx context.Context) error {
+		if queries++; queries == 1 {
+			return errors.New("the reason")
+		}
+		cancel()
+		return ctx.Err()
+	})
+	if err == nil || err.Error() != "the reason" {
+		t.Fatal(err)
+	}
+}

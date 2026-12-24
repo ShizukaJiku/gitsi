@@ -31,7 +31,7 @@ func TestParseDockerPortsTakesPublishedTCPOnce(t *testing.T) {
 	for _, x := range got {
 		s = append(s, fmt.Sprintf("%s:%d->%d", x.Name, x.LocalPort, x.RemotePort))
 	}
-	if strings.Join(s, " ") != "db:5432->5432 web:8080->8080 web-8443:8443->8443" {
+	if strings.Join(s, " ") != "db:5432->5432 web:8080->8080 web-8443:8443->8443 range:9000->9000 range-9001:9001->9001" {
 		t.Fatalf("%v", s)
 	}
 }
@@ -146,5 +146,13 @@ func TestDockerServicesChecksTheHubAnswer(t *testing.T) {
 	e, _ = env(t, tr)
 	if _, err := dockerServices(context.Background(), e); err == nil || len(tr.ops) != 0 {
 		t.Fatalf("without services the edge does not ask the hub: %v %v", err, tr.ops)
+	}
+}
+
+// docker joins consecutive ports into one range: each is a tunnel, unless they are too many to be services.
+func TestDockerRangesAreOnePortEach(t *testing.T) {
+	got := parseDockerPorts("minio|0.0.0.0:9000-9001->9000-9001/tcp, [::]:9000-9001->9000-9001/tcp\nftp|0.0.0.0:30000-30099->30000-30099/tcp\nodd|0.0.0.0:7-x->7/tcp\n")
+	if len(got) != 2 || got[0].Name != "minio" || got[0].RemotePort != 9000 || got[1].Name != "minio-9001" || got[1].RemotePort != 9001 {
+		t.Fatalf("%+v", got)
 	}
 }

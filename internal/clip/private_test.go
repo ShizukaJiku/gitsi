@@ -2,6 +2,7 @@ package clip
 
 import (
 	"bytes"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ShizukaJiku/gitsi/internal/archive"
+	"github.com/ShizukaJiku/gitsi/internal/clipboard"
 )
 
 // What a private item leaves on disk is readable by its owner alone.
@@ -45,5 +47,16 @@ func TestPrivateItemsAreOwnerOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A password that lands on the clipboard between the look at its marks and the reading is not sent either.
+func TestAutoDoesNotSendAPasswordCopiedWhileItReads(t *testing.T) {
+	fc := &fakeClip{c: clipboard.Content{Kind: clipboard.Text, Text: "s3cret"}}
+	s, out, _ := newSharer(t, fc)
+	looks := 0
+	s.Private = func() bool { looks++; return looks > 1 }
+	if err := s.Share(context.Background(), true); err != nil || len(*out) != 0 {
+		t.Fatalf("sent %d, %v", len(*out), err)
 	}
 }
