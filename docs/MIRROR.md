@@ -37,7 +37,8 @@ origin                                                      working clone: git f
   the others when one fails: fetch the branches from the origin; compare each tip with the one the bridge last confirmed
   (`refs/gitsi/pushed/<b>` in the local bare); push only those that moved, to `refs/gitsi/mirror/<b>`. The mirror is exact (a
   rewritten origin branch is pushed as it is) and every push carries an explicit lease, the tip last confirmed: when it fails
-  (another edge, a local record that fell behind), the real tips are read and the push is tried once more.
+  (another edge, a local record that fell behind), the real tips are read and the push is tried once more. They are also read once after the hub changes machine, whose copy may
+  be older. A branch that no longer exists in the origin is that branch's error: the others go on.
 - **Never waiting for a person.** `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, and git runs without a console, so neither
   ssh nor the credential manager can ask: an expired credential is that repo's error.
 - **One at a time.** A named mutex per profile: a manual `mirror sync` and watch's cycle never push the same branch twice.
