@@ -167,13 +167,17 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	// ~/.ssh/config (only gitsi's block is replaced), from what was saved: it may have kept the tunnel
-	if err := writeSSHConfig(sshDir, cfg); err != nil {
-		return err
+	if via != "" { // another machine may answer at the hub's address: what follows goes through the tunnel at once
+		_ = writeRoute(route{Hub: routeKey(hub), Tunnel: true, At: routeNow()})
 	}
-	fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
-	if warning := aliasOverridden(ctx, sshDir, hub); warning != "" {
-		fmt.Fprintln(env.Stdout, "Warning: "+warning)
+	// ~/.ssh/config (only gitsi's block is replaced), from what was saved: it may have kept the tunnel. A failure is returned once
+	// this machine has finished changing its role.
+	sshErr := writeSSHConfig(sshDir, cfg)
+	if sshErr == nil {
+		fmt.Fprintf(env.Stdout, "Updated %s (alias '%s')\n", filepath.Join(sshDir, "config"), *alias)
+		if warning := aliasOverridden(ctx, sshDir, hub); warning != "" {
+			fmt.Fprintln(env.Stdout, "Warning: "+warning)
+		}
 	}
 	if wasHub && len(cfg.Edges) > 0 {
 		fmt.Fprintf(env.Stdout, "Warning: the %d edges this machine admitted as a hub can still log in here. As Administrator: 'gitsi setup hub ls' lists them, "+
@@ -204,6 +208,10 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	if another {
 		fmt.Fprintln(env.Stdout, "Warning: this machine was a reserve of its previous hub, and the machines of that one still log in here. As Administrator, "+
 			"'gitsi setup hub -reserve' follows the new hub and 'gitsi setup hub -reserve -off' lets nobody in.")
+	}
+
+	if sshErr != nil {
+		return fmt.Errorf("gitsi's configuration was saved, but not ~/.ssh/config, which git uses: repeat the command: %w", sshErr)
 	}
 
 	// 4. Test the connection, through the tunnel when the hub's address does not answer. Until the hub admits this machine, its
@@ -429,11 +437,7 @@ func hostKeyFailure(err error, host string, port int) error {
 	return err
 }
 
-// pairAgain is the command that pairs an edge with a hub, with the port when it is not the usual one.
+// pairAgain is the command that pairs an edge with a hub. It always has the port: without it, setup edge keeps the one it had.
 func pairAgain(h config.Hub) string {
-	cmd := "gitsi setup edge -host " + h.Host + " -user " + h.User
-	if h.Port != 0 && h.Port != 22 {
-		cmd += fmt.Sprintf(" -port %d", h.Port)
-	}
-	return cmd
+	return fmt.Sprintf("gitsi setup edge -host %s -user %s -port %d", h.Host, h.User, portOr22(h.Port))
 }

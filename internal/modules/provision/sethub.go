@@ -116,7 +116,13 @@ if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
   $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
   Add-WindowsCapability -Online -Name $cap.Name | Out-Null
 }
-if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Set-Service -Name sshd -StartupType Manual; Start-Service sshd; Stop-Service sshd; 'stopped' }`)
+if ((Get-Service sshd).Status -eq 'Running') { 'running' } else {
+  Set-Service -Name sshd -StartupType Manual
+  # what keeps it from starting, such as a port in use or a broken configuration, may be what this run changes
+  try { Start-Service sshd } catch { if (-not (Test-Path "$env:ProgramData\ssh\sshd_config")) { throw } }
+  Stop-Service sshd
+  'stopped'
+}`)
 	if err != nil {
 		return fmt.Errorf("installing OpenSSH Server: %w", err)
 	}
@@ -198,15 +204,6 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	}
 	admitted = union(admitted, o.addresses()...)
 	sys.Logf("Firewall: port %d only from %s...", o.Port, strings.Join(admitted, ", "))
-	if _, err := sys.PowerShell(ctx, admitScript(o.Port, admitted)); err != nil {
-		return restore(err)
-	}
-
-	// 6. Validate and (re)start, only what needs it: a new key and the firewall take effect without a restart.
-	if running && !changed {
-		sys.Logf("sshd keeps running: its configuration did not change.")
-		return startWithWindows(ctx, sys)
-	}
 	restorePort := func() error {
 		if prevPort == 0 {
 			return nil
@@ -215,6 +212,15 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 			return fmt.Errorf("the firewall does not admit the edges on port %d again: %w", prevPort, err)
 		}
 		return nil
+	}
+	if _, err := sys.PowerShell(ctx, admitScript(o.Port, admitted)); err != nil {
+		return errors.Join(restore(err), restorePort()) // it may have changed the port before failing
+	}
+
+	// 6. Validate and (re)start, only what needs it: a new key and the firewall take effect without a restart.
+	if running && !changed {
+		sys.Logf("sshd keeps running: its configuration did not change.")
+		return startWithWindows(ctx, sys)
 	}
 	sys.Logf("Validating and starting sshd...")
 	if _, err := sys.Run(ctx, o.SSHDBinary, "-t"); err != nil {
@@ -467,8 +473,8 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		sys = machine
 	}
 
-	// Admitting one more edge does not move the hub from where the others look for it.
-	if b, err := sys.ReadFile(filepath.Join(opts.ProgramData, "ssh", "sshd_config")); err == nil && env.Config.Role == config.RoleHub {
+	// Admitting one more edge does not move sshd from where the others look for it, also on a reserve or a former hub.
+	if b, err := sys.ReadFile(filepath.Join(opts.ProgramData, "ssh", "sshd_config")); err == nil {
 		usedPort, usedUser := managedLogin(string(b))
 		given := false
 		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "port" })
@@ -476,7 +482,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 			opts.Port = usedPort
 		}
 		if usedUser != "" && !strings.EqualFold(usedUser, opts.User) && len(env.Config.Edges) > 0 {
-			return fmt.Errorf("the edges of this hub log in as %s, and -user %s would lock them out. Admit this one with -user %s, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedUser, opts.User, usedUser)
+			return fmt.Errorf("the machines admitted here log in as %s, and -user %s would lock them out. Admit this one with -user %s, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedUser, opts.User, usedUser)
 		}
 	}
 

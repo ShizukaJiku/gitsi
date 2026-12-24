@@ -620,6 +620,11 @@ func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
 	if port, user := managedLogin(h.sys.files[path]); port != 2222 || user != "builder" || !strings.Contains(strings.Join(h.sys.scripts, "\n"), "-LocalPort 2222 ") {
 		t.Fatal(port, user, h.sys.scripts)
 	}
+	h.env.Config.Role = config.RoleEdge // a former hub: its edges still log in
+	h.admit(t, "ana@third", "192.0.2.11", keyB)
+	if port, _ := managedLogin(h.sys.files[path]); port != 2222 {
+		t.Fatal(port)
+	}
 	before := h.sys.files[path]
 	if err := h.setup("-user", "other", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "builder") {
 		t.Fatal(err)

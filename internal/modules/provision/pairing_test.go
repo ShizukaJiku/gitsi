@@ -20,7 +20,7 @@ import (
 
 func TestPairingGuidanceGivesTheExactEdgeCommand(t *testing.T) {
 	g := pairingGuidance(edFP, "192.0.2.3", "user", 22)
-	for _, want := range []string{"This hub's fingerprint: " + edFP, "gitsi setup edge -host 192.0.2.3 -user user -hostkey " + edFP} {
+	for _, want := range []string{"This hub's fingerprint: " + edFP, "gitsi setup edge -host 192.0.2.3 -user user -port 22 -hostkey " + edFP} {
 		if !strings.Contains(g, want) {
 			t.Errorf("missing %q in:\n%s", want, g)
 		}

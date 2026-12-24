@@ -203,6 +203,18 @@ func TestRotateKeyMigratesWithoutCuttingAccessThenRetiresTheOldOne(t *testing.T)
 	if err == nil || !strings.Contains(err.Error(), "-retire-old") || w.cfg.Hub.KeyFile != w.newKey {
 		t.Fatal(err)
 	}
+	if err := os.Rename(w.oldKey+".pub", w.oldKey+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	deps, reached := w.deps(t), errors.New("creating the key") // without its files it cannot be retired: that is said, and the change goes on
+	deps.Keygen = func(context.Context, string) error { return reached }
+	_, err = RotateKey(context.Background(), deps, w.cfg, KeyOptions{SSHDir: w.sshDir, NewKey: filepath.Join(w.sshDir, "third")})
+	if !errors.Is(err, reached) || !strings.Contains(w.out.String(), "is no longer on this machine") {
+		t.Fatal(err, w.out)
+	}
+	if err := os.Rename(w.oldKey+".gone", w.oldKey+".pub"); err != nil {
+		t.Fatal(err)
+	}
 
 	// 3. retire the old one (in another run, as the user would). A reserve admits it still
 	w.out.Reset()

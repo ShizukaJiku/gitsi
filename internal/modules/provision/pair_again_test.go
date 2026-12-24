@@ -54,6 +54,9 @@ func TestPairingTriesTheTunnelWhenAnotherMachineHasTheAddress(t *testing.T) {
 			withLogin(t, &tr)
 			err := initCmd(t.Context(), env, append(tunnelFlags, "-hostkey", edFP))
 			_, saved := os.Stat(filepath.Join(home, ".gitsi", "config.json"))
+			if key != "" && !readRoute().recent(env.Config.Hub) {
+				t.Fatal("the login would go to the other machine")
+			}
 			if (err == nil) != (key != "") || (saved == nil) != (key != "") || len(asked) != 1 {
 				t.Fatalf("%v, saved %v, asked %v\n%s", err, saved, asked, out)
 			}
