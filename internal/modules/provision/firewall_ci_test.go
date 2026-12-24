@@ -14,8 +14,11 @@ import (
 
 // The firewall itself: only on the CI's disposable Windows, since it changes the rule a real hub uses.
 func TestTheFirewallRuleIsChangedInPlace(t *testing.T) {
-	if runtime.GOOS != "windows" || os.Getenv("GITHUB_ACTIONS") != "true" || !IsAdmin() {
+	if runtime.GOOS != "windows" || os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("only on the CI's Windows")
+	}
+	if !IsAdmin() {
+		t.Fatal("the CI's Windows runs as administrator: skipping this would go unnoticed")
 	}
 	sys := realSystem{out: io.Discard}
 	run := func(script string) string {
