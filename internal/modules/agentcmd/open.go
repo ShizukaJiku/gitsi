@@ -70,7 +70,48 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 		runner.Approve = newApprover(ctx, env.Stdin, scr).approve
 	}
 
+	updated := replaced(ctx)
+	var watcher sync.WaitGroup
+	defer func() { cancel(nil); watcher.Wait() }()
+	watcher.Go(func() {
+		ticker := time.NewTicker(checkEvery)
+		defer ticker.Stop()
+		for leaving := false; ; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			select {
+			case <-updated:
+				if *ask { // the terminal's input stays with this process: the new one could not ask
+					scr.printf("gitsi was updated: this session goes on with the previous version until you close it and open it again.")
+					updated = nil
+				} else if leaving {
+					scr.printf("gitsi was updated: this session changes to the new version.")
+					cancel(closing{module.ErrRestart})
+				} else {
+					leaving = runner.Leave()
+				}
+			default:
+			}
+			if err := allowed(policy.AgentExec); err != nil {
+				cancel(closing{err})
+			} else if *idle > 0 && runner.Idle() >= *idle {
+				cancel(closing{errIdle})
+			}
+		}
+	})
+
 	link, _, err := connect(ctx, env, modeExec, agentexec.Capability, cwd)
+	if err != nil && env.Restarted && !fault.Permanent(err) {
+		scr.printf("Not yet: %v", err)
+		link, err = reconnect(ctx, env, cwd, scr)
+	}
+	if err != nil && errors.As(context.Cause(ctx), new(closing)) || errors.Is(err, module.ErrRestart) {
+		cancel(closing{err})
+		return ended(ctx, env, scr, *idle)
+	}
 	if err != nil {
 		return err // the first time the user is looking: say it and end
 	}
@@ -89,36 +130,6 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	scr.printf("  On the hub: gitsi agent run -- <program> [args]\n")
 
-	updated := replaced(ctx)
-	var watcher sync.WaitGroup
-	defer func() { cancel(nil); watcher.Wait() }()
-	watcher.Go(func() {
-		ticker := time.NewTicker(checkEvery)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			select {
-			case <-updated:
-				if *ask { // the terminal's input stays with this process: the new one could not ask
-					scr.printf("gitsi was updated: this session goes on with the previous version until you close it and open it again.")
-					updated = nil
-				} else if runner.Leave() {
-					cancel(closing{module.ErrRestart})
-				}
-			default:
-			}
-			if err := allowed(policy.AgentExec); err != nil {
-				cancel(closing{err})
-			} else if *idle > 0 && runner.Idle() >= *idle {
-				cancel(closing{errIdle})
-			}
-		}
-	})
-
 	for {
 		_ = runner.Serve(ctx, link)
 		if ctx.Err() != nil {
@@ -131,16 +142,18 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 		}
 		scr.printf("Connected again.")
 	}
+	return ended(ctx, env, scr, *idle)
+}
+
+// ended says and records why the session ended.
+func ended(ctx context.Context, env *module.Env, scr *screen, idle time.Duration) error {
 	reason, why := "closed here", closing{}
 	if errors.As(context.Cause(ctx), &why) {
 		if reason = why.Error(); why.error == errIdle {
-			reason = "closed after " + shortDuration(*idle) + " without commands"
+			reason = "closed after " + shortDuration(idle) + " without commands"
 		}
 	}
 	_ = policy.Audit(env.Config.Policy, "agent.close", reason)
-	if why.error == module.ErrRestart {
-		scr.printf("%s.", reason)
-	}
 	if why.error != nil && why.error != errIdle {
 		return why.error
 	}
@@ -174,6 +187,15 @@ func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen) (*
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if env.Follow != nil {
+			if hub, ferr := env.Follow(ctx, env.Config, err); hub != "" {
+				scr.printf("The hub is %s now: this session goes on there.", agentexec.Printable(hub))
+				return nil, module.ErrRestart // everything here was made for the hub it had
+			} else if ferr != nil {
+				scr.printf("Not yet: %v", errors.Join(err, ferr))
+				continue
+			}
 		}
 		if fault.Permanent(err) {
 			return nil, err

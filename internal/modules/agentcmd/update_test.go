@@ -5,7 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -31,6 +34,39 @@ func TestOpenChangesVersionBetweenCommands(t *testing.T) {
 	}
 	if err := o.end(t); !errors.Is(err, module.ErrRestart) {
 		t.Fatalf("agent open ended with %v", err)
+	}
+}
+
+// Changed by itself, the session waits for a hub that does not answer yet, and follows it to another machine.
+func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
+	onUpdate(t)
+	oldLoad, oldFirst, oldCheck := liveConfig, retryFirst, checkEvery
+	liveConfig = func() (*config.Config, error) {
+		cfg := config.Default()
+		cfg.Policy.AllowAgentExec = true
+		return cfg, nil
+	}
+	retryFirst, checkEvery = time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { liveConfig, retryFirst, checkEvery = oldLoad, oldFirst, oldCheck })
+	out := &buffer{}
+	asked := 0
+	env := &module.Env{Config: config.Default(), Transport: &fakeSSH{fail: fault.New(fault.Unreachable, "off", "")}, Stdin: strings.NewReader(""), Stdout: out, Stderr: out,
+		Restarted: true, Follow: func(context.Context, *config.Config, error) (string, error) {
+			if asked++; asked < 3 {
+				return "", nil
+			}
+			return "laptop", nil
+		}}
+	if err := openCmd(t.Context(), env, nil); !errors.Is(err, module.ErrRestart) || asked != 3 || !strings.Contains(out.String(), "The hub is laptop now") {
+		t.Fatalf("%v after asking %d times\n%s", err, asked, out)
+	}
+	env.Follow = nil // and the idle limit goes on while it waits
+	if err := openCmd(t.Context(), env, []string{"-idle", "50ms"}); err != nil || !strings.Contains(out.String(), "without commands") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	env.Restarted = false
+	if err := openCmd(t.Context(), env, nil); err == nil {
+		t.Fatal("opened by hand, a hub that does not answer ends it")
 	}
 }
 

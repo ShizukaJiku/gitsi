@@ -83,7 +83,9 @@ const sshdState = "c28fc6f98a2c44abbbd89d6a3037d0d9_POSIX_FD_STATE"
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	os.Unsetenv(sshdState)
 	original, restarted := args, os.Getenv(restarterEnv) == "1"
-	os.Unsetenv(restarterEnv) // it is about this process, not about the ones it starts
+	again := os.Getenv(restartedEnv) == "1"
+	os.Unsetenv(restarterEnv) // both are about this process, not about the ones it starts
+	os.Unsetenv(restartedEnv)
 	if len(args) == 1 && args[0] == "__job_worker" && stdin == os.Stdin && stdout == os.Stdout {
 		return remote.JobWorker()
 	}
@@ -199,13 +201,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			// any other failure is of the hub's gitsi: these commands only need its ssh, and may be how it gets repaired
 		}
 	}
-	run := func() error { return cmd.Run(ctx, env, res.rest) }
-	if restarted {
-		once := run
-		run = func() error { return runAgain(ctx, stderr, once) }
-	}
-	if err := run(); err != nil {
-		if isRestart(err) {
+	env.Restarted = again
+	if err := cmd.Run(ctx, env, res.rest); err != nil {
+		if errors.Is(err, module.ErrRestart) {
 			if ctx.Err() != nil { // Ctrl+C at the same moment
 				return 0
 			}

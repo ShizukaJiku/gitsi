@@ -106,9 +106,14 @@ func (r *Runner) handle(session context.Context, conn io.ReadWriteCloser) {
 	end.Type = EventDone
 	show(end)
 	answer.done(conn, end)
+	select { // the caller leaves when it has the end: until then the session is in use
+	case <-ctx.Done():
+	case <-time.After(waitDelay):
+	}
 }
 
-// Leave says whether nothing is running, and then refuses what comes next: the session can end without cutting a command.
+// Leave says whether nothing is running, and then refuses what comes next: the session can end without cutting a command. Whoever asks
+// gives an instant to a refusal on its way.
 func (r *Runner) Leave() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

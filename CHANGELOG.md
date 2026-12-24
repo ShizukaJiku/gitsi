@@ -8,6 +8,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - After `gitsi update`, `gitsi agent open` starts again by itself with the new version, in the same terminal, as soon as no command is
   running: nothing is cut and there is no need to open it again. With `-ask` it only says so.
+- `gitsi agent open` follows the hub when it changes machine, instead of trying the previous one until it is closed.
 - The window of `devstack up` or `connect` and `devstack proxy` say when gitsi was updated and how to change version when it suits you.
 
 ## [5.2.0]

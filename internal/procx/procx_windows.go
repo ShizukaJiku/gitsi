@@ -23,6 +23,7 @@ const (
 	jobObjectBasicAccountingInformation = 1
 	jobObjectBasicProcessIDList         = 3
 	jobObjectExtendedLimitInformation   = 9
+	jobObjectLimitBreakawayOK           = 0x0800
 	jobObjectLimitKillOnJobClose        = 0x2000
 	processSetQuota                     = 0x0100
 	processTerminate                    = 0x0001
@@ -120,6 +121,11 @@ func startTree(cmd *exec.Cmd) (func(), error) {
 		return nil, err
 	}
 	return t.stop, nil
+}
+
+func startTied(cmd *exec.Cmd) error {
+	_, err := newTree(cmd, jobObjectLimitKillOnJobClose|jobObjectLimitBreakawayOK) // the handle stays open until this process ends
+	return err
 }
 
 func startGroup(cmd *exec.Cmd) (func(), func(), error) {

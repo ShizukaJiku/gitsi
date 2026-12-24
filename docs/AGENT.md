@@ -30,7 +30,7 @@ The terminal shows every command the hub runs and its output, one number per com
 | `-idle 1h` | closes the session after this long without a command; a command that is running counts as use; `0` never closes it |
 
 The session also closes when the feature is turned off (`gitsi policy set agentexec off`). When the connection drops, what was
-running is stopped and the session reconnects on its own.
+running is stopped and the session reconnects on its own, also when the hub is another machine now.
 
 After `gitsi update` on the edge, the session starts again by itself with the new version, in the same terminal and folder and with the
 same options, as soon as no command is running. A command asked for in that instant is refused, not cut. With `-ask` it goes on with

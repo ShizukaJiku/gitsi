@@ -13,11 +13,30 @@ const checkEvery = 30 * time.Second
 // `gitsi update` leaves behind. It never closes when the executable cannot be read.
 func Replaced(ctx context.Context) <-chan struct{} {
 	changed := make(chan struct{})
-	if self, err := os.Executable(); err == nil {
-		go WatchBinary(ctx, self, checkEvery, func() { close(changed) })
+	self, err := os.Executable()
+	if err != nil {
+		return changed
 	}
+	if now, err := os.Stat(self); err == nil && started != nil && (now.Size() != started.Size() || !now.ModTime().Equal(started.ModTime())) {
+		close(changed) // while this command was busy, before it asked
+		return changed
+	}
+	go WatchBinary(ctx, self, checkEvery, func() { close(changed) })
 	return changed
 }
+
+// started is the executable as it was when this process began (nil when it could not be read).
+var started = func() os.FileInfo {
+	self, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	st, err := os.Stat(self)
+	if err != nil {
+		return nil
+	}
+	return st
+}()
 
 // hashFile is FileSHA256, counted by tests.
 var hashFile = FileSHA256
