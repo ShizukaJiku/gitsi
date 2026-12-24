@@ -131,6 +131,14 @@ func (r *runtime) devstackProbe(cmd Command) (any, error) {
 	if r.opts.Edge || !managedListener(cmd.Name) || !identifier.MatchString(cmd.Edge) || cmd.Revision == 0 {
 		return nil, errors.New("invalid devstack probe")
 	}
+	r.mu.Lock()
+	r.rebind()
+	entry := r.state.active().Listeners[cmd.Name]
+	taken := r.unbound[bindAddress(entry, r.networks)]
+	r.mu.Unlock()
+	if taken != "" && entry.Remote.Edge == cmd.Edge && entry.Remote.Revision == cmd.Revision {
+		return nil, fmt.Errorf("another program has port %d of the hub: %s", entry.Port, taken)
+	}
 	return r.probe(endpoint{Edge: cmd.Edge, Target: cmd.Name, Revision: cmd.Revision}, cmd.Name, cmd.Check)
 }
 

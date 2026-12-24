@@ -119,6 +119,7 @@ func (e Engine) rollout(ctx context.Context, p *Plan, old Engine, previousPendin
 		return err
 	}
 	if err := e.stateStage(s, "listeners", func() error {
+		e.retireOrphans(ctx, s, p)
 		changes, err := e.prepareListeners(ctx, old, s.Applied, p, false)
 		if err != nil {
 			return err

@@ -175,6 +175,7 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	wait, keyless := 25*time.Second, errors.Is(err, os.ErrNotExist)
 	if keyless { // it never ran from here, but another one may hold the port (a container's)
 		key, wait = rand.Text()+rand.Text(), 3*time.Second
+		cmd = Command{Verb: "status"} // whoever it is gets nothing of the command, which may carry a token
 	} else if err != nil {
 		return nil, fmt.Errorf("read gateway control key: %w", err)
 	}

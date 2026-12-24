@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,6 +63,14 @@ func TestATakenPortStopsOnlyItsListener(t *testing.T) {
 		if got, err := r.prepareSockets(cfg, starting); err != nil || len(got) != 0 || r.unbound[occupied.Addr().String()] == "" {
 			t.Fatal(starting, got, err, r.unbound)
 		}
+	}
+	r.ctx = t.Context()
+	r.state = state{Current: 1, History: map[uint64]configuration{1: cfg}}
+	const name = "ds-0123456789abcdef"
+	cfg.Listeners[name] = listener{Network: "loopback", Port: port, Remote: endpoint{Edge: "edge", Target: name, Revision: 1}}
+	delete(cfg.Listeners, "blocked")
+	if _, err := r.devstackProbe(Command{Name: name, Edge: "edge", Revision: 1}); err == nil || !strings.Contains(err.Error(), "another program has port") {
+		t.Fatal(err)
 	}
 	occupied.Close()
 	got, err := r.prepareSockets(cfg, false)
@@ -211,5 +220,32 @@ func TestListenerServesOnlyItsNetworksClients(t *testing.T) {
 		client.Close()
 		socket.Close()
 		r.workers.Wait()
+	}
+}
+
+// Without a control key nobody here knows who has the port: it is asked who it is, and told nothing else.
+func TestACommandIsNotSentToWhoeverHasThePort(t *testing.T) {
+	stranger, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Close()
+	seen := make(chan string, 1)
+	go func() {
+		conn, err := stranger.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		b := make([]byte, 4096)
+		n, _ := conn.Read(b)
+		seen <- string(b[:n])
+	}()
+	_, err = Call(t.Context(), Options{Directory: t.TempDir(), Control: stranger.Addr().String()}, Command{Verb: "edge", Token: "the-edge-secret"})
+	if !Absent(err) {
+		t.Error(err)
+	}
+	if got := <-seen; strings.Contains(got, "the-edge-secret") || !strings.Contains(got, "status") {
+		t.Error(got)
 	}
 }

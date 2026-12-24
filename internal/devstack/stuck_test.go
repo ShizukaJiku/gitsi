@@ -43,8 +43,11 @@ func TestRestoreGoesOnWithoutAnImageThatWasDeleted(t *testing.T) {
 	image := runningImage{ID: "sha256:gone", Reference: "fixture/api"}
 	for _, exists := range []bool{false, true} {
 		e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
-			if slices.Contains(args, "tag") || args[len(args)-1] == image.ID && !exists {
-				return nil, errors.New("docker failed")
+			if slices.Contains(args, "tag") && exists {
+				return nil, errors.New("docker does not answer")
+			}
+			if slices.Contains(args, "tag") {
+				return nil, errors.New("Error response from daemon: No such image: " + image.ID)
 			}
 			return nil, nil
 		}
@@ -144,5 +147,56 @@ func TestAServiceWaitsForWhatIsBehindAVirtualOne(t *testing.T) {
 	items[1].Requires = []string{"payments"} // and one that needs itself through it still starts
 	if err := run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestComponentsOfOneImageAreBuiltOnce(t *testing.T) {
+	e := fixture(t)
+	e.Manifest.Components = map[string]Component{"web": {Image: "shop/app", Build: &Build{}}, "worker": {Image: "shop/app", Build: &Build{}}, "db": {Image: "db"}}
+	s := State{Builds: map[string]string{"db": "k:sha256:db"}}
+	for name, id := range map[string]string{"web": "sha256:1", "worker": "sha256:2"} {
+		if err := e.recordBuild(&s, name, "shop/app", "key-"+name, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, web, _ := strings.Cut(s.Builds["web"], ":")
+	_, worker, _ := strings.Cut(s.Builds["worker"], ":")
+	if web != worker || !strings.HasPrefix(s.Builds["web"], "key-web:") || s.Builds["db"] != "k:sha256:db" {
+		t.Fatal(s.Builds)
+	}
+}
+
+func TestWhatAKeptAttemptStartedIsKnownInAnyStage(t *testing.T) {
+	pending := &Plan{}
+	for _, kept := range []bool{true, false} {
+		if got, _ := (State{Kept: kept, Stage: "gateway healthchecks", Pending: pending}).legacyPending(); (got != nil) != kept {
+			t.Error(kept, got)
+		}
+	}
+}
+
+func TestWhatAStoppedGatewayKeptIsRetiredLater(t *testing.T) {
+	gone, used := gateway.DevstackListenerName("shop", "db"), gateway.DevstackListenerName("shop", "mq")
+	p := &Plan{Project: "shop", Components: []Planned{{Name: "mq", Kind: "remote"}}}
+	s := State{Orphans: []string{gone, used}}
+	var e Engine
+	fail := true
+	var applied gateway.Command
+	e.Gateway = func(_ context.Context, _ Engine, cmd gateway.Command) (json.RawMessage, error) {
+		if fail {
+			return nil, errors.New("not yet")
+		}
+		if cmd.Action == "apply" {
+			applied = cmd
+		}
+		return json.Marshal(map[string]*gateway.DevstackListener{gone: {Port: 1}})
+	}
+	if e.retireOrphans(t.Context(), &s, p); len(s.Orphans) != 2 {
+		t.Fatal("forgotten without retiring them")
+	}
+	fail = false
+	e.retireOrphans(t.Context(), &s, p)
+	if after, ok := applied.After[gone]; !ok || after != nil || len(applied.After) != 1 || applied.Before[gone].Port != 1 || len(s.Orphans) != 0 {
+		t.Fatal(applied, s.Orphans)
 	}
 }

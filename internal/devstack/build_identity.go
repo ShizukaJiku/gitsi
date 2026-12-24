@@ -70,6 +70,11 @@ func (e Engine) recordBuild(s *State, name, image, key, id string) error {
 		s.Builds = map[string]string{}
 	}
 	s.Builds[name] = key + ":" + id
+	for other, c := range e.Manifest.Components { // the tag has one image: the last one built is the one they all run
+		if recorded, _, ok := strings.Cut(s.Builds[other], ":"); ok && c.Build != nil && c.Image == image {
+			s.Builds[other] = recorded + ":" + id
+		}
+	}
 	delete(s.restoredTags, image)
 	delete(s.Brought, name)
 	return e.save(s)

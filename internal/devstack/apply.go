@@ -130,7 +130,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 }
 
 func (s State) legacyPending() (*Plan, string) {
-	if s.Restoration == "" && (s.Stage == "infrastructure and jobs" || s.Stage == "routes" ||
+	if s.Kept || s.Restoration == "" && (s.Stage == "infrastructure and jobs" || s.Stage == "routes" ||
 		s.Stage == "services" || s.Stage == "stop retired services" || s.Stage == "stop") {
 		return s.Pending, s.PendingSource
 	}
@@ -236,14 +236,16 @@ func (e Engine) start(ctx context.Context, item Planned, s *State, preserve bool
 		// ending the client does not end the container: one left by a cancelled up would work beside this one
 		name := e.composeProject(c.Group) + "-" + c.Service + "-gitsi-job"
 		remove := func() {
-			clean, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			clean, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer done()
+			// with time to end well: a migration that is killed leaves its lock in the database
+			_, _ = e.Run(clean, e.Source, nil, nil, append(e.docker(), "stop", "-t", "30", name)...)
 			_, _ = e.Run(clean, e.Source, nil, nil, append(e.docker(), "rm", "-f", name)...)
 		}
 		remove()
 		if _, err := compose("run", "--rm", "--name", name, "--no-deps", "-T", c.Service); err != nil {
 			remove()
-			return componentFailure(item.Name, fmt.Errorf("initialization job failed: %w", err))
+			return componentFailure(item.Name, fmt.Errorf("initialization job failed: %w", redactedError{err, redactLog([]byte(err.Error()), e.runtimeEnv())}))
 		}
 		s.Jobs[item.Name] = key
 		return e.save(s)

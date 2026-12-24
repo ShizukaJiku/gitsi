@@ -354,7 +354,7 @@ func (e Engine) restoreService(ctx context.Context, item Planned, effective stri
 		out, _ := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", image.Reference)...)
 		if strings.TrimSpace(string(out)) != image.ID {
 			if _, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "tag", image.ID, image.Reference)...); err != nil {
-				if _, gone := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "inspect", "--format", "{{.Id}}", image.ID)...); gone != nil {
+				if strings.Contains(err.Error(), "No such image") {
 					// nothing brings it back, and failing would leave every later command here
 					e.report("Not restored: " + item.Name + ", whose previous image was deleted; the next up builds it")
 					return nil

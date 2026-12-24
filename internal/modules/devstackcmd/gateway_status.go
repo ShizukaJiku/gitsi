@@ -20,12 +20,15 @@ type gatewayListener struct {
 	EdgeName   string     `json:"edge_name"`
 	Since      *time.Time `json:"since"`
 	LastServed *time.Time `json:"last_served"`
+	Error      string     `json:"error"` // why nothing listens on its port
 }
 
 // state is the line status, doctor and routes show for the destination: the same for all three, from the same answer.
 func (l gatewayListener) state(now time.Time) string {
 	edge := l.who()
 	switch {
+	case l.Error != "":
+		return "nothing listens on its port of the hub: " + l.Error
 	case l.Ready && l.Since != nil:
 		return servedBy + edge + " since " + when(*l.Since, now)
 	case l.Ready:

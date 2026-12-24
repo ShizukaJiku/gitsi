@@ -18,6 +18,9 @@ func TestStartRunsAndRemembersInitializationJobs(t *testing.T) {
 	var calls int
 	var removed string
 	e.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
+		if slices.Contains(args, "stop") {
+			return nil, nil
+		}
 		if slices.Equal(args[:3], []string{"docker", "rm", "-f"}) { // what a cancelled up left
 			removed = args[3]
 			return nil, nil

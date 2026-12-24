@@ -7,7 +7,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 - `gateway` (#320): a port that another program took leaves only its listener out, which `gateway status` says, instead of stopping every
-  project; a listener goes on after a temporary failure of the system.
+  project, and opens when the port is free; a listener goes on after a temporary failure of the system.
 - A build proxy that is being recorded is no longer deleted by who lists them, one that was killed does not come back to life when another
   program takes its port, and one that cannot be recorded says so on its edge.
 - `gateway edge trust` and `gateway status` say when the gateway that runs is another one, such as a container's, instead of "not running".
@@ -22,6 +22,9 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - A service waits for what answers behind a `virtual` component it requires.
 - `devstack watch` leaves alone what `up --keep-on-failure` kept, `plan` counts it, and `undo` hides the private values in the logs.
 - A build does not take the test jar, uses the `MAVEN_ARGS` of the environment, and finds the trust store of Java 8.
+- Two components with the same image are no longer built again on every `up`, two `debug` or `deploy` at once do not mix their sources, and
+  what a kept attempt started is stopped when it is no longer selected.
+- `job get` of a `-repo` job says when another run replaced the folder, instead of bringing that one's result.
 - `config import` reads a quoted value with a comment after it, and moving the hub keeps apart the files of two environments that have the
   same name.
 

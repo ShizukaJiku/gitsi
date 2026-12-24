@@ -166,7 +166,7 @@ func nativeStart(root string, a startArgs) (startResult, error) {
 		return startResult{}, err
 	}
 	defer log.Close()
-	meta, err := json.Marshal(Job{ID: a.ID, Exe: exeName(a.Command), Cwd: a.Cwd, Started: time.Now().UTC().Format(time.RFC3339Nano)})
+	meta, err := json.Marshal(Job{ID: a.ID, Exe: exeName(a.Command), Cwd: a.Cwd, Commit: a.Commit, Started: time.Now().UTC().Format(time.RFC3339Nano)})
 	if err != nil {
 		return startResult{}, err
 	}

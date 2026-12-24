@@ -143,6 +143,7 @@ type buildProxy struct {
 	mux       *mux
 	hosts     []string
 	directory string
+	ready     chan struct{} // closed once the edge knows
 }
 
 // connectProxy is the HTTP proxy itself: it needs a password of its own and dial decides where each connection goes out. dial also
@@ -177,7 +178,7 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	p := &buildProxy{mux: newMux(duplex{in, out}), hosts: request.Hosts, directory: directory}
+	p := &buildProxy{mux: newMux(duplex{in, out}), hosts: request.Hosts, directory: directory, ready: make(chan struct{})}
 	proxy, address := newConnectProxy(ctx, socket.Addr().String(), p.dial)
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 30 * time.Second}
 	defer server.Close()
@@ -196,6 +197,7 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 	if err := p.mux.send(message{Type: "ready", ID: address}); err != nil {
 		return err
 	}
+	close(p.ready)
 	err = p.mux.run(func() {}, func(msg message) error {
 		if !p.mux.answered(msg) {
 			return errors.New("invalid build proxy message from the edge")
@@ -206,6 +208,16 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 		return nil
 	}
 	return err
+}
+
+// opened waits until the edge has been told that the proxy is ready, which is the first message it expects: a build may find it before.
+func (p *buildProxy) opened(ctx context.Context) error {
+	select {
+	case <-p.ready:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // dial connects to address through the edge when it offered it, from the hub otherwise, and records the connection.
@@ -225,7 +237,7 @@ func (p *buildProxy) dial(ctx context.Context, address string) (io.ReadWriteClos
 	var err error
 	if event.Profile == "local" {
 		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", address)
-	} else {
+	} else if err = p.opened(ctx); err == nil {
 		conn, err = p.mux.dial(ctx, openRequest{ID: event.ID, Target: address, Consumer: buildConsumer})
 	}
 	if err != nil {

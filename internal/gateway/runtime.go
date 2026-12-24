@@ -112,6 +112,14 @@ func Run(ctx context.Context, o Options, dial DialHub) (err error) {
 	defer closeControl()
 	if o.Edge {
 		r.start(func() { r.edgeLoop(dial) })
+	} else {
+		r.start(func() {
+			for transport.Sleep(r.ctx, rebindEvery) {
+				r.mu.Lock()
+				r.rebind()
+				r.mu.Unlock()
+			}
+		})
 	}
 	started = true
 	var listenErr error
@@ -206,6 +214,19 @@ func (r *runtime) prepareSockets(cfg configuration, starting bool) (map[string]n
 	}
 	r.unbound = unbound
 	return opened, nil
+}
+
+// rebindEvery is how often a taken port is tried again.
+const rebindEvery = 10 * time.Second
+
+// rebind opens the ports that were taken and no longer are. The caller holds r.mu.
+func (r *runtime) rebind() {
+	if len(r.unbound) == 0 || r.ctx.Err() != nil {
+		return
+	}
+	if opened, err := r.prepareSockets(r.state.active(), false); err == nil {
+		r.installSockets(opened)
+	}
 }
 
 func (r *runtime) closeNew(sockets map[string]net.Listener) {

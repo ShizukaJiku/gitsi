@@ -92,7 +92,7 @@ func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *P
 	}
 	before, err := snapshot(e, names)
 	if err != nil && stop && e.gatewayGone(ctx, err) { // it serves nobody, and must not keep the stack from stopping
-		e.report("The gateway is not running: its destinations of this devstack stay in its configuration until the next up")
+		e.report("The gateway is not running: the next up removes from it the destinations that are no longer used")
 		return changes, nil
 	}
 	if err != nil {
@@ -117,6 +117,34 @@ func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *P
 		after[name] = binding
 	}
 	return append(changes, listenerChange{Before: before, After: after}), nil
+}
+
+// retireOrphans retires what a stop left in a gateway that was not running, except what p uses. It is not worth failing an up for it.
+func (e Engine) retireOrphans(ctx context.Context, s *State, p *Plan) {
+	used, before := remoteComponents(p), map[string]*gateway.DevstackListener{}
+	for _, name := range s.Orphans {
+		if _, ok := used[name]; !ok {
+			before[name] = nil
+		}
+	}
+	if len(before) > 0 {
+		raw, err := e.Gateway(ctx, e, gateway.Command{Verb: "devstack-listeners", Action: "snapshot", Before: before})
+		if err == nil {
+			err = json.Unmarshal(raw, &before)
+		}
+		if err == nil {
+			after := map[string]*gateway.DevstackListener{}
+			for name := range before {
+				after[name] = nil
+			}
+			_, err = e.Gateway(ctx, e, gateway.Command{Verb: "devstack-listeners", Action: "apply", Before: before, After: after})
+		}
+		if err != nil {
+			e.report("Warning: destinations stopped while the gateway was not running are still in it: " + firstLine(err))
+			return
+		}
+	}
+	s.Orphans = nil
 }
 
 func (e Engine) changeListeners(ctx context.Context, old Engine, changes []listenerChange, action string) error {

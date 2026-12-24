@@ -101,6 +101,14 @@ func (e Engine) Stop(ctx context.Context, roots []string) (s State, err error) {
 		if err != nil {
 			return err
 		}
+		if len(s.change.Listeners) == 0 {
+			kept := remoteComponents(&next)
+			for name := range remoteComponents(s.Applied) {
+				if _, stays := kept[name]; !stays && !slices.Contains(s.Orphans, name) {
+					s.Orphans = append(s.Orphans, name)
+				}
+			}
+		}
 		if err := e.save(&s); err != nil {
 			return err
 		}

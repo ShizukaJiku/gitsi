@@ -40,12 +40,14 @@ type State struct {
 	BroughtPlan      *Plan                        `json:"brought_plan,omitempty"`  // what another hub had deployed, until something is here: see BringPlan
 	BroughtTried     bool                         `json:"brought_tried,omitempty"` // Pending is an attempt made since
 	Jobs             map[string]string            `json:"-"`
-	restoredTags     map[string]string
-	effective        string
-	change           *transition
-	mirrorSeen       map[string]MirrorRef
-	previous         map[string]previousDeployment
-	stopped          map[string][]string
+	// Orphans are the listeners that a stop could not retire because the gateway was not running: see retireOrphans.
+	Orphans      []string `json:"orphans,omitempty"`
+	restoredTags map[string]string
+	effective    string
+	change       *transition
+	mirrorSeen   map[string]MirrorRef
+	previous     map[string]previousDeployment
+	stopped      map[string][]string
 }
 
 type diskState struct {
