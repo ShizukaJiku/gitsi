@@ -10,13 +10,6 @@ import (
 	"time"
 )
 
-// selectionFingerprint identifies everything an applied selection was deployed from: the manifest, the Compose files and build
-// inputs, the repositories' commits and the values. It holds no value itself, only a hash. Any input it cannot read makes it
-// empty, and an empty one never matches.
-func (e Engine) selectionFingerprint(p Plan) string {
-	return fingerprint(e.selectionParts(p))
-}
-
 // shortHash is a hash of any value, short enough to keep many of them in the state.
 func shortHash(value any) string { return fingerprint(value)[:10] }
 
@@ -44,8 +37,9 @@ func changedParts(old, now map[string]string) string {
 	return ": " + strings.Join(names, ", ")
 }
 
-// selectionParts is selectionFingerprint split in the pieces it hashes, so a mismatch can say which one changed. Nil when
-// an input cannot be read.
+// selectionParts identifies everything an applied selection was deployed from: the manifest, the Compose files and build inputs,
+// the repositories' commits and the values. It holds no value itself, only a hash of each piece, so a mismatch can say which one
+// changed. Nil when an input cannot be read.
 func (e Engine) selectionParts(p Plan) map[string]string {
 	var files []string
 	env := e.Manifest.Environments[e.Env]

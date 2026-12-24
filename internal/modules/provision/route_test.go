@@ -169,7 +169,7 @@ func TestProbeHubRenewsTheTunnelOrComesBack(t *testing.T) {
 		t.Fatal("still nothing")
 	}
 	clock = clock.Add(5 * time.Minute) // past the first memory, within the renewed one
-	if !rememberedTunnel(hub) {
+	if !readRoute().recent(hub) {
 		t.Fatal("the probe must renew the memory")
 	}
 	open()
@@ -203,7 +203,7 @@ func TestAFailedTunnelIsAskedAgain(t *testing.T) {
 		t.Fatal("the transport of a hub with a tunnel can expire its route")
 	}
 	tr.Expire(hub.Host)
-	if rememberedTunnel(hub) || !throughTunnel(hub) {
+	if readRoute().recent(hub) || !throughTunnel(hub) {
 		t.Fatal("the memory expires but still says the tunnel was the way")
 	}
 	open()

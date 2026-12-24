@@ -92,9 +92,6 @@ func (r route) recent(hub config.Hub) bool {
 // throughTunnel says whether the edge last reached hub through its tunnel, however long ago.
 func throughTunnel(hub config.Hub) bool { return readRoute().tunneled(hub) }
 
-// rememberedTunnel says whether the tunnel was the way to hub recently enough to skip asking its addresses.
-func rememberedTunnel(hub config.Hub) bool { return readRoute().recent(hub) }
-
 // expireRoute keeps that the tunnel was the way to hub but no longer trusts it: the next connection asks the addresses, and
 // when one answers git's block goes back there.
 func expireRoute(hub config.Hub) {

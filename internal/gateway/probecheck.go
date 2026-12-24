@@ -42,14 +42,14 @@ func probeExchange(ctx context.Context, conn io.ReadWriteCloser, c *ProbeCheck) 
 	if len(c.Expect) == 0 {
 		return nil // opening the connection (and the TLS handshake, if any) is the whole check
 	}
-	if !matchPrefix(stream, c.Expect) {
+	if !MatchPrefix(stream, c.Expect) {
 		return errors.New("protocol check failed: the server answered something this check does not recognise")
 	}
 	return nil
 }
 
-// matchPrefix reads just enough of r to decide whether it starts with one of the prefixes.
-func matchPrefix(r io.Reader, prefixes []string) bool {
+// MatchPrefix reads just enough of r to decide whether it starts with one of the prefixes.
+func MatchPrefix(r io.Reader, prefixes []string) bool {
 	shortest, longest := len(prefixes[0]), 0
 	for _, p := range prefixes {
 		shortest, longest = min(shortest, len(p)), max(longest, len(p))
