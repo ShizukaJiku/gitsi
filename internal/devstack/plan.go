@@ -322,10 +322,21 @@ func (e Engine) Inspect(ctx context.Context, name string) (Inspection, error) {
 
 // Roots expands explicitly named services and saved selections.
 func (m Manifest) Roots(input []string) ([]string, error) {
-	var roots []string
 	if len(input) == 0 {
 		input = []string{"default"}
 	}
+	roots, err := m.Named(input)
+	if err != nil {
+		return nil, err
+	}
+	roots = append(roots, m.Always...)
+	slices.Sort(roots)
+	return slices.Compact(roots), nil
+}
+
+// Named are the components input names, by component or saved selection, and nothing else.
+func (m Manifest) Named(input []string) ([]string, error) {
+	var roots []string
 	for _, name := range input {
 		if selection, ok := m.Selections[name]; ok {
 			roots = append(roots, selection...)
@@ -335,7 +346,6 @@ func (m Manifest) Roots(input []string) ([]string, error) {
 			return nil, fmt.Errorf("unknown service or selection %q", name)
 		}
 	}
-	roots = append(roots, m.Always...)
 	slices.Sort(roots)
 	return slices.Compact(roots), nil
 }

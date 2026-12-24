@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -335,7 +336,10 @@ func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode,
 	// reported below, with the rest of the plan.
 	status := req
 	status.Verb = "status"
+	var off []string
 	if err := remote(bound, env, status, &state); err == nil {
+		roots, off = state.LeaveOff(roots, update.named)
+		req.Roots = roots
 		if selected, err := e.Resolve(bound, state.Roots(e.Env, roots)); err == nil {
 			if state.KeepsCommits {
 				pins, err := pinnedVersions(selected, state, update)
@@ -361,6 +365,7 @@ func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode,
 	}
 	p.Report(e.ValidateTargets(p))
 	p.Report(e.ResolveVersions(bound, &p))
+	p.Warnings = append(p.Warnings, offNotice(p, off)...)
 	return printPlanResult(env, p, jsonOutput, all)
 }
 
@@ -388,6 +393,7 @@ func (r *edgeRun) recover(bound context.Context, verb string) (devstack.State, e
 // prepare resolves the selection, checks both sides, sends the project and returns the commits that are kept.
 func (r *edgeRun) prepare(bound context.Context, verb string, state devstack.State, roots []string, fix fixMode, update updateMode) (devstack.Plan, map[string]string, error) {
 	var none devstack.Plan
+	roots, _ = state.LeaveOff(roots, update.named)
 	roots = state.Roots(r.e.Env, roots)
 	p, err := r.e.Resolve(bound, roots)
 	if err != nil {
@@ -603,8 +609,15 @@ func hubStatus(ctx context.Context, e devstack.Engine, r request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Observe && hasRemote(state.Applied) {
-		state.Destinations = observeGateway(ctx, e, state)
+	if r.Observe {
+		var usage *devstack.StackUsage
+		var measuring sync.WaitGroup
+		measuring.Go(func() { usage = measureUsage(ctx, e, state) }) // it samples for seconds: meanwhile, the gateway
+		if hasRemote(state.Applied) {
+			state.Destinations = observeGateway(ctx, e, state)
+		}
+		measuring.Wait()
+		state.Usage = usage
 	}
 	state.KeepsCommits = true
 	return state, nil

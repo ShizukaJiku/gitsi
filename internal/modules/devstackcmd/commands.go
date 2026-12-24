@@ -222,7 +222,14 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return inspectVerb(ctx, env, e, pos[0], o.json)
 	}
 	var roots []string
-	if verb == "up" || verb == "plan" || verb == "doctor" || len(o.services) > 0 {
+	if len(o.services) > 0 {
+		if o.update.named, err = manifest.Named(o.services); err != nil {
+			return err
+		}
+	}
+	if verb == "stop" {
+		roots = o.update.named // not the ones every selection includes: they stop when they are named too
+	} else if verb == "up" || verb == "plan" || verb == "doctor" || len(o.services) > 0 {
 		roots, err = manifest.Roots(o.services)
 		if err != nil {
 			return err
@@ -385,7 +392,27 @@ func statusVerb(ctx context.Context, env *module.Env, e devstack.Engine, jsonOut
 	if e.Manifest.Mode == "hub" && hasRemote(s.Applied) {
 		s.Destinations = observeGateway(ctx, e, s)
 	}
+	s.Usage = measureUsage(ctx, e, s)
 	return printState(env, s, jsonOutput)
+}
+
+// measureUsage is what the applied selection uses, nil when nothing runs or Docker does not say: status is still an answer without it.
+func measureUsage(ctx context.Context, e devstack.Engine, s devstack.State) *devstack.StackUsage {
+	if s.Applied == nil {
+		return nil
+	}
+	var err error
+	if s.Source != "" && s.Source != e.Source { // of what is deployed; the hub's status comes without a manifest
+		e.Source = s.Source
+		if e.Manifest, err = devstack.Read(ctx, e.Run, filepath.Join(e.Source, "devstack.yml")); err != nil {
+			return nil
+		}
+	}
+	usage, err := e.MeasureUsage(ctx, *s.Applied)
+	if err != nil {
+		return nil
+	}
+	return usage
 }
 
 func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
@@ -396,10 +423,12 @@ func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []s
 	if err != nil {
 		return err
 	}
+	roots, off := s.LeaveOff(roots, o.update.named)
 	if err := keepCommits(ctx, &e, roots, s, o.update); err != nil {
 		return err
 	}
 	p, err := e.Preview(ctx, roots, s)
+	p.Warnings = append(p.Warnings, offNotice(p, off)...)
 	p.Report(err)
 	if err == nil {
 		e.Progress("Resolving repository revisions")
@@ -422,6 +451,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 		if err != nil {
 			return err
 		}
+		roots, _ = prior.LeaveOff(roots, o.update.named)
 		roots = prior.Roots(e.Env, roots)
 		p, err := e.Resolve(bound, roots)
 		if err != nil {
@@ -435,6 +465,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 	if err != nil {
 		return err
 	}
+	roots, _ = prior.LeaveOff(roots, o.update.named) // printState says what stays off
 	if err := keepCommits(bound, &e, roots, prior, o.update); err != nil {
 		return err
 	}
@@ -594,6 +625,18 @@ func printStillRunning(env *module.Env, s devstack.State, roots []string, projec
 	}
 }
 
+// offNotice says what was stopped by name and up leaves off; not what runs anyway because something needs it.
+func offNotice(p devstack.Plan, off []string) []string {
+	off = slices.DeleteFunc(slices.Clone(off), func(name string) bool {
+		return slices.ContainsFunc(p.Components, func(c devstack.Planned) bool { return c.Name == name })
+	})
+	if len(off) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("Left off, as it was stopped: %s. To start it again: gitsi devstack up --env %s --service %s",
+		strings.Join(off, ", "), p.Environment, strings.Join(off, " --service "))}
+}
+
 func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 	if jsonOutput {
 		return env.PrintJSON(s)
@@ -601,7 +644,12 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 	if s.Applied == nil {
 		fmt.Fprintln(env.Stdout, "No selection applied.")
 	} else {
-		printApplied(env.Stdout, *s.Applied, s.Destinations)
+		printApplied(env.Stdout, *s.Applied, s.Destinations, s.Usage)
+	}
+	if s.Applied != nil {
+		for _, notice := range offNotice(*s.Applied, s.Off) {
+			fmt.Fprintln(env.Stdout, notice)
+		}
 	}
 	if s.Stage != "" {
 		fmt.Fprintf(env.Stdout, "Stage: %s\n", s.Stage)

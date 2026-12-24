@@ -3,6 +3,16 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0]
+
+### Added
+- `gitsi devstack status` shows the memory and CPU of each component, and what the stack uses of the memory Docker has; `usage` in
+  `--json`. (#303, #285)
+- `gitsi devstack stop --service X` is remembered: `up` and `plan` leave X off and say so, until `up --service X` starts it again. (#303)
+
+### Fixed
+- `gitsi devstack stop --service X` no longer stops what `always` includes in every selection.
+
 ## [5.0.6]
 
 ### Added

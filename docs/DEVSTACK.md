@@ -30,7 +30,7 @@ replaces the registered one. The plan needs every file the manifest names (`file
 | `components` | Each runtime entry names a Compose `group` and `service`. `kind` can be `infra`, `job`, `service` (default) or `virtual`. Components can add `requires`, document `uses`, declare `labels` and list required Compose interpolation variables. |
 | `repositories`, `build` | Repositories name an `origin` and `branch`. The `origin` is a URL that the edge running `plan` or `up` can read without questions (`git ls-remote <origin>`), not an ssh alias of the hub itself. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile (`skip_test_compile: true` builds with `-Dmaven.test.skip=true`, so the tests are not even compiled: faster, but it breaks a module whose test jar another one needs), `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
 | `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
-| `always` | Components every selection includes, in addition to what it names. |
+| `always` | Components every selection includes, in addition to what it names. `stop --service` stops them only when it names them. |
 | `parallel`, `components.*.starts_after` | With `parallel: N` (1 to 32) services start without waiting for the services they require, at most N at a time; infrastructure that does not require each other also starts together, and a job waits for what comes before it. A service that cannot start without one of its `requires` names it in `starts_after`. Without `parallel`, each level of `requires` waits for the one below. |
 | `failure_patterns` | Regular expressions for the log lines that explain why a service of this project failed, best first (for a JVM: `APPLICATION FAILED TO START`, `Caused by:`). Lines with `ERROR`, `FATAL`, `PANIC`, `panic:` or `Exception` are tried after them. |
 | `environments.*.extends`, `local` | An environment starts from another (values, private file, overrides, variables, required keys, targets); what it declares replaces or adds per key. `local` lists targets of the base that are not remote here, so a hybrid profile is `extends: dev` plus `local: [redis-sesion, db-canal]`. Hand-written overrides carry over from the base: put settings that only apply while a dependency is remote in the dependency's `env` instead. |
@@ -292,6 +292,10 @@ already runs, and says which destinations changed since the last `up`. When an `
 `gitsi devstack status` says whether they are open there, and in which process. A project can reuse a hub gateway container with a declared
 `routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
 available through private hub listeners.
+
+To use less of the hub, `gitsi devstack status` shows the memory and CPU of each component and of the whole stack, and
+`gitsi devstack stop --service <component or selection>` turns off what is not needed now. It stays off: the next `up` leaves it off and
+says so, until `up --service` names it again or the whole stack is stopped. What another selected service requires keeps running.
 
 A successful `up` adds roots to the applied selection in the same environment. In a different environment it applies the new
 selection to the project's one active workspace. The existing selection serves while the hub builds the candidate, starts its

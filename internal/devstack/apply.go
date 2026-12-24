@@ -153,6 +153,11 @@ func (e Engine) recordSelection(ctx context.Context, s *State, next *Plan, effec
 	s.Stage, s.Failure, s.Component, s.PendingSource, s.Restoration = "", "", "", "", ""
 	s.effective, s.change, s.Kept = effective, nil, false
 	s.BroughtPlan, s.BroughtTried = nil, false
+	if next == nil {
+		s.Off = nil // everything is stopped: the next up starts from the whole selection
+	} else {
+		s.Off = slices.DeleteFunc(slices.Clone(s.Off), func(name string) bool { return slices.Contains(next.Requested, name) })
+	}
 	s.previous = history
 	if next != nil && len(s.stopped) > 0 {
 		s.stopped = maps.Clone(s.stopped)

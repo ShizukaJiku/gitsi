@@ -119,6 +119,11 @@ func (e Engine) Stop(ctx context.Context, roots []string) (s State, err error) {
 	if len(keep) == 0 {
 		err = e.commitSelection(ctx, &s, nil, "")
 	} else {
+		for _, name := range roots {
+			if slices.Contains(s.Applied.Requested, name) && !slices.Contains(s.Off, name) {
+				s.Off = append(s.Off, name)
+			}
+		}
 		err = e.commitSelection(ctx, &s, &next, s.effective)
 	}
 	return s, err
