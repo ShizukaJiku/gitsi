@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/par"
 )
 
@@ -31,6 +32,7 @@ func (e Engine) checkout(ctx context.Context, name, commit string) (string, erro
 	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return "", err
 	}
+	gitx.Unlock(dest)
 	git := func(args ...string) ([]byte, error) {
 		options := append([]string{"-c", "safe.directory=" + filepath.ToSlash(dest)}, args...)
 		return e.Run(ctx, dest, nil, nil, gitCommand(options...)...)

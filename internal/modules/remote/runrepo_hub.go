@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
 )
 
@@ -52,6 +53,7 @@ func prepareClone(ctx context.Context, bridge, work, commit string) error {
 	} else if err != nil {
 		return err
 	}
+	gitx.Unlock(work)
 	if err := git("-C", work, "fetch", "--quiet", "--force", bridge, "+"+runRef+":"+runRef); err != nil {
 		return err
 	}

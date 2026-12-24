@@ -346,6 +346,7 @@ func TestPrepareCloneRetainsOnlyIgnoredCache(t *testing.T) {
 		if version == "first" {
 			write(t, filepath.Join(work, "cache", "keep"), "build")
 			write(t, filepath.Join(work, "obsolete"), "remove")
+			write(t, filepath.Join(work, ".git", "index.lock"), "") // a git killed halfway
 		}
 	}
 	if _, err := os.Stat(filepath.Join(work, "obsolete")); !os.IsNotExist(err) {

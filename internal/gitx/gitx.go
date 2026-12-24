@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/fault"
@@ -175,4 +176,12 @@ func (g *Git) RemoteBranches(ctx context.Context) ([]string, error) {
 		}
 	}
 	return res, nil
+}
+
+// Unlock removes the lock files that a git killed halfway left in the clone at dir, which would make every later git fail there.
+// Only for a clone that belongs to gitsi, while the caller holds gitsi's own lock on it: no other git can be running in it.
+func Unlock(dir string) {
+	for _, name := range []string{"index.lock", "HEAD.lock"} {
+		_ = os.Remove(filepath.Join(dir, ".git", name))
+	}
 }

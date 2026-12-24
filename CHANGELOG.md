@@ -10,6 +10,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `up` names it. (#285)
 
 ### Fixed
+- Cancelling `devstack up` or `run -repo` while git wrote the hub's working copy no longer makes every later one fail with
+  "Unable to create index.lock: File exists".
 - `gitsi check` on a Linux or macOS edge no longer warns that its ssh is not Windows' OpenSSH, and says that it does not check the
   listening ports instead of approving them without having read them.
 
