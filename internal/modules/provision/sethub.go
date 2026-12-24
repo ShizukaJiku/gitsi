@@ -111,13 +111,17 @@ func SetupHub(ctx context.Context, sys System, o HubOptions) error {
 	// once, so that it creates sshd_config and its host keys, and stopped until it is hardened: the stock configuration takes
 	// passwords. Until then it does not start with Windows either, or a restart after a failure would open it.
 	sys.Logf("Installing/verifying OpenSSH Server...")
-	state, err := sys.PowerShell(ctx, `$cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
-if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
+	state, err := sys.PowerShell(ctx, `$ErrorActionPreference = 'Stop'
+if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+  $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
+  Add-WindowsCapability -Online -Name $cap.Name | Out-Null
+}
 if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Set-Service -Name sshd -StartupType Manual; Start-Service sshd; Stop-Service sshd; 'stopped' }`)
 	if err != nil {
 		return fmt.Errorf("installing OpenSSH Server: %w", err)
 	}
-	running := strings.TrimSpace(state) == "running"
+	lines := strings.Fields(state) // the answer is the last word: a warning may come before it
+	running := len(lines) > 0 && lines[len(lines)-1] == "running"
 
 	// 2. hardened sshd_config (with a backup of the original)
 	sys.Logf("Hardening sshd_config (key only, only %s, local forwarding only)...", o.User)
@@ -156,7 +160,8 @@ if ((Get-Service sshd).Status -eq 'Running') { 'running' } else { Set-Service -N
 
 	// 3. PowerShell as SSH's default shell (with cmd.exe Git fails on the single quotes)
 	sys.Logf("Setting PowerShell as SSH's default shell...")
-	if _, err := sys.PowerShell(ctx, `New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+	if _, err := sys.PowerShell(ctx, `$ErrorActionPreference = 'Stop'
+if (-not (Test-Path 'HKLM:\SOFTWARE\OpenSSH')) { New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null } # -Force empties one that exists
 New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null`); err != nil {
 		return restore(err)
 	}
@@ -173,9 +178,9 @@ New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value "$env:
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return restore(fmt.Errorf("could not read existing authorized keys %s: %w", akPath, err))
 	}
-	lines, added := AddKeyLine(existing, o.PublicKey)
+	keys, added := AddKeyLine(existing, o.PublicKey)
 	if added || existing == nil {
-		if err := sys.WriteFile(akPath, []byte(strings.Join(lines, "\n")+"\n")); err != nil {
+		if err := sys.WriteFile(akPath, []byte(strings.Join(keys, "\n")+"\n")); err != nil {
 			return restore(err)
 		}
 	}
@@ -335,7 +340,7 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	pub := fs.String("public-key", "", "the edge's public key (line 'ssh-ed25519 ...')")
 	pubFile := fs.String("public-key-file", "", ".pub file with the edge's public key")
 	user := fs.String("user", os.Getenv("USERNAME"), "user of this machine allowed to log in over SSH")
-	port := fs.Int("port", 22, "SSH port; with -reserve, the one it had when it is not given")
+	port := fs.Int("port", 22, "SSH port; when it is not given, the one gitsi already uses on this machine")
 	homeDir := fs.String("home", "", "gitsi's root on this hub: binary, mailbox, jobs (default <home folder>/.gitsi)")
 	reposDir := fs.String("repos-dir", "", "folder of the bridge repos (default <home>/repos)")
 	dry := fs.Bool("dry-run", false, "show what it would do without changing anything")
@@ -460,6 +465,19 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		return errors.New("setup hub needs administrator rights: open PowerShell as Administrator (or use -dry-run to see the plan)")
 	} else if machine != nil {
 		sys = machine
+	}
+
+	// Admitting one more edge does not move the hub from where the others look for it.
+	if b, err := sys.ReadFile(filepath.Join(opts.ProgramData, "ssh", "sshd_config")); err == nil && env.Config.Role == config.RoleHub {
+		usedPort, usedUser := managedLogin(string(b))
+		given := false
+		fs.Visit(func(f *flag.Flag) { given = given || f.Name == "port" })
+		if usedPort != 0 && !given {
+			opts.Port = usedPort
+		}
+		if usedUser != "" && !strings.EqualFold(usedUser, opts.User) && len(env.Config.Edges) > 0 {
+			return fmt.Errorf("the edges of this hub log in as %s, and -user %s would lock them out. Admit this one with -user %s, or remove the others first (gitsi setup hub ls, and rm). Nothing was changed", usedUser, opts.User, usedUser)
+		}
 	}
 
 	if err := SetupHub(ctx, sys, opts); err != nil {

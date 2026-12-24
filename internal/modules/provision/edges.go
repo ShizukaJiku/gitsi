@@ -93,14 +93,17 @@ func union(list []string, more ...string) []string {
 	return out
 }
 
-// admitScript replaces gitsi's rule (and OpenSSH's, open to everyone) by one limited to addresses; with none, nobody gets in.
+// admitScript limits gitsi's rule to addresses and removes OpenSSH's, open to everyone; with none, nobody gets in. A rule that exists is
+// changed and not made again: a failure in between would leave every edge out, and forget which they were.
 func admitScript(port int, addresses []string) string {
-	s := "Get-NetFirewallRule -Name 'gitsi-ssh','OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n"
 	if len(addresses) == 0 {
-		return s
+		return "Get-NetFirewallRule -Name 'gitsi-ssh','OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n"
 	}
-	return s + fmt.Sprintf("New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' -Direction Inbound -Protocol TCP -LocalPort %d -Action Allow -RemoteAddress '%s' -Profile Any | Out-Null",
-		port, strings.Join(addresses, "','"))
+	rule := fmt.Sprintf("-Direction Inbound -Protocol TCP -LocalPort %d -Action Allow -RemoteAddress '%s' -Profile Any -Enabled True", port, strings.Join(addresses, "','"))
+	return `$ErrorActionPreference = 'Stop'
+if (Get-NetFirewallRule -Name 'gitsi-ssh' -ErrorAction SilentlyContinue) { Set-NetFirewallRule -Name 'gitsi-ssh' ` + rule + ` }
+else { New-NetFirewallRule -Name 'gitsi-ssh' -DisplayName 'gitsi SSH (edge only)' ` + rule + ` | Out-Null }
+Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule`
 }
 
 // authorizedKeysFile says where sshd looks for User's keys. The group is found by SID, because its name is localized

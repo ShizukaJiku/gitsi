@@ -607,3 +607,31 @@ func TestARemovedReserveIsTakenOutOfTheRegisterOnRetry(t *testing.T) {
 		})
 	}
 }
+
+// Admitting one more edge changes neither the port nor the user the others log in with.
+func TestAdmittingAnEdgeKeepsWhereTheOthersEnter(t *testing.T) {
+	h := newTestHub(t)
+	if err := h.setup("-port", "2222", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatal(err)
+	}
+	h.sys.scripts = nil
+	h.admit(t, "ana@laptop", "192.0.2.9", keyB)
+	path := filepath.Join(os.Getenv("ProgramData"), "ssh", "sshd_config")
+	if port, user := managedLogin(h.sys.files[path]); port != 2222 || user != "builder" || !strings.Contains(strings.Join(h.sys.scripts, "\n"), "-LocalPort 2222 ") {
+		t.Fatal(port, user, h.sys.scripts)
+	}
+	before := h.sys.files[path]
+	if err := h.setup("-user", "other", "-edge", "ana@tablet", "-edge-ip", "192.0.2.10", "-public-key", keyB); err == nil || !strings.Contains(err.Error(), "builder") {
+		t.Fatal(err)
+	}
+	if h.sys.files[path] != before {
+		t.Fatal("changed although it was refused")
+	}
+}
+
+func TestHardenSSHDReadsKeywordsInAnyCase(t *testing.T) {
+	got := strings.Join(HardenSSHD([]string{"allowusers bob", "port 2200", "match User ci", "  passwordauthentication yes"}, "ana", 22), "\n")
+	if strings.Contains(got, "bob") || strings.Contains(got, "2200") || !strings.Contains(got, "match User ci\n  passwordauthentication yes") {
+		t.Fatal(got)
+	}
+}

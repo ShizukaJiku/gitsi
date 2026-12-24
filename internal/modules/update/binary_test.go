@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,6 +75,14 @@ func TestHubServesItsSetupBinaryForItsOwnPlatform(t *testing.T) {
 	got, err := hubBinary(context.Background(), &module.Env{Config: cfg}, raw, nil)
 	if r, _ := got.(binaryResult); err != nil || r.Path != home+"/"+exeName(runtime.GOOS) {
 		t.Fatalf("%+v %v", got, err)
+	}
+	old := platformPath(home, runtime.GOOS, runtime.GOARCH) // from when this machine was the hub before
+	if err := errors.Join(os.MkdirAll(filepath.Dir(old), 0o755), os.WriteFile(old, []byte("older"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	got, err = hubBinary(context.Background(), &module.Env{Config: cfg}, raw, nil)
+	if r, _ := got.(binaryResult); err != nil || r.Path != home+"/"+exeName(runtime.GOOS) {
+		t.Fatalf("an older copy: %+v %v", got, err)
 	}
 	raw, _ = json.Marshal(binaryArgs{OS: "plan9", Arch: runtime.GOARCH})
 	if _, err := hubBinary(context.Background(), &module.Env{Config: cfg}, raw, nil); err == nil {
