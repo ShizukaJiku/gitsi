@@ -201,7 +201,7 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	if proves {
 		err = askProved(conn, key, cmd)
 		if errors.Is(err, errNoGateway) && ctx.Err() == nil && olderGateway(o.Control) {
-			err = errOldGateway
+			err = ErrOldGateway
 		}
 		if err != nil && ctx.Err() == nil {
 			err = fmt.Errorf("%s: %w", o.Control, err)
@@ -271,9 +271,10 @@ func olderGateway(address string) bool {
 	return err == nil && result.Failure == wrongKey && result.ID != provesItself
 }
 
-// Absent says that err means that the gateway asked does not run: nothing listens there, or the gateway of someone else does.
+// Absent says that err means that there is no gateway known to be this machine's: nothing listens there, or the gateway of someone else
+// does. With ErrOldGateway it may still be this machine's, which must be told to the user.
 func Absent(err error) bool {
-	return errors.Is(err, ErrNotRunning) || errors.Is(err, errOtherGateway) || errors.Is(err, errOldGateway)
+	return errors.Is(err, ErrNotRunning) || errors.Is(err, errOtherGateway) || errors.Is(err, ErrOldGateway)
 }
 
 // CheckSSHFrame separates the remote SSH bridge from private CLI control.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
+	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -271,5 +272,32 @@ func TestUninstallHubKeepsItsConfigurationWhileSSHDRuns(t *testing.T) {
 	}
 	if sys.files[cfgPath] != ours || failed != 2 {
 		t.Errorf("%d failed, sshd_config = %q", failed, sys.files[cfgPath])
+	}
+}
+
+// What waits for the hub is only here, so the list says that it goes, before anything is deleted.
+func TestUninstallNamesWhatWasNotSent(t *testing.T) {
+	home := t.TempDir()
+	cfg := config.Default()
+	cfg.Role = config.RoleEdge
+	u := uninstaller{userOnly: true, cfg: cfg, home: home, cache: filepath.Join(home, "cache"), sys: &uninstallSystem{}}
+	list := func() string {
+		var out bytes.Buffer
+		if err := u.run(t.Context(), &module.Env{Stdout: &out, Stderr: &out, Config: cfg}, true, false); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if out := list(); strings.Contains(out, "not sent") {
+		t.Fatalf("nothing waits: %s", out)
+	}
+	st := &mailbox.Store{Root: filepath.Join(home, ".gitsi", "unsent")}
+	for _, name := range []string{"notes.txt", "plan.txt"} {
+		if _, err := st.AddFor(mailbox.Outbox, "file", "", name, strings.NewReader("x"), "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := list(); !strings.Contains(out, "not sent") || !strings.Contains(out, "notes.txt") || !strings.Contains(out, "gitsi send -queued") {
+		t.Fatalf("it must name what is lost: %s", out)
 	}
 }

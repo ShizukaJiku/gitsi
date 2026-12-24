@@ -41,7 +41,8 @@ On the real hub and the real edge, with the release candidate on both (`gitsi up
   hub's network, after 10 minutes, the same commands go direct again.
 - [ ] `watch` in the tray: the icon, the menu, a notice and the shared clipboard with a real desktop session.
 - [ ] `scripts/e2e-ssh.ps1` on a machine with Docker in Linux-containers mode: the CI's Docker cannot run Linux images, so the devstack mirror
-  test (it builds a Linux image through a real sshd) only runs there.
+  test (it builds a Linux image through a real sshd) only runs there. Run it twice, once with each ssh client: from PowerShell (Windows' own)
+  and from Git Bash (Git's), after checking which one `ssh -V` is in each. They fail in different ways.
 - [ ] The hub moves, if the release touches `provision`, `machines` or `connect` (three machines, or two and a virtual one):
   - `setup hub -reserve` on an edge, `check` there, and `gitsi connect <that machine>` from another edge and with the hub off;
   - `move here` with a stack running, a push from a third machine that has not followed yet, and `move here` back;
