@@ -83,7 +83,7 @@ func TestHTTPTargetCheckOnlySendsHead(t *testing.T) {
 		"TEST_PATH":        "/ready?scope=fixture",
 		"TEST_NAME":        "probe.example",
 	}}
-	if err := e.CheckTarget(t.Context(), check); err != nil {
+	if _, err := e.CheckTarget(t.Context(), check); err != nil {
 		t.Fatal(err)
 	}
 	e.EdgeValues["TEST_PATH"] = "//elsewhere.example/ready"
@@ -99,11 +99,11 @@ func TestTLSCheckRequiresNameForIPAndTrustsSystemRoots(t *testing.T) {
 	defer server.Close()
 	check := Target{Protocol: "fixture HTTPS", AddressVar: "TEST_DESTINATION", Check: &TargetCheck{Kind: "https", TLSNameVar: "TEST_NAME"}}
 	e := Engine{EdgeValues: map[string]string{"TEST_DESTINATION": server.Listener.Addr().String()}}
-	if err := e.CheckTarget(t.Context(), check); err == nil || !strings.Contains(err.Error(), "TEST_NAME") {
+	if _, err := e.CheckTarget(t.Context(), check); err == nil || !strings.Contains(err.Error(), "TEST_NAME") {
 		t.Fatalf("missing TLS name error: %v", err)
 	}
 	e.EdgeValues["TEST_NAME"] = "example.com"
-	if err := e.CheckTarget(t.Context(), check); err == nil || !strings.Contains(err.Error(), "TLS verification failed") {
+	if _, err := e.CheckTarget(t.Context(), check); err == nil || !strings.Contains(err.Error(), "TLS verification failed") {
 		t.Fatalf("untrusted TLS error: %v", err)
 	}
 }
@@ -128,7 +128,7 @@ func TestTargetCheckFailuresSayWhy(t *testing.T) {
 	defer status.Close()
 	target := Target{Protocol: "fixture HTTP", AddressVar: "ADDR", Check: &TargetCheck{Kind: "http"}}
 	e := Engine{EdgeValues: map[string]string{"ADDR": status.Listener.Addr().String()}}
-	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "HTTP status 502") {
+	if _, err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "HTTP status 502") {
 		t.Fatalf("a 502 must be named: %v", err)
 	}
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
@@ -146,7 +146,7 @@ func TestTargetCheckFailuresSayWhy(t *testing.T) {
 	}()
 	defer closed.Close()
 	e.EdgeValues["ADDR"] = closed.Addr().String()
-	err = e.CheckTarget(t.Context(), target)
+	_, err = e.CheckTarget(t.Context(), target)
 	if err == nil || !strings.Contains(err.Error(), "closed the connection") {
 		t.Fatalf("a closed connection must be named: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestTargetCheckFailuresSayWhy(t *testing.T) {
 	addr := closed.Addr().String()
 	closed.Close()
 	e.EdgeValues["ADDR"] = addr
-	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
+	if _, err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "127.0.0.1") {
 		t.Fatalf("a refused connection must be named without the address: %v", err)
 	}
 }
@@ -166,15 +166,15 @@ func TestProviderTargetChecksUseOnlyAConfiguredLoopbackProvider(t *testing.T) {
 	e := Engine{EdgeValues: map[string]string{"EDGE_ADDR": "127.0.0.1:4321"}}
 	called := ""
 	e.Provider = func(name string) error { called = name; return nil }
-	if err := e.CheckTarget(t.Context(), target); err != nil || called != "fixture" {
+	if _, err := e.CheckTarget(t.Context(), target); err != nil || called != "fixture" {
 		t.Fatalf("provider preflight = %v, called %q", err, called)
 	}
 	e.Provider = nil // on the hub no local provider executable is expected
-	if err := e.CheckTarget(t.Context(), target); err != nil {
+	if _, err := e.CheckTarget(t.Context(), target); err != nil {
 		t.Fatalf("hub-side provider preflight: %v", err)
 	}
 	e.EdgeValues["EDGE_ADDR"] = "example.invalid:4321"
-	if err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "loopback address") {
+	if _, err := e.CheckTarget(t.Context(), target); err == nil || !strings.Contains(err.Error(), "loopback address") {
 		t.Fatalf("non-loopback provider address: %v", err)
 	}
 }

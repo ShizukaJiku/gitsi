@@ -58,7 +58,7 @@ func upProgress(steps *progress.Steps, message string) {
 
 // printApplied writes what a deployment holds, grouped like Compose groups its output: what each piece is, the revision it
 // runs and why it is there. How the pieces connect is `plan`'s job and what is wrong is `doctor`'s.
-func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) {
+func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string, usage *devstack.StackUsage) {
 	sections := []struct {
 		title string
 		keep  func(devstack.Planned) bool
@@ -81,11 +81,31 @@ func printApplied(w io.Writer, p devstack.Plan, destinations map[string]string) 
 		var rows [][]string
 		for _, c := range p.Components {
 			if section.keep(c) {
-				rows = append(rows, []string{c.Name, detail(p, c, destinations), why(c.Reasons)})
+				row := []string{c.Name, detail(p, c, destinations), why(c.Reasons)}
+				if usage != nil && c.Compose != "" && c.Kind != "job" {
+					row = slices.Insert(row, 2, used(usage.Components, c.Name))
+				}
+				rows = append(rows, row)
 			}
 		}
 		writeSection(w, section.title, rows)
 	}
+	if usage != nil && usage.Containers > 0 {
+		total, of := usage.Total(), ""
+		if usage.DockerTotal > 0 {
+			of = fmt.Sprintf(" of the %s Docker has (%d%%)", progress.Bytes(usage.DockerTotal), total.Memory*100/usage.DockerTotal)
+		}
+		fmt.Fprintf(w, "Using %s of memory%s and %.0f%% of a CPU in %d containers\n", progress.Bytes(total.Memory), of, total.CPU, usage.Containers)
+	}
+}
+
+// used is the column with what a component's containers use now.
+func used(components map[string]devstack.Usage, name string) string {
+	u, running := components[name]
+	if !running {
+		return "not running"
+	}
+	return fmt.Sprintf("%s, %.1f%% CPU", progress.Bytes(u.Memory), u.CPU)
 }
 
 // printChanges writes the plan's first line and one row for each component that an up would touch.

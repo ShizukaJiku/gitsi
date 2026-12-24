@@ -57,6 +57,8 @@ type Engine struct {
 	Verbose bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
+	// CheckedRoots are the authorities (DER) the edge verified each destination's certificate with.
+	CheckedRoots map[string][]byte
 	// Transient: Source is a temporary copy of a revision, outside the workspace.
 	Transient  bool
 	images     map[string]string // image IDs read at once, while nothing is built
@@ -322,10 +324,21 @@ func (e Engine) Inspect(ctx context.Context, name string) (Inspection, error) {
 
 // Roots expands explicitly named services and saved selections.
 func (m Manifest) Roots(input []string) ([]string, error) {
-	var roots []string
 	if len(input) == 0 {
 		input = []string{"default"}
 	}
+	roots, err := m.Named(input)
+	if err != nil {
+		return nil, err
+	}
+	roots = append(roots, m.Always...)
+	slices.Sort(roots)
+	return slices.Compact(roots), nil
+}
+
+// Named are the components input names, by component or saved selection, and nothing else.
+func (m Manifest) Named(input []string) ([]string, error) {
+	var roots []string
 	for _, name := range input {
 		if selection, ok := m.Selections[name]; ok {
 			roots = append(roots, selection...)
@@ -335,7 +348,6 @@ func (m Manifest) Roots(input []string) ([]string, error) {
 			return nil, fmt.Errorf("unknown service or selection %q", name)
 		}
 	}
-	roots = append(roots, m.Always...)
 	slices.Sort(roots)
 	return slices.Compact(roots), nil
 }

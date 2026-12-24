@@ -3,6 +3,33 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0]
+
+### Added
+- `gitsi devstack status` shows the memory and CPU of each component, and what the stack uses of the memory Docker has; `usage` in
+  `--json`. (#303, #285)
+- A devstack needs no gateway container: with neither `gateway` nor `address` in `routing`, the hub's gateway is gitsi itself. `up` starts
+  it, it goes on after the terminal closes, and the first `up` or `connect` after a `gitsi update` replaces it with the new version. (#301)
+- `up`, `status` and `doctor` warn when a project's gateway container runs another gitsi than the hub. (#300)
+- `gitsi devstack stop --service X` is remembered: `up` and `plan` leave X off and say so, until `up --service X` starts it again. (#303)
+
+- `trust` in the manifest: a file of certificate authorities that gitsi mounts in every consumer of a remote destination, as PEM and as
+  a Java truststore, with the variable that makes each technology read it. (#302)
+- `doctor` and `up` warn, by name, of a destination whose certificate comes from an authority that is not public, and
+  `gitsi devstack doctor -ca-out <file>` writes the authorities from the edge that reaches them. (#302)
+
+### Changed
+- The README says how to keep double quotes in a script that Windows PowerShell 5.1 runs. (#307)
+- `connect` names the selection it serves and the destinations it opens, and `up` and `connect` say, when they end, that the stack is left
+  without its destinations and the command that opens them again. `up` also says it when another terminal holds them. (#305, #306)
+- A devstack command that takes no `-service` says which ones do. (#305)
+- The warning about a missing truststore covers any variable that names a certificate file in a bind mount, not only `JAVA_TOOL_OPTIONS`.
+
+### Fixed
+- The hub's gateway that `up` starts from an edge no longer ends with the SSH session that started it. A machine that stops being the hub
+  stops it.
+- `gitsi devstack stop --service X` no longer stops what `always` includes in every selection.
+
 ## [5.0.6]
 
 ### Added

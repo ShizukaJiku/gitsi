@@ -88,13 +88,28 @@ func derivedPort(name string, taken map[int]bool) int {
 	return port
 }
 
+// hostAddress is how Docker Desktop names, inside a container, the machine that runs it: it reaches what listens on its loopback.
+const hostAddress = "host.docker.internal"
+
+// ownGateway says that the hub's gateway is gitsi itself, not a container of the project: the manifest names no gateway.
+func (r *Routing) ownGateway() bool {
+	return r != nil && r.Gateway == "" && r.GatewayStep == nil && r.GatewayCompose == nil && (r.Address == "" || r.Address == hostAddress)
+}
+
 // expandDependencies turns every dependency into the virtual component, gateway route and per-environment targets it stands
 // for, then drops the block so the rest of Gitsi sees only the expanded manifest. A port or network a profile leaves out is
 // derived (the port from the name, the network from routing.connect_network). Declaring the same name by hand as well is an error.
 func (m *Manifest) expandDependencies() error {
+	if m.Routing.ownGateway() {
+		m.Routing.Address = hostAddress
+	}
 	taken := map[int]bool{}
 	for _, env := range m.Environments {
-		for _, t := range env.Targets {
+		for name, t := range env.Targets {
+			if t.Network == "" && m.Routing.ownGateway() {
+				t.Network = "loopback"
+				env.Targets[name] = t
+			}
 			taken[t.Port] = true
 		}
 	}
@@ -171,6 +186,9 @@ func (m *Manifest) expandDependencies() error {
 			}
 			if t.Network == "" {
 				t.Network = dep.Network
+			}
+			if t.Network == "" && m.Routing.ownGateway() {
+				t.Network = "loopback"
 			}
 			if t.Network == "" && m.Routing != nil {
 				t.Network = m.Routing.ConnectNetwork

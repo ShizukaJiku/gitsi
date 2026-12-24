@@ -287,6 +287,22 @@ func (s State) Roots(environment string, roots []string) []string {
 	return slices.Compact(roots)
 }
 
+// LeaveOff splits a selection in what starts and what stays off because it was stopped by name, unless it is named again. A
+// selection with nothing else in it starts whole.
+func (s State) LeaveOff(roots, named []string) (on, off []string) {
+	for _, name := range roots {
+		if slices.Contains(s.Off, name) && !slices.Contains(named, name) {
+			off = append(off, name)
+		} else {
+			on = append(on, name)
+		}
+	}
+	if len(on) == 0 {
+		return roots, nil
+	}
+	return on, off
+}
+
 // continueKept puts the listeners back as they were before the kept attempt, so this one records that same starting point.
 func (e Engine) continueKept(ctx context.Context, old Engine, s *State) error {
 	if err := e.changeListeners(ctx, old, s.change.Listeners, "restore"); err != nil {

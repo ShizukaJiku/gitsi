@@ -30,12 +30,13 @@ replaces the registered one. The plan needs every file the manifest names (`file
 | `components` | Each runtime entry names a Compose `group` and `service`. `kind` can be `infra`, `job`, `service` (default) or `virtual`. Components can add `requires`, document `uses`, declare `labels` and list required Compose interpolation variables. |
 | `repositories`, `build` | Repositories name an `origin` and `branch`. The `origin` is a URL that the edge running `plan` or `up` can read without questions (`git ls-remote <origin>`), not an ssh alias of the hub itself. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile (`skip_test_compile: true` builds with `-Dmaven.test.skip=true`, so the tests are not even compiled: faster, but it breaks a module whose test jar another one needs), `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
 | `environments` | Overlay files by Compose group, shared interpolation `values`, a workspace-relative private JSON string map, optional nonprivate `variables` and additional `required` variables by component. |
-| `always` | Components every selection includes, in addition to what it names. |
+| `always` | Components every selection includes, in addition to what it names. `stop --service` stops them only when it names them. |
 | `parallel`, `components.*.starts_after` | With `parallel: N` (1 to 32) services start without waiting for the services they require, at most N at a time; infrastructure that does not require each other also starts together, and a job waits for what comes before it. A service that cannot start without one of its `requires` names it in `starts_after`. Without `parallel`, each level of `requires` waits for the one below. |
 | `failure_patterns` | Regular expressions for the log lines that explain why a service of this project failed, best first (for a JVM: `APPLICATION FAILED TO START`, `Caused by:`). Lines with `ERROR`, `FATAL`, `PANIC`, `panic:` or `Exception` are tried after them. |
 | `environments.*.extends`, `local` | An environment starts from another (values, private file, overrides, variables, required keys, targets); what it declares replaces or adds per key. `local` lists targets of the base that are not remote here, so a hybrid profile is `extends: dev` plus `local: [redis-sesion, db-canal]`. Hand-written overrides carry over from the base: put settings that only apply while a dependency is remote in the dependency's `env` instead. |
 | `environments.*.targets` | Resolves listed components remotely. Each target specifies a machine-private edge `address_var` containing `host:port`, a gateway listener `port`, private gateway `network`, optional `protocol` (a label; defaults to the check kind, or TCP) and optional `consumers` (without it, the components of the selection that require the destination). A target may set `provider` (`azd-token`, or a command defined on the edge with `gitsi provider add`; see GATEWAY.md) so the edge answers it itself instead of dialing `address_var`, which must then be a loopback address. Set `check.kind` to `http`, `https`, `postgres`, `redis-tls`, `sftp`, `smtp`, `smtps`, `mail` or `tcp` (the connection opening is the check; for protocols that stay silent until a valid client speaks, such as IBM MQ or an Oracle listener). The edge uses machine-private variables named by `tls_name_var`, `path_var` and `transport_var`. A protocol that has no kind is declared as data: `check: {tls: true, send: "PING\r\n", expect: ["+PONG", "-NOAUTH "]}` (TLS first if `tls`, then `send`, and the reply must start with one `expect`; without `expect` the connection opening is the check). `postgres`, `redis-tls`, `sftp`, `smtp`, `smtps` and `tcp` are shortcuts for those fields, and explicit fields win. The check is built in: a manifest cannot supply a command for the edge to run. |
 | `dependencies` | A remote dependency declared once for every profile: `requires`, `labels`, `served_by`, the gateway route (`local`, `listen`, `tls_name_var`), the shared `check`, `network`, `env`, `env_for`, `volumes`, `keys`, and one profile entry per environment. It is expanded into a virtual component, a `routing.routes` entry and `environments.<env>.targets`; declaring the same name in those places as well is an error. Detailed below. |
+| `trust` | Certificate authorities the consumers of remote destinations accept: see [Certificate authorities](#certificate-authorities). |
 | `selections`, `conflicts` | Named lists of roots, and component sets that cannot be active together. Omitting `--service` selects `default` for plan and up. A selection cannot have a component's name: `--service` takes a selection first, so the component could not be chosen alone. |
 | `setup`, `routing` | Idempotent setup steps can prepare a Docker bridge with `setup[].network`. `routing.gateway_compose` can start a project gateway on its private network, and `routing.connect_network` attaches the Nginx proxy when a selection includes remote targets. A route may specify a different `remote` component or share a TLS port with other routes via a machine-private `tls_name_var`. |
 
@@ -103,6 +104,34 @@ x-devstack:
   host:port reachable over the VPN). The user sets only real DEV values; the manifest builds the `gateway:port`.
 - Declaring a dependency's name also as a component, a `routing.routes` entry or an `environments.<env>.targets` is an error.
 
+### Certificate authorities
+
+A destination whose certificate a company's own authority signs is refused by the containers, although the edge, which knows that
+authority, reaches it. `doctor` and `up` warn of each one with the authority's name (for a registered project, and for checks that speak
+TLS). To make the consumers accept it, write the authorities from the edge, inside the project, and declare the file:
+
+```
+gitsi devstack doctor --project my-shop --env dev -ca-out certs/authorities.pem
+```
+
+```yaml
+x-devstack:
+  trust:
+    file: certs/authorities.pem    # PEM, relative to the manifest; it travels with the project
+    env:                           # every consumer of a remote destination
+      NODE_EXTRA_CA_CERTS: "{ca}"
+      SSL_CERT_FILE: "{ca}"
+    env_for:                       # one component
+      orders-api:
+        JAVA_TOOL_OPTIONS: "-Djavax.net.ssl.trustStore={truststore} -Djavax.net.ssl.trustStorePassword=changeit"
+```
+
+gitsi mounts the authorities read-only in those consumers, only while a destination is remote: `{ca}` is the PEM file and `{truststore}`
+the same authorities as a Java truststore. Which variable a technology reads is the project's to say: `NODE_EXTRA_CA_CERTS` adds to the
+authorities it knows, while `SSL_CERT_FILE` (Go, Ruby, OpenSSL, Python), `REQUESTS_CA_BUNDLE` and Java's `trustStore` replace them, so for those the file
+must also hold the public ones the service needs. A variable set here replaces the one of the service. Other authorities in the
+file recreate the consumers at the next `up`.
+
 ### Doctor
 
 `gitsi devstack doctor [--project name | --manifest path] --env <env> --service <selection>` is the read-only form of what `up`
@@ -111,7 +140,7 @@ before the edge's), each with the side to run it on and the command when there i
 `gitsi devstack register`). It checks Docker and the build tools, selection ownership, required values on each side, route
 names, and that this edge can reach each destination (it only opens connections: it never builds, starts or sends anything). As
 warnings it lists a bind-mount source that does not exist on the hub (Docker would create an empty directory owned by root), a
-destination without consumers, a service whose `JAVA_TOOL_OPTIONS` points to a bind-mounted truststore that is not on the hub,
+destination without consumers, a service with a variable that points to a bind-mounted certificate file that is not on the hub,
 and a hub folder that changed after it was registered. Each missing value is shown with one line of what to put in it when the
 manifest documents it (`dependencies.keys`). It exits 1 when something blocks `up`.
 On an edge, `up` runs the same value checks and, for a registered project, the hub's checks, and prints this report instead of
@@ -289,9 +318,21 @@ key. Keep that session open while the remote selection runs, or keep the destina
 ends when it is done, and closing its terminal does not cut them. `connect` changes nothing on the hub; it needs a selection that
 already runs, and says which destinations changed since the last `up`. When an `up` still holds the destinations, close it first:
 `gitsi devstack connect --project my-shop --env dev -stop` closes them from any terminal of that edge and leaves the stack running, and
-`gitsi devstack status` says whether they are open there, and in which process. A project can reuse a hub gateway container with a declared
-`routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
+`gitsi devstack status` says whether they are open there, and in which process. Gateway administration and edge control use loopback. The destinations are
 available through private hub listeners.
+
+The hub's gateway is gitsi itself when `routing` names neither `gateway` nor `address`: recommended, as it is always the gitsi of the
+hub. `up` starts it, it goes on after the terminal closes, and the first `up` or `connect` after a `gitsi update` replaces it with the
+new version, which cuts the connections open through it. The proxy reaches it as `host.docker.internal`, so the hub needs Docker Desktop,
+and the proxy a network that is not `internal`; if it has none, `connect_network: bridge` adds one. On a hub with Docker Engine alone,
+set `address` and the gateway's own networks (`GITSI_GATEWAY_NETWORKS` in [GATEWAY.md](GATEWAY.md)).
+
+A project can use a gateway container instead, with `routing.gateway` and an optional start command or `routing.gateway_compose`.
+`gitsi update` does not reach it: `up`, `status` and `doctor` warn when it runs another version than the hub.
+
+To use less of the hub, `gitsi devstack status` shows the memory and CPU of each component and of the whole stack, and
+`gitsi devstack stop --service <component or selection>` turns off what is not needed now. It stays off: the next `up` leaves it off and
+says so, until `up --service` names it again or the whole stack is stopped. What another selected service requires keeps running.
 
 A successful `up` adds roots to the applied selection in the same environment. In a different environment it applies the new
 selection to the project's one active workspace. The existing selection serves while the hub builds the candidate, starts its

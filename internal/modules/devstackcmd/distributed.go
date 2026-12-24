@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -43,7 +44,8 @@ type request struct {
 	Keep        bool                                 `json:"keep_on_failure,omitempty"`
 	Force       bool                                 `json:"force,omitempty"` // up: roll out what did not change too
 	Verbose     bool                                 `json:"verbose,omitempty"`
-	TLSNames    map[string]string                    `json:"tls_names,omitempty"` // devstack.doctor: what the edge verified
+	TLSNames    map[string]string                    `json:"tls_names,omitempty"`   // devstack.doctor: what the edge verified
+	Authorities map[string][]byte                    `json:"authorities,omitempty"` // devstack.doctor: the authorities it verified it with
 }
 
 var projectName = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,62}$")
@@ -284,7 +286,10 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if !env.Quiet {
 			fmt.Fprintf(env.Stderr, "The stack runs on the hub. This window keeps its remote destinations open: Ctrl+C here, or `%s` in another terminal, closes only them.\n", stopGatewayCommand(r.req))
 		}
-		return supervise(ctx, env, r.req.Project, edge)
+		return supervise(ctx, env, r.req, edge)
+	}
+	if hasRemote(&p) && !env.Quiet {
+		fmt.Fprintf(env.Stderr, "Another terminal of this machine keeps the remote destinations open: when it closes, the stack loses them, until `%s`.\n", connectCommand(r.req))
 	}
 	return nil
 }
@@ -318,6 +323,12 @@ func (r *edgeRun) doctor(bound context.Context, roots []string, fix fixMode) err
 	if err != nil {
 		return err
 	}
+	if fix.authorities != "" {
+		if err := writeAuthorities(fix.authorities, r.e.CheckedRoots); err != nil {
+			return err
+		}
+		fmt.Fprintf(r.env.Stderr, "Wrote the authorities of the destinations to %s: declare it in trust.file of the manifest.\n", fix.authorities)
+	}
 	return doctor(r.env, r.e, findings, r.req.Project, r.json)
 }
 
@@ -335,7 +346,10 @@ func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode,
 	// reported below, with the rest of the plan.
 	status := req
 	status.Verb = "status"
+	var off []string
 	if err := remote(bound, env, status, &state); err == nil {
+		roots, off = state.LeaveOff(roots, update.named)
+		req.Roots = roots
 		if selected, err := e.Resolve(bound, state.Roots(e.Env, roots)); err == nil {
 			if state.KeepsCommits {
 				pins, err := pinnedVersions(selected, state, update)
@@ -361,6 +375,7 @@ func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode,
 	}
 	p.Report(e.ValidateTargets(p))
 	p.Report(e.ResolveVersions(bound, &p))
+	p.Warnings = append(p.Warnings, offNotice(p, off)...)
 	return printPlanResult(env, p, jsonOutput, all)
 }
 
@@ -388,6 +403,7 @@ func (r *edgeRun) recover(bound context.Context, verb string) (devstack.State, e
 // prepare resolves the selection, checks both sides, sends the project and returns the commits that are kept.
 func (r *edgeRun) prepare(bound context.Context, verb string, state devstack.State, roots []string, fix fixMode, update updateMode) (devstack.Plan, map[string]string, error) {
 	var none devstack.Plan
+	roots, _ = state.LeaveOff(roots, update.named)
 	roots = state.Roots(r.e.Env, roots)
 	p, err := r.e.Resolve(bound, roots)
 	if err != nil {
@@ -526,7 +542,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		info.Source = devstack.SourceState(work)
 		return info, nil
 	}
-	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy, Verbose: r.Verbose, CheckedTLSNames: r.TLSNames,
+	e := devstack.Engine{Work: work, Env: r.Environment, Run: devstack.ExecOn("hub"), DockerContext: "default", Versions: r.Versions, Candidates: r.Candidates, Gateway: hubGateway, Proxy: r.Proxy, Verbose: r.Verbose, CheckedTLSNames: r.TLSNames, CheckedRoots: r.Authorities,
 		Progress: func(message string) { emit(hubop.Event{Type: "progress", Message: message}) }}
 	if r.Verb == "up" {
 		e.KeepOnFailure, e.Force = r.Keep, r.Force
@@ -603,8 +619,16 @@ func hubStatus(ctx context.Context, e devstack.Engine, r request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Observe && hasRemote(state.Applied) {
-		state.Destinations = observeGateway(ctx, e, state)
+	if r.Observe {
+		var usage *devstack.StackUsage
+		var measuring sync.WaitGroup
+		read := state                                               // its own copy: state changes below
+		measuring.Go(func() { usage = measureUsage(ctx, e, read) }) // it samples for seconds: meanwhile, the gateway
+		if hasRemote(state.Applied) {
+			state.Destinations, state.OldGateway = observeGateway(ctx, e, state)
+		}
+		measuring.Wait()
+		state.Usage = usage
 	}
 	state.KeepsCommits = true
 	return state, nil

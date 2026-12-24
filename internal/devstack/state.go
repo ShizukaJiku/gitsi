@@ -25,6 +25,9 @@ type State struct {
 	Kept             bool                         `json:"kept,omitempty"` // a failed up left its deployment running: see KeptFor
 	retry            bool                         // this run continues a kept deployment
 	Destinations     map[string]string            `json:"destinations,omitempty"`
+	OldGateway       string                       `json:"old_gateway,omitempty"`   // a gateway container on another gitsi; only in the answer to status
+	Usage            *StackUsage                  `json:"usage,omitempty"`         // only in the answer to status, like Destinations
+	Off              []string                     `json:"off,omitempty"`           // roots stopped by name: up leaves them off until they are named again
 	KeepsCommits     bool                         `json:"keeps_commits,omitempty"` // set by a hub that deploys a commit its mirror's branch moved on from
 	MirrorNotices    map[string]MirrorRef         `json:"mirror_notices,omitempty"`
 	Updated          time.Time                    `json:"updated,omitzero"`

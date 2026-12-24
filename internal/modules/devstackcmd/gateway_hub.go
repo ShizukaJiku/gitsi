@@ -9,16 +9,15 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
-	"github.com/ShizukaJiku/gitsi/internal/winps"
+	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
 type gatewayResult struct {
@@ -61,7 +60,16 @@ func hubGateway(ctx context.Context, e devstack.Engine, cmd gateway.Command) (js
 	}
 	status := gateway.Command{Verb: "status"}
 	if raw, err := call(ctx, status); err == nil {
-		return raw, nil
+		if routing != nil && routing.Gateway != "" || gatewayVersion(raw) == version.Version {
+			return raw, nil
+		}
+		if _, err := call(ctx, gateway.Command{Verb: "down"}); err != nil { // the one from before an update
+			return nil, fmt.Errorf("stop the gateway of another gitsi version: %w", err)
+		}
+		for err == nil && ctx.Err() == nil { // until it lets go of the port
+			time.Sleep(100 * time.Millisecond)
+			_, err = call(ctx, status)
+		}
 	}
 	if routing != nil && routing.Gateway != "" {
 		if err := e.EnsureGateway(ctx); err != nil {
@@ -77,17 +85,39 @@ func hubGateway(ctx context.Context, e devstack.Engine, cmd gateway.Command) (js
 	return call(ctx, status)
 }
 
+// gatewayVersion is the gitsi version in a gateway's status: empty for one older than 5.1.0, which does not say it.
+func gatewayVersion(status json.RawMessage) string {
+	var s struct{ Version string }
+	_ = json.Unmarshal(status, &s)
+	return s.Version
+}
+
+// oldGateway is the warning for a project gateway container that runs another gitsi than this one: `gitsi update` does not reach it.
+func oldGateway(r *devstack.Routing, status json.RawMessage) string {
+	if r == nil || r.Gateway == "" {
+		return ""
+	}
+	running := gatewayVersion(status)
+	if running == version.Version {
+		return ""
+	}
+	if running == "" {
+		running = "older than 5.1.0"
+	}
+	return fmt.Sprintf("the gateway container %s runs gitsi %s and this machine %s: build its image again and remove the container (up creates it), or take gateway, its compose and address out of routing to use the gitsi of the hub",
+		r.Gateway, running, version.Version)
+}
+
+// startHub starts the hub's gateway on its own: it goes on after the ssh session of the up that needed it.
 func startHub(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	binary, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "windows" {
-		script := "Start-Process -WindowStyle Hidden -FilePath " + winps.Quote(binary) + " -ArgumentList 'gateway','up'"
-		_, err := devstack.Exec(ctx, filepath.Dir(binary), nil, nil, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-		return err
-	}
-	process := procx.Detached(exec.Command(binary, "gateway", "up"))
+	process := procx.Outlive(exec.Command(binary, "gateway", "up"))
 	if err := process.Start(); err != nil {
 		return err
 	}

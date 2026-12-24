@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -82,6 +84,9 @@ func (w *hubMove) leave(ctx context.Context, put func(dir string) error) error {
 	if slices.Contains(w.p.Left, at.devstack) {
 		w.tell("the devstack containers could not be stopped", w.stopStacks(ctx, at.devstack))
 	}
+	if slices.Contains(w.p.Left, at.gateway) {
+		w.tell("the hub's gateway could not be stopped", stopHubGateway(ctx))
+	}
 	var errs []error
 	for _, dir := range slices.Clone(w.p.Left) {
 		if exists(dir) {
@@ -112,6 +117,27 @@ func (w *hubMove) leave(ctx context.Context, put func(dir string) error) error {
 		w.p.State, w.p.Step = "done", "done"
 	}
 	return errors.Join(err, w.p.save())
+}
+
+// stopHubGateway stops the gateway that serves this machine's devstack as the hub, which goes on after the session that started it.
+// The one of a `connect` of this machine as an edge stays.
+func stopHubGateway(ctx context.Context) error {
+	opts, err := gateway.LocalOptions()
+	if err != nil {
+		return err
+	}
+	var status struct{ Role string }
+	raw, err := gateway.Call(ctx, opts, gateway.Command{Verb: "status"})
+	if err == nil {
+		err = json.Unmarshal(raw, &status)
+	}
+	if err == nil && status.Role == "hub" {
+		_, err = gateway.Call(ctx, opts, gateway.Command{Verb: "down"})
+	}
+	if errors.Is(err, gateway.ErrNotRunning) {
+		return nil
+	}
+	return err
 }
 
 // leaving reads what is left to do, when this machine is not the hub any more; the zero value when nothing is.

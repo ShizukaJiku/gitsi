@@ -20,6 +20,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/app"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
+	"github.com/ShizukaJiku/gitsi/internal/version"
 )
 
 func TestDevstackThroughRealOpenSSH(t *testing.T) {
@@ -46,7 +47,7 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 		}
 	}
 	write(filepath.Join(home, ".gitsi", "config.json"), []byte("{\"version\":1,\"role\":\"hub\"}"))
-	startGateway(t, gateway.Options{Directory: filepath.Join(home, ".gitsi", "gateway"), Control: control}, nil)
+	oldGateway(t, home, gateway.Options{Directory: filepath.Join(home, ".gitsi", "gateway"), Control: control})
 
 	dir := t.TempDir()
 	edgeHome := filepath.Join(dir, "edge")
@@ -393,4 +394,48 @@ func TestDevstackThroughRealOpenSSH(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("gateway still had a connected edge after stop")
+}
+
+// oldGateway leaves on the hub a gateway of a gitsi from before an update: up must replace it with one of its own version, which
+// goes on after the ssh session that started it. The rest of the test runs over that one.
+func oldGateway(t *testing.T, home string, opts gateway.Options) {
+	t.Helper()
+	exe := filepath.Join(t.TempDir(), "old.exe")
+	buildGitsiVersion(t, exe, "0.0.1")
+	running := func() string {
+		raw, err := gateway.Call(context.Background(), opts, gateway.Command{Verb: "status"})
+		var s struct{ Version string }
+		if err != nil || json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+		return s.Version
+	}
+	cmd := procx.Background(exec.Command(exe, "gateway", "up"))
+	cmd.Env = append(os.Environ(), "USERPROFILE="+home, "HOME="+home, "GITSI_GATEWAY_DIR="+opts.Directory, "GITSI_GATEWAY_CONTROL="+opts.Control)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(ended) }()
+	t.Cleanup(func() {
+		if got := running(); got != version.Version {
+			t.Errorf("the hub's gateway runs %q, want %s", got, version.Version)
+		}
+		_, _ = gateway.Call(context.Background(), opts, gateway.Command{Verb: "down"})
+		for until := time.Now().Add(7 * time.Second); running() != "" && time.Now().Before(until); {
+			time.Sleep(50 * time.Millisecond)
+		}
+		select {
+		case <-ended:
+		default:
+			t.Error("the old gateway was not stopped")
+			_ = cmd.Process.Kill()
+			<-ended
+		}
+	})
+	for until := time.Now().Add(10 * time.Second); running() != "0.0.1"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("the old gateway did not start")
+		}
+	}
 }

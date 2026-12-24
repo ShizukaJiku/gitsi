@@ -56,18 +56,23 @@ func when(t, now time.Time) string {
 	return t.Format("2006-01-02 15:04")
 }
 
-func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) map[string]string {
+// observeGateway says who serves each destination of the applied selection, and warns of a gateway container left on another gitsi.
+func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) (map[string]string, string) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	e.Source = s.Source
 	manifest, err := devstack.Read(ctx, e.Run, filepath.Join(e.Source, "devstack.yml"))
 	var listeners map[string]gatewayListener
+	var old string
 	if err == nil {
 		e.Manifest = manifest
 		var raw json.RawMessage
 		raw, err = hubGateway(ctx, e, gateway.Command{Verb: "listener", Action: "list"})
 		if err == nil {
 			err = json.Unmarshal(raw, &listeners)
+		}
+		if status, statusErr := hubGateway(ctx, e, gateway.Command{Verb: "status"}); statusErr == nil {
+			old = oldGateway(manifest.Routing, status)
 		}
 	}
 	result := map[string]string{}
@@ -82,7 +87,7 @@ func observeGateway(ctx context.Context, e devstack.Engine, s devstack.State) ma
 		}
 		result[item.Name] = listeners[gateway.DevstackListenerName(s.Applied.Project, item.Name)].state(now)
 	}
-	return result
+	return result, old
 }
 
 // disconnected is the warning for the remote destinations of the applied selection that no edge is answering right now: what
@@ -108,8 +113,13 @@ func gatewayFindings(ctx context.Context, e devstack.Engine) []devstack.Finding 
 	if err != nil || !hasRemote(s.Applied) || s.Applied.Environment != e.Env {
 		return nil
 	}
-	if message := disconnected(e.Env, observeGateway(ctx, e, s)); message != "" {
-		return []devstack.Finding{{Side: "edge", Level: "warning", Subject: "gateway", Message: message}}
+	var findings []devstack.Finding
+	destinations, old := observeGateway(ctx, e, s)
+	if message := disconnected(e.Env, destinations); message != "" {
+		findings = append(findings, devstack.Finding{Side: "edge", Level: "warning", Subject: "gateway", Message: message})
 	}
-	return nil
+	if old != "" {
+		findings = append(findings, devstack.Finding{Side: "hub", Level: "warning", Subject: "gateway", Message: old})
+	}
+	return findings
 }

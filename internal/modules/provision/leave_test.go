@@ -2,6 +2,7 @@ package provision
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 )
@@ -135,6 +137,46 @@ func TestWhatFollowsCedingIsEndedLater(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The hub's gateway outlives the session that started it: a machine that is not the hub any more stops it.
+func TestCedingStopsTheHubsGateway(t *testing.T) {
+	h := newHereTest(t)
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	free.Close()
+	t.Setenv("GITSI_GATEWAY_CONTROL", free.Addr().String())
+	h.laptop.as(func() {
+		opts, err := gateway.LocalOptions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- gateway.Run(t.Context(), opts, nil) }()
+		for try := 0; ; try++ {
+			if _, err = gateway.Call(t.Context(), opts, gateway.Command{Verb: "status"}); err == nil {
+				break
+			}
+			if try == 100 {
+				t.Fatal(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		h.cede()
+		if err := finishLeaving(t.Context(), h.laptop.env); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the gateway of the hub is still running")
+		}
+	})
 }
 
 // The machine loses power between writing down who the next hub is and ceding: it is still the hub, and says so with a later term.

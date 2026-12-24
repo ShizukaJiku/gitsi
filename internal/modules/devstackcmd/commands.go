@@ -55,7 +55,7 @@ func (m mod) Commands() []module.Command {
 		{"routes", "Show what each consumer of a remote destination resolves, live, after up", false, true},
 		{"doctor", "Report every problem that would stop up, with the command that fixes each", true, true},
 		{"up", "Prepare the workspace and start a selection", true, false},
-		{"connect", "Keep the edge's destinations open for what runs, apart from up", false, false},
+		{"connect", "Keep open, apart from up, the destinations of what is applied on the hub", false, false},
 		{"status", "Show the last applied plan and any failed stage", false, true},
 		{"watch", "Apply new mirror revisions to the selected stack on the hub", false, false},
 		{"stop", "Stop selected roots and preserve shared dependencies and volumes", true, false},
@@ -75,6 +75,9 @@ func (m mod) Commands() []module.Command {
 		}
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
+		}
+		if def.name == "doctor" {
+			flags = append(flags, "-ca-out")
 		}
 		if def.name == "up" {
 			flags = append(flags, "-update", "-only", "-force", "-keep-on-failure")
@@ -171,6 +174,9 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 		fs.StringVar(&o.fix.file, "values-file", "", "file (.env or JSON) to take the missing values from; implies -fix")
 		o.fix.ask = verb == "up"
 	}
+	if verb == "doctor" {
+		fs.StringVar(&o.fix.authorities, "ca-out", "", "on the edge, write to this file (PEM) the certificate authorities of the destinations, for trust.file")
+	}
 	if verb == "up" || verb == "plan" {
 		fs.BoolVar(&o.update.all, "update", false, "bring new commits; without it what is deployed keeps its commit")
 		fs.Var((*selection)(&o.update.only), "only", "with -update, bring new commits only for this service (repeatable)")
@@ -198,6 +204,9 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag, jsonFlag bool, args []string) error {
 	o, pos, err := parseRun(env, verb, serviceFlag, jsonFlag, args)
 	if err != nil {
+		if !serviceFlag && strings.HasSuffix(err.Error(), "not defined: -service") {
+			return fmt.Errorf("devstack %s is about everything that is applied and takes no -service; `gitsi devstack up` and `stop` choose services", verb)
+		}
 		return err
 	}
 	if verb == "inspect" && len(pos) != 1 {
@@ -222,7 +231,14 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		return inspectVerb(ctx, env, e, pos[0], o.json)
 	}
 	var roots []string
-	if verb == "up" || verb == "plan" || verb == "doctor" || len(o.services) > 0 {
+	if len(o.services) > 0 {
+		if o.update.named, err = manifest.Named(o.services); err != nil {
+			return err
+		}
+	}
+	if verb == "stop" {
+		roots = o.update.named // not the ones every selection includes: they stop when they are named too
+	} else if verb == "up" || verb == "plan" || verb == "doctor" || len(o.services) > 0 {
 		roots, err = manifest.Roots(o.services)
 		if err != nil {
 			return err
@@ -364,6 +380,9 @@ func inspectVerb(ctx context.Context, env *module.Env, e devstack.Engine, compon
 }
 
 func doctorVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
+	if o.fix.authorities != "" {
+		return errors.New("-ca-out runs on the edge that reaches the destinations")
+	}
 	findings := append(e.DiagnoseHub(ctx, roots), gatewayFindings(ctx, e)...)
 	if (o.fix.on || o.fix.file != "") && devstack.Blocks(findings) {
 		n, err := fixValues(ctx, env, e, false, o.project, o.fix.file, findings)
@@ -383,9 +402,29 @@ func statusVerb(ctx context.Context, env *module.Env, e devstack.Engine, jsonOut
 		return err
 	}
 	if e.Manifest.Mode == "hub" && hasRemote(s.Applied) {
-		s.Destinations = observeGateway(ctx, e, s)
+		s.Destinations, s.OldGateway = observeGateway(ctx, e, s)
 	}
+	s.Usage = measureUsage(ctx, e, s)
 	return printState(env, s, jsonOutput)
+}
+
+// measureUsage is what the applied selection uses, nil when nothing runs or Docker does not say: status is still an answer without it.
+func measureUsage(ctx context.Context, e devstack.Engine, s devstack.State) *devstack.StackUsage {
+	if s.Applied == nil {
+		return nil
+	}
+	var err error
+	if s.Source != "" && s.Source != e.Source { // of what is deployed; the hub's status comes without a manifest
+		e.Source = s.Source
+		if e.Manifest, err = devstack.Read(ctx, e.Run, filepath.Join(e.Source, "devstack.yml")); err != nil {
+			return nil
+		}
+	}
+	usage, err := e.MeasureUsage(ctx, *s.Applied)
+	if err != nil {
+		return nil
+	}
+	return usage
 }
 
 func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []string, o runOptions) error {
@@ -396,10 +435,12 @@ func planVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []s
 	if err != nil {
 		return err
 	}
+	roots, off := s.LeaveOff(roots, o.update.named)
 	if err := keepCommits(ctx, &e, roots, s, o.update); err != nil {
 		return err
 	}
 	p, err := e.Preview(ctx, roots, s)
+	p.Warnings = append(p.Warnings, offNotice(p, off)...)
 	p.Report(err)
 	if err == nil {
 		e.Progress("Resolving repository revisions")
@@ -422,6 +463,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 		if err != nil {
 			return err
 		}
+		roots, _ = prior.LeaveOff(roots, o.update.named)
 		roots = prior.Roots(e.Env, roots)
 		p, err := e.Resolve(bound, roots)
 		if err != nil {
@@ -435,6 +477,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 	if err != nil {
 		return err
 	}
+	roots, _ = prior.LeaveOff(roots, o.update.named) // printState says what stays off
 	if err := keepCommits(bound, &e, roots, prior, o.update); err != nil {
 		return err
 	}
@@ -594,6 +637,18 @@ func printStillRunning(env *module.Env, s devstack.State, roots []string, projec
 	}
 }
 
+// offNotice says what was stopped by name and up leaves off; not what runs anyway because something needs it.
+func offNotice(p devstack.Plan, off []string) []string {
+	off = slices.DeleteFunc(slices.Clone(off), func(name string) bool {
+		return slices.ContainsFunc(p.Components, func(c devstack.Planned) bool { return c.Name == name })
+	})
+	if len(off) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("Left off, as it was stopped: %s. To start it again: gitsi devstack up --env %s --service %s",
+		strings.Join(off, ", "), p.Environment, strings.Join(off, " --service "))}
+}
+
 func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 	if jsonOutput {
 		return env.PrintJSON(s)
@@ -601,7 +656,12 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 	if s.Applied == nil {
 		fmt.Fprintln(env.Stdout, "No selection applied.")
 	} else {
-		printApplied(env.Stdout, *s.Applied, s.Destinations)
+		printApplied(env.Stdout, *s.Applied, s.Destinations, s.Usage)
+	}
+	if s.Applied != nil {
+		for _, notice := range offNotice(*s.Applied, s.Off) {
+			fmt.Fprintln(env.Stdout, notice)
+		}
 	}
 	if s.Stage != "" {
 		fmt.Fprintf(env.Stdout, "Stage: %s\n", s.Stage)
@@ -613,6 +673,9 @@ func printState(env *module.Env, s devstack.State, jsonOutput bool) error {
 		if message := disconnected(s.Applied.Environment, s.Destinations); message != "" {
 			fmt.Fprintln(env.Stdout, "Warning: "+message)
 		}
+	}
+	if s.OldGateway != "" {
+		fmt.Fprintln(env.Stdout, "Warning: "+s.OldGateway)
 	}
 	if s.Kept {
 		fmt.Fprintln(env.Stdout, "Kept after a failed up: what started keeps running; run up again to retry, or devstack stop to go back")

@@ -80,18 +80,18 @@ func TestSuperviseReturnsOnContextOrGatewayTermination(t *testing.T) {
 	env := &module.Env{Stderr: &stderr}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := supervise(ctx, env, "shop", edgeGateway{}); err != nil {
+	if err := supervise(ctx, env, request{Project: "shop", Environment: "dev"}, edgeGateway{}); err != nil {
 		t.Fatalf("supervise canceled context = %v", err)
 	}
 	stopped := make(chan error, 1)
 	stopped <- nil
-	if err := supervise(t.Context(), env, "shop", edgeGateway{watch: stopped}); err != nil || !strings.Contains(stderr.String(), "the stack keeps running") {
+	if err := supervise(t.Context(), env, request{Project: "shop", Environment: "dev"}, edgeGateway{watch: stopped}); err != nil || !strings.Contains(stderr.String(), "The stack keeps running") {
 		t.Fatalf("supervise stopped from another terminal = %v, %q", err, stderr.String())
 	}
 	want := errors.New("gateway session ended")
 	watch := make(chan error, 1)
 	watch <- want
-	if err := supervise(t.Context(), env, "shop", edgeGateway{watch: watch}); !errors.Is(err, want) {
+	if err := supervise(t.Context(), env, request{Project: "shop", Environment: "dev"}, edgeGateway{watch: watch}); !errors.Is(err, want) {
 		t.Fatalf("supervise gateway termination = %v", err)
 	}
 }

@@ -10,8 +10,9 @@ import (
 
 // updateMode says whose commits an up brings from the origin: nobody's, everybody's (all), or only those of some services.
 type updateMode struct {
-	all  bool
-	only []string
+	all   bool
+	only  []string
+	named []string // the components --service names: what was off among them starts again
 }
 
 func (u updateMode) validate(m devstack.Manifest) error {

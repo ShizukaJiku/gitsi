@@ -49,7 +49,7 @@ func TestObserveGatewayReportsReadyAndMissingListenerPerRemote(t *testing.T) {
 		{Name: "absent-db", Kind: "remote"},
 		{Name: "api", Kind: "service"},
 	}}}
-	got := observeGateway(t.Context(), e, state)
+	got, _ := observeGateway(t.Context(), e, state)
 	// status, doctor and routes all show these lines: which edge serves each destination and since when, or until when (#56)
 	want := map[string]string{
 		"ready-db":   "served by laptop since " + when(since, time.Now()),

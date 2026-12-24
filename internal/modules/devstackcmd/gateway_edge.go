@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -84,7 +85,7 @@ func edgeGatewayOptions(env *module.Env, project string) (gateway.Options, []byt
 }
 
 func stopGatewayCommand(r request) string {
-	return "gitsi devstack connect --project " + r.Project + " --env " + r.Environment + " -stop"
+	return connectCommand(r) + " -stop"
 }
 
 // stopEdgeGateway closes what an up or a connect of this machine keeps open for the project; that command then ends.
@@ -211,8 +212,12 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 		err := remote(ctx, env, req, &result)
 		return result, err
 	}
-	if _, err := hub(setup, gateway.Command{Verb: "up"}); err != nil {
+	status, err := hub(setup, gateway.Command{Verb: "up"})
+	if err != nil {
 		return session, err
+	}
+	if old := oldGateway(e.Manifest.Routing, status); old != "" {
+		fmt.Fprintln(env.Stderr, "Warning: "+old)
 	}
 	if _, err := hub(setup, gateway.Command{Verb: "edge", Action: "show", Name: id}); err != nil {
 		if _, err := hub(setup, gateway.Command{Verb: "edge", Action: "trust", Name: id, PublicKey: string(key)}); err != nil {
@@ -362,28 +367,49 @@ func connected(ctx context.Context, env *module.Env, r request, edge edgeGateway
 	if len(changed) > 0 {
 		fmt.Fprintf(env.Stderr, "Open, but what runs does not use them yet because they changed: %s. Apply them from another terminal: gitsi devstack up --env %s\n", strings.Join(changed, ", "), r.Environment)
 	}
+	if state.Applied != nil {
+		fmt.Fprintf(env.Stdout, "For what runs on the hub, %s (%s): %s\n", r.Project, r.Environment, strings.Join(state.Applied.Requested, ", "))
+	}
+	names := strings.Join(slices.Sorted(maps.Keys(state.Destinations)), ", ")
 	if edge.watch == nil {
-		fmt.Fprintln(env.Stdout, "The destinations are already open in another terminal.")
+		fmt.Fprintf(env.Stdout, "The destinations are already open in another terminal: %s.\n", names)
 		return nil
 	}
-	fmt.Fprintf(env.Stdout, "%d destinations open for %s (%s). Ctrl+C closes them.\n", len(edge.candidates), r.Project, r.Environment)
-	return supervise(ctx, env, r.Project, edge)
+	fmt.Fprintf(env.Stdout, "%d destinations open: %s. Ctrl+C closes them.\n", len(edge.candidates), names)
+	return supervise(ctx, env, r, edge)
 }
 
-func supervise(ctx context.Context, env *module.Env, project string, edge edgeGateway) error {
+// connectCommand is what opens the destinations again, on their own.
+func connectCommand(r request) string {
+	return "gitsi devstack connect --project " + r.Project + " --env " + r.Environment
+}
+
+func supervise(ctx context.Context, env *module.Env, r request, edge edgeGateway) error {
+	closed := func(why string) {
+		if !env.Quiet {
+			fmt.Fprintf(env.Stderr, "%s The stack keeps running without its remote destinations; to open them again: %s\n", why, connectCommand(r))
+		}
+	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			closed("The destinations are closed.")
 			return nil
 		case err := <-edge.watch:
-			if err == nil && !env.Quiet {
-				fmt.Fprintln(env.Stderr, "The edge gateway was stopped; the stack keeps running without its remote destinations.")
+			if ctx.Err() != nil { // Ctrl+C ends both at once
+				err = nil
+			}
+			if err == nil {
+				closed("The edge gateway was stopped.")
 			}
 			return err
 		case <-ticker.C:
-			if done := reconcileCatalog(ctx, project, edge.call); done {
+			if done := reconcileCatalog(ctx, r.Project, edge.call); done {
+				if !env.Quiet {
+					fmt.Fprintln(env.Stderr, "Nothing on the hub uses the destinations any more: they are closed.")
+				}
 				return nil
 			}
 		}
