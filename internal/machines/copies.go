@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
@@ -69,7 +71,9 @@ func (r Register) KeepCopy(id string, change func(*Copy)) error {
 		return err // Kept would be lost, and what it names would expire
 	}
 	if err != nil {
-		all = map[string]Copy{} // not valid any more: starting over costs one more copy
+		if all, err = r.startOver(); err != nil {
+			return err
+		}
 	}
 	c := all[id]
 	change(&c)
@@ -79,6 +83,27 @@ func (r Register) KeepCopy(id string, change func(*Copy)) error {
 		return err
 	}
 	return fsx.WriteFileAtomic(filepath.Join(r.Dir, "copies.json"), b, 0o600)
+}
+
+// startOver replaces a file that is not valid any more. The dates cost one more copy. Which folders were in Kept cannot be told, so
+// everything set aside in the hub's home is.
+func (r Register) startOver() (map[string]Copy, error) {
+	self, err := LocalID()
+	if err != nil {
+		return nil, err
+	}
+	home := filepath.Dir(r.Dir)
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return nil, err
+	}
+	var kept []string
+	for _, e := range entries {
+		if e.IsDir() && strings.Contains(e.Name(), ".before-") {
+			kept = append(kept, filepath.Join(home, e.Name()))
+		}
+	}
+	return map[string]Copy{self: {Kept: kept}}, nil
 }
 
 // CopiesDue are the reserves whose copy is to be brought up to date now.
