@@ -31,9 +31,9 @@ func TestHubRunReportsMissingHubSourcesAndPrivateRegistration(t *testing.T) {
 		req  request
 		want string
 	}{
-		{name: "config without a registered project", verb: "config", req: request{Project: "shop", Environment: "dev"}, want: "registered project shop"},
-		{name: "doctor without a registered project", verb: "doctor", req: request{Project: "shop", Environment: "dev"}, want: "registered project shop"},
-		{name: "setvalues without a registered project", verb: "setvalues", req: request{Project: "shop", Environment: "dev", Values: map[string]string{"APP_TOKEN": "secret"}}, want: "registered project shop"},
+		{name: "config without a registered project", verb: "config", req: request{Project: "shop", Environment: "dev"}, want: "no project shop is registered"},
+		{name: "doctor without a registered project", verb: "doctor", req: request{Project: "shop", Environment: "dev"}, want: "no project shop is registered"},
+		{name: "setvalues without a registered project", verb: "setvalues", req: request{Project: "shop", Environment: "dev", Values: map[string]string{"APP_TOKEN": "secret"}}, want: "no project shop is registered"},
 		{name: "missing pinned revision", verb: "plan", req: request{Project: "shop", Environment: "dev", Revision: "0123456789abcdef"}, want: "revision"},
 		{name: "missing plan bundle", verb: "plan", req: request{Project: "shop", Environment: "dev", Item: "0123456789abcdef"}, want: "does not exist"},
 		{name: "missing install bundle", verb: "up", req: request{Project: "shop", Environment: "dev", Item: "0123456789abcdef"}, want: "does not exist"},

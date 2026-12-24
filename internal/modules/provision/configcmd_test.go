@@ -196,6 +196,7 @@ func TestConfigSetClipboardAndRemainingWatchSettings(t *testing.T) {
 		t.Fatalf("default hotkey should be stored as empty, got %q", env.Config.Clip.Hotkey)
 	}
 	for _, tc := range []struct{ key, value string }{
+		{"watch.menu_hotkey", "ctrl+g"},
 		{"clip.hotkey", "not-a-hotkey"},
 		{"clip.max_size_mb", "0"},
 		{"clip.max_size_mb", "abc"},

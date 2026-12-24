@@ -80,13 +80,13 @@ func TestFingerprintFollowsOverrideAndValuesContents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := e.selectionFingerprint(plan)
-	if base == "" || base != e.selectionFingerprint(plan) {
+	base := fingerprint(e.selectionParts(plan))
+	if e.selectionParts(plan) == nil || base != fingerprint(e.selectionParts(plan)) {
 		t.Fatal("the fingerprint must exist and be stable")
 	}
 	for _, f := range []string{"override.yaml", "env.values", "group.values"} {
 		write(f, "two")
-		if e.selectionFingerprint(plan) == base {
+		if fingerprint(e.selectionParts(plan)) == base {
 			t.Errorf("editing %s did not change the fingerprint", f)
 		}
 		write(f, "one")

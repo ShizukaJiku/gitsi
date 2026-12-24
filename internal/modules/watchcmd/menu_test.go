@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -633,5 +634,54 @@ func TestLineWriterGivesWholeLines(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "The tunnel was lost|second" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// Devstack: the stacks applied on the hub, from either side; one opens as a text file. Without any there is no entry.
+func TestTrayDevstack(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	opened := make(chan string, 1)
+	rows := []stackRow{{Project: "my-shop", Environment: "dev", Requested: []string{"api", "web"}, Registered: "1"},
+		{Project: "only-registered", Registered: "1"}, {Project: "only-applied", Environment: "dev"}, {Project: "-trap", Environment: "dev", Registered: "1"}}
+	hub, _ := clipHubEnv(t, true)
+	for name, c := range map[string]struct {
+		env  *module.Env
+		list string
+	}{"hub": {hub, "--json devstack projects"}, "edge": {nil, "run gitsi --json devstack projects"}} {
+		t.Run(name, func(t *testing.T) {
+			if c.env == nil {
+				c.env = edgeEnv(t, "exec")
+			}
+			const status = "devstack status -project my-shop -env dev"
+			g := &fakeGitsi{json: map[string]any{c.list: rows}, out: map[string]string{status: "Services (2)\n"}}
+			_, u := trayMenu(t, c.env, g)
+			openFile = func(p string) error { opened <- p; return nil }
+			entry := waitForEntry(t, u, "my-shop (dev)\t2 selected")
+			menu := findEntry(u.lastMenu(), "Devstack")
+			if len(menu.Sub) != 4 {
+				t.Fatalf("%+v", menu.Sub)
+			}
+			entry.Action()
+			select {
+			case p := <-opened:
+				if b, err := os.ReadFile(p); err != nil || string(b) != "Services (2)\n" {
+					t.Fatalf("%q %v", b, err)
+				}
+			default:
+				t.Fatalf("nothing was opened: %s", u.noted())
+			}
+			g.set(func() { g.fail = map[string]string{status: "the hub did not answer"} })
+			entry.Action()
+			if !strings.Contains(u.noted(), "the hub did not answer") {
+				t.Fatal(u.noted())
+			}
+		})
+	}
+	_, u := trayMenu(t, edgeEnv(t, "exec"), &fakeGitsi{})
+	waitForEntry(t, u, "No jobs on the hub")
+	if findEntry(u.lastMenu(), "Devstack") != nil {
+		t.Fatal("an entry without any stack")
 	}
 }

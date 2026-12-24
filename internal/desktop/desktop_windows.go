@@ -44,8 +44,13 @@ var (
 	procAppendMenuW                   = user32.NewProc("AppendMenuW")
 	procTrackPopupMenu                = user32.NewProc("TrackPopupMenu")
 	procDestroyMenu                   = user32.NewProc("DestroyMenu")
+	procEndMenu                       = user32.NewProc("EndMenu")
+	procGetMenuState                  = user32.NewProc("GetMenuState")
 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
+	procMonitorFromPoint              = user32.NewProc("MonitorFromPoint")
+	procSetThreadDpiAwarenessContext  = user32.NewProc("SetThreadDpiAwarenessContext")
+	procGetDpiForMonitor              = syscall.NewLazyDLL("shcore.dll").NewProc("GetDpiForMonitor")
 	procLoadIconW                     = user32.NewProc("LoadIconW")
 	procGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
 	procCreateIconIndirect            = user32.NewProc("CreateIconIndirect")
@@ -78,6 +83,7 @@ const (
 	wmDestroy         = 0x0002
 	wmClose           = 0x0010
 	wmCommand         = 0x0111
+	wmMenuChar        = 0x0120
 	wmHotkey          = 0x0312
 	wmClipboardUpdate = 0x031D
 	wmLButtonUp       = 0x0202
@@ -121,6 +127,7 @@ const (
 	mbTopmost           = 0x40000
 	idYes               = 6
 	hotkeyID            = 1
+	menuHotkeyID        = 2
 	errorAlreadyExists  = 183
 
 	cfBitmap      = 2
@@ -233,7 +240,7 @@ type osVersionInfo struct {
 // Desktop is a running message loop with its window, hotkey, clipboard listener and tray icon.
 type Desktop struct {
 	opt Options
-	// HotkeyErr says why the hotkey could not be registered (another program holds it); the rest keeps working.
+	// HotkeyErr says why a hotkey could not be registered (another program holds it); the rest keeps working.
 	HotkeyErr error
 
 	hwnd           uintptr
@@ -291,6 +298,7 @@ func (d *Desktop) loop(ready chan<- error) {
 		currentMu.Unlock()
 	}()
 
+	defer sharpThread()()
 	allowDarkMenus()
 	inst, _, _ := procGetModuleHandleW.Call(0)
 	cls, _ := syscall.UTF16PtrFromString("gitsiDesktopWindow")
@@ -311,14 +319,8 @@ func (d *Desktop) loop(ready chan<- error) {
 	r, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(tc)))
 	d.taskbarCreated = uint32(r)
 
-	if d.opt.Hotkey != "" {
-		mods, vk, perr := ParseHotkey(d.opt.Hotkey)
-		if perr != nil {
-			d.HotkeyErr = perr
-		} else if ok, _, err := procRegisterHotKey.Call(hwnd, hotkeyID, uintptr(mods|modNoRepeat), uintptr(vk)); ok == 0 {
-			d.HotkeyErr = fmt.Errorf("%s is already used by another program (%v): choose another one with gitsi config set clip.hotkey <keys>", HotkeyLabel(d.opt.Hotkey), err)
-		}
-	}
+	d.HotkeyErr = errors.Join(registerHotkey(hwnd, hotkeyID, d.opt.Hotkey, "clip.hotkey"),
+		registerHotkey(hwnd, menuHotkeyID, d.opt.MenuHotkey, "watch.menu_hotkey"))
 	if d.opt.Clipboard {
 		if ok, _, err := procAddClipboardFormatListener.Call(hwnd); ok == 0 {
 			procDestroyWindow.Call(hwnd)
@@ -339,6 +341,21 @@ func (d *Desktop) loop(ready chan<- error) {
 		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(m)), 0, 0, 0)
 		return int32(r)
 	}, func(m *msg) { procTranslateMessage.Call(uintptr(unsafe.Pointer(m))) }, func(m *msg) { procDispatchMessageW.Call(uintptr(unsafe.Pointer(m))) })
+}
+
+// registerHotkey asks Windows for a global hotkey ("" = none); key is the setting that changes it.
+func registerHotkey(hwnd, id uintptr, hotkey, key string) error {
+	if hotkey == "" {
+		return nil
+	}
+	mods, vk, err := ParseHotkey(hotkey)
+	if err != nil {
+		return err
+	}
+	if ok, _, err := procRegisterHotKey.Call(hwnd, id, uintptr(mods|modNoRepeat), uintptr(vk)); ok == 0 {
+		return fmt.Errorf("%s is already used by another program (%v): choose another one with gitsi config set %s <keys>", HotkeyLabel(hotkey), err, key)
+	}
+	return nil
 }
 
 func runMessagePump(get func(*msg) int32, translate, dispatch func(*msg)) {
@@ -369,10 +386,19 @@ func wndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 func dispatchWindowMessage(d *Desktop, message, wParam, lParam uintptr, defaultProc func() uintptr, destroy func(), quit func(), addTray func() error) uintptr {
 	switch uint32(message) {
 	case wmHotkey:
-		if wParam == hotkeyID && d.opt.OnHotkey != nil {
+		switch {
+		case wParam == hotkeyID && d.opt.OnHotkey != nil:
 			d.opt.OnHotkey()
+		case wParam == menuHotkeyID && d.drawing != nil: // the open menu runs its own message loop, which brings this one here
+			endMenu()
+		case wParam == menuHotkeyID:
+			d.popup(true)
 		}
 		return 0
+	case wmMenuChar:
+		if d.drawing != nil {
+			return d.drawing.menuChar(rune(wParam&0xffff), lParam)
+		}
 	case wmClipboardUpdate:
 		if d.opt.OnClipboard != nil {
 			d.opt.OnClipboard()
@@ -381,7 +407,7 @@ func dispatchWindowMessage(d *Desktop, message, wParam, lParam uintptr, defaultP
 	case wmTray:
 		switch uint32(lParam) {
 		case wmRButtonUp, wmLButtonUp:
-			d.popup()
+			d.popup(false)
 		}
 		return 0
 	case wmUpdate:
@@ -491,7 +517,8 @@ func (d *Desktop) applyTray(tip string, notes [][2]string, st IconState, emit fu
 	}
 }
 
-func (d *Desktop) popup() {
+// popup shows the menu and runs what the user chooses. letters underlines the letter that chooses each entry.
+func (d *Desktop) popup(letters bool) {
 	d.mu.Lock()
 	items := append([]MenuItem(nil), d.menu...)
 	d.mu.Unlock()
@@ -506,7 +533,8 @@ func (d *Desktop) popup() {
 	st := d.iconState
 	d.mu.Unlock()
 	b, menu := buildPopupMenu(st, items) // ids start at 1: 0 is "nothing chosen"
-	defer b.free()                       // fonts, brushes and bitmaps outlive the menu's window, not the menu
+	b.letters = letters
+	defer b.free() // fonts, brushes and bitmaps outlive the menu's window, not the menu
 	d.drawing = b
 	defer func() { d.drawing = nil }()
 	if menu == 0 {
@@ -522,10 +550,11 @@ func (d *Desktop) popup() {
 // These seams keep popup decisions testable without showing a native menu in the user's desktop session.
 var (
 	buildPopupMenu = func(st IconState, items []MenuItem) (*menuBuild, uintptr) {
-		b := newMenuBuild(st, lightTheme())
+		b := newMenuBuild(st, lightTheme(), pointerDPI())
 		return b, b.build(items)
 	}
 	destroyPopupMenu = func(menu uintptr) { procDestroyMenu.Call(menu) }
+	endMenu          = func() { procEndMenu.Call() }
 	trackPopupMenu   = func(hwnd, menu uintptr, actions []func()) uintptr {
 		var p point
 		procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
@@ -536,6 +565,38 @@ var (
 		return id
 	}
 )
+
+// sharpThread makes this thread's windows draw in the monitor's own pixels: without it, on a scaled display, Windows stretches what
+// gitsi draws and it looks blurred. The caller holds the OS thread and runs the function returned to leave it as it was. Before Windows
+// 10 1703 it changes nothing.
+func sharpThread() func() {
+	if procSetThreadDpiAwarenessContext.Find() != nil {
+		return func() {}
+	}
+	const perMonitorV2 = ^uintptr(3) // -4
+	old, _, _ := procSetThreadDpiAwarenessContext.Call(perMonitorV2)
+	return func() {
+		if old != 0 {
+			procSetThreadDpiAwarenessContext.Call(old)
+		}
+	}
+}
+
+// pointerDPI is the scale of the monitor under the pointer, where the menu opens (96 = 100%).
+func pointerDPI() int32 {
+	var p point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	const nearest = 2
+	mon, _, _ := procMonitorFromPoint.Call(uintptr(uint32(p.x))|uintptr(uint32(p.y))<<32, nearest) // a POINT travels in one register
+	var x, y uint32
+	if procGetDpiForMonitor.Find() != nil {
+		return 96
+	}
+	if r, _, _ := procGetDpiForMonitor.Call(mon, 0, uintptr(unsafe.Pointer(&x)), uintptr(unsafe.Pointer(&y))); r != 0 || x == 0 {
+		return 96
+	}
+	return int32(x)
+}
 
 func popupAction(id uintptr, actions []func()) func() {
 	if id > 0 && int(id) < len(actions) {
@@ -653,9 +714,8 @@ func allowDarkMenusWith(version func() (uintptr, osVersionInfo), load func(*uint
 }
 
 func (d *Desktop) teardown() {
-	if d.opt.Hotkey != "" && d.HotkeyErr == nil {
-		procUnregisterHotKey.Call(d.hwnd, hotkeyID)
-	}
+	procUnregisterHotKey.Call(d.hwnd, hotkeyID) // one that is not registered only fails
+	procUnregisterHotKey.Call(d.hwnd, menuHotkeyID)
 	if d.opt.Clipboard {
 		procRemoveClipboardFormatListener.Call(d.hwnd)
 	}

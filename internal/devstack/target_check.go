@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/gateway"
 )
 
 // TargetCheck performs a read-only protocol check from the edge before cutover.
@@ -100,30 +101,6 @@ func unescape(s string) ([]byte, error) {
 	}
 	text, err := strconv.Unquote(`"` + s + `"`)
 	return []byte(text), err
-}
-
-// matchesPrefix reads just enough of r to decide whether it starts with one of the prefixes.
-func matchesPrefix(r io.Reader, prefixes []string) bool {
-	shortest, longest := len(prefixes[0]), 0
-	for _, p := range prefixes {
-		shortest, longest = min(shortest, len(p)), max(longest, len(p))
-	}
-	buf := make([]byte, longest)
-	n, err := io.ReadAtLeast(r, buf, shortest)
-	if err != nil {
-		return false
-	}
-	for _, p := range prefixes {
-		if len(p) > n && strings.HasPrefix(p, string(buf[:n])) { // a longer reply is still arriving
-			if m, _ := io.ReadFull(r, buf[n:len(p)]); m == len(p)-n {
-				n = len(p)
-			}
-		}
-		if n >= len(p) && string(buf[:len(p)]) == p {
-			return true
-		}
-	}
-	return false
 }
 
 // TargetKeys reports the machine variables required by a selected destination.
@@ -354,7 +331,7 @@ func checkProtocol(conn io.ReadWriter, o checkOptions) error {
 				return err
 			}
 		}
-		if len(expect) == 0 || matchesPrefix(reader, expect) {
+		if len(expect) == 0 || gateway.MatchPrefix(reader, expect) {
 			return nil // no expectation: the connection opening is the whole check (a server that speaks only after a valid client, such as IBM MQ)
 		}
 	}

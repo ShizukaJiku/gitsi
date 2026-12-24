@@ -489,7 +489,7 @@ gitsi config get hub.user          # one value
 gitsi config set hub.host 10.0.0.9 # validates the value and, when it affects the connection, also updates the ~/.ssh/config block git uses
 gitsi config path                  # where the file is
 ```
-Edge keys: `hub.host`, `hub.addresses`, `hub.tunnel_host`, `hub.tunnel_command`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. Both machines: `clip.hotkey`, `clip.auto`,
+Edge keys: `hub.host`, `hub.addresses`, `hub.tunnel_host`, `hub.tunnel_command`, `hub.user`, `hub.port`, `hub.key_file`, `hub.alias`, `remote_name`, `watch.*`. Both machines: `watch.menu_hotkey`, `clip.hotkey`, `clip.auto`,
 `clip.max_size_mb`. **Hub-only** keys: `home`, `repos_dir`, `mailbox.shared` (rejected on an edge: the hub decides them). The role is not changed here: use `gitsi setup`. `hub.os` is not set
 by hand: `setup edge` learns it from the hub's greeting.
 

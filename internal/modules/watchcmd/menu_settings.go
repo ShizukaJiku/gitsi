@@ -36,8 +36,9 @@ func (s *session) settingsMenu(ctx context.Context) desktop.MenuItem {
 		}})
 	}
 	if s.clipOn {
-		sub = append(sub, desktop.MenuItem{Label: "Hotkey\t" + desktop.HotkeyLabel(cfg.Clip.HotkeyOrDefault()), Disabled: true})
+		sub = append(sub, desktop.MenuItem{Label: "Send what I copied\t" + desktop.HotkeyLabel(cfg.Clip.HotkeyOrDefault()), Disabled: true})
 	}
+	sub = append(sub, desktop.MenuItem{Label: "This menu\t" + desktop.HotkeyLabel(s.env.Config.Watch.MenuHotkeyOrDefault()), Disabled: true})
 	sub = append(sub, desktop.MenuItem{}, s.featuresMenu(ctx), desktop.MenuItem{},
 		desktop.MenuItem{Label: "Open the configuration file", Icon: desktop.GlyphFile, Action: func() {
 			p, err := config.Path()

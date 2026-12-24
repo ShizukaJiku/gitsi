@@ -29,11 +29,12 @@ Repos              1 to sync >  each working folder with its state: sync, publis
                                sync all; get a repo from the hub...; refresh
 Services (edge)       1 open >  each service: check = tunnel open on localhost; close all; refresh
 Jobs (edge)        1 running >  each job with its state: show its output, stop...; refresh
+Devstack                   >  each stack applied on the hub: opens its status as a text file (only when there is one)
 Edges (hub)      1 listening >  who listens with watch; publish this version to the edges...
 ------------------------------------------
 Check the connection (hub: Check this hub)      the report of gitsi check in a dialog
 Settings                   >  send every copy; update automatically, keep origin mirrors up to date (edge) /
-                               start when I log on (hub); hotkey;
+                               start when I log on (hub); the hotkeys;
                                Features > send, take, services, exec, clip (hub: clip);
                                open the configuration file
 Open the log
@@ -41,11 +42,15 @@ Open the log
 Quit
 ```
 
+**Keys.** Ctrl+Shift+Alt+G (`watch.menu_hotkey`) opens the menu at the pointer from any program, and closes it. In the menu, the arrows,
+Enter and Esc, and the first letter of an entry, which runs it or opens its submenu; when several share the letter, each press goes to
+the next one and Enter chooses. The letters are underlined when Ctrl+Shift+Alt+G opened the menu.
+
 The icon is gitsi's mark with a dot for the state: green connected, amber retrying, blue on the hub. The menu is a native popup
 menu (keyboard, submenus, closing on a click elsewhere, Windows 11's rounded border and shadow) whose entries gitsi draws itself
 (owner-draw), because a native entry is one line of one color: the title's two lines (the state in bold, the last item or who
 listens in grey), the grey right-hand column, the mailbox's count as a badge, the hover and the glyphs, in the dark or light
-theme Windows uses. The mark and the glyphs are drawn in code (`internal/desktop`).
+theme Windows uses, at the scale of the monitor where it opens. The mark and the glyphs are drawn in code (`internal/desktop`).
 The executable carries the same mark as its icon (`cmd/gitsi/rsrc_windows_<arch>.syso`, made by `go generate ./cmd/gitsi`).
 
 ## 3. Where each list comes from
@@ -56,6 +61,7 @@ The executable carries the same mark as its icon (`cmd/gitsi/rsrc_windows_<arch>
 | Repos | the working folders recorded by `repo share`, `repo get` and `repo sync` (`~/.gitsi/workdirs.json`, at most 50; a folder that no longer exists is forgotten), `git fetch` and `rev-list` in each; `gitsi --json repo list` for "Get a repo" | repo notice, after sync/publish/get, Refresh, menu opened after a minute |
 | Services | `gitsi --json svc ls` | Refresh, menu opened after 20 s |
 | Jobs | `gitsi --json job ls` (exec policy) | finished-job notice, after stop, Refresh, menu opened after 20 s |
+| Devstack | `gitsi --json devstack projects`, which an edge asks through `gitsi run` (exec policy) | Refresh, menu opened after 20 s |
 | Edges | the hub's own state files (`watch.Edges`), no child | menu opened after 5 s |
 
 Settings and features are read from the configuration on disk each time the menu is built: the menu itself changes them. The
@@ -79,7 +85,7 @@ Each action's result appears as a notification (gitsi's last line); a failure, a
 
 ## 5. Tests
 
-- `internal/desktop`: the icon's and glyphs' pixels, a real icon per state, submenus with each action at its id, glyph bitmaps
+- `internal/desktop`: the letters and the menu's hotkey (`GITSI_TEST_TRAY_MENU=1` presses them in a real menu), the icon's and glyphs' pixels, a real icon per state, submenus with each action at its id, glyph bitmaps
   created and freed, the struct layouts, and the executable's resource (`cmd/gitsi` checks the committed `.syso` is current).
 - `internal/procx`: a tree stopped ends its grandchildren (cmd.exe and its ping.exe).
 - `internal/workdirs`: record, forget missing folders, keep the newest, replace a damaged file; `internal/modules/repo` checks

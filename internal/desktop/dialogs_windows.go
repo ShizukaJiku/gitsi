@@ -28,6 +28,7 @@ var messageBoxNativeCall = func(title, text *uint16, flags uintptr) uintptr {
 func messageBox(title, text string, flags uintptr) uintptr {
 	runtime.LockOSThread() // the dialog runs its own message loop on this thread
 	defer runtime.UnlockOSThread()
+	defer sharpThread()()
 	return messageBoxWith(title, text, flags, messageBoxNativeCall)
 }
 

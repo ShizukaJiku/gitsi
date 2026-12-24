@@ -99,7 +99,7 @@ func TestClipboardFormatAndPrivacyPolicies(t *testing.T) {
 
 func TestEmptyPopupAndDoneChannel(t *testing.T) {
 	d := &Desktop{}
-	d.popup() // an empty menu must return before using any window or menu handles
+	d.popup(false) // an empty menu must return before using any window or menu handles
 	if d.Done() != nil {
 		t.Fatal("unstarted desktop should not have a completion channel")
 	}
@@ -145,7 +145,7 @@ func TestStructLayouts(t *testing.T) {
 // The drawn menu: every entry measures and draws into a real device context, with the title's two lines, a badge, a grey
 // column, a check mark, a separator and a submenu; and everything it created is freed.
 func TestOwnerDrawnMenu(t *testing.T) {
-	b := newMenuBuild(IconHub, false)
+	b := newMenuBuild(IconHub, false, 96)
 	menu := b.build([]MenuItem{
 		{Label: "Hub, sharing the clipboard", Note: "1 edge listening", Default: true, Icon: GlyphLogo},
 		{},
