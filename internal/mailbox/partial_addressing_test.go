@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Another sender who uploads the same content resumes the partial: the item is theirs and goes to whom they say.
+// Another sender who uploads the same content resumes the partial: the item is theirs, and goes to whom each of the two says.
 func TestResumingAPartialTakesTheNewAddressing(t *testing.T) {
 	s := &Store{Root: t.TempDir()}
 	data := []byte("the same content")
@@ -14,7 +14,7 @@ func TestResumingAPartialTakesTheNewAddressing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	it.From = "ana@one"
+	it.From, it.To = "ana@one", []string{"dan@four"}
 	if _, _, err := s.Begin(Inbox, it); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,10 @@ func TestResumingAPartialTakesTheNewAddressing(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.Commit(Inbox, it.ID)
-	if err != nil || got.From != "bob@two" || !slices.Equal(got.To, []string{"cal@three"}) {
+	if err != nil || got.From != "bob@two" || !slices.Equal(got.To, []string{"cal@three", "dan@four"}) {
 		t.Fatalf("from=%q to=%q %v", got.From, got.To, err)
+	}
+	if same, err := s.Commit(Inbox, it.ID); err != nil || same.N != got.N { // the other one finishes too
+		t.Fatalf("%+v %v", same, err)
 	}
 }

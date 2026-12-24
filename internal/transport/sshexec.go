@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,7 +161,7 @@ func openSSHCommand(ctx context.Context, binary string, args ...string) *exec.Cm
 
 // options returns the common ssh options of w (without the target).
 func (s *SSHExec) options(w way) []string {
-	return s.commonOptions(w, "-p", "-o", "ServerAliveInterval=30", "-o", "ForwardAgent=no", "-o", "ForwardX11=no")
+	return s.commonOptions(w, "-p", "-o", "ForwardAgent=no", "-o", "ForwardX11=no")
 }
 
 // ConnectTimeout is ssh's and scp's deadline to reach the hub: a powered-off or unreachable hub fails in seconds instead of
@@ -179,6 +180,7 @@ func (s *SSHExec) commonOptions(w way, portFlag string, extra ...string) []strin
 		"-o", "IdentitiesOnly=yes",
 		"-o", hostKey,
 		"-o", "ConnectTimeout=" + strconv.Itoa(int(ConnectTimeout/time.Second)),
+		"-o", "ServerAliveInterval=30", // scp too: who only receives does not notice that the other end is gone
 		// The post-quantum warning repeats on every call and hides the result. IgnoreUnknown first, so a client older than
 		// OpenSSH 10.1 accepts the line; UseKeychain stays ignored for who shares a macOS config.
 		// One list with every option: ssh keeps the first IgnoreUnknown and ignores a second one.
@@ -461,14 +463,19 @@ func (s *SSHExec) Stream(ctx context.Context, command string) (Stream, error) {
 		cmd.Stderr = ph
 	}
 	start := time.Now()
+	cmd.WaitDelay = pipeWait
 	if err := procx.Background(cmd).Start(); err != nil {
 		return nil, err
 	}
 	return &sshStream{cmd: cmd, in: in, out: out, stderr: errb, s: s, w: w, ph: ph, command: command, start: start}, nil
 }
 
+// pipeWait is how long an ssh that ended may keep its output open through its ProxyCommand, which may outlive it.
+const pipeWait = 2 * time.Second
+
 type sshTunnel struct {
 	cmd    *exec.Cmd
+	stop   func() // ends ssh with what it started
 	stderr *lockedBuffer
 	phases *sshPhases
 	opened chan struct{}
@@ -484,15 +491,14 @@ func (t *sshTunnel) Fault() *fault.Error { return t.s.classify(t.w, t.stderr.Str
 
 func (t *sshTunnel) Wait() error {
 	err := t.cmd.Wait()
+	t.stop()
 	if t.phases != nil {
 		t.phases.flush()
 	}
 	return err
 }
 func (t *sshTunnel) Close() error {
-	if t.cmd.Process != nil {
-		return t.cmd.Process.Kill()
-	}
+	t.stop()
 	return nil
 }
 
@@ -514,7 +520,13 @@ func (s *SSHExec) Forward(ctx context.Context, forwards []Forward) (Tunnel, erro
 	t.phases = newPhases(t.stderr)
 	t.phases.open = sync.OnceFunc(func() { close(t.opened) })
 	cmd.Stderr = t.phases
-	if err := procx.Background(cmd).Start(); err != nil {
+	cmd.WaitDelay = pipeWait
+	if runtime.GOOS == "windows" { // closing the window of svc up ends gitsi without a word: ssh would keep the ports
+		t.stop, err = procx.StartTree(procx.Background(cmd))
+	} else if err = cmd.Start(); err == nil { // in the terminal's group, which gets the hangup
+		t.stop = func() { _ = cmd.Process.Kill() }
+	}
+	if err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -532,12 +544,15 @@ var _ Fetcher = (*SSHExec)(nil)
 // a direct start alike, and the paths that reach here (safe.Path) carry no quotes or metacharacters. In SFTP mode (9.0 and later)
 // the path is not interpreted by a shell and quotes would become part of the name, so it goes as is.
 func (s *SSHExec) fetchArgs(w way, remotePath, localPath string, legacy bool) []string {
-	if legacy && strings.ContainsAny(remotePath, " \t(),") {
+	if legacy && strings.ContainsAny(remotePath, legacyQuoted) {
 		remotePath = `"` + remotePath + `"`
 	}
 	a := s.commonOptions(w, "-P", "-q")
 	return append(a, endOfOptions, s.User+"@"+PathHost(w.host)+":"+remotePath, localPath)
 }
+
+// legacyQuoted are the characters of a path that the hub's shell would read as its own.
+const legacyQuoted = " \t(),"
 
 // legacySCP reports whether the OpenSSH that prints this version (`ssh -V`) still uses scp's old protocol by default: before 9.0.
 // An unrecognized version counts as modern (SFTP), the default of every supported Windows today.
@@ -565,8 +580,8 @@ func (s *SSHExec) Fetch(ctx context.Context, remotePath, localPath string) error
 	if bin == "" {
 		bin = "scp"
 	}
-	// scp has no -V: the version is asked to ssh, which ships in the same OpenSSH. Only when it matters (a path with spaces).
-	legacy := strings.ContainsAny(remotePath, " \t") && legacySCP(sshVersion(ctx, s.binary()))
+	// scp has no -V: the version is asked to ssh, which ships in the same OpenSSH. Only when it matters.
+	legacy := strings.ContainsAny(remotePath, legacyQuoted) && legacySCP(sshVersion(ctx, s.binary()))
 	w := s.way()
 	cmd := openSSHCommand(ctx, bin, s.fetchArgs(w, remotePath, localPath, legacy)...)
 	var errb bytes.Buffer

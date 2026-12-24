@@ -23,6 +23,8 @@ type Handler struct {
 	// Everyone names the machines that share the mailbox (Hub and the admitted edges), so an item goes once each one it is for
 	// took it; nil leaves it to the retention.
 	Everyone func() []string
+	// Known reports whether the hub knows machine who, to refuse a mistyped recipient; nil: any is taken.
+	Known func(who string) bool
 	// Resolve turns a recipient as the user typed it (an alias) into Hub or user@machine; nil leaves it as it is.
 	Resolve func(string) string
 
@@ -60,6 +62,12 @@ func (h *Handler) destination(req PutBeginReq) (Box, Item, error) {
 	for _, to := range req.To {
 		if !ValidMachine(to) {
 			return "", it, fmt.Errorf("no machine called %q: give its alias (see: gitsi machines), user@machine or hub", to)
+		}
+		if SameMachine(to, req.Who) {
+			return "", it, fmt.Errorf("-to %s is the machine that sends it", to)
+		}
+		if h.Known != nil && to != Hub && !h.Known(to) {
+			return "", it, fmt.Errorf("-to %s: not a machine of this hub (see: gitsi machines)", to)
 		}
 	}
 	it.From, it.To = req.Who, slices.Compact(slices.Sorted(slices.Values(req.To)))

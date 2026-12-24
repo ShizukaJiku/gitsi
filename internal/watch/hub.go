@@ -238,7 +238,10 @@ func (s *session) known() error {
 	if err != nil {
 		return nil // it keeps what it has
 	}
-	maps.DeleteFunc(s.seenJobs, func(id string, _ bool) bool { _, there := jobs[id]; return !there })
+	if len(jobs) == 0 { // rather a home that has just changed, whose folders are on their way
+		jobs = nil
+	}
+	maps.DeleteFunc(s.seenJobs, func(id string, _ bool) bool { _, there := jobs[id]; return jobs != nil && !there })
 	b := Event{Type: EvBaseline, Heads: map[string]string{}, Outbox: slices.Sorted(maps.Keys(s.seenOutbox)), Jobs: slices.Sorted(maps.Keys(s.seenJobs))}
 	for k, c := range s.seenHeads {
 		if repo, branch, _ := strings.Cut(k, "/"); validHead(repo, branch, c) {

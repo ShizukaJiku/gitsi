@@ -25,11 +25,15 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, err := readMeta(s.dir(b, it.ID)); err == nil {
-		if _, err := s.readdress(b, old, it.From, it.To); err != nil { // sent again: a new delivery of the same content
-			return 0, false, err
-		}
+	release, err := s.lock()
+	if err != nil {
+		return 0, false, err
+	}
+	defer release()
+	if _, err := s.readdress(b, it.ID, it.From, it.To); err == nil {
 		return it.Size, true, nil // already received: nothing to upload
+	} else if !errors.Is(err, ErrNotFound) {
+		return 0, false, err
 	}
 	s.pruneParts(b, it.ID)
 	pd := s.part(b, it.ID)
@@ -38,7 +42,12 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 			// resuming counts as activity: another upload starting now must not clean this one up as stale
 			now := s.now()
 			_ = os.Chtimes(filepath.Join(pd, "data"), now, now)
-			// whoever resumes it sends it: the item is theirs and goes to whom they say
+			// whoever resumes it sends it: the item is theirs and goes to whom they say, and to whom another machine that is
+			// uploading it right now did
+			if !SameMachine(prev.Sender(), it.Sender()) && time.Since(st.ModTime()) < uploading {
+				both := prev.again(it.From, it.To)
+				it.To, it.TakenBy = both.To, both.TakenBy
+			}
 			it.Created = now
 			mb, _ := json.Marshal(it)
 			if err := os.WriteFile(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
@@ -61,6 +70,12 @@ func (s *Store) Begin(b Box, it Item) (offset int64, complete bool, err error) {
 	}
 	return 0, false, nil
 }
+
+// uploading is how recent the last data of a partial is while somebody uploads it.
+const uploading = 2 * time.Minute
+
+// commitWait is how long an upload waits for another session to verify its own, which may be the same one.
+const commitWait = 10 * time.Minute
 
 // PartialMaxAge is how long a half-done upload is kept without receiving data: past that, nobody will resume it and it only takes
 // disk space (a cancelled multi-GB send would otherwise stay forever).
@@ -141,8 +156,16 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	verified, err := fsx.Lock(filepath.Join(s.Root, ".commit.lock"), commitWait)
+	if err != nil {
+		return Item{}, err
+	}
+	defer verified()
 	pd := s.part(b, id)
 	it, err := readMeta(pd)
+	if errors.Is(err, ErrNotFound) {
+		return complete(s.dir(b, id)) // another machine that uploaded the same finished it, for the recipients of both
+	}
 	if err != nil {
 		return Item{}, err
 	}
@@ -157,15 +180,26 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 		_ = os.RemoveAll(pd)
 		return Item{}, ErrHash
 	}
-	if it.N, err = s.nextNumber(); err != nil {
+	if err := flush(filepath.Join(pd, "data")); err != nil { // the sender may delete its own once this is confirmed
+		return Item{}, err
+	}
+	release, err := s.lock()
+	if err != nil {
+		return Item{}, err
+	}
+	defer release()
+	if it, err = readMeta(pd); err != nil { // another machine may have added its recipients meanwhile
+		return Item{}, err
+	}
+	if it.N, err = s.bump(); err != nil {
 		return Item{}, err
 	}
 	mb, _ := json.Marshal(it)
 	if err := fsx.WriteFileAtomic(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
 		return Item{}, err
 	}
-	// a folder without meta.json is what a removal left while another session read the item: Windows renames over no folder
-	if _, err := readMeta(s.dir(b, id)); errors.Is(err, ErrNotFound) {
+	// an incomplete folder is what a removal left while another session read the item: Windows renames over no folder
+	if _, err := complete(s.dir(b, id)); errors.Is(err, ErrNotFound) {
 		if err := os.RemoveAll(s.dir(b, id)); err != nil {
 			return Item{}, err
 		}
@@ -174,6 +208,14 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 		return Item{}, err
 	}
 	return it, nil
+}
+
+func flush(p string) error {
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 func hashFile(p string) (string, int64, error) {

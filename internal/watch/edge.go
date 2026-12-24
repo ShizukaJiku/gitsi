@@ -405,6 +405,9 @@ func (c *Client) saveReserves(list []machines.Machine) {
 	if c.unsaved = nil; err != nil {
 		c.unsaved = append([]machines.Machine{}, list...) // an empty list is one too
 	}
+	if err != nil {
+		return
+	}
 	for _, line := range news {
 		c.printf("%s", Printable(line, 300))
 		c.audit("hub.reserves", line)
@@ -425,9 +428,10 @@ func (c *Client) load() (state, bool) {
 	if err != nil || json.Unmarshal(b, &st) != nil {
 		return state{Hub: c.Hub}, true // no state (or unreadable): ask for a baseline
 	}
-	if st.Hub != c.Hub {
+	if st.Hub != "" && st.Hub != c.Hub { // version 5.3.0 and earlier saved none
 		return state{Hub: c.Hub, Tried: st.Tried}, true
 	}
+	st.Hub = c.Hub
 	return st, st.Heads == nil // a state without branch tips also asks for a baseline: existing branches are not news
 }
 

@@ -267,15 +267,21 @@ func writeHeader(tw *tar.Writer, info fs.FileInfo, name string) error {
 }
 
 func addFile(tw *tar.Writer, p string, info fs.FileInfo, name string, st *Stats) error {
-	if err := writeHeader(tw, info, name); err != nil {
-		return err
-	}
 	f, err := os.Open(p)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	n, err := io.Copy(tw, f)
+	if info, err = f.Stat(); err != nil { // the size of the listing may be old: Windows updates it when the writer closes the file
+		return err
+	}
+	if err := writeHeader(tw, info, name); err != nil {
+		return err
+	}
+	n, err := io.Copy(tw, io.LimitReader(f, info.Size())) // what is written to it meanwhile stays out
+	if err == nil && n < info.Size() {
+		err = fmt.Errorf("%s became shorter while it was being packed", p)
+	}
 	st.Files++
 	st.Bytes += n
 	return err

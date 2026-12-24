@@ -92,6 +92,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	// Away from the hub's network its address does not answer: the key is read through the tunnel instead, and only a key that
 	// matches -hostkey is accepted, because anyone can stand behind a tunnel's name (D48).
 	knownHosts := filepath.Join(sshDir, "known_hosts")
+	pinned := knownFingerprint(knownHosts, cfg.Hub.Host, cfg.Hub.Port) // VerifyHostKey may replace it
 	hk, herr := VerifyHostKey(ctx, hostScanner, *host, *port, *hostKey, knownHosts)
 	via := ""
 	if errors.Is(herr, ErrUnreadableKey) && tunneled {
@@ -139,7 +140,9 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		if !now.Tunneled() && same { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
 		}
-		now.Pairing = rand.Text()
+		if now.Pairing = c.Hub.Pairing; !same || pinned == "" || pinned != hk.Fingerprint || now.Pairing == "" || wasHub {
+			now.Pairing = rand.Text()
+		}
 		hub = now
 		c.Role, c.Hub = config.RoleEdge, now
 		if c.RemoteName == "" {

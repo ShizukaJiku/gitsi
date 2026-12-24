@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/mailbox"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -89,7 +90,11 @@ func (s *FSSource) FinishedJobs() (map[string]string, error) {
 		if !e.IsDir() {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(s.JobsDir, e.Name(), "exit"))
+		exit := filepath.Join(s.JobsDir, e.Name(), "exit")
+		b, err := os.ReadFile(exit)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			b, err = fsx.ReadFileRetry(exit) // in use
+		}
 		if err != nil {
 			continue // running (or lost): nothing to notify yet
 		}

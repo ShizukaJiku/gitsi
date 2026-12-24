@@ -60,19 +60,36 @@ func TestAnItemSentAgainIsAnnouncedAgain(t *testing.T) {
 	}
 }
 
-func TestAnotherHubStartsFromItsOwnState(t *testing.T) {
+func TestJobsAreNotForgottenWhileTheirFolderIsAway(t *testing.T) {
 	w := newWorld(t)
-	w.run(t)()
-	w.src.set(func(s *fakeSource) { s.jobs = map[string]string{"cccccccc": "0"}; s.heads = map[string]string{"shop/main": strings.Repeat("a", 40)} })
-	w.client.Hub = "another"
+	w.src.set(func(s *fakeSource) { s.jobs["cccccccc"] = "0" })
 	stop := w.run(t)
-	waitFor(t, "its state", func() bool {
-		b, _ := os.ReadFile(w.client.StatePath)
-		return strings.Contains(string(b), `"another"`) && strings.Contains(string(b), "cccccccc")
-	})
+	w.listening(t)
 	stop()
-	if s := w.out.String(); strings.Contains(s, "cccccccc") || strings.Contains(s, "shop") {
-		t.Fatalf("what the other hub already had is not news:\n%s", s)
+	jobs := func(m map[string]string) { w.src.set(func(s *fakeSource) { s.jobs = m }) }
+	jobs(nil)
+	w.run(t)
+	time.Sleep(60 * time.Millisecond)
+	jobs(map[string]string{"cccccccc": "0", "dddddddd": "0"})
+	waitFor(t, "the new one", func() bool { return strings.Contains(w.out.String(), "job dddddddd") })
+	if s := w.out.String(); strings.Contains(s, "cccccccc") {
+		t.Fatalf("an old job is news:\n%s", s)
+	}
+}
+
+func TestWhatIsKnownIsOfOneHub(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	save := &Client{StatePath: path, Hub: "one"}
+	save.save(state{Heads: map[string]string{"shop.git main": "1"}}) // by 5.3.0
+	for _, c := range []struct {
+		hub   string
+		first bool
+	}{{"one", false}, {"two", true}} {
+		st, first := (&Client{StatePath: path, Hub: c.hub}).load()
+		if first != c.first || st.Hub != c.hub {
+			t.Errorf("%s: %+v %v", c.hub, st, first)
+		}
+		save.save(st)
 	}
 }
 
@@ -130,14 +147,14 @@ func TestReservesThatWereNotSavedAreTriedAgain(t *testing.T) {
 	var tries atomic.Int32
 	w.client.Reserves = func([]machines.Machine) ([]string, error) {
 		if tries.Add(1) < 3 {
-			return nil, errors.New("in use")
+			return []string{"pc can become the hub"}, errors.New("in use")
 		}
-		return nil, nil
+		return []string{"pc can become the hub"}, nil
 	}
 	w.run(t)
 	waitFor(t, "it is saved", func() bool { return tries.Load() == 3 })
 	time.Sleep(120 * time.Millisecond)
-	if n := tries.Load(); n != 3 || strings.Count(w.out.String(), "could not be saved") != 1 {
+	if n := tries.Load(); n != 3 || strings.Count(w.out.String(), "could not be saved") != 1 || strings.Count(w.out.String(), "pc can become") != 1 {
 		t.Fatalf("%d tries\n%s", n, w.out)
 	}
 }

@@ -16,6 +16,14 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   configuration changes, `watch` opens again the connection that carries the commands.
 - `gitsi edges` does not show as disconnected an edge that has just connected again.
 - An edge starts the hub's gitsi also when its `config.home` has accented letters.
+- `send` (#318): sending the same thing to a second machine no longer cancels what the first had not taken yet, two edges that upload the same
+  at once do not mix their recipients, and an item that was being removed is stored again instead of only saying "Sent".
+- `send -to` from an edge refuses a machine that the hub does not know, and the one that sends.
+- `send` of a folder says how many links it leaves out, and packs files that are being written, such as an open log.
+- `take -clip` copies a text that is not UTF-8 as a file, since the clipboard would change it; outside Windows it does not label a .jpg or
+  .gif as PNG. `take` writes the file to disk before the hub's copy goes, and a failed one does not delete what another received.
+- Closing the window of `svc up` closes its tunnels; a download notices within a minute and a half that the network went; closing a
+  connection does not wait for its tunnel command; and with OpenSSH 8 hub paths with parentheses can be downloaded.
 
 ## [5.3.0]
 

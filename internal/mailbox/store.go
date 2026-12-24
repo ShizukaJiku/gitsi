@@ -32,6 +32,9 @@ type Store struct {
 	Root    string
 	MaxSize int64 // 0 = DefaultMaxSize
 	Now     func() time.Time
+	// Replace: sending again what is here changes whom it is for, instead of adding to who still waits for it. An edge's queue, where
+	// the last send is the one that counts.
+	Replace bool
 
 	mu        sync.Mutex
 	lastPrune time.Time
@@ -67,14 +70,46 @@ func checkRef(b Box, id string) error {
 
 func readMeta(dir string) (Item, error) {
 	var it Item
-	b, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	b, err := fsx.ReadFileRetry(filepath.Join(dir, "meta.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return it, ErrNotFound
 	}
 	if err != nil {
 		return it, err
 	}
-	return it, json.Unmarshal(b, &it)
+	if err := json.Unmarshal(b, &it); err != nil {
+		return it, fmt.Errorf("%w: %v", errDamaged, err)
+	}
+	return it, nil
+}
+
+// complete is the item in dir, when its content is there too: a removal cut halfway may leave one without the other.
+func complete(dir string) (Item, error) {
+	it, err := readMeta(dir)
+	if errors.Is(err, errDamaged) { // sending it again repairs it
+		return it, ErrNotFound
+	}
+	if err != nil {
+		return it, err
+	}
+	if st, err := os.Stat(filepath.Join(dir, "data")); err != nil || st.Size() != it.Size {
+		return it, ErrNotFound
+	}
+	return it, nil
+}
+
+// drop removes the item in dir. The metadata goes first: without it there is no item, whatever else is still in use.
+func drop(dir string) error {
+	meta := filepath.Join(dir, "meta.json")
+	err := os.Remove(meta)
+	for i := 0; i < 50 && err != nil && !errors.Is(err, os.ErrNotExist); i++ { // Windows: another session is reading it
+		time.Sleep(10 * time.Millisecond)
+		err = os.Remove(meta)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.RemoveAll(dir)
 }
 
 // Add stores a complete content locally, as is. It computes the hash while copying.
@@ -88,7 +123,7 @@ func (s *Store) AddEnc(b Box, kind Kind, enc, name string, r io.Reader) (Item, e
 }
 
 // AddFor is AddEnc for the shared mailbox: from sent it (user@machine, or Hub) for the machines in to (none = everyone else).
-// Sending again what is already there is a new delivery: it takes the new addressing and is for every recipient again.
+// Sending again what is already there is a new delivery (see Item.again).
 func (s *Store) AddFor(b Box, kind Kind, enc, name string, r io.Reader, from string, to []string) (Item, error) {
 	if !b.Valid() || !kind.Valid() || (enc != "" && enc != EncGzip) {
 		return Item{}, errors.New("invalid box, kind or encoding")
@@ -123,8 +158,13 @@ func (s *Store) AddFor(b Box, kind Kind, enc, name string, r io.Reader, from str
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, err := readMeta(s.dir(b, it.ID)); err == nil {
-		return s.readdress(b, old, it.From, it.To)
+	release, err := s.lock()
+	if err != nil {
+		return Item{}, err
+	}
+	defer release()
+	if old, err := s.readdress(b, it.ID, it.From, it.To); !errors.Is(err, ErrNotFound) {
+		return old, err
 	}
 	dir := s.dir(b, it.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -133,11 +173,11 @@ func (s *Store) AddFor(b Box, kind Kind, enc, name string, r io.Reader, from str
 	if err := os.Rename(tmp.Name(), filepath.Join(dir, "data")); err != nil {
 		return Item{}, err
 	}
-	if it.N, err = s.nextNumber(); err != nil {
+	if it.N, err = s.bump(); err != nil {
 		return Item{}, err
 	}
 	mb, _ := json.Marshal(it)
-	if err := os.WriteFile(filepath.Join(dir, "meta.json"), mb, 0o600); err != nil {
+	if err := fsx.WriteFileAtomic(filepath.Join(dir, "meta.json"), mb, 0o600); err != nil {
 		return Item{}, err
 	}
 	return it, nil
@@ -179,19 +219,8 @@ func (s *Store) List(b Box) ([]Item, error) {
 // its own, so the counter is shared through a lock between processes.
 const seqWait = 10 * time.Second
 
-// nextNumber takes the next number from <root>/.seq, which only grows: a number is never given twice, in either box, so the hub
-// can list its inbox together with what the shared mailbox has for it.
-func (s *Store) nextNumber() (int, error) {
-	release, err := s.lock()
-	if err != nil {
-		return 0, fmt.Errorf("number the item: %w", err)
-	}
-	defer release()
-	return s.bump()
-}
-
-// lock is the lock between the hub's sessions (each edge's session is a process of its own) for numbering and for marking items
-// taken.
+// lock is the lock between the hub's sessions (each edge's session is a process of its own) for whatever changes an item's
+// metadata or its number.
 func (s *Store) lock() (func(), error) {
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
 		return nil, err
@@ -246,7 +275,8 @@ func (s *Store) MakeRoom(moved []Item) error {
 	return nil
 }
 
-// bump advances the counter; the caller holds the lock.
+// bump takes the next number from <root>/.seq, which only grows: a number is never given twice, in either box, so the hub can list
+// its inbox together with what the shared mailbox has for it. The caller holds the lock.
 func (s *Store) bump() (int, error) {
 	n, err := s.last()
 	if err != nil {
@@ -269,17 +299,21 @@ func (s *Store) setLast(n int) error {
 	return fsx.WriteFileAtomic(filepath.Join(s.Root, ".seq"), []byte(strconv.Itoa(n)+"\n"), 0o600)
 }
 
-// readdress gives an item sent again its new addressing: it is for every recipient again, and its retention, which counts from
-// Created, starts over. The caller holds s.mu.
-func (s *Store) readdress(b Box, it Item, from string, to []string) (Item, error) {
-	release, err := s.lock()
+// readdress delivers again an item that is already here, and its retention, which counts from Created, starts over. ErrNotFound: its
+// content has to be sent. The caller holds s.mu and the lock.
+func (s *Store) readdress(b Box, id, from string, to []string) (Item, error) {
+	it, err := complete(s.dir(b, id))
 	if err != nil {
 		return Item{}, err
 	}
-	defer release()
-	it.From, it.To, it.TakenBy, it.Created = from, to, nil, s.now()
+	if s.Replace {
+		it.From, it.To, it.TakenBy = from, to, nil
+	} else {
+		it = it.again(from, to)
+	}
+	it.Created = s.now()
 	mb, _ := json.Marshal(it)
-	return it, fsx.WriteFileAtomic(filepath.Join(s.dir(b, it.ID), "meta.json"), mb, 0o600)
+	return it, fsx.WriteFileAtomic(filepath.Join(s.dir(b, id), "meta.json"), mb, 0o600)
 }
 
 // Taken marks item id of box b as taken by machine who. When every machine it is for took it (everyone lists the machines that
@@ -305,7 +339,7 @@ func (s *Store) Taken(b Box, id, who string, everyone []string) (gone bool, err 
 	}
 	recipients := it.recipients(everyone)
 	if recipients != nil && !slices.ContainsFunc(recipients, func(r string) bool { return !among(it.TakenBy, r) }) {
-		return true, os.RemoveAll(dir)
+		return true, drop(dir)
 	}
 	mb, _ := json.Marshal(it)
 	return false, fsx.WriteFileAtomic(filepath.Join(dir, "meta.json"), mb, 0o600)
@@ -386,8 +420,13 @@ func (s *Store) Remove(b Box, id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	release, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
 	if _, err := readMeta(s.dir(b, id)); err != nil {
 		return err
 	}
-	return os.RemoveAll(s.dir(b, id))
+	return drop(s.dir(b, id))
 }

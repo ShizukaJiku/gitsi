@@ -191,6 +191,7 @@ func TestOnlyOneGitsiSendsWhatWaits(t *testing.T) {
 func TestSendingAgainReplacesWhatWaited(t *testing.T) {
 	r := newRig(t)
 	r.hubEnv.Config.Mailbox.Shared = true
+	r.hubEnv.Config.Edges = []config.Edge{{Name: "ana@pc"}, {Name: "bob@pc"}}
 	if _, err := r.send(r.off(errOff), "-to", "ana@pc", "-text", "a", "-name", "a.txt"); err != nil {
 		t.Fatal(err)
 	}

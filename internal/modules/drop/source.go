@@ -39,6 +39,8 @@ type source struct {
 	SHA256 string
 	// Excluded is how many entries -exclude and .gitsiignore left out when packing a folder (0 without a filter).
 	Excluded int
+	// Skipped is how many links and other entries that are neither files nor folders were left out.
+	Skipped int
 }
 
 // excludeFlag is a repeatable -exclude: each use adds a glob pattern.
@@ -68,6 +70,16 @@ func forWhom(to []string) string {
 		return ""
 	}
 	return "  to " + strings.Join(to, ", ")
+}
+
+// leftOut says what of a folder is not sent.
+func (s *source) leftOut(w io.Writer) {
+	if s.Excluded > 0 {
+		fmt.Fprintf(w, "%s: %d item(s) left out by -exclude or .gitsiignore\n", s.Name, s.Excluded)
+	}
+	if s.Skipped > 0 {
+		fmt.Fprintf(w, "%s: %d link(s) or special file(s) not sent: only files and folders are\n", s.Name, s.Skipped)
+	}
 }
 
 func (s *source) Close() {
@@ -115,7 +127,7 @@ func fromPath(p string, opt archive.Options) (*source, error) {
 			cleanup()
 			return nil, err
 		}
-		s := &source{Kind: mailbox.Dir, Name: name, R: tmp, Size: ts.Size(), cleanup: cleanup, Excluded: stats.Excluded, Uncompressed: stats.Bytes,
+		s := &source{Kind: mailbox.Dir, Name: name, R: tmp, Size: ts.Size(), cleanup: cleanup, Excluded: stats.Excluded, Skipped: stats.Skipped, Uncompressed: stats.Bytes,
 			SHA256: hex.EncodeToString(h.Sum(nil))}
 		if opt.Gzip {
 			s.Enc = mailbox.EncGzip
@@ -269,14 +281,19 @@ func materialize(it mailbox.Item, src io.Reader, dir string, stdout io.Writer, m
 		return "(text shown)", nil
 	case mailbox.Dir:
 		dest := filepath.Join(dir, it.Name)
-		if _, err := os.Stat(dest); err == nil {
-			return "", fmt.Errorf("%s already exists; move it or use another -dir", dest)
-		}
 		unpack := archive.Unpack
 		if it.Enc == mailbox.EncGzip {
 			unpack = archive.UnpackGzip
 		} else if it.Enc != "" {
 			return "", fmt.Errorf("unknown encoding %q: update gitsi on this machine", it.Enc)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", err
+		}
+		if err := os.Mkdir(dest, 0o755); errors.Is(err, os.ErrExist) { // another take may be receiving one with its name
+			return "", fmt.Errorf("%s already exists; move it or use another -dir", dest)
+		} else if err != nil {
+			return "", err
 		}
 		if err := unpack(src, dest, maxBytes); err != nil {
 			os.RemoveAll(dest)
@@ -296,6 +313,9 @@ func materialize(it mailbox.Item, src io.Reader, dir string, stdout io.Writer, m
 			return "", err
 		}
 		_, cerr := io.Copy(f, src)
+		if cerr == nil {
+			cerr = f.Sync() // the hub's copy goes next
+		}
 		if e := f.Close(); cerr == nil {
 			cerr = e
 		}

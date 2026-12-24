@@ -79,6 +79,33 @@ func (it Item) For(who string) bool {
 	return !SameMachine(who, it.Sender()) && (len(it.To) == 0 || among(it.To, who)) && !among(it.TakenBy, who)
 }
 
+// again is it sent once more, by from to the machines in to (none: everyone else). Whoever had not taken it yet still gets it: a
+// second delivery does not cancel the first.
+func (it Item) again(from string, to []string) Item {
+	old := it
+	it.From, it.TakenBy = from, nil
+	switch {
+	case len(to) == 0:
+		it.To = nil
+	case len(old.To) == 0: // it still is for everyone
+		it.To = nil
+		for _, who := range append(slices.Clone(old.TakenBy), old.Sender()) {
+			if !among(to, who) && !among(it.TakenBy, who) {
+				it.TakenBy = append(it.TakenBy, who)
+			}
+		}
+	default:
+		it.To = slices.Clone(to)
+		for _, who := range old.To {
+			if old.For(who) && !SameMachine(who, it.Sender()) && !among(it.To, who) {
+				it.To = append(it.To, who)
+			}
+		}
+		slices.Sort(it.To)
+	}
+	return it
+}
+
 // SameMachine compares machine names as `setup hub` does: without case (Windows names a machine in capitals or not).
 func SameMachine(a, b string) bool { return strings.EqualFold(a, b) }
 
@@ -112,6 +139,7 @@ var (
 	ErrOffset   = errors.New("the offset does not match what was already received")
 	ErrTooLarge = errors.New("the item exceeds the maximum allowed size")
 	ErrHash     = errors.New("the content hash does not match")
+	errDamaged  = errors.New("the item's metadata is damaged")
 )
 
 var (

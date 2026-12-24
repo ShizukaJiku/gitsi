@@ -49,8 +49,8 @@ type Hub struct {
 	// has for Host. Only this edge's configuration sets them, never something the hub announces.
 	TunnelHost    string `json:"tunnel_host,omitempty"`
 	TunnelCommand string `json:"tunnel_command,omitempty"`
-	// Pairing is another value each time a person says which the hub is. A hub followed to another machine keeps it: that tells one
-	// change from the other.
+	// Pairing is another value each time a person names another hub. A hub followed to another machine keeps it: that tells one change
+	// from the other.
 	Pairing string `json:"pairing,omitempty"`
 }
 
