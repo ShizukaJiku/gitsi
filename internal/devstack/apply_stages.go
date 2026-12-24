@@ -303,6 +303,12 @@ func (s State) LeaveOff(roots, named []string) (on, off []string) {
 	return on, off
 }
 
+// LeaveOut is e without what was stopped although something needs it, except what named starts again.
+func (e Engine) LeaveOut(s State, named []string) Engine {
+	e.Without = slices.DeleteFunc(slices.Clone(s.Without), func(name string) bool { return slices.Contains(named, name) })
+	return e
+}
+
 // continueKept puts the listeners back as they were before the kept attempt, so this one records that same starting point.
 func (e Engine) continueKept(ctx context.Context, old Engine, s *State) error {
 	if err := e.changeListeners(ctx, old, s.change.Listeners, "restore"); err != nil {

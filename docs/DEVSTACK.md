@@ -332,7 +332,8 @@ A project can use a gateway container instead, with `routing.gateway` and an opt
 
 To use less of the hub, `gitsi devstack status` shows the memory and CPU of each component and of the whole stack, and
 `gitsi devstack stop --service <component or selection>` turns off what is not needed now. It stays off: the next `up` leaves it off and
-says so, until `up --service` names it again or the whole stack is stopped. What another selected service requires keeps running.
+says so, until `up --service` names it again or the whole stack is stopped. What another selected service requires keeps running, unless `stop`
+takes `-force`: then it stops too, with a warning that names what needed it.
 
 A successful `up` adds roots to the applied selection in the same environment. In a different environment it applies the new
 selection to the project's one active workspace. The existing selection serves while the hub builds the candidate, starts its

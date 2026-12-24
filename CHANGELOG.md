@@ -3,6 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `gitsi devstack stop --service X -force` stops X although something that keeps running needs it, says what, and leaves it off until an
+  `up` names it. (#285)
+
 ## [5.1.0]
 
 ### Added

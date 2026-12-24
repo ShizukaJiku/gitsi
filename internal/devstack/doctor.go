@@ -127,6 +127,9 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 	if err := e.LoadPrivate(); err != nil {
 		return []Finding{blocking("hub", err)}
 	}
+	if s, err := e.Status(); err == nil {
+		e = e.LeaveOut(s, roots)
+	}
 	p, err := e.Resolve(ctx, roots)
 	if err != nil {
 		return []Finding{blocking("hub", err)}

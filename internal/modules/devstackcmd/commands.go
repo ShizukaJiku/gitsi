@@ -76,6 +76,9 @@ func (m mod) Commands() []module.Command {
 		if def.name == "doctor" || def.name == "up" {
 			flags = append(flags, "-fix", "-values-file")
 		}
+		if def.name == "stop" {
+			flags = append(flags, "-force")
+		}
 		if def.name == "doctor" {
 			flags = append(flags, "-ca-out")
 		}
@@ -187,6 +190,9 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 	if verb == "up" {
 		fs.BoolVar(&o.keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
 		fs.BoolVar(&o.force, "force", false, "resolve branches from origin and roll out every component, changed or not")
+	}
+	if verb == "stop" {
+		fs.BoolVar(&o.force, "force", false, "stop what -service names even if what keeps running needs it; it stays off until an up names it")
 	}
 	if verb == "connect" {
 		fs.BoolVar(&o.stopGateway, "stop", false, "close the destinations another terminal of this machine keeps open; the stack keeps running")
@@ -464,8 +470,7 @@ func upVerb(ctx context.Context, env *module.Env, e devstack.Engine, roots []str
 			return err
 		}
 		roots, _ = prior.LeaveOff(roots, o.update.named)
-		roots = prior.Roots(e.Env, roots)
-		p, err := e.Resolve(bound, roots)
+		p, err := e.LeaveOut(prior, roots).Resolve(bound, prior.Roots(e.Env, roots))
 		if err != nil {
 			return err
 		}
@@ -513,7 +518,7 @@ func keepCommits(ctx context.Context, e *devstack.Engine, roots []string, s devs
 	if e.Manifest.Mode != "hub" {
 		return nil
 	}
-	p, err := e.Resolve(ctx, s.Roots(e.Env, roots))
+	p, err := e.LeaveOut(s, roots).Resolve(ctx, s.Roots(e.Env, roots))
 	if err != nil {
 		return nil // reported by what follows
 	}
@@ -617,7 +622,7 @@ func printStillRunning(env *module.Env, s devstack.State, roots []string, projec
 	}
 	for _, item := range s.Applied.Components {
 		if slices.Contains(roots, item.Name) {
-			fmt.Fprintf(env.Stdout, "Not stopped: %s, because what keeps running needs it (%s). It stops with the last of them.\n", item.Name, strings.Join(item.Reasons, ", "))
+			fmt.Fprintf(env.Stdout, "Not stopped: %s, because what keeps running needs it (%s). It stops with the last of them, or now, whatever they lose, with -force.\n", item.Name, strings.Join(item.Reasons, ", "))
 		}
 	}
 	left := false

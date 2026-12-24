@@ -57,6 +57,8 @@ type Engine struct {
 	Verbose bool // report each process started and finished; processes.log records them either way
 	// CheckedTLSNames are the server names the edge verified, per destination: the hub compares them with its containers'.
 	CheckedTLSNames map[string]string
+	// Without are the components left out of every selection although others require them (stop -force).
+	Without []string
 	// CheckedRoots are the authorities (DER) the edge verified each destination's certificate with.
 	CheckedRoots map[string][]byte
 	// Transient: Source is a temporary copy of a revision, outside the workspace.
@@ -134,6 +136,7 @@ func (p Plan) ServiceSource(item Planned) ServiceVersion {
 // host. The caller can independently validate edge inputs and Git references.
 func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan, error) {
 	e.report("Resolving the devstack selection")
+	e = e.LeaveOut(state, roots)
 	if state.Applied != nil && state.Applied.Environment == e.Env {
 		roots = slices.Concat(roots, state.Applied.Requested)
 		slices.Sort(roots)
@@ -236,7 +239,11 @@ func (e Engine) graph(ctx context.Context) (graph, error) {
 	if err != nil {
 		return graph{}, err
 	}
-	return e.buildGraph(models)
+	g, err := e.buildGraph(models)
+	for name := range g.requires {
+		g.requires[name] = slices.DeleteFunc(g.requires[name], func(dep string) bool { return slices.Contains(e.Without, dep) })
+	}
+	return g, err
 }
 
 // buildGraph joins the manifest with Compose models already loaded. It does no I/O, so tests drive it in memory.

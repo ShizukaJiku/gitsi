@@ -215,6 +215,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		req: request{Verb: "status", Project: e.Manifest.Project, Environment: e.Env, Roots: roots, Observe: verb == "status", Revision: revision}}
 	switch verb {
 	case "stop":
+		r.req.Force = force
 		return r.stop(bound)
 	case "routes":
 		r.req.Verb = "routes"
@@ -350,7 +351,7 @@ func (r *edgeRun) plan(bound context.Context, roots []string, update updateMode,
 	if err := remote(bound, env, status, &state); err == nil {
 		roots, off = state.LeaveOff(roots, update.named)
 		req.Roots = roots
-		if selected, err := e.Resolve(bound, state.Roots(e.Env, roots)); err == nil {
+		if selected, err := e.LeaveOut(state, roots).Resolve(bound, state.Roots(e.Env, roots)); err == nil {
 			if state.KeepsCommits {
 				pins, err := pinnedVersions(selected, state, update)
 				if err != nil {
@@ -404,6 +405,7 @@ func (r *edgeRun) recover(bound context.Context, verb string) (devstack.State, e
 func (r *edgeRun) prepare(bound context.Context, verb string, state devstack.State, roots []string, fix fixMode, update updateMode) (devstack.Plan, map[string]string, error) {
 	var none devstack.Plan
 	roots, _ = state.LeaveOff(roots, update.named)
+	r.e = r.e.LeaveOut(state, roots)
 	roots = state.Roots(r.e.Env, roots)
 	p, err := r.e.Resolve(bound, roots)
 	if err != nil {
@@ -609,6 +611,7 @@ func hubRun(ctx context.Context, env *module.Env, verb string, raw json.RawMessa
 		}
 		return s, err
 	case "stop":
+		e.Force = r.Force
 		return e.Stop(ctx, r.Roots)
 	}
 	return nil, errors.New("unknown hub devstack operation")
