@@ -3,6 +3,12 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.2] - 2026-12-23
+
+### Fixed
+- When the record of the copies between machines (`copies.json`) was damaged, gitsi forgot which mailboxes set aside may be only on that
+  machine, and they would have been removed after 7 days. Everything set aside there is kept now, and `gitsi status` names it.
+
 ## [5.0.1] - 2026-12-23
 
 ### Fixed
