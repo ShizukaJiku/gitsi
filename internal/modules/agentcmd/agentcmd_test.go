@@ -97,6 +97,7 @@ type opened struct {
 	ssh    *fakeSSH
 	out    *buffer
 	off    *atomic.Bool // the policy
+	paired *atomic.Bool // with another hub, by hand
 	stdin  io.Writer
 	cancel context.CancelFunc
 	done   chan error
@@ -107,12 +108,15 @@ func open(t *testing.T, args ...string) *opened {
 	t.Helper()
 	henv, _, _ := hubEnv()
 	h, caps := HubHandler(henv)
-	o := &opened{ssh: &fakeSSH{handler: h, caps: caps}, out: &buffer{}, off: &atomic.Bool{}, done: make(chan error, 1)}
+	o := &opened{ssh: &fakeSSH{handler: h, caps: caps}, out: &buffer{}, off: &atomic.Bool{}, paired: &atomic.Bool{}, done: make(chan error, 1)}
 
 	oldLoad, oldTerm, oldFirst, oldCheck := liveConfig, isTerminal, retryFirst, checkEvery
 	liveConfig = func() (*config.Config, error) {
 		cfg := config.Default()
 		cfg.Policy.AllowAgentExec = !o.off.Load()
+		if o.paired.Load() {
+			cfg.Hub.Host, cfg.Hub.Pairing = "desk", "other"
+		}
 		return cfg, nil
 	}
 	isTerminal = func(io.Reader) bool { return true }

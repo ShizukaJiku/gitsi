@@ -92,6 +92,15 @@ func TestSetupEdgeKeepsTheAddressesOfTheSameHub(t *testing.T) {
 
 func TestConfigSetHubAddresses(t *testing.T) {
 	env, _, _ := edgeEnv(t)
+	if err := setSetting(env, "hub.host", "192.0.2.9"); err != nil || env.Config.Hub.Pairing == "" {
+		t.Errorf("another hub set by hand is another pairing: %+v, %v", env.Config.Hub, err)
+	}
+	paired := env.Config.Hub.Pairing
+	defer func() {
+		if env.Config.Hub.Pairing != paired {
+			t.Error("its addresses are not another hub")
+		}
+	}()
 	if err := setSetting(env, "hub.addresses", "192.0.2.1, 192.0.2.2,192.0.2.1"); err != nil || !slices.Equal(env.Config.Hub.Addresses, []string{"192.0.2.1", "192.0.2.2"}) {
 		t.Errorf("%v, %v", env.Config.Hub.Addresses, err)
 	}

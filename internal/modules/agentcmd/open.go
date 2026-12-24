@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,7 +18,6 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/install"
-	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
@@ -74,31 +72,43 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 		runner.Approve = newApprover(ctx, env.Stdin, scr).approve
 	}
 
-	opened, _ := machines.KnownMandate() // zero without one
+	opened := env.Config.Hub // a copy: following the hub rewrites the configuration
 	updated := replaced(ctx)
 	var watcher sync.WaitGroup
 	defer func() { cancel(nil); watcher.Wait() }()
 	watcher.Go(func() {
 		ticker := time.NewTicker(checkEvery)
 		defer ticker.Stop()
-		for leaving := false; ; {
+		leaving := false
+		leave := func(cause error) { // once no command runs
+			if leaving {
+				cancel(closing{cause})
+			}
+			leaving = runner.Leave()
+		}
+		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			}
+			_, unpaired := hubNow(opened)
+			if unpaired != nil {
+				leave(unpaired)
+			}
 			select {
 			case <-updated:
+				if unpaired != nil {
+					break
+				}
 				if *ask { // the terminal's input stays with this process: the new one could not ask
 					scr.printf("gitsi was updated: this session goes on with the previous version until you close it and open it again.")
 					updated = nil
-				} else if _, err := hubNow(env, opened); err != nil {
-					cancel(closing{err})
-				} else if leaving {
-					scr.printf("gitsi was updated: this session changes to the new version.")
-					cancel(closing{module.ErrRestart})
 				} else {
-					leaving = runner.Leave()
+					if leaving {
+						scr.printf("gitsi was updated: this session changes to the new version.")
+					}
+					leave(module.ErrRestart)
 				}
 			default:
 			}
@@ -181,17 +191,25 @@ func shortDuration(d time.Duration) string {
 
 // reconnect tries until it gets a session, ctx ends, or the failure is one that trying again does not fix. failed is why the
 // connection just tried did not open, if one was.
-func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, ask bool, opened machines.Mandate, failed error) (*gateway.Link, error) {
+func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, ask bool, opened config.Hub, failed error) (*gateway.Link, error) {
 	for wait := retryFirst; ; wait = min(2*wait, retryMax) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if failed != nil {
-			hub, err := newHub(ctx, env, opened, failed)
-			if errors.As(err, new(otherHub)) {
+			hub, err := hubNow(opened)
+			if err != nil {
 				return nil, err
 			}
-			if hub != "" {
+			if hub == "" && env.Follow != nil {
+				hub, err = env.Follow(ctx, env.Config, failed)
+			}
+			if hub != "" && hub == opened.Host { // only the way in changed, such as the key
+				if !ask {
+					scr.printf("The login of this machine on the hub changed: this session opens again with it.")
+					return nil, module.ErrRestart
+				}
+			} else if hub != "" {
 				if err != nil {
 					scr.printf("%s", agentexec.Printable(err.Error()))
 				}
@@ -209,6 +227,9 @@ func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, as
 		if !transport.Sleep(ctx, wait) {
 			return nil, ctx.Err()
 		}
+		if _, err := hubNow(opened); err != nil {
+			return nil, err
+		}
 		var link *gateway.Link
 		if link, _, failed = connect(ctx, env, modeExec, agentexec.Capability, cwd); failed == nil {
 			return link, nil
@@ -216,40 +237,21 @@ func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, as
 	}
 }
 
-// otherHub ends a session whose machine no longer belongs to the hub it was opened for.
-type otherHub struct{ error }
-
-// hubNow is the hub this machine uses now when the one of env changed machine, which a later mandate than opened proves, and "" when
-// it is the same. The person opened the session for that hub: one paired by hand meanwhile does not get it.
-func hubNow(env *module.Env, opened machines.Mandate) (string, error) {
+// hubNow is the hub this machine uses now when it is not the one the session was opened with, which then changed machine or login, and
+// "" when it is the same. It fails when a person paired this machine with another one meanwhile: that one was given no session.
+func hubNow(opened config.Hub) (string, error) {
 	cfg, err := liveConfig()
-	if err != nil {
-		return "", nil // a write in progress: the next look tells
-	}
-	now, before := cfg.Hub, env.Config.Hub
-	switch known, _ := machines.KnownMandate(); {
-	case cfg.Role != config.RoleEdge:
-		return "", otherHub{errors.New("this machine is the hub now")}
-	case now.Host == before.Host || slices.Contains(now.Addresses, before.Host) || slices.Contains(before.Addresses, now.Host):
+	switch {
+	case err != nil: // being written: the next look tells
 		return "", nil
-	case known.Term > opened.Term:
-		return now.Host, nil
+	case cfg.Role != config.RoleEdge:
+		return "", errors.New("this machine is the hub now")
+	case cfg.Hub.SameHub(opened):
+		return "", nil
+	case cfg.Hub.Pairing != opened.Pairing:
+		return "", fmt.Errorf("this machine was paired with another hub, %s: open the session again for that one", agentexec.Printable(cfg.Hub.Host))
 	}
-	return "", otherHub{fmt.Errorf("this machine was paired with another hub, %s: open the session again for that one", agentexec.Printable(now.Host))}
-}
-
-// newHub is hubNow or, when it still is the same, what cause says of it.
-func newHub(ctx context.Context, env *module.Env, opened machines.Mandate, cause error) (string, error) {
-	hub, err := hubNow(env, opened)
-	if hub != "" || err != nil || env.Follow == nil {
-		return hub, err
-	}
-	if hub, err = env.Follow(ctx, env.Config, cause); hub != "" {
-		if _, other := hubNow(env, opened); other != nil {
-			return "", other
-		}
-	}
-	return hub, err
+	return cfg.Hub.Host, nil
 }
 
 // screen prints what the session does. Several commands may write at once: every line carries its command's number and only whole

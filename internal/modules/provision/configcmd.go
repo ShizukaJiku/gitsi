@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -313,7 +314,15 @@ func setSetting(env *module.Env, key, value string) error {
 		return errors.New("mailbox.shared is decided by the hub, so every machine agrees: run 'gitsi config set mailbox.shared on' on the hub")
 	}
 	var old string
-	if err := env.Config.Update(func(c *config.Config) error { old = s.get(c); return s.set(c, value) }); err != nil {
+	if err := env.Config.Update(func(c *config.Config) error {
+		old = s.get(c)
+		before := c.Hub
+		err := s.set(c, value)
+		if c.Hub.Host != before.Host || c.Hub.User != before.User || c.Hub.Port != before.Port {
+			c.Hub.Pairing = rand.Text()
+		}
+		return err
+	}); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "%s: %q -> %q\n", key, old, s.get(env.Config))

@@ -272,7 +272,7 @@ func stopped(t *testing.T, path string) {
 func TestACommandThatEndsLeavesNothingRunning(t *testing.T) {
 	old := waitDelay
 	waitDelay = 200 * time.Millisecond
-	defer func() { waitDelay = old }()
+	t.Cleanup(func() { waitDelay = old }) // after the session of newRig ended
 	r := newRig(t)
 	beat := filepath.Join(t.TempDir(), "beat")
 	got := r.run(t, context.Background(), Request{Argv: self("parent", beat, "leave")})

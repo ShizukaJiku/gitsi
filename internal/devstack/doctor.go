@@ -137,6 +137,9 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 	var out []Finding
 	if s, err := e.Status(); err == nil {
 		if old, err := e.forPlan(ctx, s.Applied, s.Source); err == nil {
+			if err := e.retainDevelopment(&p, s.Applied, old); err != nil {
+				out = append(out, blocking("hub", err))
+			}
 			for _, problem := range flatten(e.checkSelectionOwnership(ctx, p, old, s)) {
 				out = append(out, blocking("hub", problem))
 			}

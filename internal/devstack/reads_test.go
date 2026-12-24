@@ -38,7 +38,7 @@ func TestReadsNamesTheVariablesNobodyDeclared(t *testing.T) {
 	var refs []string
 	run := e.Run
 	e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
-		if last := args[len(args)-1]; strings.HasPrefix(last, "abc:") {
+		if last := args[len(args)-1]; strings.HasPrefix(last, "abc") {
 			refs = append(refs, last)
 			return nil, errors.New("bad object abc")
 		}

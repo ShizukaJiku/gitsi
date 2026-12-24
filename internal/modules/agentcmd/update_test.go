@@ -10,7 +10,6 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
-	"github.com/ShizukaJiku/gitsi/internal/machines"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
 
@@ -43,7 +42,7 @@ func TestOpenChangesVersionBetweenCommands(t *testing.T) {
 func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	onUpdate(t)
 	oldLoad, oldFirst, oldCheck := liveConfig, retryFirst, checkEvery
-	role := config.RoleEdge
+	role, pairing, key := config.RoleEdge, "", ""
 	now := "" // the hub in the configuration on disk
 	oldTerm := isTerminal
 	isTerminal = func(io.Reader) bool { return true }
@@ -51,7 +50,7 @@ func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	liveConfig = func() (*config.Config, error) {
 		cfg := config.Default()
 		cfg.Policy.AllowAgentExec, cfg.Hub.Host = true, now
-		cfg.Role = role
+		cfg.Role, cfg.Hub.Pairing, cfg.Hub.KeyFile = role, pairing, key
 		return cfg, nil
 	}
 	retryFirst, checkEvery = time.Millisecond, 5*time.Millisecond
@@ -75,24 +74,24 @@ func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	// watch, or another command of this machine, had followed it before
 	env.Follow = func(context.Context, *config.Config, error) (string, error) { return "", nil }
 	env.Config.Hub.Host, now = "desk", "laptop"
-	if _, err := hubNow(env, machines.Mandate{}); err == nil || !strings.Contains(err.Error(), "paired with another hub, laptop") {
-		t.Fatalf("a hub paired by hand got the session of another: %v", err)
-	}
-	if err := openCmd(t.Context(), env, nil); err == nil || errors.Is(err, module.ErrRestart) {
+	if err := openCmd(t.Context(), env, nil); !errors.Is(err, module.ErrRestart) {
 		t.Fatalf("%v", err)
 	}
-	if _, err := machines.KeepMandate(machines.Mandate{Term: 7, Hub: machines.Machine{ID: strings.Repeat("a", 32)}}); err != nil {
-		t.Fatal(err)
-	}
-	if hub, err := hubNow(env, machines.Mandate{Term: 6}); hub != "laptop" || err != nil {
-		t.Fatalf("%q %v", hub, err)
+	// a hub that a person paired meanwhile does not get the session of another
+	pairing = "other"
+	if err := openCmd(t.Context(), env, nil); err == nil || !strings.Contains(err.Error(), "paired with another hub, laptop") {
+		t.Fatalf("%v", err)
 	}
 	role = config.RoleHub
-	if _, err := hubNow(env, machines.Mandate{}); err == nil || !strings.Contains(err.Error(), "is the hub now") {
+	if err := openCmd(t.Context(), env, nil); err == nil || !strings.Contains(err.Error(), "is the hub now") {
 		t.Fatalf("%v", err)
 	}
-	role, env.Config.Hub.Host = config.RoleEdge, ""
-	now = ""
+	// only the key changed
+	role, pairing, now, key = config.RoleEdge, "", "desk", "new"
+	if err := openCmd(t.Context(), env, nil); !errors.Is(err, module.ErrRestart) || !strings.Contains(out.String(), "The login of this machine on the hub changed") {
+		t.Fatalf("%v", err)
+	}
+	env.Config.Hub.Host, now, key = "", "", ""
 	env.Follow = nil // and the idle limit goes on while it waits
 	if err := openCmd(t.Context(), env, []string{"-idle", "50ms"}); err != nil || !strings.Contains(out.String(), "without commands") {
 		t.Fatalf("%v\n%s", err, out)
@@ -111,5 +110,21 @@ func TestOpenThatAsksKeepsItsVersion(t *testing.T) {
 	o.cancel()
 	if err := o.end(t); err != nil || strings.Count(o.out.String(), "gitsi was updated") != 1 {
 		t.Fatalf("%v\n%s", err, o.out)
+	}
+}
+
+// A session that works does not stay with a hub this machine no longer belongs to, and it closes without cutting a command.
+func TestOpenClosesWhenThisMachineIsPairedWithAnotherHub(t *testing.T) {
+	o := open(t)
+	env, out, _ := hubEnv()
+	ran := make(chan error, 1)
+	go func() { ran <- agentRun(t, env, "-shell", "sh", "echo one; sleep 1; echo two") }()
+	waitFor(t, "the command starts", func() bool { return strings.Contains(o.out.String(), "| one") })
+	o.paired.Store(true)
+	if err := <-ran; err != nil || out.String() != "one\ntwo\n" {
+		t.Fatalf("it cut the command: %v %q", err, out)
+	}
+	if err := o.end(t); err == nil || !strings.Contains(err.Error(), "paired with another hub") {
+		t.Fatalf("agent open ended with %v", err)
 	}
 }

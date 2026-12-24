@@ -127,7 +127,7 @@ func (r *Runner) begin() (n int, busy string) {
 	defer r.mu.Unlock()
 	switch {
 	case r.leaving:
-		return 0, "gitsi is changing to its new version on the edge: run it again in a few seconds"
+		return 0, "the session on the edge is closing or changing to a new version of gitsi: run it again in a few seconds"
 	case r.running >= MaxRunning:
 		return 0, fmt.Sprintf("%d commands are already running on the edge", MaxRunning)
 	}

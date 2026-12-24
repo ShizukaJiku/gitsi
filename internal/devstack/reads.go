@@ -46,7 +46,10 @@ func (e Engine) undeclaredReads(ctx context.Context, p Plan) []string {
 			missing := unreceived(string(data), given)
 			if len(missing) > 0 {
 				ofImage := e.imageVariables(ctx, item.Image)
-				missing = slices.DeleteFunc(missing, func(name string) bool { return ofImage[name] })
+				missing = slices.DeleteFunc(missing, func(name string) bool {
+					_, unset := given[name] // which takes it from the image too
+					return ofImage[name] && !unset
+				})
 			}
 			if len(missing) > 0 {
 				out = append(out, item.Name+": "+file+" reads variables without a default that its container does not receive: "+
@@ -108,8 +111,8 @@ func (e Engine) repoFile(ctx context.Context, repo, commit, file string) ([]byte
 		return e.Run(ctx, e.Source, nil, nil, gitCommand(append(where, "show", ref+":"+file)...)...)
 	}
 	if commit != "" {
-		if data, err := show(commit); err == nil {
-			return data, nil
+		if _, err := e.Run(ctx, e.Source, nil, nil, gitCommand(append(where, "cat-file", "-e", commit+"^{commit}")...)...); err == nil {
+			return show(commit)
 		}
 	}
 	return show(branch)
