@@ -69,7 +69,7 @@ type EnsureResult struct {
 
 // Create makes an empty bridge repo at bare, owned by this machine's user.
 func Create(ctx context.Context, bare, branch string) error {
-	if _, err := gitx.New("").Out(ctx, "init", "--bare", "--quiet", "-b", branch, bare); err != nil {
+	if _, err := gitx.New("").Out(ctx, "-c", "init.defaultRefFormat=files", "init", "--bare", "--quiet", "-b", branch, bare); err != nil {
 		return err
 	}
 	setOwner(ctx, bare)

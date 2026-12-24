@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -95,7 +96,7 @@ func busyJob(id, name string) error {
 func workDir(lay layout.Layout, name string) string { return path.Join(lay.Home, "work", name) }
 
 // snapshot returns a commit with the folder's current state (what `git add -A` + commit would do) without touching the user's
-// index: it uses a temporary index removed at the end. The author is fixed so it does not depend on git's configuration.
+// index: it uses a copy of it, removed at the end, so what is only staged (an ignored file added with -f, an executable bit) goes too. The author is fixed so it does not depend on git's configuration.
 func snapshot(ctx context.Context, root string) (string, error) {
 	f, err := os.CreateTemp("", "gitsi-index-*")
 	if err != nil {
@@ -109,10 +110,14 @@ func snapshot(ctx context.Context, root string) (string, error) {
 		"GIT_AUTHOR_NAME=gitsi", "GIT_AUTHOR_EMAIL=gitsi@localhost", "GIT_COMMITTER_NAME=gitsi", "GIT_COMMITTER_EMAIL=gitsi@localhost")}
 	parent := []string{}
 	if head, err := g.Out(ctx, "rev-parse", "--verify", "--quiet", "HEAD"); err == nil && head != "" {
+		parent = []string{"-p", head}
+	}
+	if copied, err := copyIndex(ctx, root, idx); err != nil {
+		return "", fmt.Errorf("could not read the repo's index: %w", err)
+	} else if !copied && len(parent) > 0 {
 		if _, err := g.Out(ctx, "read-tree", "HEAD"); err != nil {
 			return "", err
 		}
-		parent = []string{"-p", head}
 	}
 	if _, err := g.Out(ctx, "add", "--all"); err != nil {
 		return "", fmt.Errorf("could not build the folder's snapshot: %w", err)
@@ -122,6 +127,33 @@ func snapshot(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	return g.Out(ctx, append(append([]string{"commit-tree", tree}, parent...), "-m", "gitsi run -repo")...)
+}
+
+// copyIndex copies root's index to dest, and says whether there is one. It keeps its date: git compares it with the files' to know which
+// ones changed in the same instant.
+func copyIndex(ctx context.Context, root, dest string) (bool, error) {
+	source, err := gitx.New(root).Out(ctx, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return false, err
+	}
+	if !filepath.IsAbs(source) {
+		source = filepath.Join(root, source)
+	}
+	info, err := os.Stat(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	b, err := os.ReadFile(source)
+	if err == nil {
+		err = os.WriteFile(dest, b, 0o600)
+	}
+	if err == nil {
+		err = os.Chtimes(dest, info.ModTime(), info.ModTime())
+	}
+	return err == nil, err
 }
 
 // runningIn returns the id of a job still running in the hub folder dir ("" when there is none).

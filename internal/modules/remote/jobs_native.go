@@ -237,6 +237,7 @@ func JobWorker() int {
 	os.Stdout.Close()
 	done := make(chan error, 1)
 	go func() { done <- wait() }()
+	stopped := false
 	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -246,7 +247,7 @@ func JobWorker() int {
 			if err != nil {
 				code = cmd.ProcessState.ExitCode()
 			}
-			if code < 0 { // a signal ended it, as job stop does here: the same code as on Windows
+			if code < 0 || stopped { // a signal ended it, as job stop does here: the same code as on Windows
 				code = 137
 			}
 			if os.WriteFile("exit", []byte(strconv.Itoa(code)), 0600) != nil {
@@ -262,6 +263,7 @@ func JobWorker() int {
 					}
 					return 0
 				}
+				stopped = true
 				tick.Stop()
 			}
 		}

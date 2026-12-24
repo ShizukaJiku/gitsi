@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ShizukaJiku/gitsi/internal/gitx"
 	"github.com/ShizukaJiku/gitsi/internal/layout"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/procx"
@@ -356,5 +357,48 @@ func TestPrepareCloneRetainsOnlyIgnoredCache(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(work, "cache", "keep")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// What is only in the index goes too: an ignored file added with -f, and an executable bit that Windows' files do not have.
+func TestSnapshotCarriesWhatIsOnlyStaged(t *testing.T) {
+	dir := t.TempDir()
+	g := gitx.New(dir)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := g.Out(t.Context(), args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "--quiet")
+	git("config", "core.fileMode", "false")
+	git("config", "core.autocrlf", "false")
+	write(".gitignore", "*.jar\n")
+	write("run.sh", "one")
+	write("lib.jar", "jar")
+	write("other.jar", "stays")
+	git("add", "-A")
+	git("add", "-f", "lib.jar")
+	git("update-index", "--chmod=+x", "run.sh")
+	write("run.sh", "two") // same size, same instant as the index
+	before := git("ls-files", "-s")
+	sha, err := snapshot(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := git("ls-tree", sha)
+	if !strings.Contains(tree, "100755") || !strings.Contains(tree, "lib.jar") || strings.Contains(tree, "other.jar") || git("show", sha+":run.sh") != "two" {
+		t.Fatal(tree)
+	}
+	if git("ls-files", "-s") != before {
+		t.Fatal("the user's index changed")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,6 +81,14 @@ type Client struct {
 	clipLive atomic.Bool        // a session that carries the clipboard is open
 	unsaved  []machines.Machine // the ones Reserves could not save: tried again with each ping
 	clipSeen string             // the last item received (only the session goroutine touches it)
+
+	// Reactions run one after another apart from the session, which goes on meanwhile (a long one would stop the shared clipboard).
+	mu        sync.Mutex
+	queue     []Event       // still to react to; the first one may be running
+	reacting  bool          // a goroutine works through queue
+	installed bool          // a reaction asked to restart: once the queue is empty
+	idle      chan struct{} // told when that happens
+	reactions sync.WaitGroup
 }
 
 // clipSend is a clipboard item waiting to go out in the open session, and where to say how it went.
@@ -96,7 +105,73 @@ func (c *Client) init() {
 	c.once.Do(func() {
 		c.started = c.now()
 		c.out = make(chan clipSend)
+		c.idle = make(chan struct{}, 1)
 	})
+}
+
+// react queues e for the reactions.
+func (c *Client) react(ctx context.Context, e Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.queue = append(c.queue, e)
+	if c.reacting {
+		return
+	}
+	c.reacting = true
+	c.reactions.Go(func() {
+		for {
+			c.mu.Lock()
+			if len(c.queue) == 0 || ctx.Err() != nil {
+				c.reacting = false
+				if c.installed {
+					select {
+					case c.idle <- struct{}{}:
+					default:
+					}
+				}
+				c.mu.Unlock()
+				return
+			}
+			next := c.queue[0]
+			c.mu.Unlock()
+			restart := c.React(ctx, next)
+			c.mu.Lock()
+			c.installed = c.installed || restart
+			if ctx.Err() == nil { // cut short, it is still to do
+				c.queue = c.queue[1:]
+			}
+			c.mu.Unlock()
+		}
+	})
+}
+
+// mustRestart says whether a new version was installed and nothing is left to react to.
+func (c *Client) mustRestart() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.installed && !c.reacting
+}
+
+// unreact takes what was left without its reaction out of the state: the hub announces it again to the next watch.
+func (c *Client) unreact() {
+	c.reactions.Wait()
+	if len(c.queue) == 0 {
+		return
+	}
+	st, first := c.load()
+	if first {
+		return
+	}
+	for _, e := range c.queue {
+		switch e.Type {
+		case EvOutbox:
+			st.Outbox = slices.DeleteFunc(st.Outbox, func(id string) bool { return id == e.ID })
+		case EvRepo:
+			delete(st.Heads, HeadKey(e.Repo, e.Branch))
+		}
+	}
+	c.queue = nil
+	c.save(st)
 }
 
 // SendClip sends a clipboard item in the open session and waits until the hub confirms it stored it (or says why not).
@@ -143,6 +218,7 @@ func (c *Client) audit(action, detail string) {
 // Run listens until the context is cancelled (Ctrl+C). It returns an error only when retrying makes no sense.
 func (c *Client) Run(ctx context.Context) error {
 	c.init()
+	defer c.unreact()
 	backoff := c.Backoff
 	if len(backoff) == 0 {
 		backoff = []time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
@@ -176,6 +252,10 @@ func (c *Client) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			c.printf("watch stopped.")
 			return nil
+		case <-c.idle:
+			if c.mustRestart() {
+				return ErrRestart
+			}
 		case <-time.After(wait):
 		}
 	}
@@ -258,6 +338,10 @@ func (c *Client) session(ctx context.Context) error {
 			return ctx.Err()
 		case <-timer.C:
 			return fmt.Errorf("no news from the hub in %s", dead)
+		case <-c.idle:
+			if c.mustRestart() { // otherwise something else arrived meanwhile: it is told again
+				return ErrRestart
+			}
 		case req := <-out:
 			if err := clip.WriteItem(rw, req.it, req.data); err != nil {
 				req.done <- err
@@ -282,10 +366,7 @@ func (c *Client) session(ctx context.Context) error {
 				}
 				// automatic updates were turned on after this version was announced
 				if c.AutoUpdate != nil && c.AutoUpdate() && st.Announced != "" && st.Announced != st.Tried && st.Announced != req.SHA256 {
-					if c.handle(ctx, Event{Type: EvUpdate, SHA256: st.Announced}, &st) {
-						return ErrRestart
-					}
-					timer.Reset(dead)
+					c.handle(ctx, Event{Type: EvUpdate, SHA256: st.Announced}, &st)
 				}
 			case proto.KindClip:
 				if fe.clipErr != nil {
@@ -309,10 +390,7 @@ func (c *Client) session(ctx context.Context) error {
 				if e.Type == EvHello && c.State != nil {
 					c.State(true)
 				}
-				if c.handle(ctx, e, &st) {
-					return ErrRestart
-				}
-				timer.Reset(dead) // its reaction may last longer: what the hub said meanwhile is waiting
+				c.handle(ctx, e, &st)
 			case proto.KindError:
 				return &proto.RemoteError{Message: string(fe.f.Payload)}
 			}
@@ -338,8 +416,8 @@ func (c *Client) clipAnswer(e Event, pending map[string]chan error) {
 	done <- errors.New(Printable(e.Detail, 200))
 }
 
-// handle shows the notice, saves the state and runs its reaction if any. It returns true when watch must restart.
-func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
+// handle shows the notice, saves the state and queues its reaction if any.
+func (c *Client) handle(ctx context.Context, e Event, st *state) {
 	switch e.Type {
 	case EvHello:
 		quit := c.Quit
@@ -348,12 +426,12 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 		}
 		c.printf("listening to the hub (gitsi %s). %s", Printable(e.Version, 80), quit)
 		c.audit("watch.connect", e.Version)
-		return false
+		return
 	case EvReserves:
 		if c.Reserves != nil {
 			c.saveReserves(e.Reserves)
 		}
-		return false
+		return
 	case EvBaseline:
 		st.Outbox, st.Jobs, st.Heads = e.Outbox, e.Jobs, e.Heads
 		if st.Heads == nil {
@@ -392,9 +470,8 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 	}
 	c.save(*st)
 	if react {
-		return c.React(ctx, e)
+		c.react(ctx, e)
 	}
-	return false
 }
 
 // saveReserves keeps the machines that may become the hub, or remembers that it could not.

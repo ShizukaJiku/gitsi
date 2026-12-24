@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/localauth"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
@@ -169,7 +170,15 @@ const wrongKey = "gateway control authentication failed"
 // ErrNotRunning is a gateway that is not running on this machine: a state, which status reports, not a failure.
 var ErrNotRunning = errors.New("the gateway is not running on this machine: start it with gitsi gateway up")
 
-// Call invokes an authenticated CLI operation on the gateway running on this machine.
+// provesItself is the file that a gateway leaves beside its control.key when it knows how to prove that it has it, since 5.4.0. Without
+// it the last one that ran from there is older, and only takes the key itself.
+const provesItself = "control.proof"
+
+// controlRole is what a gateway signs with the caller's question: that signature is good for nothing else.
+const controlRole = "gateway control"
+
+// Call invokes an authenticated CLI operation on the gateway running on this machine. Whoever listens on the port proves first that it
+// has this machine's control.key; neither the key nor the command, which may carry a token, goes to anything else.
 func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) {
 	key, err := localKey(o.Directory, false)
 	wait, keyless := 25*time.Second, errors.Is(err, os.ErrNotExist)
@@ -179,6 +188,8 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	} else if err != nil {
 		return nil, fmt.Errorf("read gateway control key: %w", err)
 	}
+	_, err = os.Stat(filepath.Join(o.Directory, provesItself))
+	proves := !keyless && err == nil
 	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", o.Control)
 	if err != nil {
 		return nil, fmt.Errorf("%w (%v)", ErrNotRunning, err)
@@ -187,9 +198,21 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	conn.SetDeadline(time.Now().Add(wait))
-	if err := write(conn, message{Type: "admin", Key: key, Command: &cmd}); err != nil {
+	if proves {
+		err = askProved(conn, key, cmd)
+		if errors.Is(err, errNoGateway) && ctx.Err() == nil && olderGateway(o.Control) {
+			err = errOldGateway
+		}
+		if err != nil && ctx.Err() == nil {
+			err = fmt.Errorf("%s: %w", o.Control, err)
+		}
+	} else {
+		err = write(conn, message{Type: "admin", Key: key, Command: &cmd})
+	}
+	if err != nil {
 		return nil, err
 	}
+	conn.SetDeadline(time.Now().Add(wait))
 	result, err := read(conn)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -212,8 +235,46 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	return result.Data, nil
 }
 
+// askProved sends cmd, signed with key, once the other side has proved that it has key too.
+func askProved(conn net.Conn, key string, cmd Command) error {
+	data, err := json.Marshal(cmd)
+	if err != nil {
+		return err
+	}
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	nonce := rand.Text()
+	if err := write(conn, message{Type: "hello", ID: nonce}); err != nil {
+		return fmt.Errorf("%w (%w)", errNoGateway, err)
+	}
+	proof, err := read(conn)
+	if err != nil || proof.Type != "proof" {
+		return fmt.Errorf("%w (%v)", errNoGateway, err)
+	}
+	if !equal(localauth.MAC(key, []byte(controlRole), []byte(nonce)), proof.Key) {
+		return errOtherGateway
+	}
+	return write(conn, message{Type: "signed", Key: localauth.MAC(key, []byte(nonce), data), Data: data})
+}
+
+// olderGateway says whether what listens on address is a gateway that only takes the key itself. It is asked with a made-up one.
+func olderGateway(address string) bool {
+	conn, err := net.DialTimeout("tcp", address, 2*time.Second)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if write(conn, message{Type: "admin", Key: rand.Text() + rand.Text(), Command: &Command{Verb: "status"}}) != nil {
+		return false
+	}
+	result, err := read(conn)
+	return err == nil && result.Failure == wrongKey
+}
+
 // Absent says that err means that the gateway asked does not run: nothing listens there, or the gateway of someone else does.
-func Absent(err error) bool { return errors.Is(err, ErrNotRunning) || errors.Is(err, errOtherGateway) }
+func Absent(err error) bool {
+	return errors.Is(err, ErrNotRunning) || errors.Is(err, errOtherGateway) || errors.Is(err, errOldGateway)
+}
 
 // CheckSSHFrame separates the remote SSH bridge from private CLI control.
 func CheckSSHFrame(frame proto.Frame) error {

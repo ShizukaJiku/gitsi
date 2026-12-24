@@ -227,3 +227,29 @@ func TestFSSourceLeavesOutWhatIsBeingWritten(t *testing.T) {
 		t.Errorf("%v %v", jobs, err)
 	}
 }
+
+// While a reaction lasts the session goes on, and one that watch leaves undone when it stops is announced to the next watch.
+func TestAReactionLeftUndoneIsNewsAgain(t *testing.T) {
+	w := newWorld(t)
+	started := make(chan struct{}, 9)
+	w.client.React = func(ctx context.Context, e Event) bool {
+		started <- struct{}{}
+		<-ctx.Done()
+		return false
+	}
+	stop := w.run(t)
+	waitFor(t, "hello", func() bool { return strings.Contains(w.out.String(), "listening to the hub") })
+	time.Sleep(60 * time.Millisecond)
+	w.src.set(func(s *fakeSource) { s.heads = map[string]string{"proy/main": c1} })
+	<-started
+	w.src.set(func(s *fakeSource) { s.heads = map[string]string{"proy/main": c1, "proy/other": c2} })
+	waitFor(t, "a notice during the reaction", func() bool { return strings.Contains(w.out.String(), "branch other") })
+	stop()
+	w.out = &syncBuf{}
+	w.client.Out = w.out
+	stop = w.run(t)
+	waitFor(t, "both again", func() bool {
+		return strings.Contains(w.out.String(), "branch main") && strings.Contains(w.out.String(), "branch other")
+	})
+	stop()
+}

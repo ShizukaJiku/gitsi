@@ -124,3 +124,30 @@ func TestFSSourceReadsLooseAndPackedHeads(t *testing.T) {
 		t.Fatalf("no repos folder yet: %v %v", h, err)
 	}
 }
+
+// A bridge repo in git's reftable format has neither refs/heads nor packed-refs.
+func TestFSSourceReadsAReftableRepo(t *testing.T) {
+	repos := t.TempDir()
+	dir := filepath.Join(repos, "proy.git")
+	if out, err := exec.Command("git", "init", "--bare", "--quiet", "--ref-format=reftable", dir).CombinedOutput(); err != nil {
+		t.Skipf("this git has no reftable: %s", out)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=a", "-c", "user.email=a@b", "--git-dir", dir}, args...)...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tree := git("mktree", "--missing")
+	s := &FSSource{ReposDir: repos}
+	for _, message := range []string{"one", "two"} {
+		commit := git("commit-tree", tree, "-m", message)
+		git("update-ref", "refs/heads/feature/x", commit)
+		if heads, err := s.Heads(); err != nil || len(heads) != 1 || heads["proy/feature/x"] != commit {
+			t.Fatal(heads, commit, err)
+		}
+	}
+}

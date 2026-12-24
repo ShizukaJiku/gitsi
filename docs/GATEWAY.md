@@ -39,7 +39,7 @@ The daemon challenges the edge to prove ownership of its configured Gitsi SSH ke
 Both machines need OpenSSH `ssh-keygen` with `-Y` support. For an already deployed edge using a token, the legacy
 `-token-file` remains available until both sides can be updated. Replacing the trust entry disconnects the old session.
 
-Ctrl+C or `gitsi gateway down` stops the local process. The CLI uses the private `control.key`. The edge CLI listener
+Ctrl+C or `gitsi gateway down` stops the local process. The CLI asks the gateway to prove that it has the private `control.key` before sending it anything signed with it. The edge CLI listener
 binds only to loopback. Every SSH session and remote-target connection is initiated by the edge.
 
 `gitsi policy set gateway off` on the edge also closes the connections already open.

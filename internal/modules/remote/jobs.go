@@ -4,22 +4,65 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
+	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
+	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
+
+// listed is what the last `job ls` of this edge numbered: those numbers go on meaning the same jobs although the hub deletes some.
+type listed struct {
+	Hub string   `json:"hub"`
+	IDs []string `json:"ids"`
+}
+
+func listedPath() (string, error) {
+	p, err := config.Path()
+	return filepath.Join(filepath.Dir(p), "jobs-listed.json"), err
+}
+
+func numberJobs(env *module.Env, jobs []Job) {
+	l := listed{Hub: opsrelay.HubID(env.Config.Hub)}
+	for _, j := range jobs {
+		l.IDs = append(l.IDs, j.ID)
+	}
+	p, err := listedPath()
+	if err == nil {
+		var b []byte
+		if b, err = json.Marshal(l); err == nil {
+			err = fsx.WriteFileAtomic(p, b, 0o600)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "warning: these numbers could not be saved, use the ids: %v\n", err)
+	}
+}
 
 // resolveJob interprets arg as a `job ls` number ("2") or as a job id, and returns the id.
 func resolveJob(ctx context.Context, env *module.Env, arg string) (string, error) {
 	n, ok := module.Index(arg)
 	if !ok {
 		return arg, checkID(arg)
+	}
+	if p, err := listedPath(); err == nil {
+		var l listed
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &l) == nil && l.Hub == opsrelay.HubID(env.Config.Hub) {
+			if n > len(l.IDs) {
+				return "", fmt.Errorf("there is no job number %d in the last list, which had %d: run gitsi job ls again", n, len(l.IDs))
+			}
+			return l.IDs[n-1], checkID(l.IDs[n-1])
+		}
 	}
 	jobs, err := hubJobs(ctx, env)
 	if err != nil {
@@ -75,6 +118,7 @@ func jobsCmd(ctx context.Context, env *module.Env, _ []string) error {
 		}
 		return env.PrintJSON(jobs)
 	}
+	numberJobs(env, jobs)
 	if len(jobs) == 0 {
 		fmt.Fprintln(env.Stdout, "No background jobs.")
 		return nil
