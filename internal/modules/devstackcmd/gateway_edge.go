@@ -93,7 +93,7 @@ func edgeGatewayOptions(env *module.Env, project string) (gateway.Options, []byt
 	opts.Directory = filepath.Join(opts.Directory, "devstack", project)
 	prefix, _ := hex.DecodeString(id[3:7]) // the id's first two bytes, as the port was always derived
 	port := 20000 + (int(prefix[0])*256+int(prefix[1]))%20000
-	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
+	opts.Control, opts.OwnPort = "127.0.0.1:"+strconv.Itoa(port), true
 	return opts, key, nil
 }
 

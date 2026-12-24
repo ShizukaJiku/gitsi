@@ -40,12 +40,49 @@ func TestPrepareSocketsReusesExistingAndClosesPartialOnFailure(t *testing.T) {
 	got, err := r.prepareSockets(configuration{Listeners: map[string]listener{
 		"reuse":   {Network: "loopback", Port: oldPort},
 		"blocked": {Network: "loopback", Port: blockedPort},
-	}})
+	}}, false)
 	if err == nil || got != nil {
 		t.Fatalf("prepareSockets = (%v, %v), want failure", got, err)
 	}
 	if _, err := net.DialTimeout("tcp", old.Addr().String(), 100*time.Millisecond); err != nil {
 		t.Fatalf("reused socket closed: %v", err)
+	}
+}
+
+// A port that another program took does not keep the rest of the gateway from starting, nor from changing afterwards.
+func TestATakenPortStopsOnlyItsListener(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := occupied.Addr().(*net.TCPAddr).Port
+	r := &runtime{opts: Options{Directory: t.TempDir()}, networks: map[string]network{"loopback": {Bind: netip.MustParseAddr("127.0.0.1")}}}
+	cfg := configuration{Listeners: map[string]listener{"blocked": {Network: "loopback", Port: port}}}
+	for _, starting := range []bool{true, false} {
+		if got, err := r.prepareSockets(cfg, starting); err != nil || len(got) != 0 || r.unbound[occupied.Addr().String()] == "" {
+			t.Fatal(starting, got, err, r.unbound)
+		}
+	}
+	occupied.Close()
+	got, err := r.prepareSockets(cfg, false)
+	if err != nil || len(got) != 1 || len(r.unbound) != 0 {
+		t.Fatal(got, err, r.unbound)
+	}
+	r.closeNew(got)
+}
+
+func TestMatchPrefixReadsOnlyWhatItNeeds(t *testing.T) {
+	for _, c := range []struct {
+		answer string
+		expect []string
+		want   bool
+	}{{"OK", []string{"OK ready", "OK"}, true}, {"ABEF", []string{"ABCDE", "ABEF"}, true}, {"OK rea", []string{"OK ready"}, false}, {"NO", []string{"OK"}, false}} {
+		near, far := net.Pipe() // it stays open after the answer, as a server that waits
+		go func() { _, _ = far.Write([]byte(c.answer)); time.Sleep(50 * time.Millisecond); far.Close() }()
+		if got := MatchPrefix(near, c.expect); got != c.want {
+			t.Errorf("%q in %q: %v", c.answer, c.expect, got)
+		}
+		near.Close()
 	}
 }
 

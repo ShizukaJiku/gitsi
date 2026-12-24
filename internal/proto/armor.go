@@ -62,6 +62,12 @@ func (a *armorReader) Read(p []byte) (int, error) {
 		if len(line) > 0 {
 			dec := make([]byte, base64.StdEncoding.DecodedLen(len(line)))
 			n, derr := base64.StdEncoding.Decode(dec, line)
+			if derr != nil && err != nil && !bytes.ContainsAny(line, " :") { // cut in the middle of a line of ours
+				if errors.Is(err, io.EOF) {
+					err = io.ErrUnexpectedEOF
+				}
+				return 0, err
+			}
 			if derr != nil {
 				return 0, fmt.Errorf("the channel carries no valid frames (did the remote shell print foreign text?): %w", derr)
 			}

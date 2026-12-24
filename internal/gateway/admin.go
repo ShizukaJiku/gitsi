@@ -81,6 +81,11 @@ func (r *runtime) perform(cmd Command) (any, error) {
 type listenerStatus struct {
 	listener
 	Ready bool `json:"edge_ready"`
+	// Error is why nothing listens on its port.
+	Error string `json:"error,omitempty"`
+	// Target and Revision are what the listener uses of that edge.
+	Target   string `json:"target,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 	// Edge is the edge whose target the listener uses; Since, while it serves it, since when; LastServed, when it does not,
 	// the last time it did (none if it never did since the hub's gateway started).
 	Edge       string     `json:"edge,omitempty"`
@@ -92,7 +97,8 @@ type listenerStatus struct {
 func (r *runtime) listenerStatus() map[string]listenerStatus {
 	status := make(map[string]listenerStatus)
 	for name, entry := range r.state.active().Listeners {
-		st := listenerStatus{listener: entry, Ready: r.ready(entry.Remote, entry.Consumer), Edge: entry.Remote.Edge, EdgeName: r.edgeNames[entry.Remote.Edge]}
+		st := listenerStatus{listener: entry, Ready: r.ready(entry.Remote, entry.Consumer), Edge: entry.Remote.Edge, EdgeName: r.edgeNames[entry.Remote.Edge],
+			Target: entry.Remote.Target, Revision: entry.Remote.Revision, Error: r.unbound[bindAddress(entry, r.networks)]}
 		key := entry.Remote.Edge + "/" + entry.Remote.Target
 		if t, ok := r.servedSince[key]; ok && st.Ready {
 			st.Since = &t

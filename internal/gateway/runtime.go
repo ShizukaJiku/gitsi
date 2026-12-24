@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // DialHub opens the capability through the standard Gitsi SSH client.
@@ -33,6 +34,7 @@ type runtime struct {
 	lastServed   map[string]time.Time // edge/target: the last time that edge offered it (kept after it stops)
 	edgeNames    map[string]string    // edge id -> the machine it declared (user@machine), kept after it leaves
 	unused       map[string]time.Time
+	unbound      map[string]string // why nothing listens on the address of a listener
 	history      *history
 	connected    bool
 	edgeStatus   string
@@ -99,7 +101,7 @@ func Run(ctx context.Context, o Options, dial DialHub) (err error) {
 	if err := validate(r.state.active(), o.Edge, networks); err != nil {
 		return err
 	}
-	opened, err := r.prepareSockets(r.state.active())
+	opened, err := r.prepareSockets(r.state.active(), true)
 	if err != nil {
 		return err
 	}
@@ -116,6 +118,9 @@ func Run(ctx context.Context, o Options, dial DialHub) (err error) {
 	for {
 		conn, err := ctl.Accept()
 		if err != nil {
+			if !errors.Is(err, net.ErrClosed) && transport.Sleep(ctx, acceptRetry) {
+				continue
+			}
 			if ctx.Err() == nil {
 				listenErr = err
 			}
@@ -174,21 +179,32 @@ func (r *runtime) acceptControl(conn net.Conn) {
 	}
 }
 
-func (r *runtime) prepareSockets(cfg configuration) (map[string]net.Listener, error) {
+// prepareSockets opens what cfg listens on. One port taken by another program does not stop the rest: when the gateway starts, or in a
+// change that has nothing to do with it, that listener is left out and says so (unbound).
+func (r *runtime) prepareSockets(cfg configuration, starting bool) (map[string]net.Listener, error) {
+	unbound := map[string]string{}
 	opened := make(map[string]net.Listener, len(cfg.Listeners))
-	for _, entry := range cfg.Listeners {
+	for name, entry := range cfg.Listeners {
 		address := bindAddress(entry, r.networks)
 		if current := r.sockets[address]; current != nil {
 			opened[address] = current
 			continue
 		}
 		socket, err := net.Listen("tcp", address)
+		if _, known := r.unbound[address]; err != nil && (starting || known) {
+			unbound[address] = err.Error()
+			if starting {
+				appendLog(r.opts.Directory, logEntry{Event: "listen-failed", Listener: name, Result: err.Error(), At: time.Now().UTC()})
+			}
+			continue
+		}
 		if err != nil {
 			r.closeNew(opened)
 			return nil, fmt.Errorf("listen on %s: %w", address, err)
 		}
 		opened[address] = socket
 	}
+	r.unbound = unbound
 	return opened, nil
 }
 
@@ -221,7 +237,7 @@ func (r *runtime) commit(next state, rebind bool) error {
 	var opened map[string]net.Listener
 	if rebind {
 		var err error
-		opened, err = r.prepareSockets(next.active())
+		opened, err = r.prepareSockets(next.active(), false)
 		if err != nil {
 			return err
 		}
@@ -237,11 +253,17 @@ func (r *runtime) commit(next state, rebind bool) error {
 	return nil
 }
 
+// acceptRetry is the wait after an Accept that failed with the socket still open (no file descriptors left).
+const acceptRetry = 200 * time.Millisecond
+
 func (r *runtime) serveListener(address string, socket net.Listener) {
 	for {
 		client, err := socket.Accept()
 		if err != nil {
-			return
+			if errors.Is(err, net.ErrClosed) || !transport.Sleep(r.ctx, acceptRetry) {
+				return
+			}
+			continue
 		}
 		r.mu.Lock()
 		var name string

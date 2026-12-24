@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +24,9 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
+
+// proxyRealm is how the build proxy asks for its password.
+const proxyRealm = `Basic realm="gitsi"`
 
 const (
 	// ProxyCapability identifies the build proxy in the SSH handshake.
@@ -177,19 +181,20 @@ func ServeBuildProxy(ctx context.Context, first proto.Frame, in io.Reader, out i
 	proxy, address := newConnectProxy(ctx, socket.Addr().String(), p.dial)
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 30 * time.Second}
 	defer server.Close()
-	if err := p.mux.send(message{Type: "ready", ID: address}); err != nil {
-		socket.Close()
-		return err
-	}
 	go server.Serve(socket)
 	if ident.Named(request.Edge) {
-		if withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: address, Since: time.Now(), Hosts: request.Hosts}); err == nil {
-			defer func() {
-				if withdraw() && lost != nil {
-					lost(request.Edge)
-				}
-			}()
+		withdraw, err := registerProxy(directory, ProxyInfo{Edge: request.Edge, URL: address, Since: time.Now(), Hosts: request.Hosts})
+		if err != nil { // no build would find it
+			return fmt.Errorf("record the build proxy on the hub: %w", err)
 		}
+		defer func() {
+			if withdraw() && lost != nil {
+				lost(request.Edge)
+			}
+		}()
+	}
+	if err := p.mux.send(message{Type: "ready", ID: address}); err != nil {
+		return err
 	}
 	err = p.mux.run(func() {}, func(msg message) error {
 		if !p.mux.answered(msg) {
@@ -232,7 +237,7 @@ func (p *buildProxy) dial(ctx context.Context, address string) (io.ReadWriteClos
 
 func (p *connectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !equal(p.auth, r.Header.Get("Proxy-Authorization")) {
-		w.Header().Set("Proxy-Authenticate", `Basic realm="gitsi"`)
+		w.Header().Set("Proxy-Authenticate", proxyRealm)
 		w.WriteHeader(http.StatusProxyAuthRequired)
 		return
 	}
@@ -261,7 +266,9 @@ func (p *connectProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}()
 		return near, nil
 	}}
-	(&httputil.ReverseProxy{Rewrite: func(*httputil.ProxyRequest) {}, Transport: transport}).ServeHTTP(w, r)
+	(&httputil.ReverseProxy{Rewrite: func(pr *httputil.ProxyRequest) {
+		pr.Out.URL.RawQuery = pr.In.URL.RawQuery // as it came: ReverseProxy drops what it cannot parse
+	}, Transport: transport}).ServeHTTP(w, r)
 }
 
 // pipeEnd is the relay's side of the pipe of one plain HTTP request. A net.Pipe has no half-close, and an answer without a length

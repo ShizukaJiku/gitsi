@@ -3,6 +3,20 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.2]
+
+### Fixed
+- `gateway` (#320): a port that another program took leaves only its listener out, which `gateway status` says, instead of stopping every
+  project; a listener goes on after a temporary failure of the system.
+- A build proxy that is being recorded is no longer deleted by who lists them, one that was killed does not come back to life when another
+  program takes its port, and one that cannot be recorded says so on its edge.
+- `gateway edge trust` and `gateway status` say when the gateway that runs is another one, such as a container's, instead of "not running".
+- `listener list`, `listener show` and `gateway status` show the target and the revision that each listener uses.
+- An edge whose connection was cut, or whose hub has no gateway running yet, does not say that the hub refused it, and tries again sooner.
+- A check with `expect` answers of different lengths does not fail with a healthy server.
+- The build proxy passes the query of a plain http address as it came.
+- A connection cut in the middle of a line says so, instead of blaming text printed by the remote shell.
+
 ## [5.3.1]
 
 ### Fixed
