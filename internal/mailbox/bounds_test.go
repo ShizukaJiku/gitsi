@@ -41,3 +41,54 @@ func TestUploadStopsAtTheDeclaredSize(t *testing.T) {
 		t.Fatalf("a partial of size+1 starts over: %d %v", off, err)
 	}
 }
+
+// Removing an item that another session reads leaves its folder without meta.json on Windows: the same content can be sent again.
+func TestAnUploadReplacesWhatACutRemovalLeft(t *testing.T) {
+	s := &mailbox.Store{Root: t.TempDir()}
+	it := declared("hello")
+	dir := filepath.Join(s.Root, "outbox", it.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Begin(mailbox.Outbox, it); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Append(mailbox.Outbox, it.ID, 0, []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Commit(mailbox.Outbox, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "data")); err != nil || string(b) != "hello" {
+		t.Fatalf("%q %v", b, err)
+	}
+}
+
+// A truncated item fails by itself: the ones after it can still be taken over the same session.
+func TestATruncatedItemDoesNotStopTheNextOnes(t *testing.T) {
+	s := &mailbox.Store{Root: t.TempDir()}
+	bad, err := s.Add(mailbox.Outbox, mailbox.Text, "bad.txt", strings.NewReader("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := s.Add(mailbox.Outbox, mailbox.Text, "good.txt", strings.NewReader("fine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Root, "outbox", bad.ID, "data"), []byte("he"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rw, _ := serveWith(t, &mailbox.Handler{Store: s})
+	c := mailbox.NewClient(rw)
+	var out strings.Builder
+	if _, err := c.Get(t.Context(), bad.ID, 0, &out, nil); err == nil || !strings.Contains(err.Error(), "damaged: 2 of 5") {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if _, err := c.Get(t.Context(), good.ID, 0, &out, nil); err != nil || out.String() != "fine" {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+}

@@ -164,6 +164,12 @@ func (s *Store) Commit(b Box, id string) (Item, error) {
 	if err := fsx.WriteFileAtomic(filepath.Join(pd, "meta.json"), mb, 0o600); err != nil {
 		return Item{}, err
 	}
+	// a folder without meta.json is what a removal left while another session read the item: Windows renames over no folder
+	if _, err := readMeta(s.dir(b, id)); errors.Is(err, ErrNotFound) {
+		if err := os.RemoveAll(s.dir(b, id)); err != nil {
+			return Item{}, err
+		}
+	}
 	if err := os.Rename(pd, s.dir(b, id)); err != nil {
 		return Item{}, err
 	}
