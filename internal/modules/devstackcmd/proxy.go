@@ -159,10 +159,15 @@ func proxy(ctx context.Context, env *module.Env, args []string) error {
 	for _, h := range hosts {
 		fmt.Fprintln(env.Stdout, "  "+h)
 	}
+	updated := replaced(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-updated: // changing now would cut the builds in progress
+			updated = nil
+			fmt.Fprintln(env.Stderr, "gitsi was updated: the build proxy goes on with the previous version. To change it when no build runs, close it and open it again.")
+			continue
 		case <-lost:
 		}
 		stop()

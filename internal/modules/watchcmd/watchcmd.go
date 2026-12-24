@@ -211,7 +211,7 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 	if errors.Is(err, watch.ErrRestart) {
 		s.close()
 		release() // the new binary takes the lock
-		return restartSelf(env, *tray)
+		return restartSelf(*tray)
 	}
 	if err != nil {
 		s.printf("watch stopped: %v", err)
@@ -222,47 +222,8 @@ func watchCmd(ctx context.Context, env *module.Env, args []string) error {
 // binaryCheckEvery is how often watch looks at its own executable (a variable in tests).
 var binaryCheckEvery = 30 * time.Second
 
-// watchBinary calls changed once when the file at path is no longer the one this process started from, which is what
-// `gitsi update` (or `update -publish` on a hub) leaves behind. A cheap size and time comparison comes first and the hash only
-// when they differ; an unreadable file is ignored, because a replacement in progress looks like that.
-func watchBinary(ctx context.Context, path string, every time.Duration, changed func()) {
-	start, err := os.Stat(path)
-	if err != nil {
-		return
-	}
-	sum, err := hashFile(path)
-	if err != nil {
-		return
-	}
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-		now, err := os.Stat(path)
-		if err != nil || now.Size() == start.Size() && now.ModTime().Equal(start.ModTime()) {
-			continue
-		}
-		again, err := hashFile(path)
-		if err != nil {
-			continue
-		}
-		if again != sum {
-			changed()
-			return
-		}
-		start = now // the same content with another time or size on disk: not to be read again
-	}
-}
-
-// hashFile is install.FileSHA256, counted by tests.
-var hashFile = install.FileSHA256
-
 // runWatchBinary is the executable watcher used by watchCmd (replaceable in tests for the restart lifecycle).
-var runWatchBinary = watchBinary
+var runWatchBinary = install.WatchBinary
 
 // runEdge listens to the hub's notices and, when enabled, shares the clipboard inside the same session.
 func (s *session) runEdge(ctx context.Context) error {

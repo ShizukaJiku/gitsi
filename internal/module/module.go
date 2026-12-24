@@ -75,6 +75,10 @@ type Env struct {
 	// the new hub's label, "" when there is nothing to follow. cfg is brought up to date.
 	Follow func(ctx context.Context, cfg *config.Config, err error) (string, error)
 
+	// Restarted says that this command changed version by itself (ErrRestart): nobody may be looking, so a hub that does not answer
+	// yet is waited for.
+	Restarted bool
+
 	progress *progress.Reporter
 }
 
@@ -310,6 +314,10 @@ func ParseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 	return append(pos, tail...), nil
 }
+
+// ErrRestart asks gitsi to run the same command again with the version now on disk and the configuration of now. Only a command that
+// stays open returns it, once it has nothing to cut.
+var ErrRestart = errors.New("starting again")
 
 // ExitError asks gitsi to exit with a specific code without printing a message (e.g. the remote command's code).
 type ExitError struct{ Code int }

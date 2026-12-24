@@ -38,7 +38,9 @@ jobs:
         run: |
           go vet ./...
           if ($LASTEXITCODE) { throw "vet failed" }
-          go test -count=1 -covermode=atomic '-coverpkg=./...' '-coverprofile=windows.out' ./...
+          $packages = go list ./... | Where-Object { $_ -notlike '*/internal/modules/provision' } # windows-provision
+          if ($LASTEXITCODE) { throw "go list failed" }
+          go test -count=1 -covermode=atomic '-coverpkg=./...' '-coverprofile=windows.out' $packages
           if ($LASTEXITCODE) { throw "tests failed" }
           ./scripts/build.ps1 -SkipTests
       - name: The built binary runs (build.ps1 already ran its version)
@@ -49,6 +51,35 @@ jobs:
         with:
           name: windows-coverage
           path: windows.out
+          if-no-files-found: error
+
+  # provision alone takes longer than every other package together: its tests run here, in two halves
+  windows-provision:
+    name: Windows (provision, ${{ matrix.half }})
+    timeout-minutes: 15
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - half: move
+            tests: '-run=^TestM'
+          - half: rest
+            tests: '-skip=^TestM'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test
+        shell: pwsh
+        run: |
+          go test -count=1 '${{ matrix.tests }}' -covermode=atomic '-coverpkg=./...' '-coverprofile=provision-${{ matrix.half }}.out' ./internal/modules/provision
+          if ($LASTEXITCODE) { throw "tests failed" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: provision-${{ matrix.half }}-coverage
+          path: provision-${{ matrix.half }}.out
           if-no-files-found: error
 
   linux-race:
@@ -134,7 +165,7 @@ jobs:
   project-coverage:
     name: Project statement coverage (85%)
     timeout-minutes: 10
-    needs: [windows, linux-race, macos, lab]
+    needs: [windows, windows-provision, linux-race, macos, lab]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -148,7 +179,7 @@ jobs:
       - shell: bash
         run: |
           go run ./scripts/coverage profiles/linux-coverage/coverage.out \
-            profiles/windows-coverage/windows.out profiles/macos-coverage/macos.out \
+            profiles/windows-coverage/windows.out profiles/provision-*-coverage/*.out profiles/macos-coverage/macos.out \
             profiles/lab-coverage/{lab,devstack}.out | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

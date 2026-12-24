@@ -44,6 +44,10 @@ func StartGroup(cmd *exec.Cmd) (stop, release func(), err error) {
 	return startGroup(cmd)
 }
 
+// StartTied starts cmd so that it ends when this process does, however this process ends (Windows; elsewhere it is a plain start).
+// It stays in the terminal's group: a Ctrl+C reaches both. What it starts with Outlive goes on.
+func StartTied(cmd *exec.Cmd) error { return startTied(cmd) }
+
 // Outlive prepares cmd to go on after the ssh session that starts it: sshd ends what is still in the session's group when it closes.
 func Outlive(cmd *exec.Cmd) *exec.Cmd {
 	outlive(cmd)

@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -138,6 +139,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 		if !now.Tunneled() && same { // pairing again on its network keeps its tunnel
 			now.TunnelHost, now.TunnelCommand = c.Hub.TunnelHost, c.Hub.TunnelCommand
 		}
+		now.Pairing = rand.Text()
 		hub = now
 		c.Role, c.Hub = config.RoleEdge, now
 		if c.RemoteName == "" {

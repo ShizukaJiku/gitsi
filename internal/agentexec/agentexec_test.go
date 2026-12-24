@@ -272,7 +272,7 @@ func stopped(t *testing.T, path string) {
 func TestACommandThatEndsLeavesNothingRunning(t *testing.T) {
 	old := waitDelay
 	waitDelay = 200 * time.Millisecond
-	defer func() { waitDelay = old }()
+	t.Cleanup(func() { waitDelay = old }) // after the session of newRig ended
 	r := newRig(t)
 	beat := filepath.Join(t.TempDir(), "beat")
 	got := r.run(t, context.Background(), Request{Argv: self("parent", beat, "leave")})
@@ -345,6 +345,11 @@ func TestApproval(t *testing.T) {
 	}
 	allow = true
 	if got := r.run(t, context.Background(), Request{Argv: self("pwd"), TimeoutMS: 60_000}); !got.waiting || got.end.Failure != "" {
+		t.Fatalf("%+v", got)
+	}
+	// the session began to close while the question was on the screen
+	r.runner.Approve = func(context.Context, int, Request, string) bool { r.runner.Leave(true); return true }
+	if got := r.run(t, context.Background(), Request{Argv: self("beat", beat)}); got.end.Failure != FailDenied || size(beat) != 0 {
 		t.Fatalf("%+v", got)
 	}
 }

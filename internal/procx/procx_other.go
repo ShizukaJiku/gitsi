@@ -28,6 +28,8 @@ func detach(cmd *exec.Cmd) {
 
 func outlive(cmd *exec.Cmd) { detach(cmd) }
 
+func startTied(cmd *exec.Cmd) error { return cmd.Start() }
+
 func startTree(cmd *exec.Cmd) (func(), error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

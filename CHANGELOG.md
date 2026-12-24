@@ -3,6 +3,16 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.0]
+
+### Added
+- After `gitsi update`, `gitsi agent open` starts again by itself with the new version, in the same terminal, as soon as no command is
+  running: nothing is cut and there is no need to open it again. With `-ask` it only says so.
+- `gitsi agent open` follows the hub when it changes machine, instead of trying the previous one until it is closed.
+- A devstack component can name in `reads` the files of its repository that take variables: `plan`, `up` and `doctor` warn about each
+  `${NAME}` without a default that the container does not receive, which nobody declared. (#311)
+- The window of `devstack up` or `connect` and `devstack proxy` say when gitsi was updated and how to change version when it suits you.
+
 ## [5.2.0]
 
 ### Added

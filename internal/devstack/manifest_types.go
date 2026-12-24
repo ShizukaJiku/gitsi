@@ -54,7 +54,9 @@ type Component struct {
 	StartsAfter []string `json:"starts_after,omitempty"`
 	Labels      []string `json:"labels"`
 	Required    []string `json:"required"`
-	Debug       string   `json:"debug,omitempty"`
+	// Reads are files of the repository whose ${NAME} without a default must reach the container (undeclaredReads).
+	Reads []string `json:"reads,omitempty"`
+	Debug string   `json:"debug,omitempty"`
 	// ServedBy names the runtime component that answers a virtual destination locally. Selecting a consumer then pulls it in,
 	// the same way requiring a dependency's local backing does; it has no effect while the destination is a remote target.
 	ServedBy string `json:"served_by,omitempty"`

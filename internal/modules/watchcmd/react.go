@@ -266,59 +266,20 @@ func lastLine(out string, err error) string {
 	return err.Error()
 }
 
-// restartEnv marks a terminal watch started by another one that restarts it: when it has to restart, it ends with restartCode
-// and that one starts the new version, so updates do not pile up one waiting process per version in the terminal.
-const (
-	restartEnv  = "GITSI_WATCH_RESTARTER"
-	restartCode = 75
-)
-
-// runWatchChild runs `gitsi watch` in this terminal and returns its exit code (a variable in tests).
-var runWatchChild = func(exe string, env []string) (int, error) {
-	cmd := exec.Command(exe, "watch")
-	cmd.Env = env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err := cmd.Run()
-	var xe *exec.ExitError
-	if errors.As(err, &xe) {
-		return xe.ExitCode(), nil
+// restartSelf starts watch again with the new binary (a variable in tests): in a terminal the dispatcher does it; in the tray it
+// starts a new tray process and this one ends.
+var restartSelf = func(tray bool) error {
+	if !tray {
+		return module.ErrRestart
 	}
-	return 0, err
-}
-
-// restartSelf starts watch again with the new binary (a variable in tests). In the tray it starts a new tray process and this
-// one ends. In a terminal the new version runs in the same one: the first watch starts it and waits, and starts the next one
-// each time it ends asking for a restart, so there are never more than two processes however many updates come.
-var restartSelf = func(env *module.Env, tray bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	if tray {
-		cmd := procx.Detached(exec.Command(exe, "watch", "-tray"))
-		cmd.Env = append(os.Environ(), childEnv+"=1")
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("could not restart watch with the new version: %w", err)
-		}
-		return nil
+	cmd := procx.Detached(exec.Command(exe, "watch", "-tray"))
+	cmd.Env = append(os.Environ(), childEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("could not restart watch with the new version: %w", err)
 	}
-	if os.Getenv(restartEnv) == "1" {
-		return &module.ExitError{Code: restartCode} // the watch that started this one starts the new version
-	}
-	for {
-		code, err := runWatchChild(exe, append(os.Environ(), restartEnv+"=1"))
-		if err != nil {
-			return fmt.Errorf("could not restart watch with the new version: %w", err)
-		}
-		switch code {
-		case restartCode:
-			if exe, err = os.Executable(); err != nil {
-				return err
-			}
-			continue
-		case 0:
-			return nil
-		}
-		return &module.ExitError{Code: code}
-	}
+	return nil
 }

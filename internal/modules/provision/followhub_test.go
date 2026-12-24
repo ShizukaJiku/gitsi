@@ -154,13 +154,16 @@ func (f *followTest) stays(want string) {
 
 func TestAnEdgeFollowsTheHubToItsNewMachine(t *testing.T) {
 	f := newFollowTest(t)
+	if err := f.cfg.Update(func(c *config.Config) error { c.Hub.Pairing = "mine"; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	f.ceded("192.0.2.5", machines.Mandate{Term: 1, Hub: pcAt("192.0.2.1")})
 	f.stays("cannot use it yet") // it does not answer yet
 	f.rules("192.0.2.1", idPC, 0, "C:/new/repos")
 	f.stays("does not say that it is the hub yet")
 	f.rules("192.0.2.1", idPC, 1, "C:/new/repos")
 	f.follows("pc")
-	if h := f.cfg.Hub; h.Host != "192.0.2.1" || h.User != "ana" || h.Port != 0 || h.KeyFile == "" || h.Alias != "gitsi-hub" {
+	if h := f.cfg.Hub; h.Host != "192.0.2.1" || h.User != "ana" || h.Port != 0 || h.KeyFile == "" || h.Alias != "gitsi-hub" || h.Pairing != "mine" {
 		t.Errorf("hub = %+v", h)
 	}
 	if known, err := machines.KnownMandate(); err != nil || known.Term != 1 || known.Hub.ID != idPC {

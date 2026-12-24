@@ -45,6 +45,7 @@ type Runner struct {
 	mu      sync.Mutex
 	last    int
 	running int
+	leaving bool
 	idle    time.Time
 }
 
@@ -90,9 +91,9 @@ func (r *Runner) handle(session context.Context, conn io.ReadWriteCloser) {
 	}
 	go func() { _, _ = io.Copy(io.Discard, rd); cancel() }()
 
-	n, ok := r.begin()
-	if !ok {
-		answer.done(conn, Event{Failure: FailBusy, Message: fmt.Sprintf("%d commands are already running on the edge", MaxRunning)})
+	n, busy := r.begin()
+	if busy != "" {
+		answer.done(conn, Event{Failure: FailBusy, Message: busy})
 		return
 	}
 	defer r.end()
@@ -105,17 +106,34 @@ func (r *Runner) handle(session context.Context, conn io.ReadWriteCloser) {
 	end.Type = EventDone
 	show(end)
 	answer.done(conn, end)
+	select { // the caller leaves when it has the end: until then the session is in use
+	case <-ctx.Done():
+	case <-time.After(waitDelay):
+	}
 }
 
-func (r *Runner) begin() (int, bool) {
+// Leave says whether nothing is running, and then refuses what comes next: the session can end without cutting a command. Whoever asks
+// gives an instant to a refusal on its way. With refuse nothing else starts from now on, while what runs ends.
+func (r *Runner) Leave(refuse bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.running >= MaxRunning {
-		return 0, false
+	r.leaving = r.leaving || refuse || r.running == 0
+	return r.running == 0
+}
+
+// begin gives a command its number, or says why it cannot start.
+func (r *Runner) begin() (n int, busy string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.leaving:
+		return 0, "the session on the edge is closing or changing to a new version of gitsi: run it again in a few seconds"
+	case r.running >= MaxRunning:
+		return 0, fmt.Sprintf("%d commands are already running on the edge", MaxRunning)
 	}
 	r.running++
 	r.last++
-	return r.last, true
+	return r.last, ""
 }
 
 func (r *Runner) end() {
@@ -167,6 +185,12 @@ func (r *Runner) run(ctx context.Context, n int, req Request, emit func(Event)) 
 		}
 		if err := r.Allowed(); err != nil { // the answer may take long
 			return denied(err.Error())
+		}
+		r.mu.Lock()
+		leaving := r.leaving
+		r.mu.Unlock()
+		if leaving {
+			return denied("the session on the edge is closing")
 		}
 	}
 

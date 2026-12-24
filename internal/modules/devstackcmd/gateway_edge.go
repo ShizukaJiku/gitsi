@@ -21,6 +21,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/devstack"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/mailview"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 )
@@ -396,12 +397,18 @@ func connectCommand(r request) string {
 	return "gitsi devstack connect --project " + r.Project + " --env " + r.Environment
 }
 
+// replaced says when gitsi's executable changed on disk (a variable for tests).
+var replaced = install.Replaced
+
+// supervise does not change version by itself after an update: opening the destinations again takes up to a minute, and what runs
+// on the hub would lose them meanwhile. It says so once, and the person picks the moment.
 func supervise(ctx context.Context, env *module.Env, r request, edge edgeGateway) error {
 	closed := func(why string) {
 		if !env.Quiet {
 			fmt.Fprintf(env.Stderr, "%s The stack keeps running without its remote destinations; to open them again: %s\n", why, connectCommand(r))
 		}
 	}
+	updated := replaced(ctx)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -417,6 +424,9 @@ func supervise(ctx context.Context, env *module.Env, r request, edge edgeGateway
 				closed("The edge gateway was stopped.")
 			}
 			return err
+		case <-updated:
+			updated = nil
+			fmt.Fprintf(env.Stderr, "gitsi was updated: the destinations stay open with the previous version. To change it, close this window and run: %s\n", connectCommand(r))
 		case <-ticker.C:
 			if done := reconcileCatalog(ctx, r.Project, edge.call); done {
 				if !env.Quiet {

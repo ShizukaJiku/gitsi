@@ -314,6 +314,11 @@ func TestSetupEdgeWaitsUntilTheHubAdmitsIt(t *testing.T) {
 	if strings.Count(out.String(), "gitsi setup hub -host") != 1 {
 		t.Errorf("the command must be printed once:\n%s", out)
 	}
+	// the address does not say which machine is there: each pairing is another one
+	first := env.Config.Hub.Pairing
+	if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "2222"}); err != nil || first == "" || env.Config.Hub.Pairing == first {
+		t.Errorf("%v: pairing %q after %q", err, env.Config.Hub.Pairing, first)
+	}
 }
 
 func TestSetupEdgeSaysHowToGoOnWhenTheWaitIsCancelled(t *testing.T) {

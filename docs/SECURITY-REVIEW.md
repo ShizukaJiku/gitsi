@@ -53,7 +53,7 @@ is open, the hub runs commands there with that user's rights.
 - `gitsi agent open` (optional, `agentexec` policy, off by default) keeps an outbound SSH session in a terminal over which **the hub
   asks for commands that the edge runs with the user's rights**. It has no list of allowed commands: while it is open, the hub's
   user can do on the edge what the edge's user can. What bounds it: only the user opens it, always in a visible terminal that
-  shows each command and its output; it closes with that terminal, after an hour without use (`-idle`) or when the policy is
+  shows each command and its output (after `gitsi update` on the edge it starts again there with the new version); it closes with that terminal, after an hour without use (`-idle`) or when the policy is
   turned off; closing it ends every process it started; `-ask` asks before each command; and `audit.log` records each command
   line (up to 500 characters), folder, exit code and duration. There is no way to open it from the hub. See
   [`AGENT.md`](AGENT.md).

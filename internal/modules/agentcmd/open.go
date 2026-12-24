@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/agentexec"
+	"github.com/ShizukaJiku/gitsi/internal/config"
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
+	"github.com/ShizukaJiku/gitsi/internal/install"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // Waits between reconnections, and how often idleness and the policy are checked (variables for tests).
@@ -26,6 +29,9 @@ var (
 	retryMax   = time.Minute
 	checkEvery = time.Second
 )
+
+// replaced says when gitsi's executable changed on disk (a variable for tests).
+var replaced = install.Replaced
 
 // errIdle closes a session nobody used.
 var errIdle = errors.New("idle")
@@ -66,7 +72,69 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 		runner.Approve = newApprover(ctx, env.Stdin, scr).approve
 	}
 
+	opened := env.Config.Hub // a copy: following the hub rewrites the configuration
+	updated := replaced(ctx)
+	var watcher sync.WaitGroup
+	defer func() { cancel(nil); watcher.Wait() }()
+	watcher.Go(func() {
+		ticker := time.NewTicker(checkEvery)
+		defer ticker.Stop()
+		leaving := false
+		leave := func(cause error, refuse bool) { // once no command runs
+			if leaving {
+				cancel(closing{cause})
+			}
+			leaving = runner.Leave(refuse)
+		}
+		told := false
+		var unpaired error // once it is, the session has to close
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			if unpaired == nil {
+				_, unpaired = hubNow(opened)
+			}
+			if unpaired != nil {
+				if leave(unpaired, true); !leaving && !told {
+					told = true
+					scr.printf("%v. No other command starts; the session closes when what is running ends.", unpaired)
+				}
+			}
+			select {
+			case <-updated:
+				if unpaired != nil {
+					break
+				}
+				if *ask { // the terminal's input stays with this process: the new one could not ask
+					scr.printf("gitsi was updated: this session goes on with the previous version until you close it and open it again.")
+					updated = nil
+				} else {
+					if leaving {
+						scr.printf("gitsi was updated: this session changes to the new version.")
+					}
+					leave(module.ErrRestart, false)
+				}
+			default:
+			}
+			if err := allowed(policy.AgentExec); err != nil {
+				cancel(closing{err})
+			} else if *idle > 0 && runner.Idle() >= *idle {
+				cancel(closing{errIdle})
+			}
+		}
+	})
+
 	link, _, err := connect(ctx, env, modeExec, agentexec.Capability, cwd)
+	if err != nil && env.Restarted {
+		link, err = reconnect(ctx, env, cwd, scr, *ask, opened, err)
+	}
+	if err != nil && errors.As(context.Cause(ctx), new(closing)) || errors.Is(err, module.ErrRestart) {
+		cancel(closing{err})
+		return ended(ctx, env, scr, *idle)
+	}
 	if err != nil {
 		return err // the first time the user is looking: say it and end
 	}
@@ -85,41 +153,27 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 	}
 	scr.printf("  On the hub: gitsi agent run -- <program> [args]\n")
 
-	var watcher sync.WaitGroup
-	defer func() { cancel(nil); watcher.Wait() }()
-	watcher.Go(func() {
-		ticker := time.NewTicker(checkEvery)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			if err := allowed(policy.AgentExec); err != nil {
-				cancel(closing{err})
-			} else if *idle > 0 && runner.Idle() >= *idle {
-				cancel(closing{errIdle})
-			}
-		}
-	})
-
 	for {
 		_ = runner.Serve(ctx, link)
 		if ctx.Err() != nil {
 			break
 		}
 		scr.printf("The connection with the hub dropped; what was running was stopped. Reconnecting...")
-		if link, err = reconnect(ctx, env, cwd, scr); err != nil {
+		if link, err = reconnect(ctx, env, cwd, scr, *ask, opened, nil); err != nil {
 			cancel(closing{err}) // without effect when ctx had already ended
 			break
 		}
 		scr.printf("Connected again.")
 	}
+	return ended(ctx, env, scr, *idle)
+}
+
+// ended says and records why the session ended.
+func ended(ctx context.Context, env *module.Env, scr *screen, idle time.Duration) error {
 	reason, why := "closed here", closing{}
 	if errors.As(context.Cause(ctx), &why) {
 		if reason = why.Error(); why.error == errIdle {
-			reason = "closed after " + shortDuration(*idle) + " without commands"
+			reason = "closed after " + shortDuration(idle) + " without commands"
 		}
 	}
 	_ = policy.Audit(env.Config.Policy, "agent.close", reason)
@@ -142,26 +196,74 @@ func shortDuration(d time.Duration) string {
 	return s
 }
 
-// reconnect tries until it gets a session, ctx ends, or the failure is one that trying again does not fix.
-func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen) (*gateway.Link, error) {
+// reconnect tries until it gets a session, ctx ends, or the failure is one that trying again does not fix. failed is why the
+// connection just tried did not open, if one was.
+func reconnect(ctx context.Context, env *module.Env, cwd string, scr *screen, ask bool, opened config.Hub, failed error) (*gateway.Link, error) {
 	for wait := retryFirst; ; wait = min(2*wait, retryMax) {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait):
-		}
-		l, _, err := connect(ctx, env, modeExec, agentexec.Capability, cwd)
-		if err == nil {
-			return l, nil
-		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if fault.Permanent(err) {
+		if failed != nil {
+			hub, err := hubNow(opened)
+			if err != nil {
+				return nil, err
+			}
+			if hub != "" && hub == opened.Host { // only the way in changed, such as the key
+				if !ask {
+					scr.printf("The login of this machine on the hub changed: this session opens again with it.")
+					return nil, module.ErrRestart
+				}
+				hub = "" // the previous key works until it is retired
+			}
+			if hub == "" && env.Follow != nil {
+				hub, err = env.Follow(ctx, env.Config, failed)
+				if _, gone := hubNow(opened); gone != nil {
+					return nil, gone
+				}
+			}
+			if hub != "" {
+				if err != nil {
+					scr.printf("%s", agentexec.Printable(err.Error()))
+				}
+				if ask { // the terminal's input stays with this process: another one could not ask
+					return nil, fmt.Errorf("the hub is %s now: open this session again", agentexec.Printable(hub))
+				}
+				scr.printf("The hub is %s now: this session goes on there.", agentexec.Printable(hub))
+				return nil, module.ErrRestart // everything here was made for the hub it had
+			}
+			if err == nil && fault.Permanent(failed) {
+				return nil, failed
+			}
+			scr.printf("Not yet: %v", errors.Join(failed, err))
+		}
+		if !transport.Sleep(ctx, wait) {
+			return nil, ctx.Err()
+		}
+		if _, err := hubNow(opened); err != nil {
 			return nil, err
 		}
-		scr.printf("Not yet: %v", err)
+		var link *gateway.Link
+		if link, _, failed = connect(ctx, env, modeExec, agentexec.Capability, cwd); failed == nil {
+			return link, nil
+		}
 	}
+}
+
+// hubNow is the hub this machine uses now when it is not the one the session was opened with, which then changed machine or login, and
+// "" when it is the same. It fails when a person paired this machine with another one meanwhile: that one was given no session.
+func hubNow(opened config.Hub) (string, error) {
+	cfg, err := liveConfig()
+	switch {
+	case err != nil: // being written: the next look tells
+		return "", nil
+	case cfg.Role != config.RoleEdge:
+		return "", errors.New("this machine is the hub now")
+	case cfg.Hub.Pairing != opened.Pairing: // also at the same address: another machine may have it now
+		return "", fmt.Errorf("this machine was paired again, with %s: open the session again for that hub", agentexec.Printable(cfg.Hub.Host))
+	case cfg.Hub.SameHub(opened):
+		return "", nil
+	}
+	return cfg.Hub.Host, nil
 }
 
 // screen prints what the session does. Several commands may write at once: every line carries its command's number and only whole
