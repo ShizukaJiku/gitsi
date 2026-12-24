@@ -20,7 +20,7 @@ func lockOS(work string) (func(), error) {
 	handle, err := syscall.CreateFile(path, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil,
 		syscall.OPEN_ALWAYS, syscall.FILE_ATTRIBUTE_NORMAL, 0)
 	if errors.Is(err, syscall.Errno(32)) { // ERROR_SHARING_VIOLATION
-		return nil, errBusy
+		return nil, ErrBusy
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock devstack workspace: %w", err)

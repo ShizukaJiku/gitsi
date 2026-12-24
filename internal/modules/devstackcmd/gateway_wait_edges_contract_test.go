@@ -23,7 +23,7 @@ func TestEdgeSelectionLockAndWaitFailures(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := waitEdgeSelectionLock(ctx, "shop"); err == nil {
+	if _, err := waitEdgeSelectionLock(ctx, io.Discard, "shop"); err == nil {
 		t.Fatal("wait returned a lock with invalid gateway options")
 	}
 }
@@ -38,7 +38,7 @@ func TestWaitEdgeSelectionLockRetriesAfterBusyLock(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		release()
 	}()
-	unlock, err := waitEdgeSelectionLock(t.Context(), "busy")
+	unlock, err := waitEdgeSelectionLock(t.Context(), io.Discard, "busy")
 	if err != nil {
 		t.Fatal(err)
 	}

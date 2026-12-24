@@ -240,7 +240,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		printEdgeGateway(bound, env, r.req)
 		return nil
 	}
-	release, err := waitEdgeSelectionLock(bound, r.req.Project)
+	release, err := waitEdgeSelectionLock(bound, r.env.Stderr, r.req.Project)
 	if err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 }
 
 func (r *edgeRun) stop(bound context.Context) error {
-	release, err := waitEdgeSelectionLock(bound, r.req.Project)
+	release, err := waitEdgeSelectionLock(bound, r.env.Stderr, r.req.Project)
 	if err != nil {
 		return err
 	}

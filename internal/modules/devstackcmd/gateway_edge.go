@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -32,13 +33,22 @@ func edgeSelectionLock(project string) (func(), error) {
 	return devstack.LockProject(filepath.Join(opts.Directory, "devstack", project, "selection"))
 }
 
-func waitEdgeSelectionLock(ctx context.Context, project string) (func(), error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+// waitEdgeSelectionLock waits for another command of this machine on the project, such as a connect that is still opening the
+// destinations, which takes about a minute over a VPN.
+func waitEdgeSelectionLock(ctx context.Context, w io.Writer, project string) (func(), error) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	for {
+	for said := false; ; {
 		release, err := edgeSelectionLock(project)
 		if err == nil {
 			return release, nil
+		}
+		if !errors.Is(err, devstack.ErrBusy) {
+			return nil, err
+		}
+		if !said {
+			fmt.Fprintf(w, "Waiting up to 90 s for another command on this machine: %v\n", err)
+			said = true
 		}
 		select {
 		case <-ctx.Done():

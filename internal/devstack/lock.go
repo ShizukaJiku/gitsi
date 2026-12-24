@@ -14,8 +14,8 @@ import (
 // workspace busy. Empty means the command line of the process.
 var Holder string
 
-// errBusy is returned by the platform lock when another handle holds the workspace.
-var errBusy = errors.New("workspace busy")
+// ErrBusy is returned by the platform lock when another handle holds the workspace.
+var ErrBusy = errors.New("workspace busy")
 
 type holderInfo struct {
 	Who   string    `json:"who"`
@@ -26,7 +26,7 @@ type holderInfo struct {
 // file itself cannot be read while it is held (Windows opens it without sharing).
 func lock(work string) (func(), error) {
 	release, err := lockOS(work)
-	if errors.Is(err, errBusy) {
+	if errors.Is(err, ErrBusy) {
 		return nil, busyError(work)
 	}
 	if err != nil {
@@ -44,13 +44,23 @@ func lock(work string) (func(), error) {
 }
 
 func busyError(work string) error {
-	msg := "another operation is deploying " + filepath.Base(work)
+	project := filepath.Base(work)
+	if project == "selection" { // the edge's lock is inside the project's folder
+		project = filepath.Base(filepath.Dir(work))
+	}
+	msg := "another operation is deploying " + project
 	var h holderInfo
 	if data, err := os.ReadFile(filepath.Join(work, ".lock.holder")); err == nil && json.Unmarshal(data, &h) == nil && h.Who != "" {
 		msg += fmt.Sprintf(" (%s, since %s)", clean(h.Who), h.Since.Format("15:04:05"))
 	}
-	return errors.New(msg + "; wait for it to finish and run the command again")
+	return busy(msg + "; wait for it to finish and run the command again")
 }
+
+// busy says who holds the workspace, and is ErrBusy.
+type busy string
+
+func (b busy) Error() string { return string(b) }
+func (busy) Unwrap() error   { return ErrBusy }
 
 // clean drops control characters from text read from a file another process wrote.
 func clean(s string) string {

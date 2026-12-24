@@ -278,12 +278,19 @@ func TestDoctorSendsTheHubAProjectThatIsNotRegistered(t *testing.T) {
 func TestDoctorOfAProjectNotRegisteredKeepsToThisMachine(t *testing.T) {
 	t.Setenv("GITSI_GATEWAY_DIR", t.TempDir())
 	source := filepath.Join(t.TempDir(), "devstack.yml")
-	const content = `{"x-devstack":{"version":1,"project":"shop","mode":"hub","environments":{"dev":{}},"components":{"api":{"kind":"virtual"}},"selections":{"default":["api"]}}}`
+	const content = `{"x-devstack":{"version":1,"project":"shop","mode":"hub","compose":{"g":{"files":["compose.yml"]}},"routing":{"proxy":"proxy","routes":{}},"environments":{"dev":{"targets":{"db":{"address_var":"DB_ADDR","port":19001}}}},"components":{"api":{"kind":"virtual","requires":["db"]},"db":{"kind":"virtual"},"proxy":{"kind":"infra","group":"g","service":"proxy"}},"selections":{"default":["api"]}}}`
 	if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(source), "compose.yml"), []byte(`{"services":{"proxy":{"image":"proxy:1"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h := &hubFake{ops: map[string]hubop.Handler{"devstack.doctor": answer(doctorReply{Bundle: true,
-		Findings: []devstack.Finding{{Side: "hub", Level: "blocking", Subject: "api", Key: "DB_PASSWORD", Message: "missing"}}})}}
+		Findings: []devstack.Finding{{Side: "hub", Level: "blocking", Subject: "api", Key: "DB_PASSWORD", Message: "missing"},
+			{Side: "edge", Level: "blocking", Subject: "db", Key: "DB_ADDR", Message: "missing"}}}),
+		"devstack.setvalues": func(context.Context, json.RawMessage, func(hubop.Event)) (any, error) {
+			return nil, errors.New("no project shop is registered")
+		}}}
 	env, _, _ := edgeEnv(h)
 	env.Quiet, env.Config.Policy.Audit, env.Config.Policy.AllowSend = true, false, true
 	store := &mailbox.Store{Root: t.TempDir()}
@@ -294,11 +301,11 @@ func TestDoctorOfAProjectNotRegisteredKeepsToThisMachine(t *testing.T) {
 	}
 	e := devstack.Engine{Env: "dev", Manifest: manifest, Work: t.TempDir()}
 	values := filepath.Join(t.TempDir(), ".env")
-	if err := os.WriteFile(values, []byte("DB_PASSWORD=x\n"), 0o600); err != nil {
+	if err := os.WriteFile(values, []byte("DB_PASSWORD=x\nDB_ADDR=db.example.test:5432\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	findings, err := checkEdge(t.Context(), env, &e, devstack.Plan{}, request{Project: "shop"}, "", source, fixMode{file: values})
-	if err != nil || !devstack.Blocks(findings) || !slices.Equal(h.calls, []string{"devstack.doctor"}) {
+	if err != nil || !devstack.Blocks(findings) || !slices.Equal(h.calls, []string{"devstack.doctor", "devstack.setvalues", "devstack.doctor"}) || e.EdgeValue("DB_ADDR") != "db.example.test:5432" {
 		t.Fatalf("%+v %v calls %v", findings, err, h.calls)
 	}
 	h.calls = nil

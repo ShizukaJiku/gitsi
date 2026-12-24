@@ -224,7 +224,7 @@ func interactive(env *module.Env) bool {
 // fixValues corrects the values the findings say are missing or invalid, once: from a file (.env or JSON) when one is given or
 // the person names one, taking only the keys it needs, and then asking for each one still missing. What the edge reads
 // (addresses, TLS names, check paths) is typed in the open; what the hub reads is typed hidden; an empty answer skips the key.
-// Everything goes through storeValues, so the hub is asked first and a refusal writes nothing. It returns how many were stored.
+// The hub is asked first; when it refuses, an edge still stores what itself reads and says so. It returns how many were stored.
 func fixValues(ctx context.Context, env *module.Env, e devstack.Engine, edge bool, project, file string, findings []devstack.Finding) (int, error) {
 	subjects := map[string][]string{}
 	for _, f := range findings {
@@ -284,7 +284,19 @@ func fixValues(ctx context.Context, env *module.Env, e devstack.Engine, edge boo
 	if len(values) == 0 {
 		return 0, nil
 	}
-	return len(values), storeValues(ctx, env, e, edge, project, values)
+	err := storeValues(ctx, env, e, edge, project, values)
+	if err == nil || !edge {
+		return len(values), err
+	}
+	// the hub refuses those of a project that is not registered there: this machine's are stored anyway, and the report goes on
+	maps.DeleteFunc(values, func(key, _ string) bool { return scope[key] != devstack.ScopeEdge && scope[key] != devstack.ScopeBoth })
+	if len(values) > 0 {
+		if local := e.UpdateValues(true, values); local != nil {
+			return 0, errors.Join(err, local)
+		}
+	}
+	fmt.Fprintf(env.Stderr, "Only the %d value(s) of this machine are stored: %v\n", len(values), err)
+	return len(values), nil
 }
 
 // checkEdge is the preflight `doctor` and `up` share on an edge. When the mode allows it, it fixes what is missing, stores it and
@@ -303,11 +315,7 @@ func checkEdge(ctx context.Context, env *module.Env, e *devstack.Engine, p devst
 	if !mode.on {
 		return findings, nil
 	}
-	fixable := findings
-	if revision == "" { // the hub stores values only for a registered project: the report says which ones it lacks
-		fixable = slices.DeleteFunc(slices.Clone(findings), func(f devstack.Finding) bool { return f.Side == "hub" })
-	}
-	n, err := fixValues(ctx, env, *e, true, req.Project, mode.file, fixable)
+	n, err := fixValues(ctx, env, *e, true, req.Project, mode.file, findings)
 	if err != nil || n == 0 {
 		return findings, err
 	}
