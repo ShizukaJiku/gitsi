@@ -65,6 +65,60 @@ func edgeGatewayID(env *module.Env, project string) (string, []byte, error) {
 	return fmt.Sprintf("ds-%x", hash[:8]), key, nil
 }
 
+// edgeGatewayOptions is where this edge's gateway for the project runs, which any terminal of the machine works out, and its key.
+func edgeGatewayOptions(env *module.Env, project string) (gateway.Options, []byte, error) {
+	id, key, err := edgeGatewayID(env, project)
+	if err != nil {
+		return gateway.Options{}, nil, err
+	}
+	opts, err := gateway.LocalOptions()
+	if err != nil {
+		return opts, nil, err
+	}
+	opts.Edge, opts.ID, opts.IdentityFile, opts.Who = true, id, env.Config.Hub.KeyFile, mailview.Me()
+	opts.Directory = filepath.Join(opts.Directory, "devstack", project)
+	prefix, _ := hex.DecodeString(id[3:7]) // the id's first two bytes, as the port was always derived
+	port := 20000 + (int(prefix[0])*256+int(prefix[1]))%20000
+	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
+	return opts, key, nil
+}
+
+func stopGatewayCommand(r request) string {
+	return "gitsi devstack connect --project " + r.Project + " --env " + r.Environment + " -stop"
+}
+
+// stopEdgeGateway closes what an up or a connect of this machine keeps open for the project; that command then ends.
+func stopEdgeGateway(ctx context.Context, env *module.Env, project string) error {
+	opts, _, err := edgeGatewayOptions(env, project)
+	if err != nil {
+		return err
+	}
+	_, err = gateway.Call(ctx, opts, gateway.Command{Verb: "down"})
+	if errors.Is(err, gateway.ErrNotRunning) {
+		fmt.Fprintf(env.Stdout, "No terminal of this machine keeps the destinations of %s open.\n", project)
+		return nil
+	}
+	if err != nil {
+		return gateway.Blocked(opts, err)
+	}
+	fmt.Fprintf(env.Stdout, "The remote destinations of %s are closed; the stack keeps running on the hub.\n", project)
+	return nil
+}
+
+// printEdgeGateway says that a process of this machine keeps the project's destinations open, and how to end it.
+func printEdgeGateway(ctx context.Context, env *module.Env, r request) {
+	opts, _, err := edgeGatewayOptions(env, r.Project)
+	if err != nil {
+		return
+	}
+	raw, err := gateway.Call(ctx, opts, gateway.Command{Verb: "status"})
+	var status struct{ PID int }
+	if err != nil || json.Unmarshal(raw, &status) != nil {
+		return
+	}
+	fmt.Fprintf(env.Stdout, "Edge gateway: open on this machine (PID %d); `%s` closes it and leaves the stack running\n", status.PID, stopGatewayCommand(r))
+}
+
 // servedElsewhere turns the values this edge lacks for a destination that another edge serves, or served, into one line naming
 // that edge: its addresses live on that machine (the one that reaches them), and typing them here would not make them reachable
 // (#58). me is this edge's gateway id; listeners, what the hub's gateway reports.
@@ -145,11 +199,11 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 		t := e.Manifest.Environments[e.Env].Targets[entry.Name]
 		targets = append(targets, destination{entry.Name, gateway.DevstackListenerName(e.Manifest.Project, entry.Name), t, e.EdgeValue(t.AddressVar)})
 	}
-	id, key, err := edgeGatewayID(env, e.Manifest.Project)
+	opts, key, err := edgeGatewayOptions(env, e.Manifest.Project)
 	if err != nil {
 		return session, err
 	}
-	identity := env.Config.Hub.KeyFile
+	id := opts.ID
 	hub := func(ctx context.Context, cmd gateway.Command) (json.RawMessage, error) {
 		req := r
 		req.Verb, req.Command = "gateway", cmd
@@ -165,17 +219,7 @@ func connectGateway(ctx, setup context.Context, env *module.Env, e devstack.Engi
 			return session, err
 		}
 	}
-	opts, err := gateway.LocalOptions()
-	if err != nil {
-		return session, err
-	}
-	opts.Edge, opts.ID, opts.IdentityFile, opts.Who = true, id, identity, mailview.Me()
 	opts.Providers = providers
-	opts.Directory = filepath.Join(opts.Directory, "devstack", e.Manifest.Project)
-	prefix, _ := hex.DecodeString(id[3:7]) // the id's first two bytes, as the port was always derived
-	port := 20000 + (int(prefix[0])*256+int(prefix[1]))%20000
-	opts.Control = "127.0.0.1:" + strconv.Itoa(port)
-
 	opts.Allowed = func() bool {
 		current, err := config.Load()
 		return err == nil && current.Role == config.RoleEdge && current.Policy.AllowGateway
@@ -327,9 +371,6 @@ func connected(ctx context.Context, env *module.Env, r request, edge edgeGateway
 }
 
 func supervise(ctx context.Context, env *module.Env, project string, edge edgeGateway) error {
-	if !env.Quiet {
-		fmt.Fprintln(env.Stderr, "The edge gateway runs in this session while remote destinations are selected.")
-	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -337,6 +378,9 @@ func supervise(ctx context.Context, env *module.Env, project string, edge edgeGa
 		case <-ctx.Done():
 			return nil
 		case err := <-edge.watch:
+			if err == nil && !env.Quiet {
+				fmt.Fprintln(env.Stderr, "The edge gateway was stopped; the stack keeps running without its remote destinations.")
+			}
 			return err
 		case <-ticker.C:
 			if done := reconcileCatalog(ctx, project, edge.call); done {

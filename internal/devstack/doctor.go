@@ -139,6 +139,9 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		out = append(out, Finding{Side: "hub", Level: "warning", Message: message,
 			Fix: "override the variable in the Compose files of the stack, or declare that host as a dependency"})
 	}
+	for _, message := range e.unsentMounts(p) {
+		out = append(out, Finding{Side: "hub", Level: "warning", Message: message})
+	}
 	services, models := map[string][]string{}, map[string][]byte{} // one Compose call per group, not per service
 	for _, item := range p.Components {
 		if item.Compose != "" {
@@ -165,6 +168,9 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		c := e.Manifest.Components[item.Name]
 		model := models[c.Group]
 		for _, source := range missingBindSources(model, c.Service) {
+			if e.unsent(source) != "" {
+				continue // reported by unsentMounts
+			}
 			out = append(out, Finding{Side: "hub", Level: "warning", Subject: item.Name,
 				Message: item.Name + ": bind mount source " + source + " does not exist on the hub; Docker would create an empty directory owned by root"})
 		}

@@ -132,7 +132,11 @@ func serveClient(ctx context.Context, conn net.Conn, key string, link *gateway.L
 	_ = gateway.Relay(ctx, conn, stream)
 }
 
-// live reads the published sessions, oldest first, and deletes the files of those whose port no longer answers.
+// dial is a variable for tests.
+var dial = net.DialTimeout
+
+// live reads the published sessions, oldest first, and deletes the files of those whose port refuses the
+// connection.
 func live(dir string) ([]record, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -153,10 +157,15 @@ func live(dir string) ([]record, error) {
 		}
 		var rec record
 		if json.Unmarshal(data, &rec) == nil && ident.Valid(rec.Edge) {
-			if conn, err := net.DialTimeout("tcp", rec.address(), time.Second); err == nil {
+			conn, err := dial("tcp", rec.address(), time.Second)
+			if err == nil {
 				conn.Close()
 				out = append(out, rec)
 				continue
+			}
+			var slow net.Error
+			if errors.As(err, &slow) && slow.Timeout() {
+				continue // a busy hub: the session may be alive, and it publishes its file only once
 			}
 		}
 		removeIf(path, data)

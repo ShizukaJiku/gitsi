@@ -24,6 +24,7 @@ type composeService struct {
 	ContainerName string          `json:"container_name"`
 	Environment   json.RawMessage `json:"environment"`
 	Networks      json.RawMessage `json:"networks"`
+	Volumes       json.RawMessage `json:"volumes"`
 }
 
 type composeModel struct {

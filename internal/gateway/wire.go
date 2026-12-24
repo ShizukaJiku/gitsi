@@ -185,7 +185,10 @@ func Call(ctx context.Context, o Options, cmd Command) (json.RawMessage, error) 
 	}
 	result, err := read(conn)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s: %w (%w)", o.Control, errNoGateway, err)
 	}
 	if result.Failure == wrongKey {
 		return nil, fmt.Errorf("%s: %w", o.Control, errOtherGateway)

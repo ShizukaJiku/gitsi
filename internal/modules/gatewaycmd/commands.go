@@ -187,7 +187,7 @@ func run(ctx context.Context, env *module.Env, def definition, args []string) er
 		}
 	}
 	if err != nil {
-		return err
+		return gateway.Blocked(local, err)
 	}
 	if env.Quiet && !env.JSON {
 		return nil

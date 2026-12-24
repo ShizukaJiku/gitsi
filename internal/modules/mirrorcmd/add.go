@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -104,8 +105,8 @@ func merge(m config.Mirror, add []config.MirrorRepo) (config.Mirror, error) {
 			continue
 		}
 		cur := out.Repos[i]
-		if cur.URL != r.URL {
-			return m, fmt.Errorf("mirror %s already follows %s: to change its origin, first gitsi mirror rm %s", cur.Name, cur.URL, cur.Name)
+		if originKey(cur.URL) != originKey(r.URL) {
+			return m, fmt.Errorf("mirror %s already follows %s, and now it is asked to follow %s: to change its origin, run gitsi mirror rm %s and then this command again", cur.Name, cur.URL, r.URL, cur.Name)
 		}
 		cur.Branches = slices.Clone(cur.Branches)
 		for _, b := range r.Branches {
@@ -119,6 +120,18 @@ func merge(m config.Mirror, add []config.MirrorRepo) (config.Mirror, error) {
 		return m, err
 	}
 	return out, nil
+}
+
+// originKey is an origin URL without what does not change the repository it names: a final slash or .git, and the host's case.
+func originKey(raw string) string {
+	raw = strings.TrimSuffix(strings.TrimRight(raw, "/"), ".git")
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		u.Host = strings.ToLower(u.Host)
+		return u.String()
+	}
+	host, path, _ := strings.Cut(raw, ":") // user@host:path
+	at := strings.LastIndex(host, "@") + 1
+	return host[:at] + strings.ToLower(host[at:]) + ":" + path
 }
 
 // prepare makes sure the bridge repo exists (creating it like share does) and seeds the local bare with the bridge's objects, so

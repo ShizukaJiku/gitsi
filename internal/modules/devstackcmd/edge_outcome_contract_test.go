@@ -83,8 +83,10 @@ func TestSuperviseReturnsOnContextOrGatewayTermination(t *testing.T) {
 	if err := supervise(ctx, env, "shop", edgeGateway{}); err != nil {
 		t.Fatalf("supervise canceled context = %v", err)
 	}
-	if !strings.Contains(stderr.String(), "runs in this session") {
-		t.Fatalf("supervision notice missing: %q", stderr.String())
+	stopped := make(chan error, 1)
+	stopped <- nil
+	if err := supervise(t.Context(), env, "shop", edgeGateway{watch: stopped}); err != nil || !strings.Contains(stderr.String(), "the stack keeps running") {
+		t.Fatalf("supervise stopped from another terminal = %v, %q", err, stderr.String())
 	}
 	want := errors.New("gateway session ended")
 	watch := make(chan error, 1)
