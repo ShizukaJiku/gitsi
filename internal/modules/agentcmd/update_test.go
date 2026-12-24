@@ -79,7 +79,7 @@ func TestOpenThatChangedVersionWaitsForTheHubAndFollowsIt(t *testing.T) {
 	}
 	// a hub that a person paired meanwhile does not get the session of another
 	pairing = "other"
-	if err := openCmd(t.Context(), env, nil); err == nil || !strings.Contains(err.Error(), "paired with another hub, laptop") {
+	if err := openCmd(t.Context(), env, nil); err == nil || !strings.Contains(err.Error(), "paired again, with laptop") {
 		t.Fatalf("%v", err)
 	}
 	role = config.RoleHub
@@ -142,7 +142,7 @@ func TestOpenClosesWhenThisMachineIsPairedWithAnotherHub(t *testing.T) {
 	if err := <-ran; err != nil || out.String() != "one\ntwo\n" {
 		t.Fatalf("it cut the command: %v %q", err, out)
 	}
-	if err := o.end(t); err == nil || !strings.Contains(err.Error(), "paired with another hub") {
+	if err := o.end(t); err == nil || !strings.Contains(err.Error(), "paired again") {
 		t.Fatalf("agent open ended with %v", err)
 	}
 }

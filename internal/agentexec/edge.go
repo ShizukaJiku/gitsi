@@ -186,6 +186,12 @@ func (r *Runner) run(ctx context.Context, n int, req Request, emit func(Event)) 
 		if err := r.Allowed(); err != nil { // the answer may take long
 			return denied(err.Error())
 		}
+		r.mu.Lock()
+		leaving := r.leaving
+		r.mu.Unlock()
+		if leaving {
+			return denied("the session on the edge is closing")
+		}
 	}
 
 	cmd, err := command(req)

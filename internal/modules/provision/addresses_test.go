@@ -2,6 +2,7 @@ package provision
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -97,6 +98,10 @@ func TestConfigSetHubAddresses(t *testing.T) {
 	}
 	paired := env.Config.Hub.Pairing
 	defer func() {
+		env.Config.Hub.Addresses = nil
+		if err := errors.Join(setSetting(env, "hub.addresses", "192.0.2.9,192.0.2.10"), setSetting(env, "hub.host", "192.0.2.10")); err != nil {
+			t.Error(err)
+		}
 		if env.Config.Hub.Pairing != paired {
 			t.Error("its addresses are not another hub")
 		}

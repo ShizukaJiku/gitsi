@@ -87,13 +87,16 @@ func openCmd(ctx context.Context, env *module.Env, args []string) error {
 			leaving = runner.Leave(refuse)
 		}
 		told := false
+		var unpaired error // once it is, the session has to close
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			}
-			_, unpaired := hubNow(opened)
+			if unpaired == nil {
+				_, unpaired = hubNow(opened)
+			}
 			if unpaired != nil {
 				if leave(unpaired, true); !leaving && !told {
 					told = true
@@ -256,7 +259,7 @@ func hubNow(opened config.Hub) (string, error) {
 	case cfg.Role != config.RoleEdge:
 		return "", errors.New("this machine is the hub now")
 	case cfg.Hub.Pairing != opened.Pairing: // also at the same address: another machine may have it now
-		return "", fmt.Errorf("this machine was paired with another hub, %s: open the session again for that one", agentexec.Printable(cfg.Hub.Host))
+		return "", fmt.Errorf("this machine was paired again, with %s: open the session again for that hub", agentexec.Printable(cfg.Hub.Host))
 	case cfg.Hub.SameHub(opened):
 		return "", nil
 	}

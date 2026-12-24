@@ -280,7 +280,7 @@ func TestAnEmptyInputIsNotInteractive(t *testing.T) {
 }
 
 func TestSetupEdgeWaitsUntilTheHubAdmitsIt(t *testing.T) {
-	env, out, home := edgeEnv(t)
+	env, out, _ := edgeEnv(t)
 	withInteractive(t, true)
 	tries := 0
 	// the scan fails while the firewall ignores this machine, and works once it is admitted
@@ -314,27 +314,10 @@ func TestSetupEdgeWaitsUntilTheHubAdmitsIt(t *testing.T) {
 	if strings.Count(out.String(), "gitsi setup hub -host") != 1 {
 		t.Errorf("the command must be printed once:\n%s", out)
 	}
-	// the same hub again is the same pairing, and another login on it is not
+	// the address does not say which machine is there: each pairing is another one
 	first := env.Config.Hub.Pairing
-	pinned := []byte(transport.HostKeyName("192.0.2.1", 2222) + " " + edPub + "\n") // as its first connection leaves it
-	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), pinned, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, user := range []string{"ana", "bob"} {
-		if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", user, "-port", "2222"}); err != nil {
-			t.Fatal(err)
-		}
-		if got := env.Config.Hub.Pairing; got == "" || (got == first) != (user == "ana") {
-			t.Errorf("%s: pairing %q, was %q", user, got, first)
-		}
-	}
-	// another machine at the same address, with its key given
-	first = env.Config.Hub.Pairing
-	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", "bob", "-port", "2222", "-hostkey", edFP}); err != nil || env.Config.Hub.Pairing == first {
-		t.Errorf("%v: another machine kept the pairing", err)
+	if err := initCmd(context.Background(), env, []string{"-host", "192.0.2.1", "-user", "ana", "-port", "2222"}); err != nil || first == "" || env.Config.Hub.Pairing == first {
+		t.Errorf("%v: pairing %q after %q", err, env.Config.Hub.Pairing, first)
 	}
 }
 
