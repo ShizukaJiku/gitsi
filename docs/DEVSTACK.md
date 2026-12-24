@@ -86,7 +86,8 @@ x-devstack:
 ```
 
 - A profile accepts `address`, `provider`, `port`, `network`, `protocol`, `consumers` and `check`. `port` (the listener on the
-  hub's gateway) is derived from the name when omitted, and `network` from `routing.connect_network`; `protocol` and
+  hub's gateway) is derived from the name when omitted (two projects of one hub that run at once and share a dependency's name need a
+  `port` in one of them), and `network` from `routing.connect_network`; `protocol` and
   `consumers` are derived as for any target.
 - `served_by` names a runtime component that answers the dependency locally: selecting a consumer pulls it in (as a local
   backing), with no effect while the dependency is a remote target.

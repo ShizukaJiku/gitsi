@@ -248,7 +248,8 @@ func validate(cfg configuration, edge bool, networks map[string]network) error {
 		}
 		addr := bindAddress(entry, networks)
 		if bound[addr] {
-			return fmt.Errorf("duplicate listener address %s", addr)
+			// two projects with a dependency of the same name derive the same port for it
+			return fmt.Errorf("duplicate listener address %s: another listener of this gateway uses it (in a devstack, stop the other project or give the dependency another port in devstack.yml)", addr)
 		}
 		bound[addr] = true
 		if entry.Active != "local" && entry.Active != "edge" {
