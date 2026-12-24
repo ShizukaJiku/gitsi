@@ -41,7 +41,7 @@ type method struct{ name, command string }
 // launchFromHubConfig starts the server on the hub WITHOUT the edge knowing any path: the command itself reads the hub's
 // configuration (~/.gitsi/config.json, always in the user's home folder) to learn where gitsi lives, and falls back to the default
 // folder. The hub (config.home) decides where the binary is, not the edge.
-const launchFromHubConfig = `$c = $null; try { $c = Get-Content -Raw -LiteralPath (Join-Path $env:USERPROFILE '.gitsi\config.json') -ErrorAction Stop | ConvertFrom-Json } catch { }; ` +
+const launchFromHubConfig = `$c = $null; try { $c = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $env:USERPROFILE '.gitsi\config.json') -ErrorAction Stop | ConvertFrom-Json } catch { }; ` +
 	`$h = if ($c -and $c.home) { $c.home } else { Join-Path $env:USERPROFILE '.gitsi' }; & (Join-Path $h 'gitsi.exe') serve --stdio`
 
 // launchMethods are the ways to start the server in the hub's shell, in order: PowerShell's on Windows, sh's elsewhere, both

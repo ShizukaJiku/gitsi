@@ -3,6 +3,20 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.3.1]
+
+### Fixed
+- `watch` announces everything once and only what is new (#316): the same file sent again, an item that was first for another machine, a
+  notice whose file was in use, branches with accented letters or `# + @ , =`, and what the new folders hold after `config set home`. It no
+  longer repeats old jobs when there are over 500, nor announces another hub's as new after pairing with it, nor a branch that git was
+  packing or updating at that moment.
+- A long automatic `take` or `update` does not end a healthy session of `watch`.
+- Turning automatic updates on installs the version already announced.
+- After an operation without an answer, the next command does not wait for the same dead connection; and when the hub's gitsi or
+  configuration changes, `watch` opens again the connection that carries the commands.
+- `gitsi edges` does not show as disconnected an edge that has just connected again.
+- An edge starts the hub's gitsi also when its `config.home` has accented letters.
+
 ## [5.3.0]
 
 ### Added

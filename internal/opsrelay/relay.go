@@ -40,6 +40,7 @@ type Relay struct {
 	// carried counts the sessions the link carries now; drained, when set, closes the link once that count reaches zero.
 	carried int
 	drained func()
+	unlink  func() // closes link
 	key     string
 	conn    chan struct{} // slots for clients at once
 }
@@ -174,6 +175,7 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 		_ = enc.Encode(message{T: "unavailable"})
 		return
 	}
+	started := time.Now()
 	id, call, err := s.start(body)
 	if err != nil {
 		t := "unavailable"
@@ -216,6 +218,7 @@ func (r *Relay) client(ctx context.Context, c net.Conn) {
 			s.cancel(id)
 			return
 		case <-timeout.C: // the hub did not answer in time: the CLI reports it unanswered, as with a broken ssh
+			s.doubt(started)
 			s.cancel(id)
 			_ = enc.Encode(message{T: "lost"})
 			return
@@ -248,7 +251,8 @@ type session struct {
 	dead chan struct{}
 	once sync.Once
 
-	retired bool // the hub takes no more operations here: it ends once live is empty
+	retired bool      // no more operations go here: it ends once live is empty
+	heard   time.Time // the last frame of the hub
 }
 
 type call struct {
@@ -315,6 +319,14 @@ func (s *session) endIfRetired() {
 	}
 }
 
+// doubt retires a session that has said nothing since an operation without an answer started: the connection may be dead, and the
+// next command must not wait for it too.
+func (s *session) doubt(since time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retired = s.retired || s.heard.Before(since)
+}
+
 func (s *session) cancel(id uint32) { _ = s.write(proto.KindOpCancel, cancelFrame{S: id}) }
 
 func (s *session) read() {
@@ -332,6 +344,7 @@ func (s *session) read() {
 			return
 		}
 		s.mu.Lock()
+		s.heard = time.Now()
 		c := s.live[o.S]
 		s.retired = s.retired || o.Retire
 		s.endIfRetired()

@@ -85,8 +85,8 @@ func HubHandler(env *module.Env) (hub.Router, []string) {
 			}
 		},
 		Beat: func() bool {
-			if now, err := loadConfig(); err == nil && now.Role != config.RoleHub {
-				return false
+			if now, err := loadConfig(); err == nil && (now.Role != config.RoleHub || layout.ForHub(now, home) != lay) {
+				return false // the edge connects again, to the folders of now
 			}
 			copyIfDue(env.Config)
 			return true
@@ -278,12 +278,14 @@ func (s *session) runEdge(ctx context.Context) error {
 			}
 			return r.react(ctx, e)
 		},
-		StatePath: filepath.Join(home, ".gitsi", "watch-state.json"),
-		Out:       s.out,
-		Audit:     s.audit,
-		Reserves:  machines.KeepReserves,
-		Quit:      s.quitHint(),
-		State:     s.setConnected,
+		StatePath:  filepath.Join(home, ".gitsi", "watch-state.json"),
+		Hub:        env.Config.Hub.Pairing,
+		AutoUpdate: r.autoUpdate,
+		Out:        s.out,
+		Audit:      s.audit,
+		Reserves:   machines.KeepReserves,
+		Quit:       s.quitHint(),
+		State:      s.setConnected,
 	}
 	if s.clipOn {
 		c.Clip = func() bool { return hubClip.Load() }

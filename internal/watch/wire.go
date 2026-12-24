@@ -14,6 +14,7 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/ident"
 	"github.com/ShizukaJiku/gitsi/internal/machines"
+	"github.com/ShizukaJiku/gitsi/internal/safe"
 )
 
 // Cap is the capability a hub that can serve watch announces in its greeting.
@@ -45,8 +46,9 @@ type Request struct {
 	Jobs      []string `json:"jobs"`         // jobs whose end was already notified
 	// Heads are the bridge branch tips the edge already knows: "repo/branch" -> commit.
 	Heads     map[string]string `json:"heads"`
-	First     bool              `json:"first"`     // no saved state: asks for a baseline
-	Reactions []string          `json:"reactions"` // active reactions (names only, for 'gitsi edges')
+	AnyBranch bool              `json:"any_branch,omitempty"` // it takes every branch name gitsi does; before 5.3.1, only oldBranchRe's
+	First     bool              `json:"first"`                // no saved state: asks for a baseline
+	Reactions []string          `json:"reactions"`            // active reactions (names only, for 'gitsi edges')
 
 	// The shared clipboard (docs/CLIP.md). Clip asks for it; the rest only matters then.
 	Clip bool `json:"clip,omitempty"`
@@ -83,18 +85,18 @@ type Event struct {
 func HeadKey(repo, branch string) string { return repo + "/" + branch }
 
 var (
-	itemIDRe = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
-	shaRe    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	exitRe   = regexp.MustCompile(`^-?[0-9]{1,10}$`)
-	repoRe   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
-	branchRe = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$`)
-	commitRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	itemIDRe    = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
+	shaRe       = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	exitRe      = regexp.MustCompile(`^-?[0-9]{1,10}$`)
+	repoRe      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	oldBranchRe = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$`)
+	commitRe    = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
 
 // validHead checks a repo, a branch and a commit that arrive from the hub (they end up in the terminal and in a git fetch on the
 // edge).
 func validHead(repo, branch, commit string) bool {
-	return repoRe.MatchString(repo) && branchRe.MatchString(branch) && !strings.Contains(branch, "..") && commitRe.MatchString(commit)
+	return repoRe.MatchString(repo) && len(branch) <= 200 && safe.Branch(branch) == nil && commitRe.MatchString(commit)
 }
 
 // Valid checks a received notice: one odd field discards the whole notice (what arrives ends up in the edge's terminal).

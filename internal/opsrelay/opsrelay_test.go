@@ -324,6 +324,33 @@ func TestASilentSessionEndsAsUnanswered(t *testing.T) {
 	}
 }
 
+// After an operation without an answer, the next command does not wait for the same connection unless the hub said something in it.
+func TestASessionThatSaysNothingIsNotUsedAgain(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	s := newSession(proto.ReadWriter{Reader: r, Writer: io.Discard})
+	asked := time.Now()
+	if err := proto.WriteJSON(w, proto.KindOpOut, outFrame{S: 99}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return !s.heard.IsZero() })
+	s.doubt(asked)
+	id, call, err := s.start(nil)
+	if err != nil {
+		t.Fatalf("a hub that speaks keeps its session: %v", err)
+	}
+	s.doubt(time.Now().Add(time.Second))
+	if _, _, err := s.start(nil); err == nil {
+		t.Fatal("the next command would wait for a dead connection")
+	}
+	s.finish(id, call)
+	select {
+	case <-s.dead:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay does not connect again")
+	}
+}
+
 // The relay refuses a request over the limit without a word: it goes whole through ssh, and the hub says why it is too large.
 func TestARequestOverTheLimitGoesThroughSSH(t *testing.T) {
 	r := newRig(t, true)

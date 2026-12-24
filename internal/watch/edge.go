@@ -18,8 +18,9 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/proto"
 )
 
-// maxSeen caps how many ids the edge remembers (outbox ids disappear once received; there is no need to keep them all).
-const maxSeen = 500
+// maxSeen caps how many ids the edge remembers. The hub drops the ones that are gone at each connection: fewer than there may be
+// would be announced again.
+const maxSeen = 10000
 
 // state is what the edge remembers between sessions (~/.gitsi/watch-state.json) to tell the hub what it already knows.
 type state struct {
@@ -29,6 +30,7 @@ type state struct {
 	Tried     string   `json:"tried,omitempty"` // last version (hash) it tried to install on its own: once per version
 	// Heads are the bridge branch tips already notified. A state without them asks for a baseline (what exists is not news).
 	Heads map[string]string `json:"heads"`
+	Hub   string            `json:"hub,omitempty"` // Client.Hub of the hub all this is about
 }
 
 // ErrRestart is returned by Run when a reaction asks to restart watch (a new gitsi version was installed).
@@ -58,6 +60,10 @@ type Client struct {
 
 	// Quit is how the user stops watch, shown when it connects ("Ctrl+C to quit." when empty).
 	Quit string
+	// Hub tells one hub from another, wherever each is: what this edge knows of one says nothing of the other.
+	Hub string
+	// AutoUpdate says whether React installs a new version now; nil: always.
+	AutoUpdate func() bool
 	// State is told when a session starts listening (true) and when it ends (false): the tray shows it. Optional.
 	State func(connected bool)
 
@@ -70,8 +76,9 @@ type Client struct {
 	once     sync.Once
 	started  time.Time
 	out      chan clipSend
-	clipLive atomic.Bool // a session that carries the clipboard is open
-	clipSeen string      // the last item received (only the session goroutine touches it)
+	clipLive atomic.Bool        // a session that carries the clipboard is open
+	unsaved  []machines.Machine // the ones Reserves could not save: tried again with each ping
+	clipSeen string             // the last item received (only the session goroutine touches it)
 }
 
 // clipSend is a clipboard item waiting to go out in the open session, and where to say how it went.
@@ -192,6 +199,7 @@ func (c *Client) session(ctx context.Context) error {
 	st, first := c.load()
 	req := c.Identity
 	req.Announced, req.Outbox, req.Jobs, req.Heads, req.First = st.Announced, st.Outbox, st.Jobs, st.Heads, first
+	req.AnyBranch = true
 	if c.Clip != nil && c.Clip() {
 		req.Clip, req.ClipAgeMS, req.ClipSeen, req.ClipMax = true, c.now().Sub(c.started).Milliseconds(), c.clipSeen, c.ClipMax
 	}
@@ -268,6 +276,16 @@ func (c *Client) session(ctx context.Context) error {
 			timer.Reset(dead)
 			switch fe.f.Kind {
 			case proto.KindPing:
+				if c.unsaved != nil {
+					c.saveReserves(c.unsaved)
+				}
+				// automatic updates were turned on after this version was announced
+				if c.AutoUpdate != nil && c.AutoUpdate() && st.Announced != "" && st.Announced != st.Tried && st.Announced != req.SHA256 {
+					if c.handle(ctx, Event{Type: EvUpdate, SHA256: st.Announced}, &st) {
+						return ErrRestart
+					}
+					timer.Reset(dead)
+				}
 			case proto.KindClip:
 				if fe.clipErr != nil {
 					c.printf("a clipboard item from the hub was refused: %v", fe.clipErr)
@@ -293,6 +311,7 @@ func (c *Client) session(ctx context.Context) error {
 				if c.handle(ctx, e, &st) {
 					return ErrRestart
 				}
+				timer.Reset(dead) // its reaction may last longer: what the hub said meanwhile is waiting
 			case proto.KindError:
 				return &proto.RemoteError{Message: string(fe.f.Payload)}
 			}
@@ -330,16 +349,8 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 		c.audit("watch.connect", e.Version)
 		return false
 	case EvReserves:
-		if c.Reserves == nil {
-			return false
-		}
-		news, err := c.Reserves(e.Reserves)
-		if err != nil {
-			c.printf("the machines that may become the hub could not be saved: %v", err)
-		}
-		for _, line := range news {
-			c.printf("%s", Printable(line, 300))
-			c.audit("hub.reserves", line)
+		if c.Reserves != nil {
+			c.saveReserves(e.Reserves)
 		}
 		return false
 	case EvBaseline:
@@ -374,8 +385,8 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 		st.Heads[HeadKey(e.Repo, e.Branch)] = e.Commit
 	}
 	c.audit("watch.event", e.Type+" "+e.ID+e.SHA256)
-	react := c.React != nil && (e.Type == EvOutbox || e.Type == EvRepo || e.Type == EvDevstack || e.Type == EvDevstackFailed || e.Type == EvProxyLost || (e.Type == EvUpdate && st.Tried != e.SHA256))
-	if e.Type == EvUpdate && react {
+	react := c.React != nil && (e.Type == EvOutbox || e.Type == EvJobDone || e.Type == EvRepo || e.Type == EvDevstack || e.Type == EvDevstackFailed || e.Type == EvProxyLost || (e.Type == EvUpdate && st.Tried != e.SHA256))
+	if e.Type == EvUpdate && react && (c.AutoUpdate == nil || c.AutoUpdate()) {
 		st.Tried = e.SHA256 // before trying: if it fails (or an antivirus removes the binary) it is not retried on its own
 	}
 	c.save(*st)
@@ -383,6 +394,21 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) bool {
 		return c.React(ctx, e)
 	}
 	return false
+}
+
+// saveReserves keeps the machines that may become the hub, or remembers that it could not.
+func (c *Client) saveReserves(list []machines.Machine) {
+	news, err := c.Reserves(list)
+	if err != nil && c.unsaved == nil {
+		c.printf("the machines that may become the hub could not be saved: %v", err)
+	}
+	if c.unsaved = nil; err != nil {
+		c.unsaved = append([]machines.Machine{}, list...) // an empty list is one too
+	}
+	for _, line := range news {
+		c.printf("%s", Printable(line, 300))
+		c.audit("hub.reserves", line)
+	}
 }
 
 func appendCapped(ids []string, id string) []string {
@@ -397,7 +423,10 @@ func (c *Client) load() (state, bool) {
 	var st state
 	b, err := fsx.ReadFileRetry(c.StatePath)
 	if err != nil || json.Unmarshal(b, &st) != nil {
-		return state{}, true // no state (or unreadable): ask for a baseline
+		return state{Hub: c.Hub}, true // no state (or unreadable): ask for a baseline
+	}
+	if st.Hub != c.Hub {
+		return state{Hub: c.Hub, Tried: st.Tried}, true
 	}
 	return st, st.Heads == nil // a state without branch tips also asks for a baseline: existing branches are not news
 }

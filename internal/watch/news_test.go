@@ -1,0 +1,209 @@
+package watch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/machines"
+)
+
+func (w *world) listening(t *testing.T) {
+	t.Helper()
+	waitFor(t, "the first state is saved", func() bool {
+		b, err := os.ReadFile(w.client.StatePath)
+		return err == nil && len(b) > 0
+	})
+}
+
+// The id of an outbox item comes from its content: the same thing sent again has the one it had.
+func TestAnItemSentAgainIsAnnouncedAgain(t *testing.T) {
+	w := newWorld(t)
+	other := OutboxItem{ID: "4444444444444444", Kind: "file", Name: "other.zip", To: []string{"u@OTHER"}}
+	w.src.set(func(s *fakeSource) { s.outbox = []OutboxItem{other} })
+	stop := w.run(t)
+	w.listening(t)
+	item := OutboxItem{ID: "3333333333333333", Kind: "text", Name: "report.txt", Size: 5}
+	times := func(name string, n int) {
+		t.Helper()
+		waitFor(t, name, func() bool { return strings.Count(w.out.String(), name) == n })
+	}
+	w.src.set(func(s *fakeSource) { s.outbox = append(s.outbox, item) })
+	times("report.txt", 1)
+	w.src.set(func(s *fakeSource) { s.outbox = []OutboxItem{other} }) // taken
+	time.Sleep(60 * time.Millisecond)
+	w.src.set(func(s *fakeSource) { s.outbox = append(s.outbox, item) })
+	times("report.txt", 2)
+	// one that was for another machine when this one connected for the first time
+	other.To = nil
+	w.src.set(func(s *fakeSource) { s.outbox = []OutboxItem{other} })
+	times("other.zip", 1)
+	stop()
+
+	// report.txt left: the edge does not keep it either
+	run := w.run(t)
+	waitFor(t, "the state without what is gone", func() bool {
+		b, _ := os.ReadFile(w.client.StatePath)
+		return !strings.Contains(string(b), item.ID) && strings.Contains(string(b), other.ID)
+	})
+	w.src.set(func(s *fakeSource) { s.outbox = append(s.outbox, item) })
+	times("report.txt", 3)
+	run()
+	if n := strings.Count(w.out.String(), "other.zip"); n != 1 {
+		t.Fatalf("announced %d times:\n%s", n, w.out)
+	}
+}
+
+func TestAnotherHubStartsFromItsOwnState(t *testing.T) {
+	w := newWorld(t)
+	w.run(t)()
+	w.src.set(func(s *fakeSource) { s.jobs = map[string]string{"cccccccc": "0"}; s.heads = map[string]string{"shop/main": strings.Repeat("a", 40)} })
+	w.client.Hub = "another"
+	stop := w.run(t)
+	waitFor(t, "its state", func() bool {
+		b, _ := os.ReadFile(w.client.StatePath)
+		return strings.Contains(string(b), `"another"`) && strings.Contains(string(b), "cccccccc")
+	})
+	stop()
+	if s := w.out.String(); strings.Contains(s, "cccccccc") || strings.Contains(s, "shop") {
+		t.Fatalf("what the other hub already had is not news:\n%s", s)
+	}
+}
+
+func TestALongReactionDoesNotEndTheSession(t *testing.T) {
+	w := newWorld(t)
+	var jobs atomic.Int32
+	w.client.React = func(_ context.Context, e Event) bool {
+		switch e.Type {
+		case EvOutbox:
+			time.Sleep(w.client.Dead + 100*time.Millisecond)
+		case EvJobDone:
+			jobs.Add(1)
+		}
+		return false
+	}
+	w.run(t)
+	w.listening(t)
+	for _, id := range []string{"1111111111111111", "2222222222222222", "3333333333333333"} {
+		w.src.set(func(s *fakeSource) { s.outbox = append(s.outbox, OutboxItem{ID: id, Kind: "file", Name: id}) })
+		waitFor(t, id, func() bool { return strings.Contains(w.out.String(), "arrived in the outbox: "+id) })
+	}
+	w.src.set(func(s *fakeSource) { s.jobs["cccccccc"] = "0" })
+	waitFor(t, "the reaction to a job", func() bool { return jobs.Load() == 1 })
+	if s := w.out.String(); strings.Contains(s, "no news from the hub") {
+		t.Fatalf("a healthy session ended:\n%s", s)
+	}
+}
+
+func TestAutomaticUpdatesTurnedOnInstallWhatWasAnnounced(t *testing.T) {
+	w := newWorld(t)
+	var auto atomic.Bool
+	var installed atomic.Int32
+	w.client.AutoUpdate = auto.Load
+	w.client.React = func(_ context.Context, e Event) bool {
+		if e.Type == EvUpdate && auto.Load() {
+			installed.Add(1)
+		}
+		return false
+	}
+	w.run(t)
+	w.listening(t)
+	w.src.set(func(s *fakeSource) { s.sha, s.ver = shaB, "0.5.3" })
+	waitFor(t, "the notice", func() bool { return strings.Contains(w.out.String(), "0.5.3") })
+	auto.Store(true)
+	waitFor(t, "the install", func() bool { return installed.Load() == 1 })
+	time.Sleep(120 * time.Millisecond) // several pings
+	if n := installed.Load(); n != 1 {
+		t.Fatalf("tried %d times", n)
+	}
+}
+
+func TestReservesThatWereNotSavedAreTriedAgain(t *testing.T) {
+	w := newWorld(t)
+	w.hubH.Reserves = func(string) ([]machines.Machine, error) { return nil, nil }
+	var tries atomic.Int32
+	w.client.Reserves = func([]machines.Machine) ([]string, error) {
+		if tries.Add(1) < 3 {
+			return nil, errors.New("in use")
+		}
+		return nil, nil
+	}
+	w.run(t)
+	waitFor(t, "it is saved", func() bool { return tries.Load() == 3 })
+	time.Sleep(120 * time.Millisecond)
+	if n := tries.Load(); n != 3 || strings.Count(w.out.String(), "could not be saved") != 1 {
+		t.Fatalf("%d tries\n%s", n, w.out)
+	}
+}
+
+func TestAnOldSessionDoesNotHideTheNewOne(t *testing.T) {
+	h := &Handler{StateDir: t.TempDir()}
+	old := EdgeState{Edge: "EDGE-1", User: "u", Since: time.Now().Add(-time.Hour), Connected: true}
+	h.saveState(old)
+	if last, err := h.lastState(old); err != nil || last.Since.After(old.Since) {
+		t.Fatalf("its own state looks like a later one: %+v %v", last, err)
+	}
+	h.saveState(EdgeState{Edge: "EDGE-1", User: "u", Since: time.Now(), Connected: true})
+	if last, err := h.lastState(old); err != nil || !last.Since.After(old.Since) {
+		t.Fatalf("%+v %v", last, err)
+	}
+}
+
+type unreadable struct{ *fakeSource }
+
+func (unreadable) Outbox() ([]OutboxItem, error) { return nil, errors.New("locked") }
+
+func TestABaselineThatCannotBeReadIsAskedAgain(t *testing.T) {
+	s := (&Handler{Source: unreadable{&fakeSource{}}}).newSession(Request{Edge: "e", User: "u", First: true}, &syncBuf{})
+	if err := s.baseline(); err == nil {
+		t.Fatal("what exists would be news on the next look")
+	}
+}
+
+func TestBranchNames(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	src := &fakeSource{heads: map[string]string{"shop/fix/#12": commit, "shop/añadir-pago": commit, "shop/main": commit}}
+	for _, any := range []bool{true, false} {
+		s := (&Handler{Source: src}).newSession(Request{Edge: "e", User: "u", AnyBranch: any}, &syncBuf{})
+		if got, err := s.heads(); err != nil || (len(got) == 3) != any || got["shop/main"] == "" {
+			t.Errorf("any=%v: %v %v", any, got, err)
+		}
+	}
+	for branch, ok := range map[string]bool{"fix/#12": true, "añadir-pago": true, "main.lock": false, "-x": false, "a b": false, "a;b": false} {
+		if (Event{Type: EvRepo, Repo: "shop", Branch: branch, Commit: commit}).Valid() != ok {
+			t.Errorf("%q: want %v", branch, ok)
+		}
+	}
+}
+
+func TestFSSourceLeavesOutWhatIsBeingWritten(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, text string) {
+		t.Helper()
+		path = filepath.Join(root, path)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	write("repos/shop.git/packed-refs", "# pack-refs with: peeled fully-peeled sorted \n"+a+" refs/heads/main\n"+a+" refs/heads/half\n"+a+" refs/heads/old\n")
+	write("repos/shop.git/refs/heads/main", b+"\n")
+	write("repos/shop.git/refs/heads/main.lock", a+"\n")
+	write("repos/shop.git/refs/heads/half", "")
+	write("jobs/cccccccc/exit", "")
+	write("jobs/dddddddd/exit", "0")
+	s := &FSSource{ReposDir: filepath.Join(root, "repos"), JobsDir: filepath.Join(root, "jobs")}
+	heads, err := s.Heads()
+	if got, _ := json.Marshal(heads); err != nil || string(got) != `{"shop/main":"`+b+`","shop/old":"`+a+`"}` {
+		t.Errorf("%s %v", got, err)
+	}
+	if jobs, err := s.FinishedJobs(); err != nil || len(jobs) != 1 || jobs["dddddddd"] != "0" {
+		t.Errorf("%v %v", jobs, err)
+	}
+}

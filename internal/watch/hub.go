@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -212,26 +214,52 @@ func (s *session) store(m inbound) error {
 
 // baseline is the first contact: what already exists is not news.
 func (s *session) baseline() error {
-	items, _ := s.h.Source.Outbox()
-	jobs, _ := s.h.Source.FinishedJobs()
-	heads, _ := s.h.Source.Heads()
-	b := Event{Type: EvBaseline, Heads: heads}
-	for k, c := range heads {
-		s.seenHeads[k] = c
+	items, oerr := s.h.Source.Outbox()
+	jobs, jerr := s.h.Source.FinishedJobs()
+	heads, herr := s.heads()
+	if err := errors.Join(oerr, jerr, herr); err != nil {
+		return err // what is not read now would be news later: the edge asks again
 	}
+	s.seenHeads = heads
 	for _, it := range items {
 		if it.forEdge(s.edgeID) {
-			b.Outbox = append(b.Outbox, it.ID)
+			s.seenOutbox[it.ID] = true
 		}
-		s.seenOutbox[it.ID] = true
 	}
 	for id := range jobs {
-		b.Jobs = append(b.Jobs, id)
 		s.seenJobs[id] = true
 	}
-	sort.Strings(b.Outbox)
-	sort.Strings(b.Jobs)
+	return s.known()
+}
+
+// known tells the edge what it has been told of, without what is gone: that is what it brings to its next session.
+func (s *session) known() error {
+	jobs, err := s.h.Source.FinishedJobs()
+	if err != nil {
+		return nil // it keeps what it has
+	}
+	maps.DeleteFunc(s.seenJobs, func(id string, _ bool) bool { _, there := jobs[id]; return !there })
+	b := Event{Type: EvBaseline, Heads: map[string]string{}, Outbox: slices.Sorted(maps.Keys(s.seenOutbox)), Jobs: slices.Sorted(maps.Keys(s.seenJobs))}
+	for k, c := range s.seenHeads {
+		if repo, branch, _ := strings.Cut(k, "/"); validHead(repo, branch, c) {
+			b.Heads[k] = c
+		}
+	}
 	return s.send(b)
+}
+
+// heads are the branch tips this edge understands.
+func (s *session) heads() (map[string]string, error) {
+	heads, err := s.h.Source.Heads()
+	if err != nil || s.req.AnyBranch {
+		return heads, err
+	}
+	heads = maps.Clone(heads)
+	maps.DeleteFunc(heads, func(k, _ string) bool {
+		_, branch, _ := strings.Cut(k, "/")
+		return !oldBranchRe.MatchString(branch)
+	})
+	return heads, nil
 }
 
 // notices are the ones posted for this edge since the last call.
@@ -272,14 +300,21 @@ func (s *session) check() error {
 		s.announced = sha
 	}
 	if items, err := s.h.Source.Outbox(); err == nil {
+		there := map[string]bool{}
 		for _, it := range items {
-			if !s.seenOutbox[it.ID] && it.forEdge(s.edgeID) {
+			if !it.forEdge(s.edgeID) {
+				continue
+			}
+			there[it.ID] = true
+			if !s.seenOutbox[it.ID] {
 				if err := s.send(Event{Type: EvOutbox, ID: it.ID, Kind: it.Kind, Name: it.Name, Size: it.Size}); err != nil {
 					return err
 				}
 				s.seenOutbox[it.ID] = true
 			}
 		}
+		// one that left may come back with the same id: the same thing sent again
+		maps.DeleteFunc(s.seenOutbox, func(id string, _ bool) bool { return !there[id] })
 	}
 	if jobs, err := s.h.Source.FinishedJobs(); err == nil {
 		ids := make([]string, 0, len(jobs))
@@ -296,7 +331,7 @@ func (s *session) check() error {
 			}
 		}
 	}
-	if heads, err := s.h.Source.Heads(); err == nil {
+	if heads, err := s.heads(); err == nil {
 		keys := make([]string, 0, len(heads))
 		for k := range heads {
 			keys = append(keys, k)
@@ -330,7 +365,12 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 	s := h.newSession(req, w) // before the edge shows as connected: a notice posted from then on is for this session
 	st := EdgeState{Edge: req.Edge, User: req.User, Version: req.Version, Reactions: req.Reactions, Since: h.now(), LastPing: h.now(), Connected: true}
 	h.saveState(st)
-	defer func() { st.Connected = false; h.saveState(st) }()
+	defer func() {
+		if last, err := h.lastState(st); err != nil || !last.Since.After(st.Since) { // otherwise the edge is back in another session
+			st.Connected = false
+			h.saveState(st)
+		}
+	}()
 
 	if err := s.send(Event{Type: EvHello, Version: h.HubVersion}); err != nil {
 		return err
@@ -351,6 +391,11 @@ func (h *Handler) HandleSession(ctx context.Context, f proto.Frame, r io.Reader,
 	poll, ping, clipPoll := h.intervals()
 	if err := s.check(); err != nil {
 		return err
+	}
+	if !req.First {
+		if err := s.known(); err != nil {
+			return err
+		}
 	}
 	tp, tk := time.NewTicker(poll), time.NewTicker(ping)
 	defer tp.Stop()
@@ -435,7 +480,20 @@ func (h *Handler) saveState(st EdgeState) {
 		return
 	}
 	b, _ := json.MarshalIndent(st, "", "  ")
-	_ = fsx.WriteFileAtomic(filepath.Join(h.StateDir, st.User+"@"+st.Edge+".json"), b, 0o600)
+	_ = fsx.WriteFileAtomic(h.stateFile(st), b, 0o600)
+}
+
+func (h *Handler) stateFile(st EdgeState) string {
+	return filepath.Join(h.StateDir, st.User+"@"+st.Edge+".json")
+}
+
+// lastState is the one saved for st's edge, by this session or another.
+func (h *Handler) lastState(st EdgeState) (last EdgeState, err error) {
+	b, err := fsx.ReadFileRetry(h.stateFile(st))
+	if err == nil {
+		err = json.Unmarshal(b, &last)
+	}
+	return last, err
 }
 
 // Edges reads the state of the edges that have listened to this hub. One without a recent heartbeat shows as disconnected even if

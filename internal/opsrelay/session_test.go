@@ -277,4 +277,8 @@ func TestAStaleCarrierGivesNoSession(t *testing.T) {
 		conn.Close()
 		t.Fatal("a stale carrier gives no session")
 	}
+	// and the relay leaves it: the next connection reaches the hub of now
+	r.stale.Store(false)
+	waitFor(t, func() bool { return r.links.Load() == 2 && r.relay.currentLink() != nil })
+	r.open(t).Close()
 }
