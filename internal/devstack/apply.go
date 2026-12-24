@@ -99,7 +99,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
 	changed := e.changed(ctx, p, &s)
-	for _, message := range slices.Concat(e.outsideHosts(p), e.unsentMounts(p), e.trustOverridden(p)) {
+	for _, message := range slices.Concat(e.outsideHosts(p), e.unsentMounts(p), e.trustOverridden(p), e.undeclaredReads(ctx, p)) {
 		e.report("Warning: " + message)
 	}
 	e.reportElapsed("Resolve", resolveStarted)

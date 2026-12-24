@@ -144,11 +144,24 @@ func (m Manifest) validateComponents() error {
 				return fmt.Errorf("%s: starts_after %q must also be in requires", name, dep)
 			}
 		}
+		if err := validateReads(name, c); err != nil {
+			return err
+		}
 		for _, key := range c.Required {
 			if !variablePattern.MatchString(key) {
 				return fmt.Errorf("%s: invalid required variable %q", name, key)
 			}
 		}
+	}
+	return nil
+}
+
+func validateReads(name string, c Component) error {
+	if len(c.Reads) > 0 && c.Repo == "" {
+		return fmt.Errorf("%s: reads names files of its repository, and it has no repo", name)
+	}
+	if err := filesOK(c.Reads); err != nil {
+		return fmt.Errorf("%s: reads: %w", name, err)
 	}
 	return nil
 }

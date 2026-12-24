@@ -152,7 +152,7 @@ func (e Engine) DiagnoseHub(ctx context.Context, roots []string) []Finding {
 		out = append(out, Finding{Side: "hub", Level: "warning", Message: message,
 			Fix: "override the variable in the Compose files of the stack, or declare that host as a dependency"})
 	}
-	for _, message := range append(e.unsentMounts(p), e.trustOverridden(p)...) {
+	for _, message := range slices.Concat(e.unsentMounts(p), e.trustOverridden(p), e.undeclaredReads(ctx, p)) {
 		out = append(out, Finding{Side: "hub", Level: "warning", Message: message})
 	}
 	services, models := map[string][]string{}, map[string][]byte{} // one Compose call per group, not per service
