@@ -288,13 +288,31 @@ func TestClosingAHubOfAnotherAccountFindsItsKeys(t *testing.T) {
 	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "is the hub") {
 		t.Fatal(err)
 	}
-	if err := theirs.use(h.env); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.env.Config.Update(func(c *config.Config) error { c.Role = config.RoleEdge; return nil }); err != nil {
-		t.Fatal(err)
+	change := func(fn func(c *config.Config)) {
+		t.Helper()
+		if err := theirs.use(h.env); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.env.Config.Update(func(c *config.Config) error { fn(c); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		back()
 	}
 	back()
+	change(func(c *config.Config) { c.Role, c.Reserve.Host = config.RoleEdge, "192.0.2.1" })
+	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "run this with that account") {
+		t.Fatal(err)
+	}
+	profile := h.sys.profile
+	h.sys.profile = ""
+	back()
+	if err := endReserve(t.Context(), h.env, h.sys, false); err == nil || !strings.Contains(err.Error(), "nothing was changed") || h.sys.files[h.keys] == "" {
+		t.Fatal(err)
+	}
+	h.sys.profile = profile
+	// the hub went elsewhere, and only the account that paired this machine again knows it
+	change(func(c *config.Config) { c.Role, c.Reserve.Host = config.RoleHub, "" })
+	h.env.Config.Hub.Host = "203.0.113.7"
 	_ = endReserve(t.Context(), h.env, h.sys, false) // no hub to tell it
 	if got := strings.TrimSpace(h.sys.files[h.keys]); got != "" {
 		t.Error("still log in:", got)

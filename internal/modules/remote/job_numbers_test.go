@@ -25,7 +25,7 @@ func TestAJobNumberIsTheOneOfTheLastList(t *testing.T) {
 	if id, err := resolveJob(t.Context(), env, "2"); err == nil {
 		t.Fatal("the list of another hub", id)
 	}
-	env.Config.Hub.Pairing = "p"
+	env.Config.Hub.Addresses = []string{"192.0.2.9", "192.0.2.1"}
 	numberJobs(env, []Job{{ID: "0000000a"}, {ID: "0000000b"}})
 	env.Config.Hub.Host = "192.0.2.1" // the same hub on another of its addresses
 	if id, err := resolveJob(t.Context(), env, "2"); err != nil || id != "0000000b" {

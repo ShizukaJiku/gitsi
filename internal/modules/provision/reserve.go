@@ -360,12 +360,20 @@ func endReserve(ctx context.Context, env *module.Env, sys System, dry bool) erro
 	opts, edges := hubUserOptions(user), env.Config.Edges
 	// it may have been a hub prepared for another account, whose configuration then has the machines it admits, or still be one
 	mine, account := self(env), identity{}
-	if profile, err := actAs(ctx, env, sys, user); err == nil && profile != "" {
+	profile, err := actAs(ctx, env, sys, user)
+	if err != nil {
+		return fmt.Errorf("nothing was changed: this machine admits the others as another account, and what it is there could not be read: %w", err)
+	}
+	if profile != "" {
 		account, opts.UserProfile, edges = self(env), profile, env.Config.Edges
 		if err := mine.use(env); err != nil {
 			return err
 		}
-		if account.cfg.Role == config.RoleHub {
+		if account.cfg.Reserve.Host != "" && mine.cfg.Reserve.Host == "" { // the hub knows it by that account's identity
+			return fmt.Errorf("nothing was changed: the account %s made this machine a reserve: run this with that account", user)
+		}
+		// that account may not know that the hub is elsewhere now, but the one running this does when it has another hub
+		if h := mine.cfg.Hub.Host; account.cfg.Role == config.RoleHub && (h == "" || isThisMachine(ctx, h)) {
 			return fmt.Errorf("this machine is the hub, prepared for the account %s: move the hub first, with 'gitsi move here' on another machine", user)
 		}
 	}

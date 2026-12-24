@@ -69,7 +69,10 @@ func oldSnapshots(dir string) []string {
 	return digests[min(keptSnapshots, len(digests)):]
 }
 
-var errWritten = errors.New("a container wrote here")
+var (
+	errWritten   = errors.New("a container wrote here")
+	errNoArchive = errors.New("the archive of this revision is not kept")
+)
 
 // writtenSince says whether a project snapshot has something that its archive does not: a container wrote it there, and it is nowhere
 // else. That is told once, and remembered in <digest>.written. When it cannot be known it counts as written, until the next time.
@@ -79,9 +82,16 @@ func (e Engine) writtenSince(dir, digest string) bool {
 		return true
 	}
 	err := comparedToArchive(root, filepath.Join(dir, digest+".tar.gz"))
-	if errors.Is(err, errWritten) {
+	why := ""
+	switch {
+	case errors.Is(err, errWritten):
+		why = "a container wrote in it"
+	case errors.Is(err, errNoArchive): // installed by 5.3 or earlier
+		why = "a container may have written in it, and there is no copy to compare it with"
+	}
+	if why != "" {
 		_ = os.WriteFile(mark, nil, 0o600)
-		e.report("Kept " + filepath.ToSlash(root) + ", an older revision of the project: a container wrote in it. gitsi does not delete it: do so when you do not need that data")
+		e.report("Kept " + filepath.ToSlash(root) + ", an older revision of the project: " + why + ". gitsi does not delete it: do so when you do not need that data")
 	}
 	return err != nil
 }
@@ -97,25 +107,28 @@ func comparedToArchive(root, archived string) error {
 	}
 	defer os.RemoveAll(pristine)
 	f, err := os.Open(archived)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
+		return errNoArchive
+	} else if err != nil {
 		return err
 	}
 	defer f.Close()
 	if err := archive.UnpackGzip(f, pristine, mailbox.DefaultMaxSize); err != nil {
 		return err
 	}
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, unread error) error {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
 		shipped, err := os.Stat(filepath.Join(pristine, rel))
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) && (unread != nil || !entry.IsDir()) { // also a folder that only the container can read
 			return errWritten
-		} else if err != nil {
+		}
+		if unread != nil || entry.IsDir() {
+			return unread
+		}
+		if err != nil {
 			return err
 		}
 		now, err := entry.Info()

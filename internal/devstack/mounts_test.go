@@ -275,10 +275,10 @@ func TestARevisionAContainerWroteInIsKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Remove(filepath.Join(e.Work, ids[1]+".tar.gz")); err != nil {
+	if err := os.WriteFile(filepath.Join(e.Work, ids[1]+".tar.gz"), []byte("cut"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !e.writtenSince(e.Work, ids[1]) { // it cannot be told
+	if !e.writtenSince(e.Work, ids[1]) { // it cannot be told now
 		t.Error("deleted without knowing")
 	}
 	if _, err := os.Stat(filepath.Join(e.Work, ids[1]+writtenMark)); err == nil {

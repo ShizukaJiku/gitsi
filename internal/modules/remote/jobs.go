@@ -3,7 +3,6 @@ package remote
 // Edge commands for background jobs (job start/ls/logs/stop). The scripts they run on the hub are in jobs_hub.go.
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,15 +16,14 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/fault"
 	"github.com/ShizukaJiku/gitsi/internal/fsx"
 	"github.com/ShizukaJiku/gitsi/internal/module"
-	"github.com/ShizukaJiku/gitsi/internal/opsrelay"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
 // listed is what the last `job ls` of this edge numbered: those numbers go on meaning the same jobs although the hub deletes some.
 type listed struct {
-	Hub string   `json:"hub"`
-	IDs []string `json:"ids"`
+	Hub config.Hub `json:"hub"`
+	IDs []string   `json:"ids"`
 }
 
 func listedPath() (string, error) {
@@ -33,11 +31,13 @@ func listedPath() (string, error) {
 	return filepath.Join(filepath.Dir(p), "jobs-listed.json"), err
 }
 
-// pairedHub names the hub, whatever address it answers on now.
-func pairedHub(h config.Hub) string { return cmp.Or(h.Pairing, opsrelay.HubID(h)) }
+// login is what tells one hub from another in h: SameHub, whatever address it answers on now.
+func login(h config.Hub) config.Hub {
+	return config.Hub{Host: h.Host, Addresses: h.Addresses, User: h.User, Port: h.Port, KeyFile: h.KeyFile}
+}
 
 func numberJobs(env *module.Env, jobs []Job) {
-	l := listed{Hub: pairedHub(env.Config.Hub)}
+	l := listed{Hub: login(env.Config.Hub)}
 	for _, j := range jobs {
 		l.IDs = append(l.IDs, j.ID)
 	}
@@ -62,8 +62,8 @@ func resolveJob(ctx context.Context, env *module.Env, arg string) (string, error
 	if p, err := listedPath(); err == nil {
 		var l listed
 		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &l) == nil {
-			if l.Hub != pairedHub(env.Config.Hub) {
-				return "", errors.New("the last list of jobs was of another hub: run gitsi job ls to number this one's")
+			if !l.Hub.SameHub(env.Config.Hub) {
+				return "", errors.New("the last list of jobs was of another hub, or of this one on another machine: run gitsi job ls to number this one's")
 			}
 			if n > len(l.IDs) {
 				return "", fmt.Errorf("there is no job number %d in the last list, which had %d: run gitsi job ls again", n, len(l.IDs))
