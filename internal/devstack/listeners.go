@@ -1,6 +1,7 @@
 package devstack
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,17 @@ func (e Engine) gatewayContainer() string {
 	return ""
 }
 
+// gatewayGone says that a gateway that does not answer runs no more, so it has no listener to retire: a container has to be stopped
+// before the hub's own gateway can take its port, and the hub's own before a container can.
+func (e Engine) gatewayGone(ctx context.Context) bool {
+	name := e.gatewayContainer()
+	if name == "" {
+		return true
+	}
+	out, err := e.Run(ctx, e.Source, nil, nil, append(e.docker(), "ps", "--filter", "name=^"+name+"$", "--format", "{{.Names}}")...)
+	return err == nil && len(bytes.TrimSpace(out)) == 0
+}
+
 func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *Plan, stop bool) ([]listenerChange, error) {
 	previous, desired := remoteComponents(prior), remoteComponents(next)
 	names := maps.Clone(previous)
@@ -63,14 +75,16 @@ func (e Engine) prepareListeners(ctx context.Context, old Engine, prior, next *P
 	var changes []listenerChange
 	if len(previous) != 0 && old.gatewayContainer() != e.gatewayContainer() {
 		before, err := snapshot(old, previous)
-		if err != nil {
+		if err != nil && !old.gatewayGone(ctx) {
 			return nil, err
 		}
-		after := make(map[string]*gateway.DevstackListener, len(before))
-		for name := range before {
-			after[name] = nil
+		if err == nil {
+			after := make(map[string]*gateway.DevstackListener, len(before))
+			for name := range before {
+				after[name] = nil
+			}
+			changes = append(changes, listenerChange{PreviousGateway: true, Before: before, After: after})
 		}
-		changes = append(changes, listenerChange{PreviousGateway: true, Before: before, After: after})
 		names = desired
 	}
 	if len(names) == 0 {

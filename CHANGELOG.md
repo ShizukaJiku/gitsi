@@ -3,7 +3,7 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.2.0]
 
 ### Added
 - `gitsi devstack deploy` builds on the hub the branch you have on your machine, pushed or not, with its uncommitted changes, and
@@ -26,6 +26,8 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - `up` and `connect` no longer replace a gateway of another version that you run yourself (`address` in `routing`): they warn.
 - Two projects that use the hub's own gateway and name a dependency the same get different ports. The derived ports of those projects
   change once: the next `up` creates the listeners again.
+- A project can move from a gateway container to the hub's own gateway: `up` says which container to stop when it holds the port, and
+  no longer fails because the stopped one does not answer.
 - The help of `config import` says that it accepts a `.env`, not only JSON. (#312)
 - `gitsi devstack debug` from an edge whose copy is behind the hub's mirror works without fetching the origin first.
 - Two devstack projects that need the same gateway port say how to solve it instead of only "duplicate listener address".

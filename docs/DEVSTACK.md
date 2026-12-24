@@ -332,6 +332,10 @@ set `address` and the gateway's own networks (`GITSI_GATEWAY_NETWORKS` in [GATEW
 A project can use a gateway container instead, with `routing.gateway` and an optional start command or `routing.gateway_compose`.
 `gitsi update` does not reach it: `up`, `status` and `doctor` warn when it runs another version than the hub.
 
+To move a project from its container to the hub's own gateway, take `gateway`, `gateway_compose`, `address`, `connect_network` and
+the `network` of each dependency out of the manifest, run `docker stop <container>` on the hub, and then `up`: both listen on the same
+port, so they cannot run at once. The destinations are cut from the stop until that `up` ends. Remove the container afterwards.
+
 To use less of the hub, `gitsi devstack status` shows the memory and CPU of each component and of the whole stack, and
 `gitsi devstack stop --service <component or selection>` turns off what is not needed now. It stays off: the next `up` leaves it off and
 says so, until `up --service` names it again or the whole stack is stopped. What another selected service requires keeps running, unless `stop`
