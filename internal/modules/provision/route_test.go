@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ShizukaJiku/gitsi/internal/config"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -19,12 +20,7 @@ import (
 func tunneledHub(t *testing.T) (config.Hub, string, func()) {
 	t.Helper()
 	env, _, home := edgeEnv(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close() // nothing answers there until open is called
+	port := testhome.FreePort() // nothing answers there until open is called
 	open := func() {
 		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 		if err != nil {

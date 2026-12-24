@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 )
 
 func TestAdminBasicReadAndDispatchErrors(t *testing.T) {
@@ -43,7 +45,7 @@ func TestAdminBasicReadAndDispatchErrors(t *testing.T) {
 }
 
 func TestAdminRevisionListenerAndTargetValidationEdges(t *testing.T) {
-	port := freePort(t)
+	port := testhome.FreePort()
 	local := fmt.Sprintf("127.0.0.1:%d", port)
 	dir := t.TempDir()
 	cfg := empty()

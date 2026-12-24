@@ -13,6 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hub"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
 	"github.com/ShizukaJiku/gitsi/internal/proto"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -40,17 +41,6 @@ func (sshFixture) OpenForward(context.Context, []transport.Forward) (transport.T
 
 func (sshFixture) Forward(context.Context, []transport.Forward) (transport.Tunnel, error) {
 	panic("gateway must use the edge's SSH stdio stream")
-}
-
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := l.Addr().String()
-	l.Close()
-	return address
 }
 
 func start(t *testing.T, opts gateway.Options, dial gateway.DialHub) {
@@ -150,8 +140,8 @@ func exchange(t *testing.T, conn *net.TCPConn, want string) {
 
 func TestGatewayUsesEdgeInitiatedSessionsAndKeepsRevisions(t *testing.T) {
 	token := strings.Repeat("t", 64)
-	hubOpts := gateway.Options{Directory: t.TempDir(), Control: freeAddr(t)}
-	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: freeAddr(t), Edge: true, ID: "vpn", Token: token}
+	hubOpts := gateway.Options{Directory: t.TempDir(), Control: testhome.FreeAddress()}
+	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: testhome.FreeAddress(), Edge: true, ID: "vpn", Token: token}
 	start(t, hubOpts, nil)
 	dial := func(ctx context.Context) (*hubclient.Conn, error) {
 		return hubclient.Dial(ctx, sshFixture{hubOpts.Control}, gateway.Capability)
@@ -168,7 +158,7 @@ func TestGatewayUsesEdgeInitiatedSessionsAndKeepsRevisions(t *testing.T) {
 		return err == nil && strings.Contains(string(status), `"revisions":[1,2]`)
 	})
 
-	address := freeAddr(t)
+	address := testhome.FreeAddress()
 	_, portText, _ := net.SplitHostPort(address)
 	var port int
 	if err := json.Unmarshal([]byte(portText), &port); err != nil {

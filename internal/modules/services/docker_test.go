@@ -15,6 +15,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 	"github.com/ShizukaJiku/gitsi/internal/module"
 	"github.com/ShizukaJiku/gitsi/internal/policy"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 	"github.com/ShizukaJiku/gitsi/internal/transport"
 )
 
@@ -75,7 +76,7 @@ func (d *dockerTr) Run(context.Context, string) (transport.Result, error) {
 }
 
 func TestUpDockerOpensATunnelPerPublishedPortAndSkipsBusyOnes(t *testing.T) {
-	free := freeLocalPort()
+	free := testhome.FreePort()
 	busy, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer busy.Close()
 	busyPort := busy.Addr().(*net.TCPAddr).Port

@@ -16,14 +16,15 @@ import (
 
 	"github.com/ShizukaJiku/gitsi/internal/gateway"
 	"github.com/ShizukaJiku/gitsi/internal/hubclient"
+	"github.com/ShizukaJiku/gitsi/internal/testhome"
 )
 
 // pair starts a hub and an edge connected to it.
 func pair(t *testing.T, allowed func() bool, wrap func(gateway.DialHub) gateway.DialHub) (gateway.Options, gateway.Options) {
 	t.Helper()
 	token := strings.Repeat("t", 64)
-	hubOpts := gateway.Options{Directory: t.TempDir(), Control: freeAddr(t)}
-	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: freeAddr(t), Edge: true, ID: "vpn", Token: token, Allowed: allowed}
+	hubOpts := gateway.Options{Directory: t.TempDir(), Control: testhome.FreeAddress()}
+	edgeOpts := gateway.Options{Directory: t.TempDir(), Control: testhome.FreeAddress(), Edge: true, ID: "vpn", Token: token, Allowed: allowed}
 	start(t, hubOpts, nil)
 	call(t, hubOpts, gateway.Command{Verb: "edge", Action: "trust", Name: "vpn", Token: token})
 	var dial gateway.DialHub = func(ctx context.Context) (*hubclient.Conn, error) {
@@ -45,7 +46,7 @@ func offerRoute(t *testing.T, hubOpts, edgeOpts gateway.Options, name, consumer,
 		status, err := gateway.Call(t.Context(), hubOpts, gateway.Command{Verb: "edge", Action: "show", Name: "vpn"})
 		return err == nil && strings.Contains(string(status), `"revisions":[1]`)
 	})
-	_, portText, _ := net.SplitHostPort(freeAddr(t))
+	_, portText, _ := net.SplitHostPort(testhome.FreeAddress())
 	port, err := strconv.Atoi(portText)
 	if err != nil {
 		t.Fatal(err)
