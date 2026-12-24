@@ -36,8 +36,9 @@ func (e Engine) gatewayContainer() string {
 	return ""
 }
 
-// gatewayGone says that a gateway that does not answer runs no more, or cannot be told to be this hub's, so it has no listener to retire: a container has to be stopped
-// before the hub's own gateway can take its port, and the hub's own before a container can. failure is what asking it gave.
+// gatewayGone says that a gateway that does not answer runs no more, or cannot be told to be this hub's, so it has no listener to
+// retire: a container has to be stopped before the hub's own gateway can take its port, and the hub's own before a container can.
+// failure is what asking it gave.
 func (e Engine) gatewayGone(ctx context.Context, failure error) bool {
 	name := e.gatewayContainer()
 	if name == "" {
@@ -51,7 +52,7 @@ func (e Engine) gatewayGone(ctx context.Context, failure error) bool {
 // this hub's, what it has open stays open, also after a restart: it keeps its destinations in its state.
 func (e Engine) reportGatewayGone(failure error, then string) {
 	if errors.Is(failure, gateway.ErrOldGateway) {
-		e.report("Warning: a gateway of an earlier gitsi runs there. If it is this hub's, its destinations stay open: to close them now, stop it (gitsi gateway down); updated and started again, it opens them again, and " + then)
+		e.report("Warning: a gateway of an earlier gitsi runs there. If it is this hub's, its destinations stay open while it runs: to close them now, end it (gitsi gateway status says what it is; gateway down cannot stop it). Otherwise update its gitsi and start it again: " + then)
 		return
 	}
 	e.report("The gateway is not running: " + then)

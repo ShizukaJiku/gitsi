@@ -8,7 +8,7 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - `uninstall` warns, before asking and with `-dry-run`, that it deletes what `gitsi send` left waiting for the hub, and how to send it first (#329).
 - `devstack stop` and the rollback of a failed `up` no longer say that the gateway is not running when one of an earlier gitsi runs there: they
-  warn that, if it is this hub's, its destinations stay open until it is stopped, or until the next `up` once it is updated (#329).
+  warn that, if it is this hub's, its destinations stay open until it is ended, or until the next `up` once it is updated (#329).
 
 ## [5.4.0]
 
