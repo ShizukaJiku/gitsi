@@ -129,7 +129,7 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 
 	// 3. gitsi's configuration
 	var hub config.Hub
-	another, same := false, false
+	another, same, wasHub := false, false, cfg.Role == config.RoleHub
 	err = cfg.Update(func(c *config.Config) error {
 		now := paired
 		same = sameHub(knownHosts, c.Hub, now, hk.Fingerprint)
@@ -147,6 +147,11 @@ func initCmd(ctx context.Context, env *module.Env, args []string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if wasHub {
+		if err := stopHubGateway(ctx); err != nil {
+			fmt.Fprintf(env.Stdout, "Warning: the gateway this machine ran as the hub could not be stopped: %v\n", err)
+		}
 	}
 	var forget error
 	if same && hk.Fingerprint == "" {
