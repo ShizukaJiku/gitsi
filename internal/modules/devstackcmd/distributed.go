@@ -230,7 +230,11 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 		if err := remote(bound, env, r.req, &state); err != nil {
 			return err
 		}
-		return printState(env, state, jsonOutput)
+		if err := printState(env, state, jsonOutput); err != nil || jsonOutput {
+			return err
+		}
+		printEdgeGateway(bound, env, r.req)
+		return nil
 	}
 	release, err := waitEdgeSelectionLock(bound, r.req.Project)
 	if err != nil {
@@ -277,6 +281,9 @@ func (m mod) distributed(ctx context.Context, env *module.Env, verb, path, revis
 	release()
 	release = nil
 	if edge.watch != nil {
+		if !env.Quiet {
+			fmt.Fprintf(env.Stderr, "The stack runs on the hub. This window keeps its remote destinations open: Ctrl+C here, or `%s` in another terminal, closes only them.\n", stopGatewayCommand(r.req))
+		}
 		return supervise(ctx, env, r.req.Project, edge)
 	}
 	return nil

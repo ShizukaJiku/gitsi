@@ -13,7 +13,7 @@ import (
 	"github.com/ShizukaJiku/gitsi/internal/hubop"
 )
 
-func TestConnectGatewayValidatesLocalOptionsAfterPairing(t *testing.T) {
+func TestConnectGatewayValidatesLocalOptionsBeforePairing(t *testing.T) {
 	t.Setenv("GITSI_GATEWAY_CONTROL", "not-a-loopback-address")
 	identity := filepath.Join(t.TempDir(), "paired-key")
 	if err := os.WriteFile(identity+".pub", []byte("ssh-ed25519 Zml4dHVyZQ edge\n"), 0o600); err != nil {
@@ -40,7 +40,7 @@ func TestConnectGatewayValidatesLocalOptionsAfterPairing(t *testing.T) {
 	if session.call != nil || session.watch != nil {
 		t.Fatalf("failed setup returned a live session: %+v", session)
 	}
-	if len(commands) != 2 || commands[0].Verb != "up" || commands[1].Action != "show" {
-		t.Fatalf("hub pairing commands = %+v", commands)
+	if len(commands) != 0 {
+		t.Fatalf("the hub was asked with invalid local options: %+v", commands)
 	}
 }

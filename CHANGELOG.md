@@ -3,6 +3,21 @@
 All notable changes to gitsi are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.6]
+
+### Added
+- `gitsi devstack connect -stop` closes the remote destinations another terminal of the edge keeps open, without stopping the stack;
+  `gitsi devstack status` says that they are open and in which process, and `up` says how to close them. (#299)
+- `gitsi devstack plan`, `up` and `doctor` warn about what a service mounts from the project and the manifest does not include, which the hub
+  never receives. (#296)
+
+### Fixed
+- A mirror asked for with another form of the same URL (final `.git` or slash, host in capitals) is no longer a conflict; a real one shows both
+  URLs. (#297)
+- `gitsi gateway` commands name the Docker container or program that holds the control port, and tell another gateway of gitsi apart from any
+  other program. (#298)
+- An agent session is no longer forgotten by the hub, until it is opened again, because the hub was too busy to answer for a second.
+
 ## [5.0.5]
 
 ### Fixed

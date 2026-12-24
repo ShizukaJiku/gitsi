@@ -85,6 +85,7 @@ func (m mod) Commands() []module.Command {
 		}
 		if def.name == "connect" {
 			roles = module.Edge
+			flags = append(flags, "-stop")
 		}
 		result = append(result, module.Command{Group: "devstack", Name: def.name, Summary: def.summary, JSON: def.name != "watch" && def.name != "connect", Roles: roles, Flags: flags,
 			Run: func(ctx context.Context, env *module.Env, args []string) error {
@@ -153,6 +154,7 @@ type runOptions struct {
 	fix                            fixMode
 	update                         updateMode
 	force, keep, all, json         bool
+	stopGateway                    bool // connect -stop
 }
 
 func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []string) (runOptions, []string, error) {
@@ -179,6 +181,9 @@ func parseRun(env *module.Env, verb string, serviceFlag, jsonFlag bool, args []s
 	if verb == "up" {
 		fs.BoolVar(&o.keep, "keep-on-failure", false, "if the up fails, leave what already runs; the next up retries what failed")
 		fs.BoolVar(&o.force, "force", false, "resolve branches from origin and roll out every component, changed or not")
+	}
+	if verb == "connect" {
+		fs.BoolVar(&o.stopGateway, "stop", false, "close the destinations another terminal of this machine keeps open; the stack keeps running")
 	}
 	if serviceFlag {
 		fs.Var(&o.services, "service", "component or saved selection (repeatable)")
@@ -224,6 +229,9 @@ func (m mod) run(ctx context.Context, env *module.Env, verb string, serviceFlag,
 		}
 	}
 	if manifest.Mode == "hub" && env.Config.Role == config.RoleEdge {
+		if o.stopGateway {
+			return stopEdgeGateway(ctx, env, manifest.Project)
+		}
 		if err := prepareEdge(env, &e, verb, revision, o); err != nil {
 			return err
 		}

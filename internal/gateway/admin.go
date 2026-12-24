@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"time"
 )
@@ -34,9 +35,9 @@ func (r *runtime) perform(cmd Command) (any, error) {
 		return map[string]string{"gateway": "stopping"}, nil
 	case "status":
 		if r.opts.Edge {
-			return map[string]any{"role": "edge", "id": r.opts.ID, "connected": r.connected, "connection_status": r.edgeStatus, "revision": r.state.Current, "targets": r.state.active().Targets}, nil
+			return map[string]any{"role": "edge", "id": r.opts.ID, "pid": os.Getpid(), "connected": r.connected, "connection_status": r.edgeStatus, "revision": r.state.Current, "targets": r.state.active().Targets}, nil
 		}
-		return map[string]any{"role": "hub", "revision": r.state.Current, "listeners": r.listenerStatus(), "edges": r.edgeList()}, nil
+		return map[string]any{"role": "hub", "pid": os.Getpid(), "revision": r.state.Current, "listeners": r.listenerStatus(), "edges": r.edgeList()}, nil
 	case "connection":
 		if cmd.Action != "list" {
 			return nil, errors.New("use connection list")

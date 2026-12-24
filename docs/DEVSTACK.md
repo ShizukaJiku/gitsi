@@ -25,7 +25,7 @@ replaces the registered one. The plan needs every file the manifest names (`file
 | Entry | Meaning |
 | --- | --- |
 | `project`, `version`, `mode` | Workspace identifier, schema version 1, and execution location (`local` or `hub`). |
-| `files` | Public project assets referenced by Compose, setup commands, or the manifest. Paths are relative to the manifest. A listed directory includes its regular files. |
+| `files` | Public project assets referenced by Compose, setup commands, or the manifest. Paths are relative to the manifest. A listed directory includes its regular files. What a service mounts and is not listed here does not reach the hub: `plan`, `up` and `doctor` warn about it. |
 | `compose` | Compose groups with ordered `files`, optional interpolation `values` files and an optional stable Compose project `name`. The directory of the first file resolves Compose paths. |
 | `components` | Each runtime entry names a Compose `group` and `service`. `kind` can be `infra`, `job`, `service` (default) or `virtual`. Components can add `requires`, document `uses`, declare `labels` and list required Compose interpolation variables. |
 | `repositories`, `build` | Repositories name an `origin` and `branch`. The `origin` is a URL that the edge running `plan` or `up` can read without questions (`git ls-remote <origin>`), not an ssh alias of the hub itself. Local mode may use a project-relative Git `path`. A component can name a `repo` and an `image` matching Compose. Use `build.maven` for a Maven JAR packaged with a project Dockerfile (`skip_test_compile: true` builds with `-Dmaven.test.skip=true`, so the tests are not even compiled: faster, but it breaks a module whose test jar another one needs), `build.docker` for Docker builds, or `build.command` for a custom adapter. JVM components can declare `debug: jvm`. |
@@ -287,7 +287,9 @@ When needed, devstack starts an edge gateway within the current foreground sessi
 key. Keep that session open while the remote selection runs, or keep the destinations open on their own with
 `gitsi devstack connect --project my-shop --env dev`, in another terminal of the edge: an `up` that finds them open uses them and
 ends when it is done, and closing its terminal does not cut them. `connect` changes nothing on the hub; it needs a selection that
-already runs, and says which destinations changed since the last `up`. When an `up` still holds the destinations, close it first. A project can reuse a hub gateway container with a declared
+already runs, and says which destinations changed since the last `up`. When an `up` still holds the destinations, close it first:
+`gitsi devstack connect --project my-shop --env dev -stop` closes them from any terminal of that edge and leaves the stack running, and
+`gitsi devstack status` says whether they are open there, and in which process. A project can reuse a hub gateway container with a declared
 `routing.gateway` and an optional start command. Gateway administration and edge control use loopback. The destinations are
 available through private hub listeners.
 

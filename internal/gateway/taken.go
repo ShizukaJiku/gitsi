@@ -6,17 +6,33 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ShizukaJiku/gitsi/internal/procx"
 	"github.com/ShizukaJiku/gitsi/internal/winps"
 )
 
 // errOtherGateway is a gateway of gitsi that answers at the control address and is not the one of this machine's directory.
-var errOtherGateway = errors.New("another gateway of gitsi answers there and does not accept this one's control.key (a devstack's container, maybe: docker ps)")
+var errOtherGateway = errors.New("another gateway of gitsi answers there and does not accept this one's control.key")
+
+// errNoGateway is something that answers at the control address, but not as a gateway of gitsi does.
+var errNoGateway = errors.New("what listens there did not answer as a gateway of gitsi")
+
+// Blocked adds to an error of Call who holds the control port, when it is not this machine's gateway: what to stop differs.
+func Blocked(o Options, err error) error {
+	switch {
+	case errors.Is(err, errOtherGateway):
+		return fmt.Errorf("%w. It is %s: run the command where that gateway keeps its files, or stop it and start this one", err, portOwner(o.Control))
+	case errors.Is(err, errNoGateway):
+		return fmt.Errorf("%w. The port is in use by %s: stop it, or set another one in GITSI_GATEWAY_CONTROL", err, portOwner(o.Control))
+	}
+	return err
+}
 
 // portTaken explains why bind could not be listened on, when something else holds it.
 func portTaken(ctx context.Context, o Options, bind string, cause error) error {
@@ -36,7 +52,7 @@ func portTaken(ctx context.Context, o Options, bind string, cause error) error {
 	case err == nil:
 		return errors.New("the gateway already runs on this machine: gitsi gateway status")
 	case errors.Is(err, errOtherGateway):
-		err = fmt.Errorf("%s: %w. The edges reach only one gateway of a hub: use that one, or stop it before starting this one", bind, errOtherGateway)
+		err = fmt.Errorf("%s: %w: %s. The edges reach only one gateway of a hub: use that one, or stop it before starting this one", bind, errOtherGateway, portOwner(bind))
 	default:
 		err = fmt.Errorf("%s is in use by %s", bind, portOwner(bind))
 	}
@@ -63,10 +79,28 @@ func nextFree(bind string) string {
 	return ""
 }
 
-// portOwner names the program that listens on address, as Windows knows it.
+// container names the Docker container that publishes port, "" without one. For Windows its owner is only Docker itself.
+func container(port string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := procx.Background(exec.CommandContext(ctx, "docker", "ps", "--filter", "publish="+port, "--format", "{{.Names}} (image {{.Image}})")).Output()
+	name, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	if err != nil || name == "" {
+		return ""
+	}
+	return "the Docker container " + strings.TrimSpace(name)
+}
+
+// portOwner names what listens on address: a Docker container, or the program as Windows knows it.
 func portOwner(address string) string {
 	_, port, _ := net.SplitHostPort(address)
-	if _, err := strconv.Atoi(port); err == nil && goruntime.GOOS == "windows" {
+	_, err := strconv.Atoi(port)
+	if err == nil {
+		if name := container(port); name != "" {
+			return name
+		}
+	}
+	if err == nil && goruntime.GOOS == "windows" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		out, err := winps.Command(ctx, "-NoProfile", "-NonInteractive", "-Command",

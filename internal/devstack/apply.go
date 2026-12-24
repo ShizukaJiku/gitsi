@@ -95,7 +95,7 @@ func (e Engine) Apply(ctx context.Context, roots []string, exact bool) (s State,
 	}
 	p.fingerprint = e.deployedFingerprint(ctx, &p)
 	changed := e.changed(ctx, p, &s)
-	for _, message := range e.outsideHosts(p) {
+	for _, message := range append(e.outsideHosts(p), e.unsentMounts(p)...) {
 		e.report("Warning: " + message)
 	}
 	e.reportElapsed("Resolve", resolveStarted)

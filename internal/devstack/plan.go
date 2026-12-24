@@ -161,7 +161,7 @@ func (e Engine) Preview(ctx context.Context, roots []string, state State) (Plan,
 	} else {
 		p.effectiveGroups = map[string]effectiveGroup{}
 		p.Report(e.ValidateValues(ctx, p))
-		p.Warnings = e.outsideHosts(p)
+		p.Warnings = append(e.outsideHosts(p), e.unsentMounts(p)...)
 	}
 	return p, nil
 }
