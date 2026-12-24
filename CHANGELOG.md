@@ -8,15 +8,14 @@ and the project uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 - The gateway proves that it is this machine's before the CLI sends it anything (#324): another program that took its port gets neither the
   control key nor an edge's token. With a gateway of an earlier gitsi that had been replaced by a newer one, the message says to update it.
-- What a container writes in a folder of the project (devstack) lives in the workspace's `data` folder and outlives the project's edits
-  (#321). What the project changes there still arrives, except in the files that the container changed. The first `up` stops each of those
-  services for a moment, to copy what they had written, and recreates them.
+- `devstack up` warns when a service writes in a folder of the project: what it writes stays in that revision, and the next edit of the
+  project starts without it. A named volume keeps it. A revision where a container wrote something is no longer deleted (#321).
 - On a Linux or macOS hub, a job lasts while anything it started goes on, as on Windows, and `job stop` ends all of it (#319).
-- `job logs 2` and `job stop 2` are the job that the last `job ls` showed as 2, although the hub deleted another one since (#319).
+- `job logs 2`, `job get 2` and `job stop 2` are the job that the last `job ls` showed as 2, although the hub deleted another one since (#319).
 
 ### Fixed
 - `watch`: a long reaction (`auto_take`, `auto_update`) no longer stops the shared clipboard, and one left undone when watch stops is done by
-  the next one. Bridge repositories in git's reftable format are watched, and the new ones do not use it (#317).
+  the next one, also after a cut connection or a killed process. Bridge repositories in git's reftable format are watched, and the new ones do not use it (#317).
 - `run -repo` and `job start -repo` carry what is only staged: ignored files added with `git add -f`, and executable bits on Windows (#319).
 - `devstack up` is no longer refused while a service held by `debug` or `deploy` shares its image with another component (#321).
 - `setup hub -user` with an account other than the one that runs it leaves the hub in that account's profile, where the edges look; `setup hub

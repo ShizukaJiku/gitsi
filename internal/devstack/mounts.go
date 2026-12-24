@@ -15,8 +15,7 @@ import (
 
 // contentMounts points what a Compose model mounts read-only from a registered project at <workspace>/mounts/<hash of that
 // content>. A registered project lives in a folder named after the hash of all its files, and Compose recreates a container whose
-// mount changes path: mounted from there, editing any file would recreate every service that mounts something. What a service writes goes to a folder of its
-// own (writtenMount). A project used
+// mount changes path: mounted from there, editing any file would recreate every service that mounts something. A project used
 // from its own folder keeps its paths. Without place nothing is written: only the paths are worked out.
 func (e Engine) contentMounts(model []byte, place bool) ([]byte, error) {
 	if _, ok := relativeTo(e.Work, e.Source); !ok && !e.Transient {
@@ -45,37 +44,19 @@ func (e Engine) contentMounts(model []byte, place bool) ([]byte, error) {
 		return nil
 	}
 	services, _ := doc["services"].(map[string]any)
-	project, _ := doc["name"].(string)
 	for name, value := range services {
 		service, _ := value.(map[string]any)
 		volumes, _ := service["volumes"].([]any)
-		var written []string
 		for _, value := range volumes {
 			volume, _ := value.(map[string]any)
-			if volume["type"] == "bind" && volume["read_only"] != true {
-				source, _ := volume["source"].(string)
-				dest, hash, err := e.writtenMount(source, place, func() func() { return e.pauseService(project, name) })
-				if err != nil {
-					return nil, err
-				}
-				if dest != "" {
-					volume["source"] = dest
-					written = append(written, dest, hash)
-				}
+			if place && volume["type"] == "bind" && volume["read_only"] != true {
+				e.warnWritten(name, volume)
 			}
 			if volume["type"] == "bind" && volume["read_only"] == true {
 				if err := move(volume, "source"); err != nil {
 					return nil, err
 				}
 			}
-		}
-		if written != nil {
-			labels, ok := service["labels"].(map[string]any)
-			if !ok {
-				labels = map[string]any{}
-				service["labels"] = labels
-			}
-			labels[writtenLabel] = fingerprint(written)
 		}
 	}
 	for _, kind := range []string{"configs", "secrets"} {
@@ -89,6 +70,16 @@ func (e Engine) contentMounts(model []byte, place bool) ([]byte, error) {
 		}
 	}
 	return json.Marshal(doc)
+}
+
+// warnWritten says that what a service writes in a folder of a registered project stays in that revision of it.
+func (e Engine) warnWritten(service string, volume map[string]any) {
+	source, _ := volume["source"].(string)
+	rel, ok := relativeTo(e.Source, source)
+	if info, err := os.Stat(source); source == "" || !ok || err == nil && !info.IsDir() {
+		return
+	}
+	e.report(fmt.Sprintf("Warning: what %s writes in the project's folder %s stays in this revision of the project, and the next edit starts without it: use a named volume to keep it, or mount it read-only", service, filepath.ToSlash(rel)))
 }
 
 // contentMount is where source is mounted from, "" to leave it as it is: it is not part of the project, or it cannot be read as

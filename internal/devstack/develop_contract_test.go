@@ -350,12 +350,16 @@ func TestDeployLeavesTheSharedImageToTheOthers(t *testing.T) {
 		}
 	}
 	tags := map[string]string{image: "sha256:old"}
-	started := ""
+	started, builds, cut := "", 0, false
 	real := Exec
 	e.Run = func(ctx context.Context, dir string, env map[string]string, in io.Reader, args ...string) ([]byte, error) {
 		switch {
 		case args[0] == "fixture-build":
-			tags[image] = "sha256:new"
+			builds++
+			if tags[image] = "sha256:new"; cut {
+				tags[image] = "sha256:cut"
+				return nil, context.Canceled
+			}
 		case args[0] == "git":
 			return real(ctx, dir, env, in, args...)
 		case args[1] == "ps":
@@ -391,6 +395,14 @@ func TestDeployLeavesTheSharedImageToTheOthers(t *testing.T) {
 	}
 	if started != "sha256:new" || tags[image] != "sha256:old" {
 		t.Fatalf("runs %q, tags %v", started, tags)
+	}
+	if _, err := e.Develop(t.Context(), Development{Action: "deploy", Service: "api", Repository: "app", Worktree: tree}); err != nil || builds != 1 {
+		t.Fatalf("the same code was built %d times: %v", builds, err)
+	}
+	cut = true
+	writeFile(t, filepath.Join(tree, "a.txt"), "edited")
+	if _, err := e.Develop(t.Context(), Development{Action: "deploy", Service: "api", Repository: "app", Worktree: tree}); err == nil || builds != 2 || tags[image] != "sha256:old" {
+		t.Fatalf("a build cut short left %v after %d builds: %v", tags, builds, err)
 	}
 	held := &transition{Images: map[string]runningImage{e.identity(item): {ID: "sha256:new", Reference: e.heldImage(got.Applied, item, nil)}}}
 	tags[image] = "sha256:rebuilt" // for the other component

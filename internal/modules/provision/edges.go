@@ -292,8 +292,13 @@ func hubEdgesWith(ctx context.Context, env *module.Env, args []string, platform 
 		return fmt.Errorf("could not read which user sshd admits: %w", err)
 	}
 	if isAdmin() {
-		if _, err := actAs(ctx, env, sys, user); err != nil && args[0] == "rm" {
-			return err
+		// a hub that 5.3 or earlier prepared for another account, and a reserve, are recorded in the profile of whoever ran it
+		mine, home, name := env.Config, os.Getenv("USERPROFILE"), os.Getenv("USERNAME")
+		if _, err := actAs(ctx, env, sys, user); err != nil || env.Config.Role != config.RoleHub {
+			env.Config = mine
+			if err := errors.Join(os.Setenv("USERPROFILE", home), os.Setenv("USERNAME", name)); err != nil {
+				return err
+			}
 		}
 	}
 	file, userIsAdmin, err := authorizedKeysFile(ctx, sys, hubUserOptions(user))

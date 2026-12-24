@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -39,22 +40,25 @@ type tableHeads struct {
 }
 
 // reftable returns the tips of a repo in git's reftable format, and whether it is one. git reads them, only when they changed.
-func (s *FSSource) reftable(dir string) (map[string]string, bool) {
+func (s *FSSource) reftable(dir string) (map[string]string, bool, error) {
 	list, err := os.ReadFile(filepath.Join(dir, "reftable", "tables.list"))
 	if err != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	known, ok := s.tables[dir]
 	if ok && known.List == string(list) {
-		return known.Heads, true
+		return known.Heads, true, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := procx.Background(exec.CommandContext(ctx, "git", "-c", "safe.directory=*", "--git-dir", dir, "for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/heads")).Output()
 	if err != nil {
-		return known.Heads, true // tried again on the next query
+		if !ok && ctx.Err() != nil { // a busy hub: without them, every branch would be news the next time
+			return nil, true, fmt.Errorf("git did not list the branches of %s in time", filepath.Base(dir))
+		}
+		return known.Heads, true, nil // tried again on the next query
 	}
 	heads := map[string]string{}
 	for line := range strings.Lines(string(out)) {
@@ -65,7 +69,7 @@ func (s *FSSource) reftable(dir string) (map[string]string, bool) {
 		s.tables = map[string]tableHeads{}
 	}
 	s.tables[dir] = tableHeads{string(list), heads}
-	return heads, true
+	return heads, true, nil
 }
 
 // Binary returns the published binary's hash and version. It only recomputes them when the size or the date change (it is queried
@@ -165,7 +169,9 @@ func (s *FSSource) Heads() (map[string]string, error) {
 		}
 		name := strings.TrimSuffix(r.Name(), ".git")
 		dir := filepath.Join(s.ReposDir, r.Name())
-		if heads, ok := s.reftable(dir); ok {
+		if heads, ok, err := s.reftable(dir); err != nil {
+			return nil, err
+		} else if ok {
 			for branch, commit := range heads {
 				if validHead(name, branch, commit) {
 					out[HeadKey(name, branch)] = commit

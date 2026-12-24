@@ -173,7 +173,7 @@ func (r *runtime) acceptControl(conn net.Conn) {
 	switch first.Type {
 	case "admin":
 		if !equal(r.key, first.Key) || first.Command == nil {
-			_ = write(conn, message{Type: "result", Failure: wrongKey})
+			_ = write(conn, message{Type: "result", Failure: wrongKey, ID: provesItself})
 			return
 		}
 		r.answer(conn, *first.Command)

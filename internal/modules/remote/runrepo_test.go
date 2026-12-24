@@ -388,6 +388,8 @@ func TestSnapshotCarriesWhatIsOnlyStaged(t *testing.T) {
 	git("add", "-A")
 	git("add", "-f", "lib.jar")
 	git("update-index", "--chmod=+x", "run.sh")
+	git("update-index", "--skip-worktree", ".gitignore")
+	write(".gitignore", "*.jar\n*.tmp\n")
 	write("run.sh", "two") // same size, same instant as the index
 	before := git("ls-files", "-s")
 	sha, err := snapshot(t.Context(), dir)
@@ -395,7 +397,7 @@ func TestSnapshotCarriesWhatIsOnlyStaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree := git("ls-tree", sha)
-	if !strings.Contains(tree, "100755") || !strings.Contains(tree, "lib.jar") || strings.Contains(tree, "other.jar") || git("show", sha+":run.sh") != "two" {
+	if !strings.Contains(tree, "100755") || !strings.Contains(tree, "lib.jar") || strings.Contains(tree, "other.jar") || git("show", sha+":run.sh") != "two" || !strings.Contains(git("show", sha+":.gitignore"), "tmp") {
 		t.Fatal(tree)
 	}
 	if git("ls-files", "-s") != before {

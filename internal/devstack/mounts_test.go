@@ -3,12 +3,16 @@ package devstack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/ShizukaJiku/gitsi/internal/archive"
 )
 
 func saveModel(t *testing.T, e Engine, name, model string) string {
@@ -95,8 +99,8 @@ func TestMountsFollowTheirContentNotTheProjectRevision(t *testing.T) {
 			service["volumes"] = slices.DeleteFunc(volumes, func(v any) bool {
 				m := v.(map[string]any)
 				if m["type"] == "bind" && m["read_only"] == nil {
-					if rel, ok := relativeTo(filepath.Join(e.Work, "data"), m["source"].(string)); !ok || filepath.Base(rel) != "data" {
-						t.Errorf("a writable mount depends on the revision: %v", m["source"])
+					if m["source"] != filepath.Join(e.Source, "data") {
+						t.Errorf("a writable mount moved: %v", m["source"])
 					}
 					return true
 				}
@@ -241,66 +245,51 @@ func TestPruneKeepsTheMountsSomethingRefersTo(t *testing.T) {
 	}
 }
 
-// What a container writes in a folder of the project outlives the project's edits, which reach it unless the container changed the file.
-func TestWhatAContainerWritesOutlivesTheProjectsEdits(t *testing.T) {
-	base := fixture(t)
-	var said, ran []string
-	base.Progress = func(line string) { said = append(said, line) }
-	base.Run = func(_ context.Context, _ string, _ map[string]string, _ io.Reader, args ...string) ([]byte, error) {
-		ran = append(ran, args[1])
-		return []byte("c1\n"), nil
-	}
-	mount := func(digest string, files map[string]string) (folder, label string) {
-		t.Helper()
-		e := registered(t, base, strings.Repeat(digest, 64), files)
-		out, err := e.contentMounts(mountingModel(t, e.Source, t.TempDir()), true)
+func packed(source string, w io.Writer) error {
+	_, err := archive.PackWith(source, w, archive.Options{Gzip: true})
+	return err
+}
+
+// What a container wrote in a revision of the project is nowhere else: that revision is not deleted, and who deploys is told.
+func TestARevisionAContainerWroteInIsKept(t *testing.T) {
+	e := fixture(t)
+	ids := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}
+	addTimedSnapshots(t, e.Work, ids)
+	source := t.TempDir()
+	writeFile(t, filepath.Join(source, "devstack.yml"), "x")
+	for i, id := range ids[:2] {
+		f, err := os.Create(filepath.Join(e.Work, id+".tar.gz"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var doc struct {
-			Services map[string]struct {
-				Volumes []struct {
-					Source   string
-					Type     string
-					ReadOnly bool `json:"read_only"`
-				}
-				Labels map[string]string
-			}
-		}
-		if err := json.Unmarshal(out, &doc); err != nil {
+		if err := errors.Join(packed(source, f), f.Close()); err != nil {
 			t.Fatal(err)
 		}
-		for _, v := range doc.Services["db"].Volumes {
-			if v.Type == "bind" && !v.ReadOnly {
-				folder = v.Source
-			}
+		folder := filepath.Join(e.Work, "snapshots", id)
+		writeFile(t, filepath.Join(folder, "devstack.yml"), "x")
+		if i == 0 {
+			writeFile(t, filepath.Join(folder, "data", "rows"), "written")
 		}
-		if doc.Services["api"].Labels != nil {
-			t.Error("a service that writes nothing got the label")
-		}
-		return folder, doc.Services["db"].Labels[writtenLabel]
-	}
-	read := func(path string) string { b, _ := os.ReadFile(path); return string(b) }
-
-	folder, first := mount("a", map[string]string{"data/seed.sql": "1", "data/gone.txt": "g"})
-	if read(filepath.Join(folder, "rw.txt")) != "rw" || !slices.Equal(ran, []string{"ps", "stop", "start"}) {
-		t.Fatal(folder, ran)
-	}
-	writeFile(t, filepath.Join(folder, "db", "rows"), "written")
-	writeFile(t, filepath.Join(folder, "rw.txt"), "mine")
-	if same, label := mount("b", map[string]string{"README.md": "two", "data/seed.sql": "1", "data/gone.txt": "g"}); same != folder || label != first {
-		t.Fatal("an edit elsewhere recreates it", same, label)
-	}
-	same, label := mount("c", map[string]string{"data/seed.sql": "2", "data/rw.txt": "theirs"})
-	if same != folder || label == first {
-		t.Fatal(same, label)
-	}
-	for name, want := range map[string]string{"db/rows": "written", "rw.txt": "mine", "seed.sql": "2", "gone.txt": ""} {
-		if got := read(filepath.Join(folder, filepath.FromSlash(name))); got != want {
-			t.Errorf("%s = %q, want %q", name, got, want)
+		stamp := time.Unix(int64(i+1), 0)
+		if err := os.Chtimes(folder, stamp, stamp); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if len(ran) != 3 || !strings.Contains(strings.Join(said, "\n"), "rw.txt changed in the project and in the container") {
-		t.Fatal(ran, said)
+	e.pruneSnapshots(t.Context())
+	for i, id := range ids[:2] {
+		if _, err := os.Stat(filepath.Join(e.Work, "snapshots", id)); (err == nil) != (i == 0) {
+			t.Errorf("revision %d: %v", i, err)
+		}
+	}
+	var said []string
+	e.Progress = func(line string) { said = append(said, line) }
+	e = registered(t, e, strings.Repeat("e", 64), nil)
+	for _, place := range []bool{false, true} {
+		if _, err := e.contentMounts(mountingModel(t, e.Source, t.TempDir()), place); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "what db writes in the project's folder data") {
+		t.Fatal(said)
 	}
 }

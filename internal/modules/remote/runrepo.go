@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ShizukaJiku/gitsi/internal/cleanup"
@@ -119,6 +120,9 @@ func snapshot(ctx context.Context, root string) (string, error) {
 			return "", err
 		}
 	}
+	if err := unhideEdits(ctx, g, root); err != nil {
+		return "", err
+	}
 	if _, err := g.Out(ctx, "add", "--all"); err != nil {
 		return "", fmt.Errorf("could not build the folder's snapshot: %w", err)
 	}
@@ -127,6 +131,33 @@ func snapshot(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	return g.Out(ctx, append(append([]string{"commit-tree", tree}, parent...), "-m", "gitsi run -repo")...)
+}
+
+// unhideEdits clears, in the index of g, the flags that make git ignore the edits of a file (skip-worktree, assume-unchanged). A file
+// that is not on disk keeps them: a sparse checkout left it out.
+func unhideEdits(ctx context.Context, g *gitx.Git, root string) error {
+	list, err := g.Out(ctx, "ls-files", "-v", "-z")
+	if err != nil {
+		return err
+	}
+	var hidden []string
+	for entry := range strings.SplitSeq(list, "\x00") {
+		tag, name, ok := strings.Cut(entry, " ")
+		if !ok || tag != "S" && tag == strings.ToUpper(tag) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(root, name)); err == nil {
+			hidden = append(hidden, name)
+		}
+	}
+	for names := range slices.Chunk(hidden, 50) { // a command line has a limit
+		for _, flag := range []string{"--no-skip-worktree", "--no-assume-unchanged"} { // git takes one at a time
+			if _, err := g.Out(ctx, append([]string{"update-index", flag, "--"}, names...)...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // copyIndex copies root's index to dest, and says whether there is one. It keeps its date: git compares it with the files' to know which

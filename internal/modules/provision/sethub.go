@@ -1,7 +1,6 @@
 package provision
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -499,12 +498,16 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 		}
 	}
 
+	var recorded []config.Edge // by an earlier version, in the profile of whoever runs this
 	if !*dry {
+		mine := env.Config
 		profile, err := actAs(ctx, env, sys, opts.User)
 		if err != nil {
 			return fmt.Errorf("%w. Nothing was changed", err)
 		}
-		opts.UserProfile = cmp.Or(profile, opts.UserProfile)
+		if profile != "" {
+			recorded, opts.UserProfile = mine.Edges, profile
+		}
 	}
 	if err := checkEdge(env.Config, *edge, fingerprint); err != nil {
 		return err
@@ -543,6 +546,9 @@ func setupHubForOSWith(ctx context.Context, env *module.Env, args []string, plat
 	err = env.Config.Update(func(c *config.Config) error {
 		folders(c)
 		c.Role = config.RoleHub
+		for _, e := range recorded {
+			recordEdge(c, e.Name, e.Key, e.Addresses)
+		}
 		recordEdge(c, *edge, fingerprint, opts.addresses())
 		return EnsureHubDirs(layout.ForHub(c, userHome)) // the folders before the role that announces them
 	})

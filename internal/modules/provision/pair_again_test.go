@@ -187,3 +187,42 @@ func TestSetupHubRefusesAnAccountWithoutAProfile(t *testing.T) {
 		t.Fatal("changed although it was refused")
 	}
 }
+
+// The edges that 5.3 recorded in the administrator's profile are still found by name, and go with the hub to the account's.
+func TestEdgesRecordedByTheAdministratorAreNotLost(t *testing.T) {
+	h := newTestHub(t)
+	mine := os.Getenv("USERPROFILE")
+	h.sys.profile = t.TempDir()
+	h.keys = filepath.Join(h.sys.profile, ".ssh", "authorized_keys")
+	back := func() {
+		t.Setenv("USERPROFILE", mine)
+		t.Setenv("USERNAME", "builder")
+	}
+	if err := h.setup("-user", "service", "-edge", "ana@pc", "-edge-ip", "192.0.2.8", "-public-key", keyA); err != nil {
+		t.Fatal(err, h.out)
+	}
+	old := h.env.Config
+	if err := os.RemoveAll(filepath.Join(h.sys.profile, ".gitsi")); err != nil { // as 5.3 left it
+		t.Fatal(err)
+	}
+	back()
+	h.env.Config = config.Default()
+	if err := h.env.Config.Update(func(c *config.Config) error { c.Role, c.Edges = old.Role, old.Edges; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	admin := *h.env.Config
+	if err := h.edges("ls"); err != nil || !strings.Contains(h.out.String(), "192.0.2.8") || os.Getenv("USERPROFILE") != mine {
+		t.Fatal(err, h.out)
+	}
+	if err := h.setup("-user", "service", "-edge", "leo@pc", "-edge-ip", "192.0.2.9", "-public-key", keyB); err != nil {
+		t.Fatal(err, h.out)
+	}
+	if len(h.env.Config.Edges) != 2 {
+		t.Fatal(h.env.Config.Edges)
+	}
+	back()
+	h.env.Config = &admin
+	if err := h.edges("rm", "ana@pc"); err != nil || strings.Contains(strings.Join(h.sys.admitted, " "), "192.0.2.8") {
+		t.Fatal(err, h.sys.admitted)
+	}
+}

@@ -33,6 +33,8 @@ type state struct {
 	// Heads are the bridge branch tips already notified. A state without them asks for a baseline (what exists is not news).
 	Heads map[string]string `json:"heads"`
 	Hub   string            `json:"hub,omitempty"` // Client.Hub of the hub all this is about
+	// Pending are the notices already given whose reaction is still to run: the next watch asks for them again.
+	Pending []Event `json:"pending,omitempty"`
 }
 
 // ErrRestart is returned by Run when a reaction asks to restart watch (a new gitsi version was installed).
@@ -86,6 +88,7 @@ type Client struct {
 	mu        sync.Mutex
 	queue     []Event       // still to react to; the first one may be running
 	reacting  bool          // a goroutine works through queue
+	away      bool          // no session with the hub: the reactions, which need it, wait
 	installed bool          // a reaction asked to restart: once the queue is empty
 	idle      chan struct{} // told when that happens
 	reactions sync.WaitGroup
@@ -109,19 +112,26 @@ func (c *Client) init() {
 	})
 }
 
-// react queues e for the reactions.
-func (c *Client) react(ctx context.Context, e Event) {
+// connected says whether a session with the hub is open: the reactions left go on, or wait for the next one.
+func (c *Client) connected(ctx context.Context, yes bool) {
+	c.mu.Lock()
+	c.away = !yes
+	c.mu.Unlock()
+	c.work(ctx)
+}
+
+// work runs the queued reactions, unless that is already going on.
+func (c *Client) work(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.queue = append(c.queue, e)
-	if c.reacting {
+	if c.reacting || c.away || len(c.queue) == 0 {
 		return
 	}
 	c.reacting = true
 	c.reactions.Go(func() {
 		for {
 			c.mu.Lock()
-			if len(c.queue) == 0 || ctx.Err() != nil {
+			if len(c.queue) == 0 || c.away || ctx.Err() != nil {
 				c.reacting = false
 				if c.installed {
 					select {
@@ -133,44 +143,61 @@ func (c *Client) react(ctx context.Context, e Event) {
 				return
 			}
 			next := c.queue[0]
+			if next.Type == EvUpdate { // tried once, however it ends
+				c.reacted()
+			}
 			c.mu.Unlock()
 			restart := c.React(ctx, next)
 			c.mu.Lock()
 			c.installed = c.installed || restart
-			if ctx.Err() == nil { // cut short, it is still to do
-				c.queue = c.queue[1:]
+			if ctx.Err() == nil && next.Type != EvUpdate { // cut short, it is still to do
+				c.reacted()
 			}
 			c.mu.Unlock()
 		}
 	})
 }
 
-// mustRestart says whether a new version was installed and nothing is left to react to.
+// reacted takes the first event off the queue, also in the saved state. c.mu is held.
+func (c *Client) reacted() {
+	c.queue = c.queue[1:]
+	var st state
+	if b, err := fsx.ReadFileRetry(c.StatePath); err == nil && json.Unmarshal(b, &st) == nil {
+		c.write(st)
+	}
+}
+
+// mustRestart says whether a new version was installed and no reaction is running.
 func (c *Client) mustRestart() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.installed && !c.reacting
 }
 
-// unreact takes what was left without its reaction out of the state: the hub announces it again to the next watch.
+// unreact takes what the last watch left without its reaction, however it ended, out of the state: the hub announces it again.
 func (c *Client) unreact() {
-	c.reactions.Wait()
-	if len(c.queue) == 0 {
-		return
-	}
+	c.queue = nil
 	st, first := c.load()
-	if first {
+	if first || len(st.Pending) == 0 {
 		return
 	}
-	for _, e := range c.queue {
+	for _, e := range st.Pending {
 		switch e.Type {
 		case EvOutbox:
 			st.Outbox = slices.DeleteFunc(st.Outbox, func(id string) bool { return id == e.ID })
 		case EvRepo:
 			delete(st.Heads, HeadKey(e.Repo, e.Branch))
+		case EvJobDone:
+			st.Jobs = slices.DeleteFunc(st.Jobs, func(id string) bool { return id == e.ID })
+		case EvUpdate:
+			if st.Announced == e.SHA256 {
+				st.Announced = ""
+			}
+			if st.Tried == e.SHA256 {
+				st.Tried = ""
+			}
 		}
 	}
-	c.queue = nil
 	c.save(st)
 }
 
@@ -218,7 +245,9 @@ func (c *Client) audit(action, detail string) {
 // Run listens until the context is cancelled (Ctrl+C). It returns an error only when retrying makes no sense.
 func (c *Client) Run(ctx context.Context) error {
 	c.init()
-	defer c.unreact()
+	c.unreact()
+	c.away = true
+	defer c.reactions.Wait()
 	backoff := c.Backoff
 	if len(backoff) == 0 {
 		backoff = []time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second, time.Minute, 5 * time.Minute}
@@ -290,6 +319,7 @@ func (c *Client) session(ctx context.Context) error {
 	pending := map[string]chan error{} // items sent, waiting for the hub's answer
 	defer func() {
 		c.clipLive.Store(false)
+		c.connected(ctx, false)
 		for _, done := range pending {
 			done <- errors.New("the session with the hub ended before it confirmed the item")
 		}
@@ -387,8 +417,11 @@ func (c *Client) session(ctx context.Context) error {
 					c.clipAnswer(e, pending)
 					continue
 				}
-				if e.Type == EvHello && c.State != nil {
-					c.State(true)
+				if e.Type == EvHello {
+					c.connected(ctx, true)
+					if c.State != nil {
+						c.State(true)
+					}
 				}
 				c.handle(ctx, e, &st)
 			case proto.KindError:
@@ -468,10 +501,13 @@ func (c *Client) handle(ctx context.Context, e Event, st *state) {
 	if e.Type == EvUpdate && react && (c.AutoUpdate == nil || c.AutoUpdate()) {
 		st.Tried = e.SHA256 // before trying: if it fails (or an antivirus removes the binary) it is not retried on its own
 	}
-	c.save(*st)
-	if react {
-		c.react(ctx, e)
+	if react { // before saving that it was announced: a watch that is killed must not lose it
+		c.mu.Lock()
+		c.queue = append(c.queue, e)
+		c.mu.Unlock()
 	}
+	c.save(*st)
+	c.work(ctx)
 }
 
 // saveReserves keeps the machines that may become the hub, or remembers that it could not.
@@ -517,9 +553,17 @@ func (c *Client) load() (state, bool) {
 }
 
 func (c *Client) save(st state) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.write(st)
+}
+
+// write saves st with the queue as it is now. c.mu is held.
+func (c *Client) write(st state) {
 	if c.StatePath == "" {
 		return
 	}
+	st.Pending = c.queue
 	b, _ := json.MarshalIndent(st, "", "  ")
 	if err := fsx.WriteFileAtomic(c.StatePath, b, 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not save watch's state: %v\n", err)

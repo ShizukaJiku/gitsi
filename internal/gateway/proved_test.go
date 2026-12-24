@@ -23,6 +23,12 @@ func TestCallTellsNothingToAnUnprovedListener(t *testing.T) {
 			}
 			return &message{Type: "result", Failure: wrongKey}
 		}, errOldGateway},
+		"this one, too busy to prove itself": {func(first message) *message {
+			if first.Type != "admin" {
+				return nil
+			}
+			return &message{Type: "result", Failure: wrongKey, ID: provesItself}
+		}, errNoGateway},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -61,6 +67,9 @@ func TestCallTellsNothingToAnUnprovedListener(t *testing.T) {
 			_, err = Call(t.Context(), o, Command{Verb: "edge", Token: "the-token"})
 			if !errors.Is(err, c.want) {
 				t.Errorf("%v, want %v", err, c.want)
+			}
+			if Absent(err) != (c.want == errOtherGateway) {
+				t.Errorf("absent: %v", err)
 			}
 			for len(got) > 0 {
 				if m := <-got; m.Key == key || m.Command != nil && m.Command.Token != "" || strings.Contains(string(m.Data), "the-token") {

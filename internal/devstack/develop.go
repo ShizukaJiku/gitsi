@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Development selects an operation for a service in an applied stack.
@@ -291,14 +292,7 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 			if own == "" {
 				return e.build(ctx, build, &s)
 			}
-			others := e.imageID(ctx, item.Image)
-			if err := e.build(ctx, build, &s); err != nil {
-				return err
-			}
-			if err := e.tagImage(ctx, item.Image, own); err != nil || others == "" {
-				return err
-			}
-			return e.tagImage(ctx, others, item.Image)
+			return e.buildOwn(ctx, build, &s, item, own)
 		}); err != nil {
 			return s, err
 		}
@@ -327,6 +321,36 @@ func (e Engine) Develop(ctx context.Context, d Development) (s State, err error)
 		_, _ = e.Run(ctx, e.Source, nil, nil, append(e.docker(), "image", "rm", running)...)
 	}
 	return s, err
+}
+
+// buildOwn builds item and leaves its image in the tag own. The one it shares names the image of the others again, also when the build
+// fails or is cancelled.
+func (e Engine) buildOwn(ctx context.Context, p Plan, s *State, item Planned, own string) (err error) {
+	if others := e.imageID(ctx, item.Image); others != "" {
+		defer func() {
+			after, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			err = errors.Join(err, e.tagImage(after, others, item.Image))
+		}()
+	}
+	// what it already built is in its own tag: the build looks for it in the shared one
+	if _, recorded, _ := strings.Cut(s.Builds[item.Name], ":"); recorded != "" && e.imageID(ctx, own) == recorded {
+		if err := e.tagImage(ctx, recorded, item.Image); err != nil {
+			return err
+		}
+	}
+	before := maps.Clone(s.Builds)
+	defer func() {
+		for name, record := range before { // recordBuild gives the new image to whoever shares the tag
+			if name != item.Name {
+				s.Builds[name] = record
+			}
+		}
+	}()
+	if err := e.build(ctx, p, s); err != nil {
+		return err
+	}
+	return e.tagImage(ctx, item.Image, own)
 }
 
 const jdwpPort = 5005
